@@ -1644,10 +1644,10 @@ fn build_mb_lookup(
         (None, x_keep)
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
-    // Dispatch point of LOSAT_X_MBLUTKEEP: the batch loop's kept table when it has at least
-    // `table_size` cells, with every cell 0 (`x_resident`: its pages are mapped; the table is its
-    // first `table_size` cells, `hashtable[..table_size]` below), otherwise a fresh zeroed table
-    // as before (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words`
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table (grown when it has fewer than
+    // `table_size` cells), with every cell 0 (`x_resident`: its pages are mapped; the table is its
+    // first `table_size` cells, `hashtable[..table_size]` below); a fresh zeroed table, as before,
+    // when nothing is kept (the loop's first build) or without a keep (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words`
     // words (`hashtable[..x_table_words]`).
     let (mut hashtable, x_resident, x_dirty) = match x_keep {
         Some(keep) => keep.take(x_table_words, x_mb_lookup_par::pool_threads().is_some()),
@@ -1691,7 +1691,7 @@ fn build_mb_lookup(
     let mut x_filled = x_mb_lookup_par::FillStats::default();
     if x_csr_layout {
         let (mut x_offsets, mut x_length, x_dirty) =
-            x_csr_keep.map_or((Vec::new(), 0, 0), |keep| keep.take_buffer(table_size + 2));
+            x_csr_keep.map_or((Vec::new(), 0, 0), |keep| keep.take_buffer());
         // EXPERIMENT (LOSAT_X_BNCSRPACK): a packed head writes one element per non-empty cell, so
         // the buffer a fresh build gives back to the keep is the zeroed table `Keep::take` makes for
         // a chains build (two elements more), of which the build wrote its first elements: a later
@@ -2124,9 +2124,10 @@ pub(crate) fn build_disc_mb_lookup_kept(
         let mut pv_array = vec![0u32; pv_size];
         x_clock.fill();
         let (x_offsets, x_length, x_dirty) =
-            x_keep.map_or((Vec::new(), 0, 0), |keep| keep.take_buffer(hashsize + 1));
-        // EXPERIMENT (LOSAT_X_CSRQSKEEP): and the kept `qs`, which the build takes where it has
-        // room for its own (`x_mb_lut_keep::qs_buffer`). No NCBI counterpart (memory only).
+            x_keep.map_or((Vec::new(), 0, 0), |keep| keep.take_buffer());
+        // EXPERIMENT (LOSAT_X_CSRQSKEEP): and the kept `qs`, which the build takes, grown when it
+        // has less room than its own (`x_mb_lut_keep::qs_buffer`). No NCBI counterpart (memory
+        // only).
         let x_qs = x_keep.and_then(|keep| keep.take_qs());
         let (csr, on_pool) = match x_disc_lookup_par::parts() {
             Some(parts) => x_disc_lookup_par::csr(

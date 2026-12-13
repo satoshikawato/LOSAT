@@ -141,9 +141,9 @@ fn the_runs_are_the_chains_with_the_fills_presence_vector_and_counters() {
 
 // EXPERIMENT (LOSAT_X_CSRQSKEEP): CSRs built one after another through one batch loop's keep, as
 // the loop's batches build them: each gives its `offsets` and its `qs` back when it is dropped;
-// the next build takes the kept `qs` when it has room for its words (the same buffer), else
-// allocates its own, with more room; each CSR is the fresh build's. Here the only build with more
-// words than the kept `qs` has room for is the last one: the keep is closed once it is built
+// the next build takes the kept `qs` (the same buffer when it has room for its words, else grown);
+// each CSR is the fresh build's. Here the only build with more words than the kept `qs` has room
+// for is the last one: the keep is closed once it is built
 // (`close_qs`, as the loop does once its last tables are built), so it frees its own `qs` when it
 // is dropped, and the keep holds none after `release`. (A kept `qs` that a build with more room
 // replaces: `a_kept_qs_goes_to_a_build_it_has_room_for` in `x_mb_lut_keep_tests.rs`.) With the
@@ -166,7 +166,7 @@ fn csrs_through_the_keep_share_its_qs() {
         let mut pv = vec![0 as PvArrayType; pv_len];
         let mut helper = vec![0u32; cells >> 11];
         let fresh = build(&w, cells, &mut pv, bts, &mut helper, Vec::new(), None);
-        let (x_offsets, length, dirty) = keep.take_buffer(cells + 1);
+        let (x_offsets, length, dirty) = keep.take_buffer();
         let x_qs = keep.take_qs();
         assert_eq!(x_qs.is_some(), on, "round {round}");
         let mut pv = vec![0 as PvArrayType; pv_len];
@@ -177,10 +177,10 @@ fn csrs_through_the_keep_share_its_qs() {
         if let Some((ptr, room)) = kept {
             if room >= csr.words() {
                 assert_eq!(csr.x_qs_ptr(), ptr, "round {round}: the kept qs taken");
-                taken += 1;
             } else {
-                assert!(csr.qs.capacity() > room, "round {round}: a qs of its own");
+                assert!(csr.qs.capacity() > room, "round {round}: the kept qs grown");
             }
+            taken += 1;
         }
         let (ptr, room) = (csr.x_qs_ptr(), csr.qs.capacity());
         if round == 2 {
@@ -203,8 +203,8 @@ fn csrs_through_the_keep_share_its_qs() {
     }
     assert_eq!(
         taken,
-        usize::from(on),
-        "the second build took the first one's qs"
+        2 * usize::from(on),
+        "the builds after the first took the kept qs"
     );
     assert!(keep.release(), "a table was kept");
     assert!(
@@ -228,13 +228,13 @@ fn a_csr_kept_without_its_qs_frees_it() {
     let w = words(&refs, &offsets, &masks, template_length, template_type);
     let mut pv = vec![0 as PvArrayType; pv_len];
     let mut helper = vec![0u32; cells >> 11];
-    let (x_offsets, length, dirty) = keep.take_buffer(cells + 1);
+    let (x_offsets, length, dirty) = keep.take_buffer();
     let csr =
         build(&w, cells, &mut pv, bts, &mut helper, x_offsets, None).x_kept(&keep, (length, dirty));
     assert!(csr.words() > 0);
     drop(csr);
     assert!(
-        keep.take_buffer(cells + 1).0.capacity() > cells,
+        keep.take_buffer().0.capacity() > cells,
         "offsets back"
     );
     assert!(
@@ -424,7 +424,7 @@ fn a_packed_head_gives_the_same_runs_and_the_ring_skips_empty_cells() {
     for n in [0usize, 1, 15, 16, 17, 31, 32, 33, 100] {
         let mut ring: XRingPacked<'_, (u32, usize)> = packed.ring();
         let mut out = Vec::new();
-        // LOSAT_X_BNRANKONCE: the element handed over with a word is its run's.
+        // The element handed over with a word is its run's (`XHead::run_at`).
         let mut emit = |w: (u32, usize), e: usize| {
             assert_eq!(packed.run_at(e), packed.run(w.1), "word {}", w.0);
             out.push(w.0);
@@ -446,7 +446,7 @@ fn a_packed_head_gives_the_same_runs_and_the_ring_skips_empty_cells() {
     };
     assert!(dense.x_packed().is_none());
     assert_eq!(dense.x_run_any(2), dense.run(2));
-    // LOSAT_X_BNRANKONCE: the ring of a head of one element per cell emits every word, with
+    // The ring of a head of one element per cell emits every word, with
     // its cell as the element.
     for n in [0usize, 1, 31, 32, 33, 100] {
         let mut ring = XHead::ring::<(u32, usize)>(&dense);

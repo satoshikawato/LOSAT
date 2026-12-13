@@ -1,11 +1,12 @@
 //! `LOSAT_X_BNEXTFIRST` (`pair_extend::extend_offset_pairs` extends a megablast table's lookup
 //! hit to its word before it looks up the hit's context, where the lookup width is below the word
 //! size): the report of each lookup width and stride, with `-subject` and `-db`, equals the
-//! report with `=0` at one thread (where the side is the one the table's widths give:
-//! `LOSAT_X_REACH`) and the default's at four threads. Which width a search gets is NCBI's choice
-//! from the word size and the query's words (`BlastChooseNaLookupTable`, blast_nalookup.c:46-180,
-//! and the stride `word_length - lut_word_length + 1`, :1334). That those bytes equal NCBI's is the
-//! business of the fixture suites.
+//! report with `=0` at one thread, with the diagnostics on too (`LOSAT_DEBUG_BLASTN`: they take the
+//! same form), and the default's at four threads. The switch has no rule of its own (NCBI's widths
+//! choose the form), so it is not recorded (`LOSAT_X_REACH`). Which width a search gets is
+//! NCBI's choice from the word size and the query's words (`BlastChooseNaLookupTable`,
+//! blast_nalookup.c:46-180, and the stride `word_length - lut_word_length + 1`, :1334). That those
+//! bytes equal NCBI's is the business of the fixture suites.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -196,7 +197,14 @@ fn the_word_extension_first_gives_the_same_report() {
             let reach = reach_support::Reach::new("extfirst");
             let report = search(&query, subjects, options, 1, &[reach.var()]);
             assert!(report == expected, "{what}: default differs");
-            assert_eq!(reach.sides(SWITCH), (extends, !extends), "{what}: the side");
+            assert_eq!(reach.sides(SWITCH), (false, false), "{what}: recorded");
+            // The diagnostics count and print in the form's order; the report is the same.
+            if extends && subjects.0 == "-subject" {
+                let debug = ("LOSAT_DEBUG_BLASTN", "1");
+                let expected = search(&query, subjects, options, 1, &[(SWITCH, "0"), debug]);
+                let report = search(&query, subjects, options, 1, &[debug]);
+                assert!(report == expected, "{what} LOSAT_DEBUG_BLASTN: default differs");
+            }
             // The pool's stages at more threads.
             let report = search(&query, subjects, options, 4, &[]);
             assert!(report == expected, "{what} threads 4: default differs");

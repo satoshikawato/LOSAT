@@ -138,9 +138,11 @@ pub(super) struct PairExtendState<'s, N> {
 /// `prelim_subject::prelim_chunk_hits`) the steps were an out-of-line function already (the scan
 /// calls them from 11 places).
 /// EXPERIMENT (LOSAT_X_BNEXTFIRST): the steps in one of two forms, chosen here once per batch
-/// (`extend_pairs_in`'s `EXT_FIRST`): a lookup hit's word extension before its context, for a
-/// megablast table whose lookup width is below the word size (a word to extend) and none of the
-/// diagnostics that print or count a hit before its extension; else the order before the switch.
+/// (`extend_pairs_in`'s `EXT_FIRST`): a lookup hit's word extension before its context wherever
+/// NCBI's `s_BlastNaExtend` runs (a megablast table whose lookup width is below the word size: a
+/// word to extend), diagnostics included (they print and count in this order); else NCBI's own
+/// other forms (`s_BlastNaExtendDirect` for a width equal to the word size, `s_BlastSmallNaExtend`
+/// for the small-query table), which keep the order before the switch.
 pub(super) fn extend_offset_pairs<N: NegSteps>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
@@ -164,13 +166,11 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
         );
         return;
     }
-    let ext_first = x_bn_ext_first() && {
-        let form = x.small_na_word.is_none()
-            && scan.word_length > scan.lut_word_length
-            && !(scan.debug_enabled || scan.blastn_trace_enabled || scan.debug_window.is_some());
-        crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
-        form
-    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1052-1174
+    // (`s_BlastNaExtend`, where the lookup width is below the word size), :963-1030
+    // (`s_BlastNaExtendDirect`) and :1486-1593 (`s_BlastSmallNaExtend`)
+    let ext_first =
+        x_bn_ext_first() && x.small_na_word.is_none() && scan.word_length > scan.lut_word_length;
     if ext_first {
         extend_pairs_in::<true, N>(
             scan,
@@ -287,7 +287,10 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
     // up only once its word is found. The extension reads neither the context nor its bounds
     // (`word_extend_pair`: the query's sentinels stop it), so it gives the same words. The
     // small-query table's extension takes the context's bounds and keeps the order before the
-    // switch, and so do the diagnostics that print or count a hit before its extension.
+    // switch. The diagnostics (`LOSAT_DEBUG_BLASTN`, its window, blastn traces) print and count in
+    // the order of the form: with `EXT_FIRST` a hit whose word is not found is neither a window
+    // seed nor a traced seed, and the extension counters also count a word that the context's end
+    // then rejects.
     //
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1139
     // (`s_BlastNaExtend`; the context is looked up later, in `s_BlastnDiagHashExtendInitialHit`

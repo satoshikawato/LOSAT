@@ -3129,14 +3129,11 @@ fn x_bn_mapped() -> bool {
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_MBHITPF, in the strict set: on unless it is `0`) the
 /// first extension of a hit reads the query at a place the hit's cell chose, a cache miss for a
 /// query of megabases; the loop over the offset pairs prefetches the line of the hit `X_HIT_AHEAD`
-/// places on. It changes no value.
+/// places on. It changes no value. It has no rule of its own: it acts wherever that loop runs
+/// (`two_stage_scan`'s pair loop of `search_query_batch`), so it is not recorded (`LOSAT_X_REACH`).
 fn x_mb_hit_prefetch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = crate::utils::xswitch::on("LOSAT_X_MBHITPF");
-        crate::utils::xreach::x_reach!("LOSAT_X_MBHITPF", on);
-        on
-    })
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_MBHITPF"))
 }
 const X_HIT_AHEAD: usize = 16;
 
@@ -3158,25 +3155,13 @@ const X_PV_ONCE_MAX_BITS: usize = 1 << 20;
 /// `pair_extend::extend_offset_pairs` extends a megablast table's lookup hit to its word before it
 /// looks up the hit's context, so a hit whose word is not found costs only its extension, as in
 /// NCBI's `s_BlastNaExtend`, where the table's lookup width is below the word size. The words and
-/// every value are the same.
+/// every value are the same. It has no rule of its own: it acts wherever NCBI's `s_BlastNaExtend`
+/// runs (diagnostics included), so it is not recorded (`LOSAT_X_REACH`).
 pub(super) fn x_bn_ext_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNEXTFIRST"))
 }
 
-/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNRANKONCE, in the strict set: on unless it is `0`)
-/// the scans of a contiguous table laid out as CSR take each word's run from the element of the
-/// head that the ring hands over with the word (`x_dc_csr::XRing`): a word of a packed head is
-/// ranked once, where it enters the ring, not again where it leaves. The words, their runs and
-/// every value are the same. Recorded (`LOSAT_X_REACH`) where a scan chooses the table's form.
-pub(super) fn x_bn_rank_once(csr: bool) -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNRANKONCE"));
-    if on {
-        crate::utils::xreach::x_reach!("LOSAT_X_BNRANKONCE", csr);
-    }
-    on && csr
-}
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
 /// a sequence of at least `x_tb_range_min` bases in the ranges of its HSPs only, as NCBI's partial
 /// fetch does (`database::traceback_listed`).

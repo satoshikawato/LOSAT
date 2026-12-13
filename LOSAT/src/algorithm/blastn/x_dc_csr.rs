@@ -314,9 +314,7 @@ pub(crate) trait XHead {
     type Ring<'a, T: Copy + Default>: XRing<T>
     where
         Self: 'a;
-    /// The 1-based query offsets of the cell's chain, in its order.
-    fn run(&self, cell: usize) -> &[u32];
-    /// EXPERIMENT (LOSAT_X_BNRANKONCE): the run of the head's element `e` (`offsets[e] ..
+    /// No NCBI counterpart: the run of the head's element `e` (`offsets[e] ..
     /// offsets[e + 1]`): a cell of a head of one element per cell, a rank of a packed head; the
     /// element the head's ring hands `emit` with each word (`XRing::push`).
     fn run_at(&self, e: usize) -> &[u32];
@@ -324,8 +322,9 @@ pub(crate) trait XHead {
 }
 
 /// EXPERIMENT (LOSAT_X_BNCSRPACK): `Ring`'s `push` and `flush`, for a scan generic over `XHead`.
-/// EXPERIMENT (LOSAT_X_BNRANKONCE): `emit` gets each word with its run's element of the head
-/// (`XHead::run_at`), so a packed head's word is ranked once, where it enters.
+/// `emit` gets each word with its run's element of the head (`XHead::run_at`), so a packed head's
+/// word is ranked once, where it enters (LOSAT_X_BNRANKONCE before 2026-12-13, now the scans' one
+/// form).
 pub(crate) trait XRing<T> {
     /// `Ring::push`: whether a word left through `emit`.
     fn push(&mut self, w: T, cell: impl Fn(&T) -> usize, emit: &mut impl FnMut(T, usize)) -> bool;
@@ -334,11 +333,6 @@ pub(crate) trait XRing<T> {
 
 impl XHead for Csr {
     type Ring<'a, T: Copy + Default> = Ring<'a, T>;
-
-    #[inline(always)]
-    fn run(&self, cell: usize) -> &[u32] {
-        Csr::run(self, cell)
-    }
 
     #[inline(always)]
     fn run_at(&self, e: usize) -> &[u32] {
@@ -385,7 +379,7 @@ impl<'a> XPacked<'a> {
         }
     }
 
-    /// EXPERIMENT (LOSAT_X_BNRANKONCE): the run of the non-empty cell of rank `r`.
+    /// No NCBI counterpart: the run of the non-empty cell of rank `r`.
     #[inline(always)]
     pub(crate) fn run_at(self, r: usize) -> &'a [u32] {
         &self.qs[self.offsets[r] as usize..self.offsets[r + 1] as usize]
@@ -397,11 +391,6 @@ impl XHead for XPacked<'_> {
         = XRingPacked<'a, T>
     where
         Self: 'a;
-
-    #[inline(always)]
-    fn run(&self, cell: usize) -> &[u32] {
-        XPacked::run(*self, cell)
-    }
 
     #[inline(always)]
     fn run_at(&self, r: usize) -> &[u32] {
@@ -960,8 +949,8 @@ pub(super) fn build(
     debug_assert_eq!(total as usize, n_words);
     // SAFETY: `cells < cells + 1`; `offsets[cells]` is no cell's end.
     unsafe { *ob.add(cells) = total };
-    // EXPERIMENT (LOSAT_X_CSRQSKEEP): `x_qs` is the batch loop's kept `qs`, taken when it has room
-    // for the words, or `None`. No NCBI counterpart (memory only). The place pass below writes each
+    // EXPERIMENT (LOSAT_X_CSRQSKEEP): `x_qs` is the batch loop's kept `qs` (grown to the words when
+    // it has less room), or `None`. No NCBI counterpart (memory only). The place pass below writes each
     // of the places `0 .. n_words` once (the runs partition them) before anything reads one, so
     // a kept `qs` needs no zeroing.
     let mut qs: Vec<u32> = super::x_mb_lut_keep::qs_buffer(x_qs, n_words);

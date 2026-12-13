@@ -3,7 +3,8 @@
 //!
 //! The switch is in the strict set since 2026-10-19 (on unless it is `0`). It chooses between two
 //! LOSAT code paths with the same tables: each batch allocates a zeroed table and frees it, or the
-//! loop keeps the largest table and the next build of that size zeroes and fills it. So the
+//! loop keeps the largest table and the next build zeroes it (growing it when it is shorter) and
+//! fills it. So the
 //! property under test is that the report does not depend on it, and that the kept path really runs
 //! where the switch says: with `LOSAT_TIMING`, `[TIMING] x_mb_lut_keep` counts `kept=` builds (at
 //! least one) and `fresh=` builds that add up to the search's builds (`[TIMING] x_mb_lookup_build:
@@ -305,11 +306,38 @@ fn shorter_tables_are_the_start_of_the_kept_table() {
     check_counts("megablast", &query, &[BATCH], 4, 1);
 }
 
+// Four 100 kb pieces of LC738869 (4^11 cells each) and then LC738868 (4^12 cells): the genome's
+// table is longer than the kept one, which it grows (`kept=4`, the first piece's table the only
+// fresh one), with the new cells written with 0 on the calling thread at one thread and on the
+// pool at four. The report equals the one with the keep off.
+#[test]
+fn a_longer_table_grows_the_kept_one() {
+    let (long, short) = (letters("LC738868.fasta"), letters("LC738869.fasta"));
+    let mut records: Vec<(String, &str)> = (0..4)
+        .map(|i| {
+            (
+                format!("LC738869_{i}"),
+                &short[i * 65_000..i * 65_000 + 100_000],
+            )
+        })
+        .collect();
+    records.push(("LC738868".to_string(), long.as_str()));
+    let query = query_file("grown", &records);
+    for threads in [1, 4] {
+        let (reference, _, _log_off) = blastn("megablast", &query, threads, &[BATCH, OFF]);
+        assert!(!reference.is_empty(), "threads {threads}: no hits");
+        let (report, stderr, _log_on) = blastn("megablast", &query, threads, &[BATCH, TIMING]);
+        assert!(report == reference, "threads {threads}: the report differs");
+        assert_eq!(field(&stderr, KEEP, "kept="), 4, "threads {threads}:\n{stderr}");
+        assert_eq!(field(&stderr, KEEP, "fresh="), 1, "threads {threads}:\n{stderr}");
+    }
+}
+
 // With LOSAT_X_BNCSRPACK on (the helper turns it off) the pieces' tables of 4^11 cells above are
 // packed CSR (no size rule): after the genome's chains their `offsets` take the kept table of 4^12
 // cells (`csr=`); pieces first, the first one takes the zeroed table that a fresh packed build
-// hands the keep (`lookup.rs`), the others take it from the keep, and the genome's chains find it
-// too small. The report equals the one with the keep off.
+// hands the keep (`lookup.rs`), the others take it from the keep, and the genome's chains grow it
+// (`kept=`). The report equals the one with the keep off.
 #[test]
 fn packed_tables_share_the_kept_table_with_chains() {
     let (long, short) = (letters("LC738868.fasta"), letters("LC738869.fasta"));
@@ -322,9 +350,10 @@ fn packed_tables_share_the_kept_table_with_chains() {
         })
         .collect();
     let genome = ("LC738868".to_string(), long.as_str());
-    for (name, genome_first, fresh, csr) in
-        [("packed_after", true, 1, 4), ("packed_first", false, 2, 3)]
-    {
+    for (name, genome_first, kept, fresh, csr) in [
+        ("packed_after", true, 0, 1, 4),
+        ("packed_first", false, 1, 1, 3),
+    ] {
         let mut records = pieces.clone();
         if genome_first {
             records.insert(0, genome.clone());
@@ -332,7 +361,7 @@ fn packed_tables_share_the_kept_table_with_chains() {
             records.push(genome.clone());
         }
         let query = query_file(name, &records);
-        let (stderr, _logs) = check_counts("megablast", &query, &[BATCH, PACK_ON], 0, fresh);
+        let (stderr, _logs) = check_counts("megablast", &query, &[BATCH, PACK_ON], kept, fresh);
         assert_eq!(field(&stderr, KEEP, "csr="), csr, "{name}:\n{stderr}");
         assert_eq!(
             field(&stderr, CSR_BUILDS, "builds="),

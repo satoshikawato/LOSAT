@@ -5,10 +5,10 @@
 //! It chooses where a discontiguous CSR build's `qs` comes from (the keep's, from an earlier
 //! batch's CSR, or a fresh allocation), not what the build writes there, so the property under test
 //! is that the report and the standard error do not depend on it, that the kept `qs` is taken
-//! where it has room, and that the loop's last batch holds no kept `qs` past its table's build:
-//! with `LOSAT_TIMING`, `[TIMING] x_mb_lut_keep: ... qs_kept= qs_fresh= qs_idle= qs_last=` counts
-//! the CSR builds that took it and those that allocated theirs (which add up to the search's
-//! discontiguous CSR builds), the kept `qs` that the keep freed when it was closed (once the loop's
+//! (and grown where it has less room than the build's), and that the loop's last batch holds no
+//! kept `qs` past its table's build: with `LOSAT_TIMING`, `[TIMING] x_mb_lut_keep: ... qs_kept=
+//! qs_fresh= qs_idle= qs_last=` counts the CSR builds that took it and those that allocated theirs
+//! (none kept; they add up to the search's discontiguous CSR builds), the kept `qs` that the keep freed when it was closed (once the loop's
 //! last tables are built: a last table of chains, which takes none) and the CSRs that freed their
 //! own `qs` because the keep was closed before they were dropped (a last CSR); all four are 0 with
 //! `=0`. The contiguous CSR builds (`x_bn_csr`) keep their own `qs`, so a megablast search counts
@@ -21,8 +21,8 @@
 //! first finds no `qs` kept, the second has fewer words (and positions) than the first and takes
 //! its `qs`. At one thread the serial build (`x_dc_csr::build`, room for the words) runs, at four
 //! the pool's (`x_disc_lookup_par`, room for the positions; `parallel=` of `[TIMING]
-//! disc_lookup_csr`). A third record of 720 kb has more and allocates its own `qs`, which, in the
-//! loop's last batch, it frees with its table (`qs_last=1`). A third record of 100,000 letters
+//! disc_lookup_csr`). A third record of 720 kb has more: it takes the kept `qs` too and grows it
+//! (one form, `qs_kept=2`), and, in the loop's last batch, frees it with its table (`qs_last=1`). A third record of 100,000 letters
 //! instead (the middle of LC738871) is below the size rule: the last batch builds chains, and the
 //! keep frees the `qs` kept from the second batch once that table is built (`qs_idle=1`).
 //! Megablast, the reference side: four pieces of 100,000 letters from the middles of LC738869,
@@ -194,7 +194,7 @@ fn middle(name: &str) -> (String, String) {
 }
 
 // dc-megablast: three CSR builds of 4^11 cells; the second takes the first one's `qs`, the third
-// (more words) allocates its own and, in the last batch, frees it with its table.
+// (more words) takes it too, grows it and, in the last batch, frees it with its table.
 #[test]
 fn dc_megablast_csr_builds_take_the_kept_qs() {
     let query = query_file(
@@ -205,7 +205,7 @@ fn dc_megablast_csr_builds_take_the_kept_qs() {
             joined("LC738871", "LC738875"),
         ],
     );
-    check("dc-megablast", &query, DC_CSR, 3, true, [1, 2, 0, 1]);
+    check("dc-megablast", &query, DC_CSR, 3, true, [2, 1, 0, 1]);
 }
 
 // dc-megablast whose last batch builds chains: two CSR builds (the second takes the first one's

@@ -78,7 +78,8 @@
 //!
 //! Which programs reach it: BLASTN only (every task: megablast, dc-megablast, blastn,
 //! blastn-short), `-subject` and `-db`, when the query block is longer than 8000 letters (the
-//! diagonal hash; a shorter block uses the diagonal array, which this does not touch). No other
+//! diagonal hash; a shorter block uses the diagonal array, NCBI's other structure, which has no
+//! chain to walk: the switch has no rule of its own and is not recorded, `LOSAT_X_REACH`). No other
 //! program has a `DiagHashTable` (BLASTP, BLASTX, TBLASTN and TBLASTX keep diagonal arrays of
 //! their own). The Web reactors receive no environment, so they run the default set: this switch
 //! and LOSAT_X_DIAGLV2 (below) are on there.

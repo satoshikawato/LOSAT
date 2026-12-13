@@ -7,9 +7,10 @@
 //! of the diagonal's bucket, or returns "no cell" without the walk when every cell of the
 //! bucket lies below the seed's level bound. So the property under test is that the report does
 //! not depend on it: with the switch the searches give the bytes of the search without it at one
-//! thread, and the reference fold ran with the bounds (`LOSAT_X_REACH`). That the skipped walks
-//! change no decision is checked by the unit tests of `x_diag_lv.rs`. That those bytes equal
-//! NCBI's is the business of the BLASTN fixtures.
+//! thread. The switch has no rule of its own (the diagonal array of a shorter block is NCBI's
+//! other structure), so it is not recorded (`LOSAT_X_REACH`). That the skipped walks change no
+//! decision, and that the retrieves skip them, is checked by the unit tests of `x_diag_lv.rs`.
+//! That those bytes equal NCBI's is the business of the BLASTN fixtures.
 //!
 //! The query (LC738874, 287 kb) makes a query block longer than 8000 letters, so the searches use
 //! the diagonal hash. The folds reached: at one thread the reference folds (`extend_offset_pairs`
@@ -158,8 +159,8 @@ fn blastn_with(
 }
 
 /// For one task, query and subject: the search without the switch at one thread, then with
-/// the switch at 1 and 4 threads (the same bytes, nothing on standard error; at one thread the
-/// reference fold ran with the bounds), and the search without the switch at 4 threads; `extra`
+/// the switch at 1 and 4 threads (the same bytes, nothing on standard error, not recorded), and
+/// the search without the switch at 4 threads; `extra`
 /// adds variables to every run but the first (the strips fold of dc-megablast).
 fn check(dir: &Path, query: &Path, subject: &Path, task: &str, extra: &[(&str, &str)]) -> Vec<u8> {
     let (expected, expected_stderr) = blastn(dir, query, subject, task, 1, &[]);
@@ -177,12 +178,7 @@ fn check(dir: &Path, query: &Path, subject: &Path, task: &str, extra: &[(&str, &
             "{at}: the report differs with {SWITCH:?}"
         );
         assert_eq!(stderr, "", "{at}");
-        if threads == 1 {
-            assert!(
-                reach.sides("LOSAT_X_DIAGLV").0,
-                "{at}: the reference fold did not run with the bounds"
-            );
-        }
+        assert_eq!(reach.sides("LOSAT_X_DIAGLV"), (false, false), "{at}: recorded");
     }
     let (report, stderr) = blastn(dir, query, subject, task, 4, extra);
     assert!(

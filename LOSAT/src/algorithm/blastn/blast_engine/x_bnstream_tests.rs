@@ -539,7 +539,7 @@ fn hand_any_hands_over_what_the_owner_hands_over_in_its_order() {
 fn hand_any_returns_the_first_error_in_item_order_after_the_items_before_it() {
     for threads in [2usize, 4, 8] {
         for seed in 0..4u64 {
-            let fails = |i: usize| (i as u64 * 7 + seed) % 61 == 0 && i >= 5;
+            let fails = |i: usize| (i as u64 * 7 + seed).is_multiple_of(61) && i >= 5;
             let first = (0..400).find(|&i| fails(i));
             let want: Vec<(usize, u64)> = (0..first.unwrap_or(400)).map(|i| (i, work(i))).collect();
             for hand_any in [false, true] {

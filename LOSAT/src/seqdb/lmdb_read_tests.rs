@@ -524,15 +524,16 @@ fn exercise(bytes: &[u8]) {
         let Ok(Some(db)) = env.open_db(name) else {
             continue;
         };
-        // every key, then the values of the first keys (a value is read by a lookup)
+        // every key, then the values of 64 keys spread over the whole file (a value is read by a
+        // lookup), so that the damaged pages of the later keys are read too
         let mut keys: Vec<Vec<u8>> = Vec::new();
         let _ = env.for_each_key(&db, |k| {
-            if keys.len() < 64 && keys.last().map(Vec::as_slice) != Some(k) {
+            if keys.last().map(Vec::as_slice) != Some(k) {
                 keys.push(k.to_vec());
             }
             Ok(())
         });
-        for k in &keys {
+        for k in keys.iter().step_by(keys.len().div_ceil(64).max(1)) {
             let _ = env.values(&db, k);
         }
         let _ = env.first_value(&db, b"DUP00001");

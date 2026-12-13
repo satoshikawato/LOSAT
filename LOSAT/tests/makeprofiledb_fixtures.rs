@@ -1192,58 +1192,126 @@ fn rpsblast_reads_an_aux_that_is_a_directory_as_ncbis_stream_does() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10, 「Q-D41-OA=A」)
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-713,1331-1333
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
-/// makeprofiledb removes the old database of its `-out` name as `DeleteBlastDb` finds it: along
-/// the search path of the working directory, `BLASTDB` and the registry (`CSeqDB::FindVolumePaths`
-/// through `GenerateSearchPath`). The name stays relative, so with no database of the name in the
-/// working directory the one in `BLASTDB`'s folder is removed: makeprofiledb 2.17.0 (probe of
-/// 2026-12-10, RL4 s46, a version 4 protein database `db` in the folder) logs the removal, exits
-/// with status 0, and leaves no file of `db` in the folder.
+/// makeprofiledb keeps a database of its relative `-out` name that only a folder of `BLASTDB` or
+/// of the registry's `[BLAST] BLASTDB` holds (PD-LOSAT-NCBI-DEFECTS exception #2082): no file of
+/// it changes and nothing is written about it; the new database is built in the working
+/// directory. NCBI's `DeleteBlastDb` finds such a database along its search path (working
+/// directory, `BLASTDB`, registry) and removes its volume files: makeprofiledb 2.17.0 (probe of
+/// 2026-12-13, line WQA-LOG item D41-OA, a version 4 protein database and a version 5 profile
+/// database in the folder of `BLASTDB`, a version 5 profile database in the registry's) logs
+/// "Deleted existing BLAST database with identical name." and ends with exit status 0, and of a
+/// profile database it leaves the RPS and LMDB files, which rpsblast then no longer opens (exit
+/// status 3). The control names the folder (`-out b/db`): its database is removed and replaced
+/// there with that line, as NCBI's is.
 #[test]
-fn makeprofiledb_removes_the_database_its_name_finds_along_blastdb() {
-    let dir = reset_fixture_dir("blastdb-removal");
-    let blastdb = dir.join("b");
-    fs::create_dir(&blastdb).unwrap();
-    let old = command(Path::new(env!("CARGO_BIN_EXE_losat")), &blastdb)
-        .args(["makeblastdb", "-in"])
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/prot.faa"))
-        .args(["-dbtype", "prot", "-blastdb_version", "4", "-out", "db"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(old.status.code(), Some(0), "{old:?}");
-    let db_files = |dir: &Path| -> Vec<String> {
-        let mut files: Vec<String> = fs::read_dir(dir)
+fn makeprofiledb_keeps_a_database_that_only_blastdb_or_the_registry_finds() {
+    let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
+    // The files of `db` in `dir`, with their bytes, in order.
+    let db_files = |dir: &Path| -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<(String, Vec<u8>)> = fs::read_dir(dir)
             .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with("db."))
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("db."))
+            .map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                (name, fs::read(entry.path()).unwrap())
+            })
             .collect();
         files.sort();
         files
     };
-    assert_eq!(db_files(&blastdb), ["db.phr", "db.pin", "db.pjs", "db.psq"]);
-    fs::write(dir.join("in/l_blastdb.lst"), b"in/pc.smp\n").unwrap();
-    let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
-        .env("BLASTDB", &blastdb)
-        .args(["makeprofiledb", "-in", "in/l_blastdb.lst", "-out", "db"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(
-        (
+    let names = |files: &[(String, Vec<u8>)]| -> Vec<String> {
+        files.iter().map(|(name, _)| name.clone()).collect()
+    };
+    for (case, road, profile, out) in [
+        ("blastdb-protein", "BLASTDB", false, "db"),
+        ("blastdb-profile", "BLASTDB", true, "db"),
+        ("registry-profile", "registry", true, "db"),
+        ("control-named-folder", "BLASTDB", true, "b/db"),
+    ] {
+        let dir = reset_fixture_dir(&format!("keep-{case}"));
+        let blastdb = dir.join("b");
+        fs::create_dir(&blastdb).unwrap();
+        let old = if profile {
+            fs::copy(dir.join("in/pc.smp"), blastdb.join("pc.smp")).unwrap();
+            fs::write(blastdb.join("l0.lst"), b"pc.smp\n").unwrap();
+            let old = command(losat, &blastdb)
+                .args(["makeprofiledb", "-in", "l0.lst", "-out", "db"])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            fs::remove_file(blastdb.join("pc.smp")).unwrap();
+            fs::remove_file(blastdb.join("l0.lst")).unwrap();
+            old
+        } else {
+            command(losat, &blastdb)
+                .args(["makeblastdb", "-in"])
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/prot.faa"))
+                .args(["-dbtype", "prot", "-blastdb_version", "4", "-out", "db"])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+        };
+        assert_eq!(old.status.code(), Some(0), "{case}: {old:?}");
+        let before = db_files(&blastdb);
+        let profile_files = [
+            "db.aux", "db.freq", "db.loo", "db.pdb", "db.phr", "db.pin", "db.pos", "db.pot",
+            "db.psq", "db.ptf", "db.pto", "db.rps",
+        ];
+        if profile {
+            assert_eq!(names(&before), profile_files, "{case}");
+        } else {
+            assert_eq!(
+                names(&before),
+                ["db.phr", "db.pin", "db.pjs", "db.psq"],
+                "{case}"
+            );
+        }
+        fs::write(dir.join("in/l_keep.lst"), b"in/pc.smp\n").unwrap();
+        let mut run = command(losat, &dir);
+        if road == "registry" {
+            // The registry file that `NCBI_CONFIG_PATH` (the run's folder, `command`) names:
+            // `.ncbirc`, and `ncbi.ini` on Windows, whose reader takes the escapes of a value.
+            let registry = if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" };
+            let value = blastdb.to_str().unwrap().replace('\\', "\\\\");
+            fs::write(dir.join(registry), format!("[BLAST]\nBLASTDB={value}\n")).unwrap();
+        } else {
+            run.env("BLASTDB", &blastdb);
+        }
+        let output = run
+            .args(["makeprofiledb", "-in", "in/l_keep.lst", "-out", out])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let streams = (
             output.status.code(),
             String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned()
-        ),
-        (
-            Some(0),
-            "Deleted existing BLAST database with identical name.\n".to_string(),
-            String::new()
-        )
-    );
-    assert_eq!(db_files(&blastdb), Vec::<String>::new());
-    assert!(dir.join("db.rps").exists());
-    let _ = fs::remove_dir_all(&dir);
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        );
+        if out == "db" {
+            assert_eq!(streams, (Some(0), String::new(), String::new()), "{case}");
+            assert!(
+                db_files(&blastdb) == before,
+                "{case}: the folder's database changed"
+            );
+            assert_eq!(names(&db_files(&dir)), profile_files, "{case}");
+        } else {
+            assert_eq!(
+                streams,
+                (
+                    Some(0),
+                    "Deleted existing BLAST database with identical name.\n".to_string(),
+                    String::new()
+                ),
+                "{case}"
+            );
+            assert_eq!(names(&db_files(&blastdb)), profile_files, "{case}");
+            assert_eq!(names(&db_files(&dir)), Vec::<String>::new(), "{case}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

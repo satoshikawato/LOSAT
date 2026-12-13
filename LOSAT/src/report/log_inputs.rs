@@ -77,11 +77,13 @@ pub(crate) struct RunInputs {
     entry: Option<OsString>,
     /// The alias file that `blastdb_aliastool` writes and then opens (`None`: it makes none).
     new_alias: Option<NewAlias>,
-    /// Output database paths (`(db_base, seqtype)`) whose files `DeleteBlastDb` (`makeblastdb`,
-    /// `makeprofiledb`) looks for or reads: the directory's group alias file, the alias file,
-    /// the index file and what an existing alias file names. makeblastdb's is the absolute name
-    /// that its build makes of `-out`, makeprofiledb's the name as given.
-    output_dbs: Vec<(Vec<u8>, SeqType)>,
+    /// Output database paths (`(db_base, seqtype, profile)`) whose files `DeleteBlastDb`
+    /// (`makeblastdb`, `makeprofiledb`) looks for or reads: the directory's group alias file, the
+    /// alias file, the index file and what an existing alias file names. makeblastdb's is the
+    /// absolute name that its build makes of `-out`, looked for along the run's search path;
+    /// makeprofiledb's (`profile`) the name as given, looked for along the path of its removal
+    /// (`SearchPath::profile_db_removal`).
+    output_dbs: Vec<(Vec<u8>, SeqType, bool)>,
     /// The walk of a directory for the databases in it that the run makes ([`DirWalk`]).
     pub(crate) walk: Option<DirWalk>,
     /// The reading of the run's arguments that the check made (`None` where the check read none:
@@ -499,7 +501,7 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
                 && !same_as_blastdb_in
             {
                 if let Ok(name) = crate::writedb::build_db::create_absolute_path(&dbname) {
-                    inputs.output_dbs.push((name, seqtype));
+                    inputs.output_dbs.push((name, seqtype, false));
                 }
             }
         }
@@ -872,14 +874,16 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1330-1331
         // `makeprofiledb` calls `DeleteBlastDb` on `-out` (defaulting to `-in`) as a protein DB,
-        // with the name as given: a relative one is looked for along the whole search path
-        // (makeblastdb's is made absolute first, above).
+        // with the name as given (makeblastdb's is made absolute first, above). NCBI looks for a
+        // relative one along the whole search path; LOSAT's removal looks for it in the working
+        // directory only (`SearchPath::profile_db_removal`, PD-LOSAT-NCBI-DEFECTS exception
+        // #2082), so no file of a folder of `BLASTDB` or of the registry is read for it.
         if let Some(target) = mp_out.as_deref().or(mp_in.as_deref()) {
             let bytes = os_str_bytes(target);
             if !bytes.is_empty() {
                 inputs
                     .output_dbs
-                    .push((bytes.into_owned(), SeqType::Protein));
+                    .push((bytes.into_owned(), SeqType::Protein, true));
             }
         }
     }
@@ -1395,12 +1399,17 @@ fn matches_any_input(
     // and makeprofiledb too, `output_dbs`): a walk whose run opens none of the databases it finds
     // (`-list_outfmt %f`) reads no file there. The run makes its own: makeblastdb's build makes it
     // after it has removed the old database (`writedb::makeblastdb::copy_input_databases`).
-    let search_path = LazyCell::new(|| {
-        let registry_blastdb = start.settings().ok().and_then(|s| s.blastdb);
-        SearchPath::from_environment(registry_blastdb.as_deref())
-    });
-    for (db_base, seqtype) in &inputs.output_dbs {
-        if crate::seqdb::alias::output_db_read_paths(db_base, *seqtype, &search_path)
+    let registry_blastdb = LazyCell::new(|| start.settings().ok().and_then(|s| s.blastdb));
+    let search_path = LazyCell::new(|| SearchPath::from_environment(registry_blastdb.as_deref()));
+    for (db_base, seqtype, profile) in &inputs.output_dbs {
+        let removal;
+        let search: &SearchPath = if *profile {
+            removal = SearchPath::profile_db_removal(db_base, registry_blastdb.as_deref());
+            &removal
+        } else {
+            &*search_path
+        };
+        if crate::seqdb::alias::output_db_read_paths(db_base, *seqtype, search)
             .iter()
             .any(|file| matches_bytes_path(candidates, file))
         {

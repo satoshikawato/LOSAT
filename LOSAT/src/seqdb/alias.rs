@@ -484,6 +484,31 @@ impl SearchPath {
         Self::new(&ncbi_cwd(), None, None)
     }
 
+    // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10, 「Q-D41-OA=A」)
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-713,1330-1333
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+    // `s_DeleteMakeprofileDb` hands `-out` as given to `DeleteBlastDb`, whose
+    // `CSeqDB::FindVolumePaths` looks a relative name up along the whole search path
+    // (`from_environment`): with no database of the name in the working directory, NCBI 2.17.0
+    // removes the volume files of one in a directory of `BLASTDB` or of the registry's
+    // `[BLAST] BLASTDB`, a folder the command line did not name (of a profile database there it
+    // leaves the RPS and LMDB files, which then no longer open), and writes "Deleted existing
+    // BLAST database with identical name.". LOSAT looks for a relative name in the working
+    // directory only and keeps such a database. A rooted name is itself on every directory of the
+    // path (`SeqDB_CombinePath`), so it keeps NCBI's whole path: the database the command line
+    // names is removed as NCBI removes it, also where `GetCwd` does not read the working directory.
+    /// The search path along which makeprofiledb's removal of the database it replaces finds the
+    /// output name `name` (`delete_blast_db`): NCBI's ([`Self::from_environment`] with
+    /// `registry`) for a rooted name, the working directory only ([`Self::current_dir`]) for a
+    /// relative one.
+    pub(crate) fn profile_db_removal(name: &[u8], registry: Option<&[u8]>) -> Self {
+        if is_rooted(&fix_delimiters(name)) {
+            Self::from_environment(registry)
+        } else {
+            Self::current_dir()
+        }
+    }
+
     /// The string NCBI names in its "No alias or index file found" message:
     /// the directories, each followed by the separator.
     pub fn as_bytes(&self) -> &[u8] {
@@ -1829,7 +1854,9 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 // registry's `[BLAST] BLASTDB`), as `output_db_read_paths` does: `search` makes that path
 // (`SearchPath::from_environment`). In a working directory that `GetCwd` does not read (4095
 // bytes or more) a relative name is found in a directory of `BLASTDB` or the registry's entry,
-// and that database is the one removed. A database that is not there is NCBI's exception, which
+// and that database is the one removed. makeprofiledb's removal makes the path without those
+// directories for a relative name (`SearchPath::profile_db_removal`, PD-LOSAT-NCBI-DEFECTS
+// exception #2082). A database that is not there is NCBI's exception, which
 // the caller (`DeleteBlastDb`) ignores: no message is made for it (`resolve_one_found`).
 //
 // The only caller is the removal of an existing database before a build

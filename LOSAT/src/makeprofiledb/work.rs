@@ -624,11 +624,14 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:680-703
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-713
 /// `s_DeleteMakeprofileDb`: the RPS files of a database of the name (each extension of the
 /// single volume, else of the volumes `.00`, `.01`, ... while they are removed), then the
-/// database itself (`DeleteBlastDb`, along the search path of `settings`' registry entry
-/// `[BLAST] BLASTDB`: `delete_blast_db`); whether the database was removed.
+/// database itself (`DeleteBlastDb`: `delete_blast_db`); whether the database was removed. A
+/// relative name is looked for in the working directory only, a rooted one along the search
+/// path of `settings`' registry entry `[BLAST] BLASTDB` (`SearchPath::profile_db_removal`,
+/// PD-LOSAT-NCBI-DEFECTS exception #2082): a database of the name that only `BLASTDB` or the
+/// registry finds is kept, where NCBI removes it.
 fn delete_makeprofile_db(name: &[u8], settings: &ApplicationSettings) -> Result<bool, RunError> {
     let named = |suffix: String| path_of_bytes(&[name, suffix.as_bytes()].concat()).into_owned();
     for extension in [
@@ -645,7 +648,7 @@ fn delete_makeprofile_db(name: &[u8], settings: &ApplicationSettings) -> Result<
             }
         }
     }
-    let search = || crate::seqdb::SearchPath::from_environment(settings.blastdb.as_deref());
+    let search = || crate::seqdb::SearchPath::profile_db_removal(name, settings.blastdb.as_deref());
     Ok(delete_blast_db(name, true, &search)?)
 }
 

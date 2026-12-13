@@ -63,7 +63,7 @@ export class MaskingDraft extends FastaToolDraft<MaskingDraftState> {
   setField(flag: string, value: FieldValue): void {
     const { tool, values } = this.state.get();
     const next: Record<string, FieldValue> = { ...values[tool] };
-    if (value === undefined || value === '' || value === false) delete next[flag];
+    if (value === undefined || value === false) delete next[flag];
     else next[flag] = value;
     this.set({ values: { ...values, [tool]: Object.freeze(next) }, message: undefined });
     this.scheduleValidation();
@@ -152,7 +152,7 @@ export class MaskingDraft extends FastaToolDraft<MaskingDraftState> {
   protected override inDatabase(state: MaskingDraftState): DatabaseOption {
     const infmt = state.values[state.tool]['-infmt'];
     return {
-      option: { command: state.tool, flag: '-in', inputFormat: typeof infmt === 'string' ? infmt : 'fasta' },
+      option: { command: state.tool, flag: '-in', inputFormat: typeof infmt === 'string' && infmt.trim() !== '' ? infmt : 'fasta' },
       kind: state.tool === 'segmasker' ? 'protein' : 'nucleotide',
     };
   }

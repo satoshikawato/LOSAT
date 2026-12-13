@@ -592,9 +592,11 @@ for (const c of PROGRAM_CASES) {
     if (title !== '') await page.getByTestId('job-title').fill(title);
     await run(page, 1);
     await openRun(page, 1);
-    await expect(page.getByTestId('results-run').locator('option:checked')).toHaveText(
-      `Run 1 · ${LABELS[c.id]} · ${basename(c.query)} vs ${basename(c.subject)}`,
-    );
+    const expectedRunLabel =
+      title !== ''
+        ? `Run 1 · ${title} · ${LABELS[c.id]} · ${basename(c.query)} vs ${basename(c.subject)}`
+        : `Run 1 · ${LABELS[c.id]} · ${basename(c.query)} vs ${basename(c.subject)}`;
+    await expect(page.getByTestId('results-run').locator('option:checked')).toHaveText(expectedRunLabel);
     const outputs = await readOutputs(page, 1);
     const rows = outfmt6Rows(outputs.text[6]);
     const out0 = outputs.text[0];

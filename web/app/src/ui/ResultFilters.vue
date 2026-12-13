@@ -74,15 +74,15 @@ function clear(): void {
     <div class="filter-fields">
       <label>
         E value ≤
-        <input v-model="evalue" type="text" inputmode="decimal" placeholder="any" data-testid="filter-evalue" @change="apply" />
+        <input v-model="evalue" type="text" inputmode="decimal" placeholder="any" data-testid="filter-evalue" />
       </label>
       <label>
         Bit score ≥
-        <input v-model="bits" type="text" inputmode="decimal" placeholder="any" data-testid="filter-bits" @change="apply" />
+        <input v-model="bits" type="text" inputmode="decimal" placeholder="any" data-testid="filter-bits" />
       </label>
       <label>
         Subject ID contains
-        <input v-model="subject" type="search" placeholder="any" data-testid="filter-subject" @change="apply" />
+        <input v-model="subject" type="search" placeholder="any" data-testid="filter-subject" />
       </label>
     </div>
     <div class="filter-actions">

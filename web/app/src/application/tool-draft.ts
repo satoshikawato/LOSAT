@@ -91,7 +91,7 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
     const state = this.state.get();
     const { stage, values, outNames, outEdited } = state;
     const nextValues = this.patchStageValues(values, stage, (next) => {
-      if (value === undefined || value === '' || value === false) delete next[flag];
+      if (value === undefined || value === false) delete next[flag];
       else next[flag] = value;
     });
 
@@ -99,7 +99,7 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
     if (flag === '-sformat' && (stage === 'mk_counts' || stage === 'convert') && !outEdited[stage]) {
       nextOutNames = {
         ...outNames,
-        [stage]: defaultCountsOutName(typeof value === 'string' ? value : undefined),
+        [stage]: defaultCountsOutName(typeof value === 'string' && value !== '' ? value : undefined),
       };
     }
     this.set({
@@ -286,7 +286,7 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
     if (state.stage === 'convert') return undefined;
     const infmt = state.values[state.stage]['-infmt'];
     return {
-      option: { command: 'windowmasker', flag: '-in', inputFormat: typeof infmt === 'string' ? infmt : 'fasta' },
+      option: { command: 'windowmasker', flag: '-in', inputFormat: typeof infmt === 'string' && infmt.trim() !== '' ? infmt : 'fasta' },
       kind: 'nucleotide',
     };
   }

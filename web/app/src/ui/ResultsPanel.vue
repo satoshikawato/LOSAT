@@ -279,13 +279,14 @@ function runLabel(run: AnyRunView): string {
     const suffix = tool === 'windowmasker' ? ` · ${toolStageLabel(tool, stage)}` : '';
     return `Run ${number} · ${toolLabel(tool)}${suffix}${status}`;
   }
-  const { number, program, query, subject, database, prints } = run.snapshot;
+  const { number, program, query, subject, database, prints, title } = run.snapshot;
   const status = run.status === 'completed' ? '' : ` (${run.status === 'queued' ? 'waiting' : run.status})`;
   // The inputs are named as the user gave them (a compressed file by its own name), a file that LOSAT made by what it is made of. A run that prints the command line's help
   // or version reads none, so it names none (line WQA's D21, the review of D20's F2, 2026-11-23).
   const target = database !== undefined ? `${database.name} (database)` : inputLabel(subject);
   const files = prints === undefined ? ` · ${inputLabel(query)} vs ${target}` : '';
-  return `Run ${number} · ${programById(program).label}${files}${status}`;
+  const jobTitle = title !== undefined && title.trim() !== '' ? ` · ${title.trim()}` : '';
+  return `Run ${number}${jobTitle} · ${programById(program).label}${files}${status}`;
 }
 
 /**

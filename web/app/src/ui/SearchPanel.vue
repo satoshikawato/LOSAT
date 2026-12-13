@@ -14,7 +14,7 @@ import type { SearchDraft } from '../application/draft';
 import type { CountsLoader } from '../application/counts';
 import type { ExampleLoader } from '../application/examples';
 import type { SubjectDatabase } from '../application/subject-database';
-import { changedFields, effectiveValue, placementFlags, sectionsAt } from '../domain/parameters';
+import { changedFields, effectiveValue, placementFlags, sectionsAt, writtenValue } from '../domain/parameters';
 import {
   BLASTP_TASK_CHOICES,
   MODE_TABS,
@@ -102,6 +102,25 @@ watch(
 );
 onUnmounted(() => clearTimeout(engineWait));
 const taskFields = computed(() => sectionsAt(program.value, options.value, 'program').flatMap((section) => section.fields));
+/** PSI-BLAST's `-num_iterations` field, surfaced in Task Selection so iterative searches do not need to open Algorithm parameters. */
+const psiIterationsField = computed(() => {
+  if (state.value.program !== 'psiblast') return undefined;
+  return sectionsAt(program.value, options.value, 'algorithm')
+    .flatMap((section) => section.fields)
+    .find((field) => field.flag === '-num_iterations');
+});
+/** Form model for Algorithm parameters, omitting `-num_iterations` when Task Selection already shows it. */
+const algorithmFormModel = computed(() => {
+  const base = formModel.value;
+  if (psiIterationsField.value === undefined || base.sections === undefined) return base;
+  const sections = base.sections
+    .map((section) => ({
+      ...section,
+      fields: section.fields.filter((field) => field.flag !== '-num_iterations'),
+    }))
+    .filter((section) => section.fields.length > 0);
+  return { ...base, sections };
+});
 const blastpTaskField = programById('blastp').sections[0]!.fields[0]!;
 const proteinAlgorithmChoices = [...BLASTP_TASK_CHOICES, 'psiblast'] as const;
 const proteinAlgorithmLabel = (choice: string): string =>
@@ -132,9 +151,19 @@ const summaryParts = computed(() => {
  * The Algorithm parameters that differ from the engine's defaults ("♦"); the words of
  * "Additional options" count as one.
  */
+const psiIterationsChanged = computed(
+  () =>
+    psiIterationsField.value !== undefined &&
+    writtenValue(
+      psiIterationsField.value,
+      values.value[psiIterationsField.value.flag],
+      formModel.value.knownDefault(psiIterationsField.value.flag),
+    ) !== undefined,
+);
 const changed = computed(
   () =>
-    changedFields(program.value, values.value, options.value, 'algorithm') +
+    changedFields(program.value, values.value, options.value, 'algorithm') -
+    (psiIterationsChanged.value ? 1 : 0) +
     (state.value.extra[state.value.program].trim() === '' ? 0 : 1),
 );
 /**
@@ -174,7 +203,8 @@ watch(
 );
 
 function restoreDefaults(): void {
-  props.draft.resetFields(placementFlags(program.value, 'algorithm'));
+  const flags = placementFlags(program.value, 'algorithm').filter((flag) => flag !== psiIterationsField.value?.flag);
+  props.draft.resetFields(flags);
   props.draft.setExtra('');
   // The file of a -conffile that Additional options gave goes with them (line RG E1w-3b).
   props.draft.setConffile(undefined);
@@ -257,6 +287,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
             </div>
           </div>
         </div>
+        <ParameterField v-if="psiIterationsField" :model="formModel" :field="psiIterationsField" />
       </template>
       <ParameterField v-for="field in taskFields" v-else :key="field.flag" :model="formModel" :field="field">
         <template v-if="state.program === 'blastp' && field.flag === '-task'" #after-radios>
@@ -357,7 +388,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
           </p>
           <button type="button" data-testid="restore-defaults" @click="restoreDefaults">Restore default search parameters</button>
         </div>
-        <ParameterForm :model="formModel" />
+        <ParameterForm :model="algorithmFormModel" />
         <div class="blast-row">
           <button
             class="primary-action"

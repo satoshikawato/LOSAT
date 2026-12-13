@@ -1,0 +1,56 @@
+name: Validate public sequence inputs and previous comparison binaries
+on:
+  push:
+    branches: [experiment/bounded-scans-20261213]
+    paths: [.github/workflows/experimental-bounded-scans.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: dev-losat
+          path: baseline
+          run-id: 48925496875
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: candidate-losat
+          path: baseline
+          run-id: 48939539049
+          github-token: ${{ github.token }}
+      - name: Validate both release artifacts against the recorded digests
+        run: |
+          set -euo pipefail
+          cd baseline
+          echo "41ab80eb030a501c70ddafca0087c9223ae90ee93ecdaa2e1206cf5e8be33dcc  dev-losat" | sha256sum -c -
+          echo "4a147f99b156eee2895585d0838e8211e98bdcaea1c9702f633bb7042bfd2623  losat" | sha256sum -c -
+          mv losat previous
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: baselines
+          path: baseline/
+          retention-days: 3
+      - name: Retrieve the versioned zebrafish reference sets for the independent benchmark
+        run: |
+          set -euo pipefail
+          mkdir reference
+          cd reference
+          base=https://ftp.ensembl.org/pub/release-113/fasta/danio_rerio
+          for item in pep cdna; do
+            file="Danio_rerio.GRCz11.$item.all.fa.gz"
+            curl --retry 3 --max-time 180 -fsSL "$base/$item/$file" -o "$file"
+            gzip -t "$file"
+            gzip -dc "$file" | awk '/^>/{n++; next} {s+=length} END {print n,s; if (n < 20000 || s < 5000000) exit 1}'
+            sha256sum "$file" | tee -a SHA256SUMS
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ensembl-113
+          path: reference/
+          retention-days: 2
+          compression-level: 0

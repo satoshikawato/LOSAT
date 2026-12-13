@@ -4134,3 +4134,30 @@ fn a_reference_whose_name_is_a_tie_gives_its_title_through_the_pass_chain() {
         "{titles:?}"
     );
 }
+
+/// An `AutodefOptions` user object that only the reference chain reaches (on the Bioseq that the
+/// `ref` extension names) is read only where `GenerateDefline` runs `CAutoDef`: a titled Bioseq
+/// keeps its title (`t1`), an untitled one takes the chain's title (`t2`), and an untitled one
+/// that is neither TLS nor NZ with no title on its chain is refused (LOSAT's AutoDef input reads
+/// the descriptors of the Bioseq and of its sets only; NCBI BLAST+ 2.17.0 titles it
+/// `Homo sapiens sequence`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+#[test]
+fn autodef_options_on_the_reference_chain_are_refused_only_where_cautodef_runs() {
+    let titled =
+        include_str!("../../tests/fixtures/asn1/makeblastdb/in/ref_chain_autodef_titled.asn");
+    assert_eq!(titles_of(titled).unwrap(), ["t1", "t2"]);
+    let by_chain = include_str!(
+        "../../tests/fixtures/asn1/makeblastdb/in/ref_chain_autodef_target_titled.asn"
+    );
+    assert_eq!(titles_of(by_chain).unwrap(), ["t2", "t2"]);
+    let untitled = by_chain.replacen("title \"t2\", ", "", 1);
+    assert_ne!(untitled, by_chain);
+    match titles_of(&untitled) {
+        Err(WriteDbError::Unsupported(m)) => {
+            assert!(m.contains("only a Bioseq's reference chain reaches"), "{m}");
+        }
+        other => panic!("{other:?}"),
+    }
+}

@@ -8511,7 +8511,15 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         }
         let ctx = self.autodef_ctx?;
         let ad = self.index.autodef.as_deref()?;
-        let opt_val = find_autodef_options_user(ctx.bio_descr, ctx.ancestors)?;
+        // The options are the first `AutodefOptions` user object that `CSeqdesc_CI` reads: on the
+        // Bioseq or its sets, else on a Bioseq that its reference chain reaches
+        // (`TseFeatureIndex::ref_chain`), which is refused (`Thrown::AutoDefOptionsOnChain`).
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3976-3979
+        // NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,258-283
+        let Some(opt_val) = find_autodef_options_user(ctx.bio_descr, ctx.ancestors) else {
+            self.throw(Thrown::AutoDefOptionsOnChain);
+            return None;
+        };
         let input = build_autodef_bioseq_input(
             self.index,
             ad,
@@ -8889,6 +8897,10 @@ pub(super) enum Thrown {
     /// An exception thrown by `CAutoDef` while parsing options or building clauses.
     AutoDef(AutoDefError),
     Unmodeled(&'static str),
+    /// LOSAT's refusal of `CAutoDef` with an `AutodefOptions` user object that only the
+    /// reference chain of the Bioseq reaches (none on the Bioseq or its sets): LOSAT's AutoDef
+    /// input reads the descriptors of the Bioseq and of its sets only.
+    AutoDefOptionsOnChain,
 }
 
 const WALK_LONG: &str = "steps through more than 2^20 pieces of sequence maps";
@@ -9133,6 +9145,13 @@ impl Thrown {
                      supported by LOSAT's makeblastdb"
                 ))
             }
+            Thrown::AutoDefOptionsOnChain => {
+                return WriteDbError::Unsupported(
+                    "a title from an AutodefOptions user object that only a Bioseq's reference \
+                     chain reaches is not supported by LOSAT's makeblastdb"
+                        .to_string(),
+                )
+            }
         };
         WriteDbError::Exception(NcbiException::new(site, message))
     }
@@ -9328,19 +9347,6 @@ pub(crate) fn make_asn_bioseq_title<'a>(
             return Err(super::asn_source::null_pointer(muted));
         }
     };
-    if inp.has_autodef
-        && inp.is_na
-        && !chain.is_empty()
-        && super::asn_autodef::find_autodef_options_user(bio_descr, ancestors).is_none()
-    {
-        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3990
-        return Err(WriteDbError::Unsupported(
-            "a title from an AutodefOptions user object that only a Bioseq's reference chain \
-             reaches is not supported by LOSAT's makeblastdb"
-                .to_string(),
-        ));
-    }
-
     let mut titled_by_pass = None;
     // Without an index no pass asks for the AutoDef title.
     let mut autodef = false;
@@ -9441,7 +9447,7 @@ pub(crate) fn make_asn_bioseq_title<'a>(
     posts.extend(title_posts);
     if let Some(t) = thrown {
         // A refusal writes no posts.
-        if !matches!(t, Thrown::Unmodeled(_)) {
+        if !matches!(t, Thrown::Unmodeled(_) | Thrown::AutoDefOptionsOnChain) {
             for post in &posts {
                 warn(post);
             }

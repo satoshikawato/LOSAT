@@ -423,7 +423,12 @@ fn replaced_char_posts_and_negative_length_eof_match_ncbi() {
     assert_eq!(posts[0].string.as_ref(), b"a\x01\x80ha");
     assert_eq!(posts[1].trace, "Blast-def-line-set.E.title");
     assert_eq!(posts[1].byte, 0x80);
-    assert_eq!(posts[1].string.as_ref(), b"a#\x80ha");
+    // The second post quotes the string with the first byte already `#`, from the one copy of
+    // the stored string that both posts share.
+    assert!(std::sync::Arc::ptr_eq(&posts[0].string, &posts[1].string));
+    assert_eq!((posts[0].fixed, posts[1].fixed), (1, 2));
+    assert!(posts[0].message().ends_with(b"\na\x01\x80ha"));
+    assert!(posts[1].message().ends_with(b"\na#\x80ha"));
 
     // Clean title has no posts.
     truncated[9] = b'l';
@@ -442,8 +447,13 @@ fn replaced_char_posts_and_negative_length_eof_match_ncbi() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:703-745
+// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1855-1890
+// A 64 KiB title of 0x80: NCBI posts each of its 65,536 bytes, each message quoting the whole
+// title as fixed so far (no limit on the count; its rate limit is off on standard error). Every
+// post is kept, and all of them share one copy of the title.
 #[test]
-fn dense_non_visible_title_caps_diagnostic_snapshot_bytes() {
+fn every_post_of_a_dense_title_is_kept_with_one_copy_of_the_title() {
     let title = vec![0x80u8; 65_536];
     let mut record = vec![
         0x30, 0x80, 0x30, 0x80, 0xa0, 0x80, 0x1a, 0x83, 0x01, 0x00, 0x00,
@@ -451,16 +461,22 @@ fn dense_non_visible_title_caps_diagnostic_snapshot_bytes() {
     record.extend_from_slice(&title);
     record.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
 
-    let posts = super::replaced_char_posts(&record);
-    let total_post_bytes: usize = posts.iter().map(|p| p.string.len()).sum();
-    assert_eq!(posts.len(), 256);
-    assert_eq!(total_post_bytes, 16 * 1024 * 1024);
-    assert_eq!(posts[0].string[0], 0x80);
-    assert_eq!(posts[1].string[0], b'#');
-    assert_eq!(posts[1].string[1], 0x80);
-
-    let title_posts = title_replaced_chars(&record);
-    let total_title_bytes: usize = title_posts.iter().map(|p| p.string.len()).sum();
-    assert_eq!(title_posts.len(), 256);
-    assert_eq!(total_title_bytes, 16 * 1024 * 1024);
+    for posts in [
+        super::replaced_char_posts(&record),
+        title_replaced_chars(&record),
+    ] {
+        assert_eq!(posts.len(), 65_536);
+        assert!(posts
+            .iter()
+            .all(|post| std::sync::Arc::ptr_eq(&post.string, &posts[0].string)));
+        assert_eq!(posts[0].string.as_ref(), title.as_slice());
+        for at in [0, 1, 4_096, 65_535] {
+            assert_eq!((posts[at].byte, posts[at].fixed), (0x80, at));
+            let message = posts[at].message();
+            let (before, quoted) = message.split_at(message.len() - title.len());
+            assert!(before.ends_with(b"\n"));
+            assert!(quoted[..at].iter().all(|&byte| byte == b'#'));
+            assert!(quoted[at..].iter().all(|&byte| byte == 0x80));
+        }
+    }
 }

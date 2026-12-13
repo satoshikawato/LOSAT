@@ -460,42 +460,43 @@ fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
     );
 }
 
-struct CyclicVirtualSrc {
+/// p512.sqlite3 followed by overflow pages up to `pages` pages of 512 bytes: page `n` (from 1)
+/// past the fixture names `next(n)` as the next page of its chain and holds the byte `n as u8` in
+/// each of its `U-4` payload bytes.
+struct ChainSrc {
     base: Vec<u8>,
-    virtual_len: u64,
-    cycle_pgno: u32,
+    pages: u64,
+    next: fn(u64) -> u64,
 }
 
-impl ReadAt for CyclicVirtualSrc {
+impl ReadAt for ChainSrc {
     fn len(&self) -> u64 {
-        self.virtual_len
+        self.pages * 512
     }
 
     fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<(), ReadError> {
-        let end = offset as usize + buf.len();
-        if end <= self.base.len() {
-            buf.copy_from_slice(&self.base[offset as usize..end]);
+        if let Some(stored) = self.base.get(offset as usize..offset as usize + buf.len()) {
+            buf.copy_from_slice(stored);
             return Ok(());
         }
-        buf.fill(0);
-        if offset.is_multiple_of(512) && buf.len() >= 4 {
-            buf[..4].copy_from_slice(&self.cycle_pgno.to_be_bytes());
+        let page = offset / 512 + 1;
+        let next = (self.next)(page) as u32;
+        for (i, byte) in buf.iter_mut().enumerate() {
+            let within = (offset % 512) as usize + i;
+            *byte = match within {
+                0..=3 => next.to_be_bytes()[within],
+                _ => page as u8,
+            };
         }
         Ok(())
     }
 }
 
-#[test]
-fn payload_prefix_rejects_oversized_want_and_cyclic_overflow_chains() {
-    let base = load("p512.sqlite3");
-    let src = CyclicVirtualSrc {
-        base,
-        virtual_len: 8 * 1024 * 1024 * 1024,
-        cycle_pgno: 4096,
-    };
-    let mut db = TaxonomySqlite::open(&src).unwrap();
-    db.page_count = 16_777_216;
-
+/// The first `want` bytes of a payload of `want` bytes, 4 of them on its page and the rest on the
+/// chain from page 4096 of `src`.
+fn chain_payload(src: &ChainSrc, want: u64) -> Result<Vec<u8>, ReadError> {
+    let mut db = TaxonomySqlite::open(src).unwrap();
+    db.page_count = src.pages;
     let mut page_bytes = vec![0u8; 512];
     page_bytes[4..8].copy_from_slice(&4096u32.to_be_bytes());
     let pg = Page {
@@ -506,22 +507,44 @@ fn payload_prefix_rejects_oversized_want_and_cyclic_overflow_chains() {
         ptrs: 8,
         min_cell: 8,
     };
+    db.payload_prefix(&pg, 0, want, 4, want)
+}
 
-    // Requesting > 1 MiB (including values above u32::MAX that would truncate on 32-bit targets)
-    // fails before allocation.
-    let err_huge = db
-        .payload_prefix(&pg, 0, 5_000_000_000, 4, 5_000_000_000)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err_huge.contains("cell payload exceeds taxonomy limit"),
-        "{err_huge}"
-    );
+// SQLite reads a cell's payload through its overflow chain until it has the bytes it needs: no
+// limit of its own below SQLITE_MAX_LENGTH (1e9 bytes) and no check for a page met twice (only
+// `PRAGMA integrity_check` reports one). NCBI BLAST+ 2.17.0 reads such a taxonomy4blast.sqlite3 as
+// any other (PR #2056 review 1: a view of 1.2 MB in sqlite_master, a 20 KB view whose chain loops
+// 4 -> 5 -> 6 -> 4; rc 0 and the hits of the intact file). LOSAT reads both: a payload past 1 MiB,
+// and a chain that loops, followed until the payload's bytes are read.
+#[test]
+fn payload_prefix_reads_long_and_looping_overflow_chains_as_sqlite_does() {
+    let chunk = 512 - 4;
+    let long = ChainSrc {
+        base: load("p512.sqlite3"),
+        pages: 8_192,
+        next: |n| n + 1,
+    };
+    let want = 2 * 1024 * 1024;
+    let out = chain_payload(&long, want).unwrap();
+    assert_eq!(out.len() as u64, want);
+    for (k, piece) in out[4..].chunks(chunk).enumerate() {
+        assert!(
+            piece.iter().all(|&byte| byte == (4096 + k) as u8),
+            "page {k}"
+        );
+    }
 
-    // Cyclic overflow pointer (page 4096 pointing back to page 4096) is rejected on the repeat hop.
-    let err_cycle = db
-        .payload_prefix(&pg, 0, 1024 * 1024, 4, 1024 * 1024)
-        .unwrap_err()
-        .to_string();
-    assert!(err_cycle.contains("overflow chain cyclic"), "{err_cycle}");
+    let looping = ChainSrc {
+        base: load("p512.sqlite3"),
+        pages: 8_192,
+        next: |n| if n == 4098 { 4096 } else { n + 1 },
+    };
+    let out = chain_payload(&looping, 20_000).unwrap();
+    assert_eq!(out.len(), 20_000);
+    for (k, piece) in out[4..].chunks(chunk).enumerate() {
+        assert!(
+            piece.iter().all(|&byte| byte == (4096 + k % 3) as u8),
+            "page {k}"
+        );
+    }
 }

@@ -887,6 +887,7 @@ fn asn_text_with_frames_replaces_each_byte_at_its_line() {
         byte,
         position: StreamPosition::Line(line),
         string: std::sync::Arc::from(string),
+        fixed: 0,
     };
     assert_eq!(
         replaced,

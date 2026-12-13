@@ -1,1 +1,5 @@
-- ber, compressed, seqdb: cap accumulated `ReplacedChar` diagnostic snapshot memory per BER header record in `seqid/ber.rs`, pin Zstandard's `128 MiB` maximum frame window size in `blastinput/compressed.rs`, and reject `tax_sqlite.rs` cell payload prefixes above `1 MiB` or cyclic overflow page chains.
+- blastdbcmd, blastdbcheck and the search programs keep one copy of a database title for all of
+  its `Bad char` error messages (803.7, one for each byte of the title outside ' ' to '~'), where
+  they kept a copy for each message, and make each message's text when they write it: a long
+  title with many such bytes no longer needs memory for every message's text at once. Every
+  message is written, as NCBI BLAST+ writes it.

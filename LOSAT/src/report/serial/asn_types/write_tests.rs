@@ -247,6 +247,7 @@ fn a_delayed_member_read_from_binary_is_written_by_its_values() {
             byte: 0xe9,
             position: crate::report::serial::encoder::StreamPosition::Byte(7),
             string: b"\xe9".to_vec().into(),
+            fixed: 0,
         }]
     );
     // A UTF8String tag for the name's VisibleString: the read that kept the bytes posts 803.10

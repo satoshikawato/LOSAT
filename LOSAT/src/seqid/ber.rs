@@ -518,31 +518,27 @@ pub(crate) struct NoPosts;
 
 impl PostSink for NoPosts {}
 
-const MAX_REPLACED_CHAR_POSTS: usize = 65_536;
-const MAX_REPLACED_CHAR_POST_BYTES: usize = 16 * 1024 * 1024;
-
 /// Cold-path [`PostSink`] for collecting NCBI's `Bad char [0x..]` (`Error: (803.7)`) posts in
-/// exact `CObjectIStreamAsnBinary::FixVisibleChars` order, bounded so a corrupt multi-megabyte
-/// string full of non-visible bytes cannot trigger quadratic memory allocation.
+/// exact `CObjectIStreamAsnBinary::FixVisibleChars` order: every post, as NCBI writes every one,
+/// all the posts of a string sharing one copy of it (`asn_ber_reader::fix_visible_chars`), so a
+/// string of L bytes with k such bytes holds O(L + k) bytes.
 struct PostCollector {
     stack: Vec<Frame>,
     posts: Vec<ReplacedChar>,
-    post_bytes: usize,
 }
 
-impl PostCollector {
-    fn trace(&self) -> String {
-        let mut out = String::new();
-        for &frame in &self.stack {
-            if let Some(name) = frame.trace_name() {
-                if !out.is_empty() {
-                    out.push('.');
-                }
-                out.push_str(name);
+/// `GetStackTrace()` of the frames `stack` ([`PostCollector`]).
+fn stack_trace(stack: &[Frame]) -> String {
+    let mut out = String::new();
+    for &frame in stack {
+        if let Some(name) = frame.trace_name() {
+            if !out.is_empty() {
+                out.push('.');
             }
+            out.push_str(name);
         }
-        out
     }
+    out
 }
 
 impl PostSink for PostCollector {
@@ -565,31 +561,34 @@ impl PostSink for PostCollector {
     }
 
     fn fix_string(&mut self, stored: &[u8], pos_after: usize, value: &mut Vec<u8>) -> usize {
+        use crate::report::serial::asn_input::StringPost;
         value.clear();
         value.extend_from_slice(stored);
-        let mut count = 0usize;
-        let position = StreamPosition::Byte(pos_after as u64);
+        let before = self.posts.len();
         let mut trace: Option<String> = None;
-        for i in 0..value.len() {
-            let byte = value[i];
-            if !(b' '..=b'~').contains(&byte) {
-                if self.posts.len() < MAX_REPLACED_CHAR_POSTS
-                    && self.post_bytes < MAX_REPLACED_CHAR_POST_BYTES
+        let (stack, posts) = (&self.stack, &mut self.posts);
+        crate::report::serial::asn_ber_reader::fix_visible_chars(
+            value,
+            StreamPosition::Byte(pos_after as u64),
+            &mut |post| {
+                if let StringPost::BadChar {
+                    position,
+                    byte,
+                    string,
+                    fixed,
+                } = post
                 {
-                    let trace_str = trace.get_or_insert_with(|| self.trace()).clone();
-                    self.post_bytes = self.post_bytes.saturating_add(value.len());
-                    self.posts.push(ReplacedChar {
-                        trace: trace_str,
+                    posts.push(ReplacedChar {
+                        trace: trace.get_or_insert_with(|| stack_trace(stack)).clone(),
                         byte,
                         position,
-                        string: value.clone().into(),
+                        string: string.clone(),
+                        fixed,
                     });
                 }
-                value[i] = b'#';
-                count += 1;
-            }
-        }
-        count
+            },
+        );
+        self.posts.len() - before
     }
 }
 
@@ -1494,7 +1493,6 @@ pub fn replaced_char_posts(record: &[u8]) -> Vec<ReplacedChar> {
         posts: PostCollector {
             stack: Vec::new(),
             posts: Vec::new(),
-            post_bytes: 0,
         },
         replaced_titles: None,
     };
@@ -1554,10 +1552,11 @@ const TITLE_TRACE: &str = "Blast-def-line-set.E.title";
 /// string) and the string as it is when NCBI posts it, the bytes before replaced by '#' and this
 /// one and those after still stored (`FixVisibleChars`, whose one port is
 /// `report::serial::asn_ber_reader::fix_visible_chars`; `report::serial::encoder::ReplacedChar`,
-/// whose `post` is the text). The record is read again up to a failure (NCBI posts what it read
-/// before it). Asked at each read of a record that the model of NCBI's cache of header records
-/// does not answer, once a title with such a byte was read (`SeqDb::title_posts_at`), and of a
-/// read that failed (`blastinput::app::ErrorAfterBatchReports::title_posts`): a record whose
+/// whose `post` is the text: one copy of the stored title for all its posts, each with the index
+/// of its byte, `ReplacedChar::fixed`). The record is read again up to a failure (NCBI posts what
+/// it read before it). Asked at each read of a record that the model of NCBI's cache of header
+/// records does not answer, once a title with such a byte was read (`SeqDb::title_posts_at`), and
+/// of a read that failed (`blastinput::app::ErrorAfterBatchReports::title_posts`): a record whose
 /// titles hold none returns nothing.
 #[cold]
 #[inline(never)]
@@ -1568,11 +1567,7 @@ pub fn title_replaced_chars(record: &[u8]) -> Vec<crate::report::serial::encoder
     ber.replaced_titles = Some(Vec::new());
     let _ = read_set(&mut ber, &mut Vec::new());
     let mut posts = Vec::new();
-    let mut post_bytes = 0usize;
     for range in ber.replaced_titles.take().unwrap_or_default() {
-        if posts.len() >= MAX_REPLACED_CHAR_POSTS || post_bytes >= MAX_REPLACED_CHAR_POST_BYTES {
-            break;
-        }
         let end = StreamPosition::Byte(range.end as u64);
         crate::report::serial::asn_ber_reader::fix_visible_chars(
             &mut record[range].to_vec(),
@@ -1582,19 +1577,16 @@ pub fn title_replaced_chars(record: &[u8]) -> Vec<crate::report::serial::encoder
                     position,
                     byte,
                     string,
+                    fixed,
                 } = post
                 {
-                    if posts.len() < MAX_REPLACED_CHAR_POSTS
-                        && post_bytes < MAX_REPLACED_CHAR_POST_BYTES
-                    {
-                        post_bytes = post_bytes.saturating_add(string.len());
-                        posts.push(ReplacedChar {
-                            trace: TITLE_TRACE.to_string(),
-                            byte,
-                            position,
-                            string: string.into(),
-                        });
-                    }
+                    posts.push(ReplacedChar {
+                        trace: TITLE_TRACE.to_string(),
+                        byte,
+                        position,
+                        string: string.clone(),
+                        fixed,
+                    });
                 }
             },
         );

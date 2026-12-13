@@ -134,6 +134,12 @@ pub struct ReplacedChar {
     pub position: StreamPosition,
     /// The string that holds the byte (empty in XML), one copy for the bytes of a string.
     pub string: std::sync::Arc<[u8]>,
+    /// The bytes at the start of `string` that the reader had read as `#` when it posted this
+    /// one: a binary reader's `FixVisibleChars` replaces each byte outside ' ' ..= '~' after its
+    /// post, so its posts quote the stored string with the bytes before theirs already `#`
+    /// (`fixed` is the byte's index; the message writes those bytes so). 0 where the message
+    /// quotes `string` as it is (the writers', the text reader's piece).
+    pub fixed: usize,
 }
 
 /// A byte that an encoder replaced by `#`, as the encoder knows it: `Traced` adds the stack
@@ -407,7 +413,15 @@ impl ReplacedChar {
         .expect("a write to a Vec");
         if !self.string.is_empty() {
             message.push(b'\n');
-            message.extend_from_slice(&self.string);
+            let (fixed, rest) = self.string.split_at(self.fixed.min(self.string.len()));
+            message.extend(fixed.iter().map(|&byte| {
+                if (b' '..=b'~').contains(&byte) {
+                    byte
+                } else {
+                    b'#'
+                }
+            }));
+            message.extend_from_slice(rest);
         }
         message
     }
@@ -422,6 +436,46 @@ impl ReplacedChar {
             prefix,
             &self.message(),
         )
+    }
+}
+
+/// The posts of the bytes that one read replaced (`ReplacedChar`s, which share one copy of each
+/// string), with the post prefix of the application (`SetDiagPostPrefix`), whose texts
+/// (`ReplacedChar::post`) are made where they are written: the posts of a string of L bytes with
+/// k such bytes hold O(L + k) bytes, not the k texts of about L bytes each that they write.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReplacedPosts {
+    prefix: String,
+    posts: Vec<ReplacedChar>,
+}
+
+impl ReplacedPosts {
+    /// The posts `posts`, each posted with the prefix `prefix`.
+    pub fn new(prefix: &str, posts: Vec<ReplacedChar>) -> Self {
+        Self {
+            prefix: prefix.to_string(),
+            posts,
+        }
+    }
+
+    /// Whether the read posts nothing.
+    pub fn is_empty(&self) -> bool {
+        self.posts.is_empty()
+    }
+
+    /// The text of each post, made as it is asked for.
+    pub fn texts(&self) -> impl Iterator<Item = Vec<u8>> + '_ {
+        self.posts.iter().map(|post| post.post(Some(&self.prefix)))
+    }
+
+    /// Writes the text of each post to `out`, one after the other.
+    pub fn write_to(&self, out: &mut dyn std::io::Write) -> std::io::Result<()> {
+        self.texts().try_for_each(|text| out.write_all(&text))
+    }
+
+    /// The texts of all the posts, one after the other.
+    pub fn text(&self) -> Vec<u8> {
+        self.texts().flatten().collect()
     }
 }
 
@@ -1330,6 +1384,7 @@ impl<E: Encoder, P> Traced<E, P> {
                     } else {
                         no_string()
                     },
+                    fixed: 0,
                 },
             });
         }

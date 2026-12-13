@@ -686,6 +686,7 @@ fn post_replaced<K: ReplacedSink + ?Sized>(
         byte,
         position: StreamPosition::Line(line as u64),
         string: piece.into(),
+        fixed: 0,
     });
 }
 

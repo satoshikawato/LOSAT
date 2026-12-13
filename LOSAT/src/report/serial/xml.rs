@@ -546,6 +546,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
                     byte,
                     position: StreamPosition::Line(1 + erased + self.lines),
                     string: std::sync::Arc::from(&[][..]),
+                    fixed: 0,
                 },
             });
             return;

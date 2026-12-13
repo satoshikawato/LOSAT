@@ -198,7 +198,8 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
-/// verified and timed with it on and off.
+/// verified and timed with it on and off; since 2026-12-13 its chunks run as one flow of tasks
+/// across the chunks (`LOSAT_X_BXCHUNKCROSS` folded into it).
 /// `LOSAT_X_BXDIAGKEEP`, `LOSAT_X_BXLUTPOOL` and `LOSAT_X_BXUNITCAP` (BLASTX's memory at many
 /// threads: the workers' diagonal tables kept one per thread, the lookup tables' neighbour lists
 /// shared and their vectors kept between builds, at most K query batches or chunks searched at a
@@ -236,7 +237,9 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BXCHUNKCROSS` (BLASTX's chunks of a split query searched one after another with the
 /// subject flow run as one flow of tasks across the chunks, each chunk's setup made once by the
 /// first thread that needs it or ahead by a helper, `blastx/x_subject_flow.rs`) joined the set in
-/// the pull request that added it, after it was verified and timed with it on and off.
+/// the pull request that added it, after it was verified and timed with it on and off; it left the
+/// set on 2026-12-13, folded into `LOSAT_X_BXCHUNKFLOW` (line SPD-S3: the flow across chunks is
+/// that switch's own path; the chunks' flows one after another are gone).
 /// `LOSAT_X_BXTASKRES` (BLASTX's subject flow cutting its tasks by residues as well as by subjects,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
 /// verified and timed with it on and off.
@@ -350,7 +353,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BPUNGAPSENT",
     "LOSAT_X_BXBUILDPAR",
     "LOSAT_X_BXCAPFILL",
-    "LOSAT_X_BXCHUNKCROSS",
     "LOSAT_X_BXCHUNKFLOW",
     "LOSAT_X_BXCHUNKSLICE",
     "LOSAT_X_BXCLUTPOOL",

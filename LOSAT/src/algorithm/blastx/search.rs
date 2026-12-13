@@ -303,10 +303,10 @@ fn x_search_core(
         }
         past_head.set(true);
         let x_t = super::x_timing::lap();
-        // Dispatch point (LOSAT_X_BXKAONCE, in the strict set), taking the blocks: `score_block`'s
+        // LOSAT_X_BXKAONCE (in the strict set: on unless `=0`), taking the blocks: `score_block`'s
         // raw blocks, before the lengths, kept for the one chunk of a batch that is not split (the
-        // chunk loop below). No NCBI counterpart.
-        let mut x_raw_params = ka_once_on().then(|| full_params.clone());
+        // chunk loop below; a split batch's chunks compute their own). No NCBI counterpart.
+        let x_raw_params = ka_once_on().then(|| full_params.clone());
         effective_lengths(&full, &mut full_params, options, db_length, db_count, None)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2781-2787
         for (context, p) in full.contexts.iter_mut().zip(&full_params) {
@@ -347,6 +347,8 @@ fn x_search_core(
         super::x_timing::batch(XBatch::Setup, x_t);
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:233-236
         let is_split = chunks.len() > 1;
+        // LOSAT_X_BXKAONCE: the raw blocks serve only the one chunk of a batch that is not split.
+        let mut x_raw_params = x_raw_params.filter(|_| !is_split);
         // With a pool of 2+ threads: one job per query chunk instead of one per
         // subject.  NCBI c++/src/algo/blast/api/prelim_stage.cpp:235-271 searches
         // the chunks one after another and only `BlastHSPStreamMerge` relates
@@ -359,8 +361,8 @@ fn x_search_core(
         // exactly as before.
         // Dispatch point (LOSAT_X_BXCHUNKFLOW, in the strict set): where the subject flow would
         // run and there are enough subjects for the pool (x_subject_flow::chunks_in_order), the
-        // chunks stay in the serial chunk loop below, one after another, and the flow searches
-        // each chunk's subjects on all threads.
+        // chunks are not searched side by side here but one after another as one flow of tasks
+        // across the chunks on all threads (below, x_subject_flow::run_chunks).
         let x_t = super::x_timing::lap();
         #[cfg(feature = "parallel")]
         let x_chunks_par = super::runtime::x_bx_par_rule(|| {
@@ -439,16 +441,14 @@ fn x_search_core(
             chunks
         };
         super::x_timing::batch(XBatch::ChunksPar, x_t);
-        // Dispatch point (LOSAT_X_BXCHUNKCROSS, in the strict set): where the loop below would
-        // search two or more chunks one after another, each with the subject flow, they run as one
-        // flow of tasks across the chunks; each chunk's setup is made by the loop's statements
-        // below, the sink sees the chunks and subjects in the loop's order (x_subject_flow.rs).
+        // LOSAT_X_BXCHUNKFLOW's own path (the chunks it keeps out of the waves above): two or
+        // more chunks searched with the subject flow run as one flow of tasks across the chunks;
+        // each chunk's setup is made by the loop's statements below, the sink sees the chunks and
+        // subjects in the loop's order (x_subject_flow.rs). So the loop below searches two or more
+        // chunks only without a pool (one thread), where no subject flow runs.
         #[cfg(feature = "parallel")]
         let chunks = match x_subject_flow::crosses_chunks(pool, options, subjects, chunks.len()) {
             Some(x_k) => {
-                if x_raw_params.take().is_some() {
-                    crate::utils::xreach::x_reach!("LOSAT_X_BXKAONCE", false);
-                }
                 let x_parts = x_bx_mem::cross_build_parts(pool);
                 let fixed_spaces = &spaces;
                 let x_chunks = &chunks;
@@ -487,7 +487,7 @@ fn x_search_core(
                     subjects,
                     options,
                     pool.threads() - 1,
-                    x_bx_mem::diag_keep(options, subjects),
+                    x_bx_mem::diag_keep(),
                     x_containment,
                     x_bx_mem::in_capped_batch(pool),
                     is_split,
@@ -502,7 +502,7 @@ fn x_search_core(
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:237-244
             sink.chunk_start(&chunk)?;
             let batch = &chunk.prepared;
-            // Dispatch point (LOSAT_X_BXKAONCE, in the strict set): the one chunk of a batch that
+            // LOSAT_X_BXKAONCE (in the strict set: on unless `=0`): the one chunk of a batch that
             // is not split is a clone of `full` (`split_queries`) whose contexts' `is_valid` are
             // the raw blocks' `valid` (set above); `score_block` on it would compute the same
             // compositions and so the same Karlin blocks, and `effective_lengths` writes only
@@ -513,16 +513,8 @@ fn x_search_core(
             // NCBI computes the query's score block once in setup, and a chunk's own only for a
             // split query (the loop this is in runs only when `query_splitter->IsQuerySplit()` is true).
             let mut params = match x_raw_params.take() {
-                Some(raw) if !is_split => {
-                    crate::utils::xreach::x_reach!("LOSAT_X_BXKAONCE", true);
-                    raw
-                }
-                other => {
-                    if other.is_some() {
-                        crate::utils::xreach::x_reach!("LOSAT_X_BXKAONCE", false);
-                    }
-                    score_block_for(batch, options.scoring)
-                }
+                Some(raw) => raw,
+                None => score_block_for(batch, options.scoring),
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:277-288
             if !params.iter().any(|p| p.valid) {
@@ -561,12 +553,11 @@ fn x_search_core(
             };
             #[cfg(feature = "parallel")]
             let x_flow_k = x_subject_flow::chosen(pool, options, subjects, x_whole);
-            // Dispatch point (LOSAT_X_BXDIAGKEEP, in the strict set): the flow's helpers run on the
-            // tables their threads keep (x_bx_mem.rs); only where the flow searches the subjects
-            // (the waves below then have nothing to do).
+            // LOSAT_X_BXDIAGKEEP (in the strict set: on unless `=0`): the flow's helpers run on the
+            // tables their threads keep (x_bx_mem.rs) wherever the flow searches the subjects (the
+            // waves below then have nothing to do).
             #[cfg(feature = "parallel")]
-            let x_keep =
-                pool.enabled() && x_flow_k.is_some() && x_bx_mem::diag_keep(options, subjects);
+            let x_keep = pool.enabled() && x_flow_k.is_some() && x_bx_mem::diag_keep();
             // The loop's own table: where the helpers run on the tables their threads keep, the
             // one this thread keeps too (x_bx_mem.rs `XDiagSlot`), not a new table for every
             // batch or chunk the thread searches.

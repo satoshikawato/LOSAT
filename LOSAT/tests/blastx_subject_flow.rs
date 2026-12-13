@@ -233,23 +233,13 @@ fn the_flow_takes_the_subject_loop() {
     assert_eq!(timing(&stderr, "blastx_subject_flow", "loops"), 0);
     assert!(timing(&stderr, "blastx_subject_waves", "waves") > 0);
     // The default: the 1,711 subjects as 29 tasks of at most 64 subjects and 64 times the mean
-    // length (LOSAT_X_BXTASKRES), and no wave; the grid of 64 with that switch off: 27 tasks.
-    let reach = dir.join("reach-taskres");
-    let reach_text = reach.to_str().unwrap().to_string();
-    let (report, stderr) = blastx(
-        &query,
-        &args,
-        2,
-        &[
-            ("LOSAT_TIMING", "1"),
-            ("LOSAT_X_REACH", reach_text.as_str()),
-        ],
-    );
+    // length (LOSAT_X_BXTASKRES, the cut of every flow), and no wave; the grid of 64 with that
+    // switch off: 27 tasks.
+    let (report, stderr) = blastx(&query, &args, 2, &[("LOSAT_TIMING", "1")]);
     assert!(report == reference);
     assert_eq!(timing(&stderr, "blastx_subject_flow", "loops"), 1);
     assert_eq!(timing(&stderr, "blastx_subject_flow", "tasks"), 29);
     assert_eq!(timing(&stderr, "blastx_subject_waves", "waves"), 0);
-    assert!(own_side_reached(&reach, "LOSAT_X_BXTASKRES"));
     let (report, stderr) = blastx(
         &query,
         &args,
@@ -304,8 +294,8 @@ fn the_chunks_of_a_split_query_take_the_flow_one_after_another() {
     std::fs::create_dir_all(&dir).unwrap();
     // 30,000 letters: three query chunks (blastx/split.rs), each against 3,422 subjects (the 1,711
     // proteins twice), 57 tasks of at most 64 (LOSAT_X_BXTASKRES; the grid's 54 with it off).
-    // LOSAT_X_BXCHUNKFLOW needs at least 2,048 subjects and 256 per thread: up to 8 threads the chunks run one after another, each with the flow; at 16
-    // they run side by side.
+    // LOSAT_X_BXCHUNKFLOW needs at least 2,048 subjects and 256 per thread: up to 8 threads the
+    // chunks run one after another as one flow of tasks across them; at 16 they run side by side.
     let (query, set, db) = inputs_of(&dir, 30_000, 2);
     let args = ["-db", db.as_str(), "-outfmt", "6"];
     let (reference, _) = blastx(&query, &args, 1, &[]);
@@ -314,15 +304,13 @@ fn the_chunks_of_a_split_query_take_the_flow_one_after_another() {
         "too few hits to test"
     );
     // (threads, environment, flow loops): in order at 2 and 8 threads, as one flow across the
-    // three chunks (LOSAT_X_BXCHUNKCROSS), or one flow per chunk with that switch off; side by side
-    // at 16 threads and with LOSAT_X_BXCHUNKFLOW off; with LOSAT_X_BXSUBJFLOW=0 the chunks run
-    // side by side (2 threads) with the waves.
+    // three chunks (LOSAT_X_BXCHUNKFLOW's own path); side by side at 16 threads and with
+    // LOSAT_X_BXCHUNKFLOW off (at 2 and 8 threads); with LOSAT_X_BXSUBJFLOW=0 the chunks run side
+    // by side (2 threads) with the waves.
     for (threads, env, loops) in [
         (2, &[][..], 1),
         (8, &[][..], 1),
         (3, &[("LOSAT_X_BXBUILDPAR", "0")][..], 1),
-        (2, &[("LOSAT_X_BXCHUNKCROSS", "0")][..], 3),
-        (8, &[("LOSAT_X_BXCHUNKCROSS", "0")][..], 3),
         // The helpers' own diagonal tables; the batch inside the capped batch flow (K = 2 below
         // the thread count), whose helpers leave once every task is claimed.
         (2, &[("LOSAT_X_BXDIAGKEEP", "0")][..], 1),
@@ -330,6 +318,7 @@ fn the_chunks_of_a_split_query_take_the_flow_one_after_another() {
         (16, &[][..], 0),
         (2, &[("LOSAT_X_BXTASKRES", "0")][..], 1),
         (2, &[("LOSAT_X_BXCHUNKFLOW", "0")][..], 0),
+        (8, &[("LOSAT_X_BXCHUNKFLOW", "0")][..], 0),
         (2, &[("LOSAT_X_BXSUBJFLOW", "0")][..], 0),
     ] {
         let mut env = env.to_vec();
@@ -361,21 +350,17 @@ fn the_chunks_of_a_split_query_take_the_flow_one_after_another() {
         assert!(report == reference);
         assert_eq!(own_side_reached(&reach, "LOSAT_X_BXUNITCAP"), acted);
     }
-    // The flow's shadow compares every task of the three chunks, across the chunks and per chunk.
-    for env in [&[][..], &[("LOSAT_X_BXCHUNKCROSS", "0")][..]] {
-        let mut env = env.to_vec();
-        env.push(("LOSAT_X_BXSUBJFLOWSHADOW", "1"));
-        let (report, stderr) = blastx(&query, &args, 3, &env);
-        assert!(report == reference);
-        assert!(
-            stderr.contains("[X_SHADOW] BXSUBJFLOW tasks_compared=171 (subject results identical)"),
-            "{stderr}"
-        );
-    }
+    // The flow's shadow compares every task of the three chunks across the chunks.
+    let (report, stderr) = blastx(&query, &args, 3, &[("LOSAT_X_BXSUBJFLOWSHADOW", "1")]);
+    assert!(report == reference);
+    assert!(
+        stderr.contains("[X_SHADOW] BXSUBJFLOW tasks_compared=171 (subject results identical)"),
+        "{stderr}"
+    );
     // Chunks without a valid context (all N): the loop gives them `chunk_start` only, in the flow
-    // across chunks as in the serial loop. 10,000 letters, 25,000 N, 10,000 letters: four chunks
-    // (blastx/split.rs), the third all N. The flow across chunks counts the tasks of all four (228,
-    // the third chunk's skipped); the loop per chunk searches the other three (171).
+    // across chunks as in the serial loop (one thread) and the chunk waves. 10,000 letters,
+    // 25,000 N, 10,000 letters: four chunks (blastx/split.rs), the third all N. The flow across
+    // chunks counts the tasks of all four (228, the third chunk's skipped).
     let letters: String = std::fs::read_to_string(&query)
         .unwrap()
         .lines()
@@ -396,7 +381,7 @@ fn the_chunks_of_a_split_query_take_the_flow_one_after_another() {
     for (threads, env, loops, tasks) in [
         (2, &[][..], 1, 228),
         (8, &[][..], 1, 228),
-        (2, &[("LOSAT_X_BXCHUNKCROSS", "0")][..], 3, 171),
+        (2, &[("LOSAT_X_BXCHUNKFLOW", "0")][..], 0, 0),
     ] {
         let mut env = env.to_vec();
         env.push(("LOSAT_TIMING", "1"));

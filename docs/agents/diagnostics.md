@@ -425,7 +425,6 @@ export LOSAT_X_BPTREECELLS=1
 export LOSAT_X_BPUNGAPSENT=1
 export LOSAT_X_BXBUILDPAR=1
 export LOSAT_X_BXCAPFILL=4
-export LOSAT_X_BXCHUNKCROSS=1
 export LOSAT_X_BXCHUNKFLOW=1
 export LOSAT_X_BXCHUNKSLICE=1
 export LOSAT_X_BXCLUTPOOL=1
@@ -2562,7 +2561,7 @@ Rebuilding less:
   table is the same. A row is made when first read, 16 pairs at a time, by a merge of the two sorted rows that keeps
   the key of each candidate row's next pair (`XPairRow::make`). The table depends only on the matrix and the
   alphabet: the builds that run at once share one (BLASTX's query batches on the pool's tasks,
-  `LOSAT_X_BXCHUNKCROSS`), freed when the last of them ends; memory about 1 KiB per row read, at most 0.52 MiB and
+  `LOSAT_X_BXCHUNKFLOW`'s flow across chunks), freed when the last of them ends; memory about 1 KiB per row read, at most 0.52 MiB and
   12.25 KiB of `OnceLock`s (a table of each build had kept 184 tables' rows at 16 threads in blastx-fast, 800
   queries: max RSS +5.2 MiB; one kept for the process kept its rows during the search: UniRef50, one thread, +292 KiB).
   Tests: the lib tests `pair_tables_hold_every_matrix` (every NCBI matrix and compressed alphabet: the rows' order is
@@ -7743,8 +7742,9 @@ Scheduling (each value computed by one thread with the original function; order 
   added it: on unless `=0`; acts on a query batch split into chunks (one query of at least
   19,410 letters, `blastx/split.rs`), `-db` and `-subject` alike, where `LOSAT_X_BXSUBJFLOW` would run (above) and
   there are at least 256 subjects per thread and 2,048 subjects in all): the chunks are searched one after another
-  in the serial chunk loop of `search::search_core`, each chunk's subjects as the subject flow on the whole pool,
-  instead of side by side, one chunk per thread (BXPAR's rule). A query of five chunks used five threads of
+  with the subject flow on the whole pool, as one flow of tasks across the chunks (`x_subject_flow::run_chunks`;
+  since 2026-12-13, when `LOSAT_X_BXCHUNKCROSS` was folded in, the only form of the in-order case; entry below),
+  instead of side by side, one chunk per thread (BXPAR's rule; `=0`). A query of five chunks used five threads of
   sixteen. Exactness: the switch only chooses between two schedules of the same chunk loop; the chunk waves hand
   the sink every chunk, subject and chunk end in the order of the serial loop, and the flow is checked by
   `LOSAT_X_BXSUBJFLOWSHADOW` (which now also compares every task of every chunk of a split query;
@@ -7770,11 +7770,12 @@ Scheduling (each value computed by one thread with the original function; order 
   x1.004 with the same instructions; with one chunk per batch (the 10 transcripts of BX-t10 against Swiss-Prot at 8
   and 16 threads, 1,000 short reads against Swiss-Prot at 16) x0.996-1.000; the `-subject` case above x0.988-1.002
   (kept on the waves).
-- `LOSAT_X_BXCHUNKCROSS=1` (BLASTX, speed at 2+ threads; in the strict set from the pull request that added it: on
-  unless `=0` or `LOSAT_X_DEFAULT=0`; no condition of its own: it acts where the serial chunk loop of
-  `search::search_core` would search two or more chunks of a split query one after another, each with the subject
-  flow, which by default is `LOSAT_X_BXCHUNKFLOW`'s in-order case): the chunks run as one flow of tasks across the
-  chunks (`x_subject_flow::run_chunks`). Task `c x tasks + t` is task `t` (64 subjects) of chunk `c`; the helpers
+- `LOSAT_X_BXCHUNKCROSS` (BLASTX, speed at 2+ threads; in the strict set from the pull request that added it,
+  2026-10-27) was folded into `LOSAT_X_BXCHUNKFLOW` on 2026-12-13 (Owner 2026-12-09, Q-S3=A: the conditional speed
+  switches folded into one form; `docs/decisions/SWITCH_APPROVALS.md`). A run ignores the variable. The chunks
+  `LOSAT_X_BXCHUNKFLOW` keeps in order run as one flow of tasks across the chunks (`x_subject_flow::run_chunks`);
+  the in-order loop with one subject flow per chunk, which it replaced, was beaten or tied at every thread count
+  measured (below), and is gone. The flow across chunks: task `c x tasks + t` is task `t` (64 subjects) of chunk `c`; the helpers
   search up to 16 tasks per thread ahead of the loop's thread across a chunk's end, so they no longer stop at each
   chunk's end while that thread hands the chunk's last tasks to the sink and sets up the next chunk (before: one
   `utils::xahead` loop per chunk with 4 tasks per thread ahead, then the next chunk's Karlin blocks and lookup table
@@ -7790,12 +7791,13 @@ Scheduling (each value computed by one thread with the original function; order 
   serial loop's order (per chunk `chunk_start`, its subjects, `chunk_end`; a chunk without a valid context gets
   `chunk_start` only), and a setup that fails returns its error after that chunk's `chunk_start`, where the loop met
   it. `LOSAT_X_BXSUBJFLOWSHADOW` compares every task of every chunk (`tests/blastx_subject_flow.rs`: 30,000 letters
-  x 3,422 subjects at 2 / 3 / 8 threads, with `LOSAT_X_BXBUILDPAR=0`, and the switch `=0`, all equal to one
-  thread). Why 16 tasks per thread: in the ordered flow a task much slower than the others (a subject with many
+  x 3,422 subjects at 2 / 3 / 8 threads, with `LOSAT_X_BXBUILDPAR=0` and with `LOSAT_X_BXCHUNKFLOW=0`, all equal
+  to one thread). Why 16 tasks per thread: in the ordered flow a task much slower than the others (a subject with many
   hits) holds the loop's thread at its place while the helpers search the rest of the window; with 4 per thread
   they ran out of tasks and spun in `sched_yield` (fly 2L 50 kb at 16 threads: 1.6 s of system time in a 0.69 s
   run); with 16 they seldom do (0.08 s), and the tasks held at once stay few (only subjects with hits are kept).
-  The one-chunk subject flow (`x_subject_flow::run`) keeps 4 per thread. Measured 2026-10-27 on the workstation
+  The one-chunk subject flow (`x_subject_flow::run`) keeps 4 per thread. Measured 2026-10-27, when the switch was
+  added, on the workstation
   (node 1, the first n physical cores with their HT siblings idle, `--membind=1`, cores warmed 3 s per case,
   rounds in rotated arm order, medians of the per-round ratios; every output the same bytes as dev's and, for the
   50 kb slice, as the progress board's d26), dev dfe8a461 against this change (d7eb5b30, the gate's binary): fly
@@ -7815,7 +7817,8 @@ Scheduling (each value computed by one thread with the original function; order 
   next to each other is spread over several tasks. The bounds come from the subjects' lengths (the records, the
   stored sequences, or with `-db` read in blocks the index, 16,384 lengths per read); with `-db` read in blocks they
   are made once per run for each `k` and shared (`XStreamDb::x_task_starts`). Where the lengths cannot be read (an
-  index read error) the grid of `k` subjects is kept, so the reader's error comes where it did before. Exactness:
+  index read error) the grid of `k` subjects is kept, so the reader's error comes where it did before: an error path,
+  not a second form (class always since 2026-12-13; `LOSAT_X_REACH` records nothing for it). Exactness:
   only which thread computes which subjects changes; a task's value depends on its chunk and subjects alone and the
   loop's thread makes the sink calls in subject order (`x_subject_flow.rs` header); `LOSAT_X_BXSUBJFLOWSHADOW`
   compares every task (`tests/blastx_subject_flow.rs`: task counts of the cut and, with `=0`, of the grid; a unit
@@ -7836,8 +7839,9 @@ Scheduling (each value computed by one thread with the original function; order 
   2 / 8 / 50 yeast proteins, AP027131 x 10 / 50 proteins, 16 and 32 threads) x0.986-1.031, each within its
   per-round spread (`k` is 1 on the 2 and 8 protein rows, so the cut changes no task there).
 - `LOSAT_X_BXKAPPAFIT=1` (BLASTX, memory at many threads; in the strict set from the pull request that added it: on
-  unless `=0`; acts where a batch end at 2+ threads redoes composition for 2 or more matches, fewer than the
-  threads): the batch end makes `min(threads, matches)` composition-redo workers (`runtime.rs`, `x_kappa_workers`)
+  unless `=0`; acts on every batch end at 2+ threads that redoes composition, one formula with no cut-off, class
+  always since 2026-12-13; with as many matches as threads or more it gives one worker per thread, as `=0`): the
+  batch end makes `min(threads, matches)` composition-redo workers (`runtime.rs`, `x_kappa_workers`)
   instead of one per pool thread; with fewer matches than threads one speculative batch holds every match and each
   match takes the worker of its position (with as many matches or more, the thread's own, as before). Why: each
   worker is a full redo state (`KappaState::x_for_thread`: the redo parameters, a gapped-alignment scratch and a
@@ -7847,7 +7851,7 @@ Scheduling (each value computed by one thread with the original function; order 
   match's result (`x_speculate_match` redoes in stream order a result that read a predecessor's matrix); with fewer
   matches than threads `x_batch` (32 per worker, at least 64) holds every match, so positions name distinct workers;
   `tests/blastx_unit_cap.rs` compares reports with the switch on and off at 2, 4 and 8 threads for 3, 10 and 40
-  subjects and the batch flow, and checks both sides of the reach. Measured 2026-10-29 on the workstation, dev
+  subjects and the batch flow. Measured 2026-10-29 on the workstation, dev
   ec91ea18 against this change, max RSS as the peak `VmHWM` sampled every 2 ms (`ru_maxrss` at 24-64 threads reads
   9-31 MiB below it); every output the same bytes in every arm. Against NCBI BLAST+ 2.17.0 (node 0, 3 rounds, NCBI
   `-subject` at one thread in the same window, the same bytes as NCBI's): 800 fly cDNAs x 8 / 50 / 200 yeast proteins
@@ -7961,8 +7965,9 @@ Scheduling (each value computed by one thread with the original function; order 
   x1.0002 at `instructions:u` x1.0008, `batch_alone sum` 23.81 s), and `dP/d` stayed x1.0000 paired
   (geo x0.9986, CPU geo x0.9993, `cycles:u` x1.0008).
 - `LOSAT_X_BXDIAGKEEP=1` (BLASTX, memory; in the strict set from the pull request that added it, 2026-10-24: on
-  unless `=0` or `LOSAT_X_DEFAULT=0`; acts where `LOSAT_X_BXSUBJFLOW` searches a chunk's subjects, and on the chunk
-  subject tasks of `LOSAT_X_BXUNITCAP` below, where `-window_size` plus twice the longest subject is at most 2^28):
+  unless `=0` or `LOSAT_X_DEFAULT=0`; acts wherever `LOSAT_X_BXSUBJFLOW` searches a chunk's subjects, and on the
+  chunk subject tasks of `LOSAT_X_BXUNITCAP` below; no rule of its own, class always since 2026-12-13: both places
+  already require `-window_size` plus twice the longest subject at most 2^28):
   each helper of the subject flow runs on the diagonal table its thread keeps (one of the chunk's length and window,
   else a new one, `search/x_bx_mem.rs` `XDiagSlot`) and gives it back when it ends, instead of one table per pool
   thread made by the searching thread for each chunk. A batch searched with the pool inside (the batch flow's last
@@ -8800,13 +8805,14 @@ Scheduling (each value computed by one thread with the original function; order 
   composition against itself) takes no input, and `score_block` computed it on each call; with the switch it is a
   `OnceLock` (`parameters.rs`; BLOSUM62's, a constant; another matrix's searches compute theirs in
   `score_block_of`, item SC6), which acts on every BLASTX search with BLOSUM62.
-  Reach: the own side is recorded where a batch that is not split runs through the serial chunk loop; the
-  reference side (`score_block` on a chunk) only where a split query runs through that loop (1 thread, or
-  `LOSAT_X_BXCHUNKFLOW`), not in the chunk waves at 2+ threads (`x_compute_chunk`, which keeps `score_block`).
+  Where: every batch that is not split (one chunk, which always runs through the serial chunk loop, at any thread
+  count); class always since 2026-12-13, no reach record. A split query's chunks have letters of their own and
+  compute their blocks (`score_block`, the computation itself, as NCBI), in the chunk loop, the chunk waves
+  (`x_compute_chunk`) and the flow across chunks alike; the kept blocks are dropped where the batch is split.
   Exactness: a unit test (`kept_blocks_equal_score_block_of_the_unsplit_chunk`) compares the kept blocks with
   `score_block` of the chunk field by field, bit for bit, with invalid contexts among valid ones, for a batch of
   several queries and for one long query without gapped; `tests/blastx_unit_cap.rs` compares the reports of
-  several queries with it on and off, at 1 and 4 threads.
+  several queries with it on and off, at 1, 4, 8 and 16 threads, and of a split query at 1 thread.
   Measured on ws (2x Xeon 6338, node 1, one binary, default against `=0`, medians of paired rounds, byte-identical
   outputs): 800 fly cDNAs against 8 / 50 / 200 yeast proteins (`-subject`) at 1 thread x0.771 / 0.800 / 0.875
   (1.382 -> 1.066 s, 1.579 -> 1.264 s, 2.583 -> 2.261 s; instructions x0.690 / 0.723 / 0.820); against 50 and 200

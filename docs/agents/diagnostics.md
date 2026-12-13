@@ -7438,8 +7438,9 @@ Scheduling (each value computed by one thread with the original function; order 
   cache: 100-300 kb queries x1.03-1.05 in one or three groups). With fewer groups several threads take the
   one-thread line of the cost rule (`units_gain`, `LOSAT_X_PAIRPARN1`: 5,000 letters), so a search of many
   subjects runs the units there too. A group boundary only decides where the concatenated query is cut, so reports do
-  not change. A group build's blocks of 64 KiB or more take the capacity glibc maps
-  (`x_group_capacity`): batches are built on the pool's threads, and those blocks held the arenas' high water.
+  not change. A group build's blocks of 64 KiB or more took the capacity glibc maps (`x_group_capacity`, until pull
+  request #2039; since then a batch's group tables are carved from its regions, `utils/x_regions.rs`): batches are
+  built on the pool's threads, and those blocks held the arenas' high water.
   Measured 2026-10-31 on the workstation against dev 305acb26 (a node 0 core with its HT sibling idle at 1 thread,
   node 1 CPUs 32-39 at 8, warmed 3 s before every run, arm order rotated, one warm-up round + 8 rounds, medians of the
   per-round ratios, time / max RSS; every report identical between the arms; with this switch come the unit path for

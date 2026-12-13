@@ -759,6 +759,9 @@ def scan(root: Path) -> Graph:
         entry.name for entry in algorithm_dir.iterdir()
         if entry.is_dir() and any(entry.rglob("*.rs"))
     )
+    unranked = sorted(programs.difference(LAYERS))
+    if unranked:
+        raise ValueError(f"assign a layer in LAYERS to {', '.join(unranked)}")
     sources, contexts, _ = walk_modules(src_root, (ALGORITHM,))
 
     # The modules right under `algorithm`; any other name after `algorithm::` is an item of

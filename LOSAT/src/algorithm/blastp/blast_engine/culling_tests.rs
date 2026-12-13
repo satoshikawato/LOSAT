@@ -1,5 +1,6 @@
 use super::*;
-use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
+use crate::algorithm::aa::gapalign::BlastpPreliminaryHsp;
+use crate::algorithm::aa::x_prelim_compact::blastp_hsp_from_preliminary;
 
 fn prelim(query: u32, qlen: usize, qs: i32, qe: i32, ss: i32, score: i32) -> BlastpPreliminaryHsp {
     BlastpPreliminaryHsp {
@@ -20,7 +21,7 @@ fn prelim(query: u32, qlen: usize, qs: i32, qe: i32, ss: i32, score: i32) -> Bla
 }
 
 fn full_hsp(hsp: &BlastpPreliminaryHsp, oid: u32, e_value: f64) -> BlastpHsp {
-    let mut full = super::super::blastp_hsp_from_preliminary(hsp, e_value);
+    let mut full = blastp_hsp_from_preliminary(hsp, e_value);
     full.s_idx = oid;
     full
 }

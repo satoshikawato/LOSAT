@@ -483,10 +483,19 @@ class OutcomeTests(unittest.TestCase):
             self.assertIn(
                 "UPWARD\tblastn -> tblastx\tcode\tLOSAT/src/algorithm/blastn/mod.rs:1\t", out
             )
-            # Nothing leaves common, even to a program outside LAYERS (reported once, as UPWARD).
+            # Check both the bottom layer and the former BLASTP/PSI-BLAST cycle.
+            self.assertIn("UPWARD\tblastp -> psiblast\tcode\t", out)
             self.assertIn("UPWARD\tcommon -> psiblast\tcode\t", out)
             self.assertNotIn("UNEXPECTED", out)
-            self.assertIn("edges=4\tlisted=3\tunexpected=0\tstale=0\tupward=2", out)
+            self.assertIn("edges=4\tlisted=3\tunexpected=0\tstale=0\tupward=3", out)
+
+    def test_a_new_program_requires_an_explicit_layer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {"future/mod.rs": "pub fn f() {}\n"})
+            code, out = run(root, [])
+            self.assertEqual(code, 2)
+            self.assertIn("assign a layer in LAYERS to future", out)
 
     def test_list_prints_every_edge_and_exits_0(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

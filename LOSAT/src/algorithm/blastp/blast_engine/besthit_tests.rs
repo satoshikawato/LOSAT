@@ -1,5 +1,6 @@
 use super::*;
-use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
+use crate::algorithm::aa::gapalign::BlastpPreliminaryHsp;
+use crate::algorithm::aa::x_prelim_compact::blastp_hsp_from_preliminary;
 
 fn prelim(query: u32, qs: i32, qe: i32, score: i32) -> BlastpPreliminaryHsp {
     BlastpPreliminaryHsp {
@@ -140,7 +141,7 @@ fn the_hit_list_keeps_the_best_lists() {
 #[test]
 fn the_pipe_reads_the_lists_by_evalue() {
     let full = |qs: i32, qe: i32, score: i32, e_value: f64, oid: u32| {
-        let mut hsp = super::super::blastp_hsp_from_preliminary(&prelim(3, qs, qe, score), e_value);
+        let mut hsp = blastp_hsp_from_preliminary(&prelim(3, qs, qe, score), e_value);
         hsp.s_idx = oid;
         hsp
     };

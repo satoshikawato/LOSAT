@@ -10,7 +10,7 @@
 
 pub mod args;
 pub(crate) use super::psi_profile::in_msa;
-pub use super::psi_profile::{pssm, rounds};
+pub use super::psi_profile::pssm;
 pub use args::PsiblastArgs;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:233-241

@@ -2,6 +2,7 @@ name: Validate acyclic amino-acid search and build the candidate
 on:
   push:
     branches: [experiment/shared-amino-20261213]
+    paths: [.github/workflows/experimental-shared-amino.yml]
 permissions:
   contents: read
 env:
@@ -19,6 +20,8 @@ jobs:
       - name: Audit whole source tree including all program dependencies
         run: |
           set -eo pipefail
+          export PATH="$(ls -d "$RUNNER_TOOL_CACHE"/Python/3.12.*/x64/bin | sort -V | tail -1):$PATH"
+          python3 -V
           git grep -nE 'blastp_hsp_from_preliminary|algorithm::psiblast::(pssm_save|in_pssm|in_msa)' -- LOSAT/src | head -150 || true
           python3 LOSAT/tests/check_program_edges.py --root . --list
           python3 - <<'PYGRAPH'
@@ -39,7 +42,7 @@ jobs:
           (cd LOSAT/tests && python3 -m unittest test_check_program_edges) || failed=1
           exit "$failed"
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 35
     strategy:
       fail-fast: false

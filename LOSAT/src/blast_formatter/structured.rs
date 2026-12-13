@@ -1402,7 +1402,7 @@ impl Document {
                             });
                         }
                     }
-                    let hit = XmlHit::of(names, hit_len(slen));
+                    let hit = XmlHit::of(names, slen);
                     sink.hit(&hit, |hsp_sink| {
                         maker.write_group_hsps(
                             hsp_sink,
@@ -1603,14 +1603,6 @@ fn own_sources<'s>(
     own.iter()
         .map(|&(at, source)| (at, &sources[source], lengths.get(source)))
         .collect()
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:398-399
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:410-411
-/// The `Hit`'s `len` of a subject of length `slen` (`hit_subject`): NCBI's `int` of the length
-/// (`sequence::GetLength`, `GetBioseqLength`), also for a subject of 2^31 letters or more.
-fn hit_len(slen: SubjectPos) -> SubjectPos {
-    SubjectPos::from(slen as i32)
 }
 
 /// The own subject of a hit's Seq-align `at` (`own_sources`) with its declared length, where it is
@@ -1857,7 +1849,7 @@ fn write_held(
         }
         // Each `Hit` is dropped once written.
         for h in hits {
-            let mut hit = XmlHit::of(&h.names, hit_len(h.slen));
+            let mut hit = XmlHit::of(&h.names, h.slen);
             if conflicted {
                 hit.unloaded = true;
             }
@@ -2100,8 +2092,11 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     /// made the sequence map of a Bioseq that declares 4294967295 letters (`MadeMaps::map_length`),
     /// the map's length, or where that throws the names of NCBI's catch
     /// (`SubjectNames::of_lookup_throw`, of the Seq-align id) in place of the subject's own; with the
-    /// length read, whose NCBI `int` the `Hit` writes (`hit_len`; probes `c_dlen_p`, `p_huge`,
-    /// `slen_huge` of agents 5A4 and 5A7).
+    /// length read, which the `Hit` writes at its value, as LOSAT's searches write a subject's
+    /// length: a length of 2^31 letters or more, which NCBI's `int` of it makes negative
+    /// (`<Hit_len>-1</Hit_len>` for a Bioseq that declares 4294967295 letters), is the true one
+    /// (`PD-LOSAT-NCBI-DEFECTS` approved exception 40, Owner 2026-12-10 「Q-LS-HITLEN=A」; probes
+    /// `c_dlen_p`, `p_huge`, `slen_huge` of agents 5A4 and 5A7).
     fn hit_subject(
         &self,
         length: SubjectPos,
@@ -2124,9 +2119,9 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     /// `GetBioseqLength` of the Bioseq `key` (`None`: a database sequence) that declares `length`
     /// letters: where NCBI's scope has made the sequence map of a Bioseq that declares 4294967295
     /// letters (`MadeMaps::map_length`), the map's length (its `TSeqPos`) or the map's exception
-    /// (`Err`), else `length`. Its value, not NCBI's `int` of it: the readers that keep NCBI's
-    /// `int` narrow it (`hit_len`, the query row's frame in `OwnedHsp::set_translated`), and a
-    /// subject's frame counts from it. `what` names the Bioseq in a refusal.
+    /// (`Err`), else `length`. Its value, not NCBI's `int` of it: the query row's frame narrows it
+    /// (`OwnedHsp::set_translated`); a subject's `Hit` length and frame are its value. `what`
+    /// names the Bioseq in a refusal.
     fn bioseq_length(
         &self,
         key: Option<BioseqKey>,

@@ -1003,9 +1003,10 @@ impl Built {
     /// NCBI's `GetTypeInfo` of the type `ty` (none for [`NO_TYPE`]): the class it is, the class
     /// that its aliases lead to, or the class of the elements of an anonymous list (the list's
     /// type information is built on its element's, as a `CRef<>`'s on the type it points to) is
-    /// built; a type of another kind builds no class (`asn_types::class_of`).
+    /// built; a type of another kind builds no class (`asn_types::class_of`, looked up in
+    /// `asn_types::FACTS`).
     pub(crate) fn resolve(&mut self, ty: u16) {
-        self.note(super::class_of(ty));
+        self.note(super::class(ty));
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/classinfo.cpp:289-306
@@ -1014,7 +1015,7 @@ impl Built {
     /// skips its list as the class's one member (`ReadImplicitMember`, `SkipImplicitMember`), whose
     /// type is the list of its elements (`asn_types::element_class_of`).
     pub(crate) fn value(&mut self, ty: u16) {
-        self.note(super::element_class_of(ty));
+        self.note(super::element_class(ty));
     }
 
     /// The member `member` absent where a read passes it (`ReadMissingMember`): an OPTIONAL
@@ -1062,7 +1063,7 @@ impl Built {
     #[cold]
     #[inline(never)]
     pub(crate) fn ahead(&mut self, ty: u16) {
-        set(&mut self.classes, super::class_of(ty));
+        set(&mut self.classes, super::class(ty));
     }
 
     /// The first trailing member of the SEQUENCE `ty` that its reads have passed at its end (0 for
@@ -1085,14 +1086,14 @@ impl Built {
     /// elsewhere (debug builds).
     #[cfg(debug_assertions)]
     pub(crate) fn shadow_resolve(&mut self, ty: u16) {
-        set(&mut self.shadow, super::class_of(ty));
+        set(&mut self.shadow, super::class(ty));
     }
 
     /// [`value`](Self::value) where NCBI's reader asks for it and the hand grammar notes it
     /// elsewhere (debug builds).
     #[cfg(debug_assertions)]
     pub(crate) fn shadow_value(&mut self, ty: u16) {
-        set(&mut self.shadow, super::element_class_of(ty));
+        set(&mut self.shadow, super::element_class(ty));
     }
 
     /// That the classes noted by the hand grammar are those noted where NCBI's reader asks for
@@ -3332,18 +3333,16 @@ pub(super) fn is_missing_value(fail: &Fail) -> bool {
 /// a member's, a CHOICE's and a variant's `start` at once, however deep the value nests.
 #[inline(always)]
 fn in_place(ty: u16, variant: bool) -> bool {
-    match resolved(ty).kind {
-        Kind::Sequence(_) | Kind::List { .. } => false,
-        Kind::Choice(_) => !variant,
-        _ => true,
-    }
+    let place = if variant {
+        super::IN_PLACE_VARIANT
+    } else {
+        super::IN_PLACE_MEMBER
+    };
+    super::FACTS[usize::from(ty)].place & place != 0
 }
 
-/// The type `ty` refers to after its aliases (the index of `resolved(ty)`): the type of its frames
-/// and of the hooks.
-pub(super) fn alias_target(mut ty: u16) -> u16 {
-    while let Kind::Alias(target) = super::type_info(ty).kind {
-        ty = target;
-    }
-    ty
+/// The type `ty` refers to after its aliases (the index of `resolved(ty)`,
+/// [`super::Facts::target`]): the type of its frames and of the hooks.
+pub(super) fn alias_target(ty: u16) -> u16 {
+    super::FACTS[usize::from(ty)].target
 }

@@ -325,8 +325,9 @@ pub(crate) const fn resolved_index(mut ty: u16) -> u16 {
 }
 
 /// The class that NCBI's `GetTypeInfo` of the type `ty` builds (`read::Built::resolve`), at
-/// compile time where `ty` is known then: the class it is, the class that its aliases lead to,
-/// or that of the elements of an anonymous list; [`read::NO_TYPE`] for a type of another kind.
+/// compile time where `ty` is known then ([`class`] where it is known as the value is read): the
+/// class it is, the class that its aliases lead to, or that of the elements of an anonymous list;
+/// [`read::NO_TYPE`] for a type of another kind.
 pub(crate) const fn class_of(mut ty: u16) -> u16 {
     while (ty as usize) < table::TYPES.len() {
         let info = &table::TYPES[ty as usize];
@@ -368,6 +369,75 @@ pub(crate) const fn element_of(ty: u16) -> u16 {
     read::NO_TYPE
 }
 
+/// What a reader asks of the type of each value it reads, for one type of the table ([`FACTS`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Facts {
+    /// The type after its aliases ([`resolved_index`]).
+    pub(crate) target: u16,
+    /// [`class_of`] of the type.
+    pub(crate) class: u16,
+    /// [`element_class_of`] of the type.
+    pub(crate) element_class: u16,
+    /// Where the walk of the typed reader starts a value of the type
+    /// ([`IN_PLACE_MEMBER`], [`IN_PLACE_VARIANT`]; `read::in_place`).
+    pub(crate) place: u8,
+}
+
+/// [`Facts::place`]: a member's value of the type starts where its holder meets it (any type but
+/// a SEQUENCE and a SEQUENCE OF or SET OF, its aliases followed).
+pub(crate) const IN_PLACE_MEMBER: u8 = 1;
+
+/// [`Facts::place`]: a variant's value of the type starts where its CHOICE meets it (any type but
+/// a SEQUENCE, a SEQUENCE OF or SET OF and a CHOICE, its aliases followed).
+pub(crate) const IN_PLACE_VARIANT: u8 = 2;
+
+/// The [`Facts`] of each type of the table, by its index: the walks of the table that the readers
+/// would make per value read ([`resolved_index`], [`class_of`], [`element_class_of`], the kind
+/// that the aliases lead to) made once, at compile time, so that a value looks its type up in one
+/// load ([`resolved`], [`class`], [`element_class`], `read::alias_target`, `read::in_place`).
+pub(crate) static FACTS: [Facts; table::TYPES.len()] = {
+    let mut facts = [Facts {
+        target: 0,
+        class: 0,
+        element_class: 0,
+        place: 0,
+    }; table::TYPES.len()];
+    let mut ty = 0;
+    while ty < facts.len() {
+        let target = resolved_index(ty as u16);
+        let place = match table::TYPES[target as usize].kind {
+            Kind::Sequence(_) | Kind::List { .. } => 0,
+            Kind::Choice(_) => IN_PLACE_MEMBER,
+            _ => IN_PLACE_MEMBER | IN_PLACE_VARIANT,
+        };
+        facts[ty] = Facts {
+            target,
+            class: class_of(ty as u16),
+            element_class: element_class_of(ty as u16),
+            place,
+        };
+        ty += 1;
+    }
+    facts
+};
+
+/// [`class_of`] of the type `ty`, from [`FACTS`] ([`read::NO_TYPE`] for one outside the table).
+#[inline(always)]
+pub(crate) fn class(ty: u16) -> u16 {
+    FACTS
+        .get(usize::from(ty))
+        .map_or(read::NO_TYPE, |facts| facts.class)
+}
+
+/// [`element_class_of`] of the type `ty`, from [`FACTS`] ([`read::NO_TYPE`] for one outside the
+/// table).
+#[inline(always)]
+pub(crate) fn element_class(ty: u16) -> u16 {
+    FACTS
+        .get(usize::from(ty))
+        .map_or(read::NO_TYPE, |facts| facts.element_class)
+}
+
 /// The number of members or variants of the SEQUENCE or CHOICE `ty` (its aliases followed); 0
 /// for another type.
 pub(crate) const fn member_count(ty: u16) -> usize {
@@ -380,14 +450,9 @@ pub(crate) const fn member_count(ty: u16) -> usize {
     0
 }
 
-/// The type `ty` with its aliases followed.
-pub(crate) fn resolved(mut ty: u16) -> &'static TypeInfo {
-    loop {
-        match type_info(ty).kind {
-            Kind::Alias(target) => ty = target,
-            _ => return type_info(ty),
-        }
-    }
+/// The type `ty` with its aliases followed ([`Facts::target`]).
+pub(crate) fn resolved(ty: u16) -> &'static TypeInfo {
+    type_info(FACTS[usize::from(ty)].target)
 }
 
 /// The SEQUENCE and its member that NCBI reads into a delay buffer (`DELAYED`) whose type is

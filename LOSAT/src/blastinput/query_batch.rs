@@ -820,6 +820,68 @@ pub(crate) fn repeated_earlier(records: &[FastaRecord], _program: &'static str) 
     )
 }
 
+/// Item b5-2w of line RG-KB: the input records (ascending) with the version of an accession that a
+/// later record has without one (`believed`: by input record, ascending, the `-parse_deflines`
+/// ids of each record that has them), whose DUST test BLASTN's scopes keep for that later record
+/// (`DustPairs`). A first pass, which hashes nothing, finds whether the records have accessions
+/// both with and without a version: where not (most runs) the list is empty and nothing is kept;
+/// else a second pass keeps the last record of each accession without one, and a third lists.
+pub(crate) fn versions_followed<'a, I>(believed: I) -> Vec<usize>
+where
+    I: IntoIterator<Item = (usize, &'a BelievedIds)>,
+    I::IntoIter: Clone,
+{
+    use crate::seqid::id_scope::version_keys;
+    let believed = believed.into_iter();
+    // Whether the id is one of an accession with a version (`None`: no accession).
+    let versioned = |id: &crate::seqid::ParsedSeqId| {
+        id.textseq()
+            .filter(|text| text.accession.is_some())
+            .map(|text| text.version.is_some())
+    };
+    let forms = believed
+        .clone()
+        .flat_map(|(_, believed)| &believed.ids)
+        .filter_map(versioned)
+        .fold(0u8, |forms, with| forms | 1 << u8::from(with));
+    if forms != 0b11 {
+        return Vec::new();
+    }
+    // The last record with each accession without a version.
+    let mut last_without = rustc_hash::FxHashMap::default();
+    for (input, believed) in believed.clone() {
+        for id in &believed.ids {
+            if versioned(id) != Some(false) {
+                continue;
+            }
+            if let Some((own, _)) = version_keys(id) {
+                last_without.insert(own, input);
+            }
+        }
+    }
+    believed
+        .filter(|&(input, believed)| {
+            believed.ids.iter().any(|id| {
+                versioned(id) == Some(true)
+                    && version_keys(id).is_some_and(|(_, without)| {
+                        last_without.get(&without).is_some_and(|&last| last > input)
+                    })
+            })
+        })
+        .map(|(input, _)| input)
+        .collect()
+}
+
+/// [`versions_followed`] of `records`, every record of the run from its first.
+pub(crate) fn versions_followed_of(records: &[FastaRecord]) -> Vec<usize> {
+    versions_followed(
+        records
+            .iter()
+            .enumerate()
+            .filter_map(|(input, record)| Some((input, record.believed()?))),
+    )
+}
+
 /// The scopes of the query batches of one report, for the refusals of the query-anchored formats
 /// (outfmt 0 to 4; `common::database::refuse_display_ids_of_queries`), one owner for
 /// BLASTN's, BLASTX's, TBLASTN's and TBLASTX's reports where the run reads no Seq-ids of its
@@ -1172,9 +1234,9 @@ pub(crate) struct QueryScopes {
     /// The filtering that reads a batch's letters before its records are set up (BLASTN's,
     /// `with_query_masks`).
     query_masks: QueryMasks,
-    /// BLASTN's DUST (`-dust`: its level, window and linker; `with_dust`), whose test of the record
-    /// with the version of an accession pair decides LOSAT's refusal (`DustPair`).
-    dust: Option<(u32, usize, usize)>,
+    /// BLASTN's DUST (`-dust`; `with_dust`), whose test of the record with the version of an
+    /// accession pair decides LOSAT's refusal (`DustPairs`): `None` with `-dust no`.
+    dust: Option<DustPairs>,
     /// The Seq-ids of the run's searched queries as NCBI's formatter meets them where it holds a
     /// query's report (`HeldIds`, `xml_failing_query`).
     held: HeldIds,
@@ -1665,84 +1727,97 @@ enum SetUpRead {
 /// leaves) each record is read by its own handle, as in every other program (probe `b5w`: cells
 /// `u1`, `1u`, `a_u1Ad`, `a_u1d_nd` exit 0 without a message; `a_u1d`, `a_1ud` the warning and
 /// the failure). WindowMasker and the repeat search make no mapper.
-#[derive(Clone, Copy)]
-struct DustPair {
+/// A record with the version is tested as its batch is added: where the record without it came
+/// before, then; where it comes after (`versions_followed` lists the record), its answer is kept
+/// for that record, so a later batch of the run's one scope (`-subject`) has it whether or not the
+/// records' store still holds the letters (LOSAT_X_BNQPACK drops a batch's letters after its
+/// encoding; decision KB-60-BNQ).
+#[derive(Debug)]
+struct DustPairs {
     /// DUST's level, window and linker.
     dust: (u32, usize, usize),
-    /// What the set-up reads of each record: DUST reads its interval on its strand.
-    reading: SetUpReading,
-    /// The input record of the scope's first record.
-    scope_input: usize,
+    /// The input records that `versions_followed` lists (ascending): those with the version of an
+    /// accession that a later record has without one.
+    followed: Vec<usize>,
+    /// Of those added, each searched one whose letters DUST masks, by the key of each of its
+    /// accessions with a version (`version_key`) and its input record: ascending, so a record
+    /// without the version asks the range of its scope.
+    masked: std::collections::BTreeSet<(u64, usize)>,
 }
 
-impl DustPair {
-    /// Of the ids `ids` of the record `record` (its number in `scope`, which holds it), one of an
-    /// accession whose other form (with or without a version) another record of the scope has,
-    /// where DUST masks letters of a searched record with the version of the pair, and whether
-    /// LOSAT read those letters (`false`: `record_of` does not hold an earlier record with the
-    /// version, which may be masked). `None` for a record of no such pair.
-    fn refusal<'i, 'f>(
-        self,
-        scope: &QueryScope,
-        ids: &'i [crate::seqid::ParsedSeqId],
-        record: usize,
+impl DustPairs {
+    /// Notes the record `input` (with the ids `ids`) as its batch is added where `followed` lists
+    /// it: whether DUST masks its letters where it is searched (`record_of`).
+    fn note<'f>(
+        &mut self,
+        input: usize,
+        ids: &[crate::seqid::ParsedSeqId],
+        reading: SetUpReading,
         record_of: &impl Fn(usize) -> Option<(&'f FastaRecord, bool)>,
-    ) -> Option<(&'i crate::seqid::ParsedSeqId, bool)> {
-        use crate::seqid::id_scope::version_key;
-        // Whether DUST masks letters of the record `record` of the scope, where it is searched;
-        // `None` where `record_of` does not hold it.
-        let masked = |record: usize| {
-            record_of(self.scope_input + record)
-                .map(|(held, searched)| searched && self.masks(held.seq()))
-        };
+    ) {
+        if self.followed.binary_search(&input).is_err() || !self.masks(input, reading, record_of) {
+            return;
+        }
         for id in ids {
-            let Some(other) = version_key(id, false) else {
-                continue;
-            };
-            // The first other record with the other form, and whether another has it too.
-            let Some((first, several)) = scope
-                .index
-                .holders(other)
-                .filter(|&(first, _)| first != record)
-            else {
-                continue;
-            };
-            let found = if id.textseq().is_some_and(|text| text.version.is_some()) {
-                masked(record)
-            } else {
-                // The earlier records with the version: the first, and each that has it.
-                let mut found = masked(first);
-                for earlier in (first + 1..record).filter(|_| several) {
-                    if found != Some(false) {
-                        break;
-                    }
-                    found = record_of(self.scope_input + earlier).map(|(held, searched)| {
-                        searched
-                            && held.believed().is_some_and(|believed| {
-                                believed
-                                    .ids
-                                    .iter()
-                                    .any(|held| version_key(held, true) == Some(other))
-                            })
-                            && self.masks(held.seq())
-                    });
-                }
-                found
-            };
-            match found {
-                Some(false) => {}
-                known => return Some((id, known.is_some())),
+            if let Some(key) = crate::seqid::id_scope::version_key(id, true)
+                .filter(|_| id.textseq().is_some_and(|text| text.version.is_some()))
+            {
+                self.masked.insert((key, input));
             }
         }
-        None
     }
 
-    /// Whether DUST finds an interval in the record of the letters `letters` as NCBI's set-up
-    /// reads it (`coordination::apply_dust_masking`): its `-query_loc` interval, on `-strand minus`
-    /// the interval's reverse complement.
-    fn masks(self, letters: &[u8]) -> bool {
+    /// Of the ids `ids` of the input record `input` (`record`, its number in `scope`, which holds
+    /// it), one of an accession whose other form (with or without a version) another record of
+    /// the scope has, where DUST masks letters of a searched record with the version of the pair:
+    /// this one (`record_of`), or one before it in the scope (`masked`). `None` for a record of no
+    /// such pair.
+    fn refusal<'i, 'f>(
+        &self,
+        scope: &QueryScope,
+        ids: &'i [crate::seqid::ParsedSeqId],
+        (input, record): (usize, usize),
+        reading: SetUpReading,
+        record_of: &impl Fn(usize) -> Option<(&'f FastaRecord, bool)>,
+    ) -> Option<&'i crate::seqid::ParsedSeqId> {
+        use crate::seqid::id_scope::version_key;
+        ids.iter().find(|id| {
+            let Some(other) = version_key(id, false) else {
+                return false;
+            };
+            // Another record of the scope has the other form.
+            let first = scope.index.first_holder(other);
+            if first.is_none_or(|first| first == record) {
+                return false;
+            }
+            if id.textseq().is_some_and(|text| text.version.is_some()) {
+                self.masks(input, reading, record_of)
+            } else {
+                let scope_start = input - record;
+                self.masked
+                    .range((other, scope_start)..(other, input))
+                    .next()
+                    .is_some()
+            }
+        })
+    }
+
+    /// Whether DUST finds an interval in the input record `input` where it is searched, as NCBI's
+    /// set-up reads it (`coordination::apply_dust_masking`; `record_of`, which holds every record
+    /// of the batch being added): its `-query_loc` interval, on `-strand minus` the interval's
+    /// reverse complement.
+    fn masks<'f>(
+        &self,
+        input: usize,
+        reading: SetUpReading,
+        record_of: &impl Fn(usize) -> Option<(&'f FastaRecord, bool)>,
+    ) -> bool {
         use crate::blastinput::seq_range::{record_interval, RecordInterval};
-        let letters = match self.reading.query_range {
+        let Some((record, true)) = record_of(input) else {
+            return false;
+        };
+        let letters = record.seq();
+        let letters = match reading.query_range {
             Some(range) => match record_interval(&range, letters.len()) {
                 RecordInterval::Letters { from, to } => &letters[from..=to],
                 RecordInterval::Empty | RecordInterval::PastEnd => return false,
@@ -1751,7 +1826,7 @@ impl DustPair {
         };
         let (level, window, linker) = self.dust;
         let masker = crate::utils::dust::DustMasker::new(level, window, linker);
-        if self.reading.strand == crate::algorithm::blastn::args::QueryStrand::Minus {
+        if reading.strand == crate::algorithm::blastn::args::QueryStrand::Minus {
             let reverse = crate::algorithm::blastn::lookup::reverse_complement(letters);
             !masker.mask_sequence(&reverse).is_empty()
         } else {
@@ -2515,9 +2590,19 @@ impl QueryScopes {
     }
 
     /// With `dust`, BLASTN's DUST (`DustSpec::params`: `None` with `-dust no`), whose test of the
-    /// letters of a record decides LOSAT's refusal of an accession pair (`DustPair`).
-    pub(crate) fn with_dust(mut self, dust: Option<(u32, usize, usize)>) -> Self {
-        self.dust = dust;
+    /// letters of a record decides LOSAT's refusal of an accession pair (`DustPairs`), and
+    /// `followed`, the run's `versions_followed` (asked only with `dust`, before the first batch is
+    /// added).
+    pub(crate) fn with_dust(
+        mut self,
+        dust: Option<(u32, usize, usize)>,
+        followed: impl FnOnce() -> Vec<usize>,
+    ) -> Self {
+        self.dust = dust.map(|dust| DustPairs {
+            dust,
+            followed: followed(),
+            masked: std::collections::BTreeSet::new(),
+        });
         self
     }
 
@@ -2680,27 +2765,13 @@ impl QueryScopes {
         skipped: &[bool],
         first_searched: usize,
     ) -> anyhow::Result<()> {
-        self.add_batch_after((&[][..], &[][..]), records, skipped, first_searched)
-    }
-
-    /// `add_batch` of a batch after the input records `earlier` (from the run's first input
-    /// record, with whether a `-query_loc` range skips each), whose letters BLASTN's test of an
-    /// accession pair reads where one scope spans the run (`DustPair`): empty where the caller
-    /// no longer holds them.
-    pub(crate) fn add_batch_after(
-        &mut self,
-        earlier: (&[FastaRecord], &[bool]),
-        records: &[FastaRecord],
-        skipped: &[bool],
-        first_searched: usize,
-    ) -> anyhow::Result<()> {
         let start = self.input_records;
         let record_of = |input: usize| {
-            match input.checked_sub(start) {
-                Some(at) => records.get(at).zip(skipped.get(at)),
-                None => earlier.0.get(input).zip(earlier.1.get(input)),
-            }
-            .map(|(record, &skipped)| (record, !skipped))
+            let at = input.checked_sub(start)?;
+            records
+                .get(at)
+                .zip(skipped.get(at))
+                .map(|(record, &skipped)| (record, !skipped))
         };
         self.add_batch_records(
             records
@@ -2760,7 +2831,8 @@ impl QueryScopes {
     /// batch's start only for a query whose ids may match an earlier one: `Meets` other than
     /// `Meets::New`, or another form of an earlier id, `QueryScope::add_version_form`).
     /// `record_of`: an input record of the run (by its number) and whether it is searched, for
-    /// BLASTN's test of an accession pair (`DustPair`); `None` where the caller does not hold it.
+    /// BLASTN's test of an accession pair (`DustPairs`), which asks it of the batch's records only
+    /// (every caller with `with_dust` holds them).
     pub(crate) fn add_batch_records<'r, 'f>(
         &mut self,
         records: impl IntoIterator<
@@ -2892,25 +2964,23 @@ impl QueryScopes {
                 };
             }
             // BLASTN's pair of an accession with and without a version whose record with the
-            // version DUST masks (`DustPair`): refused as a record NCBI's set-up does not read as
+            // version DUST masks (`DustPairs`): refused as a record NCBI's set-up does not read as
             // the others.
-            let pair = believed.filter(|_| other_form && !unexplained);
-            if let (Some(believed), Some(dust)) = (pair, self.dust) {
-                let test = DustPair {
-                    dust,
-                    reading,
-                    scope_input: self.scope_input,
+            if let (Some(believed), Some(pairs)) = (believed, self.dust.as_mut()) {
+                let input = self.scope_input + before + place;
+                pairs.note(input, &believed.ids, reading, &record_of);
+                let refusal = if other_form && !unexplained {
+                    let at = (input, before + place);
+                    pairs.refusal(scope, &believed.ids, at, reading, &record_of)
+                } else {
+                    None
                 };
-                if let Some(refusal) =
-                    test.refusal(scope, &believed.ids, before + place, &record_of)
-                {
+                if let Some(id) = refusal {
                     unexplained = true;
                     reads = None;
                     message.get_or_insert_with(|| {
-                        crate::blastinput::fasta_reader::believed::dust_pair_refusal(
-                            refusal, self.name,
-                        )
-                        .to_string()
+                        crate::blastinput::fasta_reader::believed::dust_pair_refusal(id, self.name)
+                            .to_string()
                     });
                 }
             }

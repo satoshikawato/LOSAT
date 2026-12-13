@@ -283,54 +283,86 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
 
 // Item b5-2w of line RG-KB (NCBI BLAST+ 2.17.0, probe `b5w`): BLASTN's two queries of one scope
 // with an accession with and without a version are refused only where DUST masks letters of the
-// searched record with the version (`DustPair`: NCBI writes a warning of its scope, cells `a_u1d`,
+// searched record with the version (`DustPairs`: NCBI writes a warning of its scope, cells `a_u1d`,
 // or reads the other record's letters, `a_1ud`), either way round, in one batch or across the
 // batches of the run's one scope (`-subject`, outfmt 5); with `-dust no` (`a_u1d_nd`), where DUST
 // masks only the record without the version (`a_u1Ad`) or nothing (`u1`, `1u`), or where a
-// `-query_loc` range skips the record with the version, both are searched.
+// `-query_loc` range skips the record with the version, both are searched. Across batches each
+// batch gives its own records alone, as the LOSAT_X_BNQPACK store holds them (decision
+// KB-60-BNQ): the answer is the one batch's. Before that decision, a record without the version
+// whose earlier record with it was in an earlier batch was refused whether or not DUST masked it
+// (`LOSAT no longer holds the letters`): the fourth, fifth and last cases failed, and the second
+// and sixth gave that message.
 #[test]
 fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() {
-    use super::{QueryScopeSpan, QueryScopes};
+    use super::{versions_followed_of, QueryScopeSpan, QueryScopes};
     let low: &str = &"A".repeat(100);
-    let two = |first: (&str, &str), second: (&str, &str)| {
-        parsed_records(
-            format!(
-                ">{} a\n{}\n>{} b\n{}\n",
-                first.0, first.1, second.0, second.1
-            )
-            .as_bytes(),
-        )
+    let records_of = |records: &[(&str, &str)]| {
+        let mut fasta = String::new();
+        for (at, (id, letters)) in records.iter().enumerate() {
+            fasta.push_str(&format!(">{id} r{at}\n{letters}\n"));
+        }
+        parsed_records(fasta.as_bytes())
     };
     let (unversioned, versioned) = ("gb|KCW91004|", "gb|KCW91004.1|");
+    let (second, other) = ("gb|KCW91004.2|", "gb|KCW91005.1|");
     let dust = Some((20, 64, 1));
     for (records, refused) in [
-        (two((unversioned, "ACGT"), (versioned, low)), true),
-        (two((versioned, low), (unversioned, "ACGT")), true),
-        (two((unversioned, low), (versioned, "ACGT")), false),
-        (two((versioned, "ACGT"), (unversioned, low)), false),
-        (two((versioned, "ACGT"), (unversioned, "ACGT")), false),
+        (records_of(&[(unversioned, "ACGT"), (versioned, low)]), true),
+        (records_of(&[(versioned, low), (unversioned, "ACGT")]), true),
+        (
+            records_of(&[(unversioned, low), (versioned, "ACGT")]),
+            false,
+        ),
+        (
+            records_of(&[(versioned, "ACGT"), (unversioned, low)]),
+            false,
+        ),
+        (
+            records_of(&[(versioned, "ACGT"), (unversioned, "ACGT")]),
+            false,
+        ),
+        // Of two records with a version before the one without it, the second masked.
+        (
+            records_of(&[(versioned, "ACGT"), (second, low), (unversioned, "ACGT")]),
+            true,
+        ),
+        // A masked record with a version of another accession.
+        (
+            records_of(&[(other, low), (versioned, "ACGT"), (unversioned, "ACGT")]),
+            false,
+        ),
     ] {
-        let version_first = records[0].believed().unwrap().ids[0]
-            .textseq()
-            .unwrap()
-            .version
-            .is_some();
+        let count = records.len();
+        // The record with a version that DUST tests (the one masked where the pair is refused).
+        let tested = records
+            .iter()
+            .position(|record| record.seq().len() == low.len())
+            .unwrap_or(0);
+        let followed = || versions_followed_of(&records);
         let one_batch = |dust, skipped: &[bool]| {
             QueryScopes::new(QueryScopeSpan::Batch, "BLASTN")
-                .with_dust(dust)
+                .with_dust(dust, followed)
                 .add_batch(&records, skipped, 0)
         };
-        let added = one_batch(dust, &[false; 2]);
-        // `-dust no`, or a `-query_loc` range that skips the record with the version.
-        one_batch(None, &[false; 2]).unwrap();
-        one_batch(dust, &[version_first, !version_first]).unwrap();
-        // Two batches of the run's one scope, with the earlier records' letters: as one batch.
-        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_dust(dust);
-        run.add_batch(&records[..1], &[false], 0).unwrap();
-        let after = run.add_batch_after((&records[..1], &[false][..]), &records[1..], &[false], 1);
+        let added = one_batch(dust, &vec![false; count]);
+        // `-dust no`, or a `-query_loc` range that skips the masked record.
+        one_batch(None, &vec![false; count]).unwrap();
+        let mut skipped = vec![false; count];
+        skipped[tested] = true;
+        if refused {
+            one_batch(dust, &skipped).unwrap();
+        }
+        // A batch for each record in the run's one scope, each with its own letters alone.
+        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_dust(dust, followed);
+        let mut apart = Ok(());
+        for (input, record) in records.iter().enumerate() {
+            let batch = run.add_batch(std::slice::from_ref(record), &[false], input);
+            apart = apart.and(batch);
+        }
         assert_eq!(added.is_err(), refused, "{added:?}");
-        assert_eq!(after.is_err(), refused, "{after:?}");
-        for error in [added, after].into_iter().filter_map(Result::err) {
+        assert_eq!(apart.is_err(), refused, "{apart:?}");
+        for error in [added, apart].into_iter().filter_map(Result::err) {
             let error = error.to_string();
             assert!(error.contains("with and without a version"), "{error}");
             assert!(
@@ -338,29 +370,33 @@ fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() 
                 "{error}"
             );
         }
-        // Without the earlier records' letters: refused where the record with the version is the
-        // earlier one, whose letters DUST may mask.
-        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_dust(dust);
-        run.add_batch(&records[..1], &[false], 0).unwrap();
-        let unheld = run.add_batch(&records[1..], &[false], 1);
-        match (version_first, refused) {
-            (true, _) => {
-                let error = unheld.unwrap_err().to_string();
-                assert!(
-                    error.contains("LOSAT no longer holds the letters"),
-                    "{error}"
-                );
-            }
-            (false, true) => {
-                let error = unheld.unwrap_err().to_string();
-                assert!(
-                    error.contains("DUST masks letters of the one with"),
-                    "{error}"
-                );
-            }
-            (false, false) => unheld.unwrap(),
-        }
     }
+}
+
+// Item b5-2w of line RG-KB: the records with an accession with a version that a later record has
+// without one, ascending, once each; none where no record has an accession without a version.
+#[test]
+fn the_records_with_a_version_followed_by_one_without_are_listed() {
+    use super::versions_followed_of;
+    let list = |fasta: &[u8]| versions_followed_of(&parsed_records(fasta));
+    let (a1, a2, a, b1) = (
+        "gb|KCW91004.1|",
+        "gb|KCW91004.2|",
+        "gb|KCW91004|",
+        "gb|KCW91005.1|",
+    );
+    let fasta = |ids: &[&str]| {
+        let mut fasta = String::new();
+        for id in ids {
+            fasta.push_str(&format!(">{id} t\nACGT\n"));
+        }
+        fasta
+    };
+    assert_eq!(list(fasta(&[a1, b1, a, a2]).as_bytes()), [0]);
+    assert_eq!(list(fasta(&[a, a1, a2, a]).as_bytes()), [1, 2]);
+    assert!(list(fasta(&[a1, a1]).as_bytes()).is_empty());
+    assert!(list(fasta(&[a, a1]).as_bytes()).is_empty());
+    assert!(list(fasta(&["q1", a]).as_bytes()).is_empty());
 }
 
 /// Whether nothing of a scope of one batch stays in the scope being added once its batch is

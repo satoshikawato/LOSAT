@@ -187,7 +187,7 @@ fn a_version_or_a_chain_tells_two_ids_apart() {
 }
 
 // NCBI BLAST+ 2.17.0 (`db.pd.*.ver`; probe `b5w` of line RG-KB item b5-2w): BLASTN warns only
-// where DUST masks letters of the record with the version (`query_batch::DustPair`), which
+// where DUST masks letters of the record with the version (`query_batch::DustPairs`), which
 // `one_scope` does not filter: two records in every program.
 #[test]
 fn an_accession_with_and_without_a_version_is_two_queries() {

@@ -103,6 +103,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use crate::algorithm::blastn::coordination::QueryLetters;
 use crate::algorithm::blastn::hsp::BlastnOutputFormat;
 use crate::blastinput::earlier_records::EarlierRecords;
+use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::{
     FastaInputSource, FastaRecord, ParseErrorCode, QueryEnd, ReadError, RecordSource,
 };
@@ -343,6 +344,26 @@ impl Store {
                 })
                 .collect()
         }))
+    }
+
+    /// Item b5-2w of line RG-KB: `query_batch::versions_followed` of every record, asked before
+    /// the loop takes any (`run::blastn_query_scopes`), without unpacking any letters.
+    pub(super) fn versions_followed(&self) -> Vec<usize> {
+        use crate::blastinput::query_batch::versions_followed;
+        if let Some(parts) = &self.parts {
+            let held = parts.lock().unwrap_or_else(PoisonError::into_inner);
+            let parts = held.parts.iter().map(|(first, part)| (*first, part));
+            return versions_followed(believed_in_parts(parts));
+        }
+        let left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        let taken = left.taken;
+        versions_followed(
+            left.records
+                .as_slice()
+                .iter()
+                .enumerate()
+                .filter_map(|(at, record)| Some((taken + at, record.believed()?))),
+        )
     }
 
     /// The query input (every record searched whole).
@@ -772,22 +793,24 @@ fn counted_id(id: &str, id_prefix: &str, n: usize) -> bool {
 /// later record repeats (`query_batch::repeated_earlier_ids`), without unpacking any letters.
 pub(super) fn repeated_earlier_in_parts(parts: &[Part]) -> Vec<usize> {
     let total: usize = parts.iter().map(Part::len).sum();
-    let iter = parts
-        .iter()
-        .scan(0usize, |first, part| {
-            let base = *first;
-            *first += part.len();
-            Some((base, part))
+    let parts = parts.iter().scan(0usize, |first, part| {
+        let base = *first;
+        *first += part.len();
+        Some((base, part))
+    });
+    crate::blastinput::query_batch::repeated_earlier_ids(believed_in_parts(parts), total)
+}
+
+/// The `-parse_deflines` ids of the records of `parts` (each with the input record of its first)
+/// that have them, by input record, without unpacking any letters.
+fn believed_in_parts<'p>(
+    parts: impl Iterator<Item = (usize, &'p Part)> + Clone,
+) -> impl Iterator<Item = (usize, &'p BelievedIds)> + Clone {
+    parts.flat_map(|(first, part)| {
+        part.special.iter().filter_map(move |(at, _, source)| {
+            Some((first + *at, source.as_deref()?.believed.as_deref()?))
         })
-        .flat_map(|(base, part)| {
-            part.special.iter().filter_map(move |(at, _, source)| {
-                source
-                    .as_deref()
-                    .and_then(|source| source.believed.as_deref())
-                    .map(|believed| (base + *at, believed))
-            })
-        });
-    crate::blastinput::query_batch::repeated_earlier_ids(iter, total)
+    })
 }
 
 /// EXPERIMENT (LOSAT_X_BNQPARTS): `x_read_queries_packed` into parts of at most `PART_BYTES` bytes

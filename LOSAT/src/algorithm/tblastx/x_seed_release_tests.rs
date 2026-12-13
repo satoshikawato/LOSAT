@@ -226,8 +226,8 @@ fn the_release_adds_one_to_the_counter_of_its_state() {
 /// A lookup table without entries (every field of the type is public).
 fn empty_lookup() -> BlastAaLookupTable {
     BlastAaLookupTable {
-        backbone: Vec::new(),
-        overflow: Vec::new(),
+        backbone: Vec::new().into(),
+        overflow: Vec::new().into(),
         pv: Vec::new(),
         frame_bases: Vec::new(),
         num_contexts: 0,

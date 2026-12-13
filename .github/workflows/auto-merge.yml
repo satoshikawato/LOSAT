@@ -1,61 +1,255 @@
 name: Auto-merge
 
-# Turns on GitHub auto-merge (merge commit, as for the repository's other merges) for every pull
-# request of this repository that is opened as ready, reopened, or marked ready for review. The
-# pull request then merges by itself as soon as the required checks of its base pass: for dev
-# (the integration branch every work pull request targets) `rust`, `fast output regressions` and
-# `web result`; for main (the promotion pull request of dev) also `platform checks result`. The
-# rulesets are set by the repository owner. Draft pull requests are skipped until they are marked
-# ready; pull requests from forks are never touched. Nor are Dependabot's pull requests into main
-# (its security updates; Owner 2026-12-05, Q-DEPMAIN=A): from the promotion's merge until the
-# release's tag nothing may merge into main but the release documents (RELEASE.md, "Publish"), so
-# the maintainer merges or closes each one (closes it once dev has the update, which then reaches
-# main with the next promotion). Dependabot's pull requests into dev (its version updates,
-# .github/dependabot.yml) are armed as any other. "Disable auto-merge" on a pull request's page
-# turns it off again.
+# Turns on GitHub auto-merge (merge commit, as for the repository's other merges) for eligible
+# pull requests of this repository once they are opened as ready, reopened, or marked ready for
+# review (.github/workflows/auto-merge-trigger.yml). The pull request then merges by itself as soon
+# as the required checks of its base pass: for dev (`rust`, `fast output regressions` and
+# `web result`), and for main (`platform checks result` as well).
 #
-# The job runs on pull_request and does not check out pull-request code. It ran on
-# pull_request_target before: GitHub blocks that event by default in public repositories from
-# 2026-12-02 (changelog of 2026-11-02), and from 2026-12-03 every run of this file on it ended in
-# startup_failure. A pull_request run takes this file from the pull request's merge commit, that is,
-# as it is on the base branch (with any change the branch makes to it): a pull request into dev
-# follows dev's copy whatever the age of its branch, and one into main follows main's copy. This
-# change reached dev on 2026-12-05 (#1940) and main by a pull request of its own ahead of the
-# promotion of dev: GitHub takes the file of a pull_request_target run from the default branch
-# (main) whatever the pull request's base, so until then main's old copy started a run for every
-# pull request, which ended in startup_failure. From then on a Dependabot pull request into main
-# is skipped; one armed before then keeps its auto-merge. A pull request opened or marked ready
-# before this change reached its base got no run: arm it by hand. GitHub starts no
-# pull_request run while a pull request has a merge conflict: one opened or marked ready with a
-# conflict is armed by hand once the conflict is resolved (`gh pr merge --auto --merge <number>`).
-# The token of a run that Dependabot started is read-only unless the workflow asks for more, as
-# `permissions` below does.
+# Privilege boundary (Owner 2026-12-11):
+# - GitHub blocks pull_request_target by default in public repositories since 2026-12-02, and a
+#   pull_request job runs the workflow file from the pull request's merge commit. Running the
+#   token-bearing job here on workflow_run ensures GitHub always executes main's trusted workflow
+#   file under refs/heads/main without checking out pull-request code, and allows secrets to live
+#   in the `automerge` GitHub Environment restricted to `main`.
+# - Automatic runs (workflow_run) refuse to arm auto-merge on any pull request that adds, edits,
+#   renames, or deletes files under `.github/`, or whose file list reaches GitHub's 3,000-file REST
+#   cap; a maintainer reviews workflow changes and merges or dispatches `workflow_dispatch` on main.
+# - Fork pull requests, draft pull requests, and Dependabot pull requests targeting `main`
+#   (Owner 2026-12-05) are never armed. Dependabot version updates targeting `dev` are armed when
+#   they do not touch `.github/`.
 #
-# With the default github.token the merge is made by github-actions[bot], and GitHub starts no
-# workflow for a push made with that token, so the `push` runs of ci.yml and web.yml on main would
-# not happen. A secret AUTO_MERGE_TOKEN (a token of the repository owner with contents and
-# pull-requests write access to this repository) avoids that: it is used when it exists, except in
-# a run that Dependabot started, which sees Dependabot's secrets only.
+# Merge token precedence:
+# 1. Short-lived GitHub App installation token (`AUTOMERGE_APP_ID` + `AUTOMERGE_APP_PRIVATE_KEY`
+#    scoped to `contents: write` and `pull_requests: write` on this repository), so merges start
+#    downstream `push` runs without storing a long-lived personal access token.
+# 2. `AUTO_MERGE_TOKEN` during transition until the GitHub App is configured.
+# 3. `github.token` fallback.
 on:
-  pull_request:
-    types: [opened, reopened, ready_for_review]
+  workflow_run:
+    workflows: [Auto-merge trigger]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to arm auto-merge on
+        required: true
+        type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   auto-merge:
     name: enable auto-merge
     if: >-
-      github.event.pull_request.draft == false &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      !(github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.base.ref == 'main')
-    runs-on: ubuntu-latest
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: automerge
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Enable auto-merge (merge commit)
         env:
-          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: gh pr merge --auto --merge --repo "$GITHUB_REPOSITORY" "$PR_NUMBER"
+          DEFAULT_GH_TOKEN: ${{ github.token }}
+          FALLBACK_PAT: ${{ secrets.AUTO_MERGE_TOKEN }}
+          APP_ID: ${{ secrets.AUTOMERGE_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          API_URL: ${{ github.api_url }}
+          WR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WR_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WR_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          DISPATCH_PR: ${{ inputs.pr_number }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          import urllib.request
+
+          MAX_PR_FILES = 3000
+
+          def b64url(data: bytes) -> str:
+              return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+          def mint_app_token(api_url: str, repo: str, app_id: str, pem: str) -> str:
+              now = int(time.time())
+              header = b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
+              payload = b64url(
+                  json.dumps({"iat": now - 60, "exp": now + 540, "iss": app_id.strip()}, separators=(",", ":")).encode()
+              )
+              signing_input = f"{header}.{payload}".encode("ascii")
+              with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=True) as kf:
+                  kf.write(pem.strip() + "\n")
+                  kf.flush()
+                  sig = subprocess.run(
+                      ["openssl", "dgst", "-sha256", "-sign", kf.name],
+                      input=signing_input,
+                      capture_output=True,
+                      check=True,
+                  ).stdout
+              jwt_token = f"{header}.{payload}.{b64url(sig)}"
+              base_headers = {
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {jwt_token}",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "losat-auto-merge",
+              }
+              req_inst = urllib.request.Request(f"{api_url}/repos/{repo}/installation", headers=base_headers)
+              with urllib.request.urlopen(req_inst, timeout=30) as resp:
+                  inst_id = json.loads(resp.read().decode("utf-8"))["id"]
+              repo_short = repo.split("/", 1)[1]
+              body = json.dumps(
+                  {
+                      "repositories": [repo_short],
+                      "permissions": {"contents": "write", "pull_requests": "write"},
+                  }
+              ).encode("utf-8")
+              req_tok = urllib.request.Request(
+                  f"{api_url}/app/installations/{inst_id}/access_tokens",
+                  data=body,
+                  headers={**base_headers, "Content-Type": "application/json"},
+                  method="POST",
+              )
+              with urllib.request.urlopen(req_tok, timeout=30) as resp:
+                  return json.loads(resp.read().decode("utf-8"))["token"]
+
+          def gh_json(args: list[str], token: str):
+              env = {**os.environ, "GH_TOKEN": token, "GH_PROMPT_DISABLED": "1"}
+              out = subprocess.run(["gh", *args], env=env, capture_output=True, text=True, check=True).stdout
+              return json.loads(out)
+
+          def touches_dot_github(path: str | None) -> bool:
+              if not path:
+                  return False
+              cleaned = path.lstrip("/")
+              return cleaned == ".github" or cleaned.startswith(".github/")
+
+          def candidate_pr_numbers(repo: str, event_name: str, read_token: str) -> list[int]:
+              if event_name == "workflow_dispatch":
+                  raw = os.environ.get("DISPATCH_PR", "").strip()
+                  if not raw.isdigit() or int(raw) <= 0:
+                      raise SystemExit(f"invalid pr_number input: {raw!r}")
+                  return [int(raw)]
+              if os.environ.get("WR_HEAD_REPO", "") != repo:
+                  print("Skipping workflow_run from outside this repository.")
+                  return []
+              head_sha = os.environ.get("WR_HEAD_SHA", "").strip()
+              head_branch = os.environ.get("WR_HEAD_BRANCH", "").strip()
+              if not head_sha or not head_branch:
+                  print("Skipping workflow_run with empty head_sha or head_branch.")
+                  return []
+              owner = repo.split("/", 1)[0]
+              pulls = gh_json(
+                  ["api", f"repos/{repo}/pulls?state=open&head={owner}:{head_branch}&per_page=100"],
+                  read_token,
+              )
+              return [int(p["number"]) for p in pulls if p.get("head", {}).get("sha") == head_sha]
+
+          def eligible_to_arm(repo: str, pr_num: int, event_name: str, read_token: str) -> bool:
+              pr = gh_json(["api", f"repos/{repo}/pulls/{pr_num}"], read_token)
+              if pr.get("state") != "open":
+                  print(f"Skipping PR #{pr_num}: state is {pr.get('state')!r}.")
+                  return False
+              if pr.get("draft", True):
+                  print(f"Skipping PR #{pr_num}: pull request is still a draft.")
+                  return False
+              head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
+              if head_repo != repo:
+                  print(f"Skipping PR #{pr_num}: head repository {head_repo!r} is not {repo!r}.")
+                  return False
+              if event_name == "workflow_run":
+                  want_sha = os.environ.get("WR_HEAD_SHA", "").strip()
+                  actual_sha = (pr.get("head") or {}).get("sha", "")
+                  if actual_sha != want_sha:
+                      print(f"Skipping PR #{pr_num}: head moved from {want_sha[:9]} to {actual_sha[:9]}.")
+                      return False
+              login = (pr.get("user") or {}).get("login", "")
+              base_ref = (pr.get("base") or {}).get("ref", "")
+              if login == "dependabot[bot]" and base_ref == "main":
+                  print(f"Skipping PR #{pr_num}: Dependabot pull requests targeting main are not auto-merged.")
+                  return False
+              if event_name == "workflow_run":
+                  expected_count = int(pr.get("changed_files") or 0)
+                  if expected_count >= MAX_PR_FILES:
+                      print(
+                          f"Skipping PR #{pr_num}: changes {expected_count} files (at or above REST listing cap {MAX_PR_FILES}); "
+                          "arm auto-merge manually after review."
+                      )
+                      return False
+                  pages = gh_json(
+                      ["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr_num}/files?per_page=100"],
+                      read_token,
+                  )
+                  entries = [item for page in pages for item in page]
+                  if len(entries) != expected_count:
+                      print(
+                          f"Skipping PR #{pr_num}: listed {len(entries)} files but PR reports {expected_count}; "
+                          "arm auto-merge manually after review."
+                      )
+                      return False
+                  protected = sorted(
+                      {
+                          p
+                          for entry in entries
+                          for p in (entry.get("filename"), entry.get("previous_filename"))
+                          if touches_dot_github(p)
+                      }
+                  )
+                  if protected:
+                      shown = ", ".join(protected[:5])
+                      print(
+                          f"Skipping PR #{pr_num}: modifies .github/ ({shown}); "
+                          "a maintainer merges or dispatches auto-merge on main after review."
+                      )
+                      return False
+              if pr.get("auto_merge") is not None:
+                  print(f"Auto-merge is already enabled on PR #{pr_num}.")
+                  return False
+              return True
+
+          def select_merge_token(api_url: str, repo: str) -> tuple[str, str]:
+              app_id = os.environ.get("APP_ID", "").strip()
+              app_key = os.environ.get("APP_PRIVATE_KEY", "").strip()
+              if app_id and app_key:
+                  return mint_app_token(api_url, repo, app_id, app_key), "GitHub App installation token"
+              pat = os.environ.get("FALLBACK_PAT", "").strip()
+              if pat:
+                  return pat, "AUTO_MERGE_TOKEN"
+              return os.environ["DEFAULT_GH_TOKEN"], "github.token"
+
+          def main() -> int:
+              repo = os.environ["REPO"]
+              api_url = os.environ.get("API_URL", "https://api.github.com").rstrip("/")
+              event_name = os.environ["EVENT_NAME"]
+              read_token = os.environ["DEFAULT_GH_TOKEN"]
+              candidates = candidate_pr_numbers(repo, event_name, read_token)
+              if not candidates:
+                  print("No matching open pull request requires auto-merge.")
+                  return 0
+              to_arm = [n for n in candidates if eligible_to_arm(repo, n, event_name, read_token)]
+              if not to_arm:
+                  return 0
+              merge_token, source = select_merge_token(api_url, repo)
+              env = {**os.environ, "GH_TOKEN": merge_token, "GH_PROMPT_DISABLED": "1"}
+              for pr_num in to_arm:
+                  subprocess.run(
+                      ["gh", "pr", "merge", "--auto", "--merge", "--repo", repo, str(pr_num)],
+                      env=env,
+                      check=True,
+                  )
+                  print(f"Enabled auto-merge on PR #{pr_num} ({source}).")
+              return 0
+
+          sys.exit(main())
+          PY

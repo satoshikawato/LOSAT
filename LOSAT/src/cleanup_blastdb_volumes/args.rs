@@ -365,11 +365,21 @@ fn fill_text(text: &str, max_width: isize) -> String {
     out
 }
 
-/// Version line printed by `-version`, wrapped with `argparse.HelpFormatter`'s width
-/// (`max(columns - 2, 11)`): uses LOSAT's version in place of NCBI's script version
-/// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 14).
+/// NCBI's version of the script (`VERSION`), which its `-version` prints after its name.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:40
+const NCBI_SCRIPT_VERSION: &str = "1.0";
+
+/// Version line printed by `-version` (`%(prog)s 1.0`, NCBI reference (598d8ae6):
+/// c++/src/app/blast/cleanup-blastdb-volumes.py:152-153), wrapped with
+/// `argparse.HelpFormatter`'s width (`max(columns - 2, 11)`): NCBI's line, then LOSAT's name and
+/// version (`wording::VERSION_LINE_SUFFIX`; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 14, the
+/// Owner 2026-12-10 「Q-VERLINE=A」).
 pub(crate) fn version_text_for_columns(columns: usize) -> String {
-    let raw = format!("{PROG} {}", crate::wording::LOSAT_VERSION);
+    let raw = format!(
+        "{PROG} {NCBI_SCRIPT_VERSION}{}",
+        crate::wording::VERSION_LINE_SUFFIX
+    );
     fill_text(&raw, formatter_width(columns).max(11))
 }
 

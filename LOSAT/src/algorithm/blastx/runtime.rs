@@ -1079,37 +1079,7 @@ impl PreliminarySink for Runtime<'_> {
             };
             fetched_utf8 = redo_fetched;
         } else {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1707
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1500-1508
-            for lists in result_batches {
-                let encoded = self.subjects.read_searched(lists[0].oid, self.options)?;
-                for list in lists {
-                    let input: Vec<_> = list.hsps.iter().map(|h| h.hsp.clone()).collect();
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:402-407
-                    let redone = super::traceback::ordinary_traceback_observed(
-                        &input,
-                        batch,
-                        &full,
-                        self.options,
-                        &encoded,
-                        &mut |h, contained| self.observer.containment(h, contained),
-                    )?;
-                    let (output, _) = finalize_redone(
-                        &redone,
-                        batch,
-                        &full,
-                        self.options,
-                        &encoded,
-                        self.db_length,
-                        list.query_index,
-                        list.oid,
-                        self.observer,
-                    )?;
-                    if !output.hsps.is_empty() {
-                        queries[list.query_index].update_observed(output, self.observer);
-                    }
-                }
-            }
+            self.ordinary_traceback(result_batches, batch, &full, &mut queries)?;
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:849-865
@@ -1202,6 +1172,57 @@ impl PreliminarySink for Runtime<'_> {
             gapped_k: None,
         });
         super::x_timing::end(XEnd::Finish, x_t_finish);
+        Ok(())
+    }
+}
+
+impl Runtime<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1707
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1500-1508
+    /// The traceback of a gapped search without the redo (`batch_end`'s branch without
+    /// composition-based statistics or `-use_sw_tback`): the lists of `result_batches` into
+    /// `queries`.
+    ///
+    /// No NCBI counterpart (placement only): not inlined, so that its locals (the gapped
+    /// alignment's scratch among them) stay out of `batch_end`'s frame, which stays on the stack
+    /// under the redo of the other branch.
+    #[inline(never)]
+    fn ordinary_traceback(
+        &mut self,
+        result_batches: Vec<Vec<HspList>>,
+        batch: &PreparedQueryBatch,
+        full: &[ContextParameters],
+        queries: &mut [HitList],
+    ) -> Result<()> {
+        for lists in result_batches {
+            let encoded = self.subjects.read_searched(lists[0].oid, self.options)?;
+            for list in lists {
+                let input: Vec<_> = list.hsps.iter().map(|h| h.hsp.clone()).collect();
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:402-407
+                let redone = super::traceback::ordinary_traceback_observed(
+                    &input,
+                    batch,
+                    full,
+                    self.options,
+                    &encoded,
+                    &mut |h, contained| self.observer.containment(h, contained),
+                )?;
+                let (output, _) = finalize_redone(
+                    &redone,
+                    batch,
+                    full,
+                    self.options,
+                    &encoded,
+                    self.db_length,
+                    list.query_index,
+                    list.oid,
+                    self.observer,
+                )?;
+                if !output.hsps.is_empty() {
+                    queries[list.query_index].update_observed(output, self.observer);
+                }
+            }
+        }
         Ok(())
     }
 }

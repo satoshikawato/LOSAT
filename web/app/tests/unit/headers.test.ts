@@ -17,9 +17,18 @@ describe('_headers', () => {
       "worker-src 'self'",
       "connect-src 'self' https://eutils.ncbi.nlm.nih.gov https://ftp.ncbi.nlm.nih.gov https://www.ebi.ac.uk https://rest.uniprot.org https://ngdc.cncb.ac.cn",
       "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
     ]) {
       expect(csp).toContain(directive);
     }
+  });
+
+  it('disables unused browser device and payment features via Permissions-Policy', () => {
+    expect(siteHeaders()['Permissions-Policy']).toBe(
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+    );
   });
 
   it('lets browsers keep the engine modules, whose names carry their digest, and nothing else', () => {

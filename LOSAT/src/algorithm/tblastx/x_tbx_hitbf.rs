@@ -638,14 +638,7 @@ fn extend_short<S: XInitSink, M: TbxScore, const SENT: usize>(
 const START_BITS: u32 = 20;
 const START_MASK: u32 = (1 << START_BITS) - 1;
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158
-#[path = "x_tbx_word_start.rs"]
-mod word_start;
-
 pub(super) struct ShortChains {
-    // Only one list of occurrences is allocated. When prepared, each
-    // record contains the offset as well as the two selectors.
-    starts: Option<word_start::Starts>,
     directory: Vec<u32>,
     offsets: Vec<u16>,
     // Inclusive upper bound of all relative offsets, checked during packing.
@@ -653,8 +646,7 @@ pub(super) struct ShortChains {
 }
 
 impl ShortChains {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:337-360
-    fn build<M: TbxScore>(group: &XGroup, h: Option<&XHitCtx<'_, M>>) -> Option<Self> {
+    fn build(group: &XGroup) -> Option<Self> {
         let lookup = &group.lookup;
         if lookup.word_length != 3
             || lookup.charsize != 5
@@ -676,9 +668,7 @@ impl ShortChains {
             }
         }
         let mut directory = vec![0u32; 1 << 15];
-        let mut starts = h.and_then(|h| word_start::Starts::new(group, h, count));
-        let mut offsets = Vec::with_capacity(if starts.is_some() { 0 } else { count });
-        let mut written = 0usize;
+        let mut offsets = Vec::with_capacity(count);
         // Only the set bits name nonempty chains. The generic accessor
         // handles both inline and overflow storage and both table layouts.
         for (i, &bits) in lookup.pv.iter().enumerate() {
@@ -687,23 +677,17 @@ impl ShortChains {
                 let key = 32 * i + pending.trailing_zeros() as usize;
                 pending &= pending - 1;
                 let hits = group.hits(key);
-                directory[key] = (hits.len() as u32) << START_BITS | written as u32;
+                directory[key] = (hits.len() as u32) << START_BITS | offsets.len() as u32;
                 for &q in hits {
                     let relative = (q as u32).checked_sub(group.q_min)?;
                     if q as u32 > group.q_max {
                         return None;
                     }
-                    if let (Some(records), Some(h)) = (&mut starts, h) {
-                        records.push(h, key, q as u32, relative as u16)?;
-                    } else {
-                        offsets.push(relative as u16);
-                    }
-                    written += 1;
+                    offsets.push(relative as u16);
                 }
             }
         }
-        (count == written).then_some(Self {
-            starts,
+        (count == offsets.len()).then_some(Self {
             directory,
             offsets,
             span: x_unit_span(group),
@@ -832,20 +816,8 @@ fn short_chains<S: XInitSink, M: TbxScore, const SENT: usize>(
     diag: &mut [u16],
     sink: &mut S,
 ) {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158
-    // A group's first user makes one immutable list, never a second
-    // copy for later units. Mixed batches may also have a chunk without
-    // sentinels: that chunk can always read the original group below.
-    let prepare = SENT == 3 && M::BLOSUM62;
-    let build = || ShortChains::build(group, prepare.then_some(h));
-    if let Some(chains) = group.short.get_or_init(build) {
-        if let Some(starts) = &chains.starts {
-            if prepare {
-                return starts.scan(chains, h, diag, sink);
-            }
-        } else {
-            return scan_flat::<S, M, SENT>(chains, group.q_min, h, diag, sink);
-        }
+    if let Some(chains) = group.short.get_or_init(|| ShortChains::build(group)) {
+        return scan_flat::<S, M, SENT>(chains, group.q_min, h, diag, sink);
     }
     let lo = group.q_min.wrapping_sub(h.subject.len() as u32 - 1);
     for (s, word) in h.subject.windows(3).enumerate() {

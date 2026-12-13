@@ -352,7 +352,7 @@ fn flat_chains_preserve_every_group_entry_or_decline_the_group() {
     let mut overflow_chain = false;
     for mut group in build_groups(&lookup, &contexts, 2) {
         nonzero_base |= group.q_min != 0;
-        let flat = ShortChains::build::<Blosum62Score>(&group, None).expect("short group");
+        let flat = ShortChains::build(&group).expect("short group");
         for key in 0..lookup.backbone.len() {
             let reference = group.hits(key);
             let got = flat.hits(key);
@@ -364,10 +364,10 @@ fn flat_chains_preserve_every_group_entry_or_decline_the_group() {
         }
         let saved = group.q_max;
         group.q_max = group.q_min + u32::from(u16::MAX) + 1;
-        assert!(ShortChains::build::<Blosum62Score>(&group, None).is_none());
+        assert!(ShortChains::build(&group).is_none());
         group.q_max = saved;
         group.lookup.longest_chain = 1 << (32 - START_BITS);
-        assert!(ShortChains::build::<Blosum62Score>(&group, None).is_none());
+        assert!(ShortChains::build(&group).is_none());
     }
     assert!(nonzero_base && overflow_chain);
 }
@@ -512,11 +512,6 @@ fn bf_scans_equal_the_reference_scans() {
                     assert_eq!(cell, short_state(full, window as u32));
                 }
                 if pp.x_unit_sent(&unit, &inp) {
-                    // Compare every diagonal and every HSP of the
-                    // prepared list. Its old offset storage stays empty.
-                    let chains = group.short.get().unwrap().as_ref().unwrap();
-                    assert!(chains.starts.is_some());
-                    assert_eq!(chains.offsets.capacity(), 0);
                     assert_eq!((offset, chunk.length + 2), (0, s_frame.aa_seq.len()));
                     assert_eq!(s_frame.aa_seq[0], 0);
                     assert_eq!(s_frame.aa_seq[chunk.length + 1], 0);

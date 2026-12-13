@@ -1,0 +1,63 @@
+name: Separate the bounded, PSI-only and reverted TBLASTX configurations
+on:
+  push:
+    branches: [experiment/shared-amino-20261213]
+    paths: [.github/workflows/experimental-shared-amino.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  LC_ALL: C
+  CARGO_INCREMENTAL: "0"
+  BLAST_USAGE_REPORT: "false"
+jobs:
+  graph:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Review existing module boundaries and dependency sites
+        run: |
+          cd LOSAT
+          python3 tests/check_program_edges.py --root .. --list
+          git grep -nE '(crate::algorithm::|super::(super::)+)blastp(::|\b)' -- src/algorithm/{psiblast,phi_search,pssm_search,rps_search} | cut -c1-210
+          git ls-files src/algorithm/{blastp,psiblast,pssm_search,phi_search,rps_search} | grep -v test
+          git grep -n 'blastp::' -- src/algorithm/{psiblast,phi_search,pssm_search,rps_search} | grep -vE 'crate::algorithm::blastp' | cut -c1-200 || true
+  split:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [psi, revert]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select only the requested sources
+        run: |
+          base=f93ab2318ac9d138a25101823ac0dfe571c36914
+          trial=fd47e58f81c1485761f3e5b8a8edeafca5358e62
+          if [ "${{ matrix.stage }}" = psi ]; then
+            git restore --source="$base" -- LOSAT/src
+            git restore --source="$trial" -- LOSAT/src/algorithm/blastp LOSAT/src/algorithm/pssm_search LOSAT/src/core/composition_adjustment LOSAT/src/core/psi
+          else
+            git restore --source="$base" -- 'LOSAT/src/algorithm/tblastx/x_tbx_*.rs'
+          fi
+          git add -A -- LOSAT/src
+          git diff --stat --cached "$base" -- LOSAT/src
+          git write-tree
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - run: |
+          cargo build --release --locked --manifest-path LOSAT/Cargo.toml --bin losat
+          sha256sum LOSAT/target/release/losat
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: split-${{ matrix.stage }}
+          path: LOSAT/target/release/losat
+          retention-days: 2

@@ -1,15 +1,15 @@
-//! Backbone lookup table for TBLASTX - EXACT NCBI BLAST port
+//! Standard amino-acid lookup table and query preparation.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c
 
-use super::super::diagnostics::diagnostics_enabled;
-use super::super::translation::QueryFrame;
+use super::super::encoding::QueryFrame;
 #[cfg(test)]
 use super::encode_kmer_3;
 use super::{
     compute_backbone_size, compute_mask, ilog2, pv_set, QueryContext, TableWords,
     LOOKUP_ALPHABET_SIZE, LOOKUP_WORD_LENGTH, PV_ARRAY_BTS,
 };
+use crate::algorithm::common::diagnostics::diagnostics_enabled;
 use crate::config::ScoringMatrix;
 use crate::stats::karlin_calc::{
     apply_check_ideal, compute_aa_composition, compute_karlin_params_ungapped,

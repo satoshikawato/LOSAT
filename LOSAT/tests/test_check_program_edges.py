@@ -22,7 +22,7 @@ ratchet = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = ratchet
 SPEC.loader.exec_module(ratchet)
 
-PROGRAMS = ("blastn", "blastp", "blastx", "common", "psiblast", "tblastn", "tblastx")
+PROGRAMS = ("aa", "blastn", "blastp", "blastx", "common", "psiblast", "tblastn", "tblastx")
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -488,6 +488,19 @@ class OutcomeTests(unittest.TestCase):
             self.assertIn("UPWARD\tcommon -> psiblast\tcode\t", out)
             self.assertNotIn("UNEXPECTED", out)
             self.assertIn("edges=4\tlisted=3\tunexpected=0\tstale=0\tupward=3", out)
+
+    def test_protein_lookup_cannot_depend_on_a_driver_even_in_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {
+                "aa/mod.rs": "pub mod lookup;\nuse super::common::f;\n",
+                "aa/lookup.rs": "#[cfg(test)]\nuse super::super::tblastx::f;\n",
+                "tblastx/mod.rs": "pub use crate::algorithm::aa::lookup::*;\n",
+            })
+            code, out = run(root, ["aa\tcommon\tcode", "aa\ttblastx\ttest", "tblastx\taa\tcode"])
+            self.assertEqual(code, 1)
+            self.assertIn("UPWARD\taa -> tblastx\ttest\t", out)
+            self.assertIn("edges=3\tlisted=3\tunexpected=0\tstale=0\tupward=1", out)
 
     def test_a_new_program_requires_an_explicit_layer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

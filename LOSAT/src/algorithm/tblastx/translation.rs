@@ -8,42 +8,9 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:438-453
 
 use super::constants::SENTINEL_BYTE;
+pub use crate::algorithm::aa::encoding::QueryFrame;
 use crate::utils::genetic_code::{complement, revcomp, GeneticCode};
 use crate::utils::matrix::aa_char_to_ncbistdaa;
-
-/// A query frame containing translated sequence and metadata
-#[derive(Debug, Clone)]
-pub struct QueryFrame {
-    /// Frame number: 1..3 for forward, -1..-3 for reverse
-    pub frame: i8,
-    /// Translated amino acid sequence with NCBI-style sentinel bytes.
-    ///
-    /// Layout: [SENTINEL_BYTE, aa_0, aa_1, ..., aa_n-1, SENTINEL_BYTE]
-    /// - `aa_seq[0]` = SENTINEL_BYTE (0) - NCBI NULLB
-    /// - `aa_seq[1..len-1]` = actual amino acids (encoded in NCBISTDAA 1-27)
-    /// - `aa_seq[len-1]` = SENTINEL_BYTE (0) - NCBI NULLB
-    ///
-    /// When accessing amino acid at logical position i, use `aa_seq[i + 1]`.
-    /// When reporting coordinates, subtract 1 from the raw position.
-    ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:438-453
-    /// The first and the last letter of each translated frame are the `NULLB` sentinel.
-    pub aa_seq: Vec<u8>,
-    /// Unmasked amino acid sequence (NCBI `sequence_nomask` semantics), including sentinels.
-    ///
-    /// NCBI BLAST preserves a copy of the unmasked query sequence buffer, then overwrites
-    /// masked residues in the working sequence with X.
-    ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1381-1382
-    pub aa_seq_nomask: Option<Vec<u8>>,
-    /// Number of actual amino acids (excluding sentinels)
-    pub aa_len: usize,
-    /// Original DNA sequence length
-    pub orig_len: usize,
-    /// SEG-masked AA intervals (logical positions, frame-specific)
-    /// Seeds should not be generated from these positions
-    pub seg_masks: Vec<(usize, usize)>,
-}
 
 /// Convert a codon to amino acid index in NCBISTDAA encoding (0-27)
 /// Reference: NCBI BLAST uses NCBISTDAA for all internal sequence representation

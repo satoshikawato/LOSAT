@@ -2610,7 +2610,7 @@ where
     S: Fn(usize) -> &'a [i32] + Sync,
     L: Fn(usize) -> &'a [u16] + Sync,
 {
-    use crate::algorithm::tblastx::lookup::PV_ARRAY_MASK;
+    use crate::algorithm::aa::lookup::PV_ARRAY_MASK;
     let mut kept = x_take_kept::<C>();
     let (kept_backbone, kept_overflow) = C::vectors(&mut kept);
     let (kept_backbone, kept_overflow) =

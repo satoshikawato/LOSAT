@@ -1120,7 +1120,7 @@ impl XPairLutQuery {
                     "a stripe of a lookup table of 4-letter words holds at most 2^31 - 1 overflow entries"
                 );
                 let compact = compactable
-                    && crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
+                    && crate::algorithm::aa::lookup::compact::x_scan_bf_takes(used, backbone_size);
                 let backbone_len = if compact { used } else { backbone_size };
                 XWideTable {
                     backbone: XStore::x_uninit(regions, backbone_len),
@@ -1199,7 +1199,7 @@ impl XPairLutQuery {
                         }
                         // pv_set at the stripe's first cell (a multiple of 32) + local.
                         place.pv[local >> PV_ARRAY_BTS] |=
-                            1u32 << (local & crate::algorithm::tblastx::lookup::PV_ARRAY_MASK);
+                            1u32 << (local & crate::algorithm::aa::lookup::PV_ARRAY_MASK);
                         let slot = if place.compact {
                             kept += 1;
                             kept - 1
@@ -1313,7 +1313,7 @@ impl XPairLutQuery {
                 let longest_chain = i32::try_from(table.longest)
                     .expect("NCBI BLAST lookup chain hit count must fit Int4");
                 let rank = if table.compact {
-                    crate::algorithm::tblastx::x_scan_bf::x_rank(&table.pv)
+                    crate::algorithm::aa::lookup::compact::x_rank(&table.pv)
                 } else {
                     Vec::new()
                 };

@@ -9,11 +9,12 @@ common, psiblast, pssm_search, tblastn and tblastx at 2026-11-07). In the SWEBOK
 blastx -> tblastx, ...), so a change to any program could break any other. They are layered,
 bottom to top,
 
-    common < blastn < tblastx < aa < pssm_search < phi_search < rps_search
+    common < aa < blastn < tblastx < pssm_search < phi_search < rps_search
       < psi_profile < blastp < psiblast < tblastn < blastx < rpsblast
       < deltablast < rpstblastn
 
 Each algorithm directory must have a position. The common layer uses none.
+The shared amino-acid kernels may depend only on common, including in tests.
 
 An edge A -> B is a reference from a module under `algorithm::A` to one under `algorithm::B`,
 A != B. A reference is every `crate::...` path and `super::` (or `self::super::`) chain, resolved
@@ -66,9 +67,9 @@ from typing import Sequence
 # Bottom to top: a program may use only the ones before it, and `common` (the first) uses none.
 LAYERS = (
     "common",
+    "aa",
     "blastn",
     "tblastx",
-    "aa",
     "pssm_search",
     "phi_search",
     "rps_search",

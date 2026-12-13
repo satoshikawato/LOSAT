@@ -6,7 +6,6 @@
 # Rows: python3 LOSAT/tests/check_program_edges.py --root . --list | cut -f1-3
 src	dst	scope
 aa	common	code
-aa	tblastx	code
 blastn	common	code
 blastp	aa	code
 blastp	blastn	code
@@ -48,5 +47,6 @@ tblastn	blastp	code
 tblastn	common	code
 tblastn	pssm_search	code
 tblastn	tblastx	code
+tblastx	aa	code
 tblastx	blastn	code
 tblastx	common	code

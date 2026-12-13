@@ -977,8 +977,8 @@ where
 // (cited at `x_scan_two_hit` and `x_scan_cells`)
 #[test]
 fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
-    use crate::algorithm::tblastx::lookup::build_ncbi_lookup;
-    use crate::algorithm::tblastx::translation::QueryFrame;
+    use crate::algorithm::aa::encoding::QueryFrame;
+    use crate::algorithm::aa::lookup::build_ncbi_lookup;
     use crate::config::ScoringMatrix;
     use crate::stats::lookup_protein_params_ungapped;
 
@@ -1130,15 +1130,14 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
 #[allow(clippy::type_complexity)]
 fn tables_of_both_widths() -> (
     BlastAaLookupTable,
-    BlastAaLookupTable<crate::algorithm::tblastx::lookup::BackboneCell16>,
+    BlastAaLookupTable<crate::algorithm::aa::lookup::BackboneCell16>,
     Vec<Vec<u8>>,
     (usize, i32, i32),
 ) {
-    use crate::algorithm::tblastx::lookup::XBpLookup;
-    use crate::algorithm::tblastx::lookup::{
-        x_bp_build_ncbi_lookup, x_bp_build_ncbi_lookup_as, TableWords,
+    use crate::algorithm::aa::encoding::QueryFrame;
+    use crate::algorithm::aa::lookup::{
+        x_bp_build_ncbi_lookup, x_bp_build_ncbi_lookup_as, TableWords, XBpLookup,
     };
-    use crate::algorithm::tblastx::translation::QueryFrame;
 
     const STANDARD: [u8; 20] = [
         1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22,
@@ -1178,7 +1177,7 @@ fn tables_of_both_widths() -> (
         false,
         true,
         crate::config::ScoringMatrix::Blosum62,
-        crate::algorithm::tblastx::lookup::LOOKUP_WORD_LENGTH,
+        crate::algorithm::aa::lookup::LOOKUP_WORD_LENGTH,
     ) else {
         panic!("the query set fits 16 bits");
     };
@@ -1457,8 +1456,8 @@ fn the_cross_cell_test_on_u16_hits_equals_the_cell_tests_on_i32_hits() {
 // loop).
 #[test]
 fn the_branch_free_scan_finds_the_cells_of_the_presence_test() {
-    use crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile;
-    use crate::algorithm::tblastx::translation::QueryFrame;
+    use crate::algorithm::aa::encoding::QueryFrame;
+    use crate::algorithm::aa::lookup::build_ncbi_lookup_for_profile;
     use crate::config::ScoringMatrix;
     use crate::stats::lookup_protein_params_ungapped;
 
@@ -1838,8 +1837,8 @@ fn cross_batches_with_hits_of_one_diagonal_in_consecutive_cells() {
     all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 fn scan_cross_with_bounds(w128: bool, query_length: i32, entries: usize, mask: i32) {
-    use crate::algorithm::tblastx::lookup::build_ncbi_lookup;
-    use crate::algorithm::tblastx::translation::QueryFrame;
+    use crate::algorithm::aa::encoding::QueryFrame;
+    use crate::algorithm::aa::lookup::build_ncbi_lookup;
     use crate::config::ScoringMatrix;
     use crate::stats::lookup_protein_params_ungapped;
 

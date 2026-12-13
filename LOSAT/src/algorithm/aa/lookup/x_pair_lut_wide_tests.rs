@@ -63,11 +63,11 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
 /// reference where the wide table is compacted.
 fn assert_same(g: usize, wide: &XPairLutGroup, mut reference: XPairLutGroup) {
     if !wide.rank.is_empty() {
-        let rank = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut reference.table);
+        let rank = crate::algorithm::aa::lookup::compact::x_compact(&mut reference.table);
         assert_eq!(wide.rank, rank, "table {g}: rank differs");
     } else {
         assert!(
-            !crate::algorithm::tblastx::x_scan_bf::x_scan_bf_choice(&reference.table),
+            !crate::algorithm::aa::lookup::compact::x_scan_bf_choice(&reference.table),
             "table {g}: the wide table is not compacted where the scan takes it"
         );
     }
@@ -105,7 +105,7 @@ fn check(
     pool: &crate::utils::threading::SearchPool<'_>,
 ) -> Seen {
     let params = crate::stats::lookup_protein_params_ungapped(matrix);
-    let (full, full_contexts) = crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile(
+    let (full, full_contexts) = crate::algorithm::aa::lookup::build_ncbi_lookup_for_profile(
         queries, threshold, &params, true, matrix, word,
     );
     assert_eq!(full.word_length, word as i32);
@@ -462,7 +462,7 @@ fn blastx_s_full_table_of_four_letters_is_the_reference_table() {
         ] {
             for threshold in [0, 11, 13] {
                 let params = crate::stats::lookup_protein_params_ungapped(matrix);
-                let (full, _) = crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile(
+                let (full, _) = crate::algorithm::aa::lookup::build_ncbi_lookup_for_profile(
                     &query, threshold, &params, true, matrix, 4,
                 );
                 let prepared = XPairLutQuery::x_prepare_for(&query, threshold, true, matrix, 4)

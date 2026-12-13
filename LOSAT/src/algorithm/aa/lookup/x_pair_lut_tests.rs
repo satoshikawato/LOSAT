@@ -96,10 +96,10 @@ fn check(
         let mut reference = filtered(&full, &bounds, g);
         // A direct table laid out compacted equals the filtered one compacted.
         if !direct.rank.is_empty() {
-            let rank = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut reference.table);
+            let rank = crate::algorithm::aa::lookup::compact::x_compact(&mut reference.table);
             assert_eq!(direct.rank, rank, "group {g}: rank differs");
         } else {
-            assert!(!crate::algorithm::tblastx::x_scan_bf::x_scan_bf_choice(
+            assert!(!crate::algorithm::aa::lookup::compact::x_scan_bf_choice(
                 &reference.table
             ));
         }

@@ -166,8 +166,8 @@
 //! reads or stores it in between (a unit that would read it has the calls made first), and the call
 //! sees the value its unit read and, at once, stored back; every other entry a unit reads holds
 //! what it would hold with the calls made at once, as no deferred call writes it. A stored value
-//! can equal the marker (a flagged last_hit of -1: a call stores `s_last_off - (word - 1) +
-//! offset`, -1 in 31 bits near offsets of 2^31; any bits in the tests' tables): a unit that meets
+//! can equal the marker (a flagged last_hit of -1 near offsets of 2^31, when the extension's
+//! end is stored in 31 bits, or any bits in the tests' tables): a unit that meets
 //! it with no call deferred runs as without the deferral (no marker, its calls at once; a unit
 //! that meets it with calls deferred makes them first, which changes nothing), so any table
 //! content gives the same calls and the same table. On blastx's dense tables a later unit reads a
@@ -251,7 +251,7 @@
 //!
 //! BXSCANBF (graduated 2026-10-26: blastx always takes it): `x_scan_two_hit_with(.., branch_free: true, ..)`
 //! finds the cells with hits by the candidate loop of tblastn's branch-free scan
-//! (`tblastx/x_aascan_bf.rs`, `x_block_candidates`): the positions of a block of words are written
+//! (`aa/lookup/candidates.rs`, `x_block_candidates`): the positions of a block of words are written
 //! to a list whose length advances by the presence bit, without a branch on it, and the listed
 //! cells then go to the cell test in position order. The cells, their order and their hit lists
 //! are the presence-test loop's, so every outcome above is unchanged. blastp's own loop
@@ -281,8 +281,8 @@
 //! length)`: the cleared value (`DiagStruct::clear`, when the offset passes `INT4_MAX` divided by 4), 0 in a
 //! new or refilled table, or an `s + diag_offset` of this subject or of an earlier one. Every store
 //! with flag 0 is such an `s + diag_offset` (the test's, and the extension's for a hit outside its
-//! context or one that does not extend to the right; the extension's `s_last_off - (wordsize - 1) +
-//! diag_offset` is stored with flag 1, and the flag goes back to 0 only with a store of `s +
+//! context or one that does not extend to the right. The extension's adjusted end is stored
+//! with flag 1, and the flag goes back to 0 only with a store of `s +
 //! diag_offset`). The offset only grows between clears (`BlastpSubjectScratch::finish_subject`; a
 //! subject searched on its own starts at the serial run's offset on a refilled table,
 //! `prepare_independent_subject`), so an earlier subject's stores are below this subject's offset,
@@ -313,11 +313,9 @@
 //! With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints `[X_STATS] BPHITBF subjects=N` at
 //! exit when N is not zero, N the subjects the loop with the test scanned.
 
+use super::lookup::candidates::{x_block_candidates, X_BLOCK};
+use super::lookup::{BlastAaLookupTable, XCell, XHit, PV_ARRAY_BTS, PV_ARRAY_MASK};
 use crate::algorithm::common::diag_entry::DiagStruct;
-use crate::algorithm::tblastx::lookup::{
-    BlastAaLookupTable, XCell, XHit, PV_ARRAY_BTS, PV_ARRAY_MASK,
-};
-use crate::algorithm::tblastx::x_aascan_bf::{x_block_candidates, X_BLOCK};
 use crate::utils::matrix::BLASTAA_SIZE;
 use std::mem::MaybeUninit;
 
@@ -1423,13 +1421,13 @@ where
 /// The stage keeps no query offset ([`x_cross_query`] recovers it as `(coord + s) & mask`), which
 /// is exact for the query offsets `0..=mask`. blastx's fused loop takes `mask` from its diagonal
 /// table (`blastx/x_seed_diag.rs`, `x_word_finder_fused`: `diagonals.entries.len() - 1`), made by
-/// `Diagonals::new(last.offset + last.length, window)` (`blastx/search.rs`; `blastx/seed.rs`:
-/// the next power of two at least the query's length plus the window, NCBI's
+/// `Diagonals::new` from the concatenated query length and the window (`blastx/search.rs`;
+/// `blastx/seed.rs`: the next power of two at least the query's length plus the window, NCBI's
 /// `diag_array_length`), so `mask >= last.offset + last.length`. The lookup is built on the same
 /// concatenated query (`blastx/seed.rs`, `Lookup::new`: `batch.sequence_start[1..]`) from the
 /// segments of `complement_masks` (`blastx/query_setup.rs`), which lie inside the contexts, so
 /// its offsets are word starts below `lookup.query_length = last.offset + last.length`
-/// (`tblastx/lookup/backbone.rs`, `build_lookup_from_prepared`). The assert below checks that
+/// (`aa/lookup/backbone.rs`, `build_lookup_from_prepared`). The assert below checks that
 /// bound once per subject scan (one compare; none per hit).
 // No NCBI counterpart: chooses LOSAT's cell test; it does not change any value NCBI computes.
 #[cfg(target_arch = "x86_64")]
@@ -1717,7 +1715,7 @@ const _: () = assert!(X_CROSS_SLACK >= X_CROSS_PIECE + X_DIAG_LANES - 1);
     all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 const _: () = {
-    use crate::algorithm::tblastx::lookup::BackboneCell16;
+    use crate::algorithm::aa::lookup::BackboneCell16;
     assert!(
         2 + 2 * X_CROSS_PIECE <= (1 + <BackboneCell16 as XCell>::PAD_CELLS) * 8
             && X_CROSS_PIECE - 1 <= <BackboneCell16 as XCell>::PAD_HITS
@@ -2881,7 +2879,7 @@ fn x_cross_mark_met(stored: bool) {
 // No NCBI counterpart: the marker of an entry whose candidate's call is deferred.
 /// EXPERIMENT (LOSAT_X_BXCROSSDEFER): the raw value a candidate lane stores while its call is
 /// deferred: flag 1 with last_hit -1. A call stores it only near offsets of 2^31 (a flagged
-/// last_hit is `s_last_off - (word - 1) + offset`); a unit that meets it with no call deferred
+/// last_hit records the adjusted end of an extension). A unit that meets it with no call deferred
 /// takes it as a stored value and runs with its calls at once, so any table content gives the same
 /// calls (module header).
 #[cfg(any(

@@ -379,7 +379,7 @@ impl XPairLutQuery {
             // the presence vector are those of the full layout.
             let used = counts.iter().filter(|&&count| count > 0).count();
             let compact =
-                crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
+                crate::algorithm::aa::lookup::compact::x_scan_bf_takes(used, backbone_size);
             let backbone_len = if compact { used } else { backbone_size };
             let mut backbone_block = XStore::<BackboneCell>::x_zeroed(regions, backbone_len);
             let mut slot_block = if compact {
@@ -452,7 +452,7 @@ impl XPairLutQuery {
             }
 
             let rank = if compact {
-                crate::algorithm::tblastx::x_scan_bf::x_rank(&pv)
+                crate::algorithm::aa::lookup::compact::x_rank(&pv)
             } else {
                 Vec::new()
             };

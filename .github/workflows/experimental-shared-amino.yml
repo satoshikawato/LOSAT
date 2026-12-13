@@ -41,8 +41,19 @@ jobs:
           python3 LOSAT/tests/check_fp_contract.py source || failed=1
           (cd LOSAT/tests && python3 -m unittest test_check_program_edges) || failed=1
           exit "$failed"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        if: always()
+        with:
+          toolchain: 1.92.0
+          components: rustfmt
+      - name: Print formatting for review
+        if: always()
+        run: |
+          cargo fmt --manifest-path LOSAT/Cargo.toml
+          git diff -- LOSAT
+          git diff --stat -- LOSAT
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false

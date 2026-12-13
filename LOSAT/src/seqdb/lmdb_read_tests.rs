@@ -73,16 +73,16 @@ fn check_against_dump<R: ReadAt + ?Sized>(env: &Env<R>, exp_name: &str) {
             "{exp_name} {}",
             ex.name
         );
-        let mut walked: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-        env.for_each(&db, |k, v| {
-            walked.push((k.to_vec(), v.to_vec()));
+        let mut walked: Vec<Vec<u8>> = Vec::new();
+        env.for_each_key(&db, |k| {
+            walked.push(k.to_vec());
             Ok(())
         })
         .unwrap();
-        let want: Vec<(Vec<u8>, Vec<u8>)> = ex
+        let want: Vec<Vec<u8>> = ex
             .keys
             .iter()
-            .flat_map(|(k, vs)| vs.iter().map(move |v| (k.clone(), v.clone())))
+            .flat_map(|(k, vs)| vs.iter().map(move |_| k.clone()))
             .collect();
         assert_eq!(
             walked.len(),
@@ -210,18 +210,17 @@ fn p5_taxid2offset_order_is_memcmp_of_le_bytes() {
     assert_eq!(env.txnid(), 1);
     let db = env.open_db(b"taxid2offset").unwrap().unwrap();
     let mut keys = Vec::new();
-    env.for_each(&db, |k, v| {
-        keys.push((
-            i32::from_le_bytes(k.try_into().unwrap()),
-            u64::from_le_bytes(v.try_into().unwrap()),
-        ));
+    env.for_each_key(&db, |k| {
+        keys.push(i32::from_le_bytes(k.try_into().unwrap()));
         Ok(())
     })
     .unwrap();
-    assert_eq!(
-        keys.iter().map(|k| k.0).collect::<Vec<_>>(),
-        vec![0, 7227, 10090, 9606]
-    );
+    assert_eq!(keys, vec![0, 7227, 10090, 9606]);
+    for k in &keys {
+        // one offset into the `.pto` per taxid
+        let v = env.values(&db, &k.to_le_bytes()).unwrap();
+        assert!(v.len() == 1 && v[0].len() == 8, "{k}: {v:?}");
+    }
 }
 
 #[test]
@@ -317,7 +316,7 @@ fn mvbig_integer_keys_depth_two() {
     assert_eq!((vn.depth, vn.entries), (2, 400));
     // numeric order (memcmp order would put 256 before 1)
     let mut keys = Vec::new();
-    env.for_each(&vn, |k, _| {
+    env.for_each_key(&vn, |k| {
         keys.push(u32::from_le_bytes(k.try_into().unwrap()));
         Ok(())
     })
@@ -442,7 +441,7 @@ fn overflow_values_and_named_records() {
     assert_eq!(db.flags, 0x14);
     assert!(db.is_empty_tree());
     assert_eq!(env.first_value(&db, b"k").unwrap(), None);
-    env.for_each(&db, |_, _| Err("must not be called".into()))
+    env.for_each_key(&db, |_| Err("must not be called".into()))
         .unwrap();
     // not a database record
     assert!(env
@@ -525,7 +524,17 @@ fn exercise(bytes: &[u8]) {
         let Ok(Some(db)) = env.open_db(name) else {
             continue;
         };
-        let _ = env.for_each(&db, |_, _| Ok(()));
+        // every key, then the values of the first keys (a value is read by a lookup)
+        let mut keys: Vec<Vec<u8>> = Vec::new();
+        let _ = env.for_each_key(&db, |k| {
+            if keys.len() < 64 && keys.last().map(Vec::as_slice) != Some(k) {
+                keys.push(k.to_vec());
+            }
+            Ok(())
+        });
+        for k in &keys {
+            let _ = env.values(&db, k);
+        }
         let _ = env.first_value(&db, b"DUP00001");
         let _ = env.values(&db, b"AAA00001");
         let _ = env.values(&db, &7u32.to_le_bytes());
@@ -582,7 +591,7 @@ fn cyclic_tree_is_an_error_not_a_hang() {
         page[o + 2..o + 6].copy_from_slice(&[0, 0, 0, 0]);
     }
     let env = Env::open(&b).unwrap();
-    assert!(env.for_each(&vn, |_, _| Ok(())).is_err());
+    assert!(env.for_each_key(&vn, |_| Ok(())).is_err());
     assert!(env.first_value(&vn, &300u32.to_le_bytes()).is_err());
 }
 
@@ -709,7 +718,7 @@ fn shared_subtree_dag_terminates_within_page_budget() {
     src.reads.set(0);
     let mut visited_items = 0usize;
     let err = env
-        .for_each(&acc, |_, _| {
+        .for_each_key(&acc, |_| {
             visited_items += 1;
             Ok(())
         })
@@ -761,10 +770,64 @@ fn shared_subtree_dag_terminates_within_page_budget() {
     let big_env = Env::open(&big_src).unwrap();
     let big_acc = big_env.open_db(b"acc2oid").unwrap().unwrap();
     big_src.reads.set(0);
-    assert_budget_exceeded(big_env.for_each(&big_acc, |_, _| Ok(())).unwrap_err());
+    assert_budget_exceeded(big_env.for_each_key(&big_acc, |_| Ok(())).unwrap_err());
     assert!(
         big_src.reads.get() <= big_npages as usize,
         "physical reads={}",
         big_src.reads.get()
     );
+}
+
+#[test]
+fn taxid_scan_reads_keys_only() {
+    // A `.ntf` whose `taxid2offset` values are `F_BIGDATA` nodes: the first 32 share one run of
+    // 3 overflow pages (96 page visits if each value were read, in a file of 8 pages) and the
+    // 33rd names page 99, past the end of the file. NCBI's `GetDBTaxIds` asks `MDB_NEXT` for
+    // keys only, opens no overflow page and lists the 33 taxids; so does LOSAT (`-metadata`,
+    // `-tax_info`).
+    let psize = 4096usize;
+    let npages = 8u64;
+    let taxids: Vec<[u8; 4]> = (1..=33i32).map(i32::to_le_bytes).collect();
+    let nodes: Vec<(u16, &[u8], Vec<u8>, usize)> = taxids
+        .iter()
+        .enumerate()
+        .map(|(i, k)| {
+            let run: u64 = if i == 32 { 99 } else { 4 };
+            (F_BIGDATA, &k[..], run.to_le_bytes().to_vec(), 2 * psize)
+        })
+        .collect();
+    let main_nodes = vec![(
+        F_SUBDATA,
+        &b"taxid2offset"[..],
+        db_record(0, MDB_DUPSORT | 0x10, 1, 33, 3),
+        48,
+    )];
+    let mut run = blank_page(psize, 4, P_OVERFLOW);
+    run[12..16].copy_from_slice(&3u32.to_le_bytes());
+    let mut bytes = Vec::with_capacity(npages as usize * psize);
+    bytes.extend(meta_page(psize, 0, 1, 2, npages - 1));
+    bytes.extend(meta_page(psize, 1, 2, 2, npages - 1));
+    bytes.extend(leaf_page(psize, 2, &main_nodes));
+    bytes.extend(leaf_page(psize, 3, &nodes));
+    bytes.extend(run);
+    bytes.resize(npages as usize * psize, 0);
+
+    let src = CountingSource::new(bytes);
+    let env = Env::open(&src).unwrap();
+    src.reads.set(0);
+    let got = crate::seqdb::tax_files::get_db_tax_ids(&env).unwrap();
+    assert_eq!(got, (1..=33).collect::<Vec<i32>>());
+    // the main leaf and the taxid leaf, no overflow page
+    assert!(src.reads.get() <= 2, "reads={}", src.reads.get());
+    // A lookup still reads the value it is asked for.
+    let db = env.open_db(b"taxid2offset").unwrap().unwrap();
+    assert_eq!(
+        env.values(&db, &1i32.to_le_bytes()).unwrap(),
+        vec![vec![0u8; 2 * psize]]
+    );
+    assert!(env
+        .values(&db, &33i32.to_le_bytes())
+        .unwrap_err()
+        .to_string()
+        .contains("overflow page 99 not found"));
 }

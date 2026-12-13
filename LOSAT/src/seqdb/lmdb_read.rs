@@ -937,7 +937,7 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
     }
 
     /// Call `f` for every value of `dups`, in LMDB duplicate order (the sub-cursor walk of
-    /// `values` and `for_each`, cited there).
+    /// `values` and `for_each_key`, cited there).
     fn each_dup(
         &self,
         dups: &Dups,
@@ -1039,13 +1039,16 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
         Ok(out)
     }
 
+    // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5859-5944
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:6232-6273
-    /// `MDB_FIRST` then `MDB_NEXT` until the end: every `(key, value)` pair in tree order (a key
-    /// with several duplicates appears once per duplicate). Used for `GetDBTaxIds`.
-    pub fn for_each(
+    /// `MDB_NEXT` from the start to the end without a data argument, as `GetDBTaxIds` walks
+    /// `taxid2offset`: every key in tree order, a key with several duplicates once per
+    /// duplicate. A plain value is not read: LMDB reads a node's data only for a caller that
+    /// asks for it, so the overflow pages of an `F_BIGDATA` value are never opened.
+    pub fn for_each_key(
         &self,
         db: &Db,
-        mut f: impl FnMut(&[u8], &[u8]) -> Result<(), ReadError>,
+        mut f: impl FnMut(&[u8]) -> Result<(), ReadError>,
     ) -> Result<(), ReadError> {
         if db.root == P_INVALID {
             return Ok(());
@@ -1063,8 +1066,12 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
                 for i in 0..leaf.n {
                     let node = leaf.node(i)?;
                     let key = leaf.key(&node);
+                    if node.flags & F_DUPDATA == 0 {
+                        f(key)?;
+                        continue;
+                    }
                     let dups = self.node_dups(db, leaf, &node, budget)?;
-                    self.each_dup(&dups, budget, &mut |v| f(key, v))?;
+                    self.each_dup(&dups, budget, &mut |_| f(key))?;
                 }
                 Ok(())
             },

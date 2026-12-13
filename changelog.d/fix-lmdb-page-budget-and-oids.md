@@ -1,1 +1,6 @@
-- Security and robustness: bound total LMDB page visits per lookup or scan in `seqdb::lmdb_read::Env` with one shared page budget across outer B+tree walks, `F_SUBDATA` duplicate sub-databases and `F_BIGDATA` overflow runs so crafted shared-page DAGs fail promptly with `MDB_CORRUPTED` instead of quadratic page amplification, and guard `.pos` / `.pot` offset-table allocations in `writedb::lmdb` against sparse or out-of-range OIDs using fallible reservation.
+- Version 5 databases: `blastdbcmd -metadata` and `-tax_info` now read only the tax ids of the
+  database's taxonomy lookup file (`.ntf` or `.ptf`), as NCBI BLAST+ does, so a damaged value in
+  that file no longer stops them. A damaged LMDB file (`.ndb`, `.pdb`, `.ntf`, `.ptf`) in which
+  several places of the tree point to the same pages now stops with an error after at most one pass
+  over the file's pages per lookup or listing (before: a lookup or a listing could take time
+  quadratic in the file's size). Valid databases read as before.

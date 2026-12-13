@@ -1631,58 +1631,18 @@ where
 /// with fences; when a traceback alignment meets one, the sequence is decoded whole and traced
 /// again from `kept`.
 ///
-/// EXPERIMENT (LOSAT_X_BNQGANY): with `parallel` the sequences are handed out from an atomic
-/// counter, the largest `weight` (its kept HSPs) first and ties in listed order
-/// (`x_qgroup_par::run`, `Stage::Listed`), so that a heavy sequence deep in the list does not
-/// start last and end the stage alone; each claim job makes one scratch at its first claim (there
-/// are at most as many jobs as the pool has threads). Every sequence is traced, and the results,
-/// put back at their listed places, are walked in listed order (`put_in_order`): the results and
-/// the first error come in the order of `listed`, as with the parallel iterator and its idle
-/// scratches that `LOSAT_X_BNQGANY=0` runs.
+/// EXPERIMENT (LOSAT_X_BNQGANY): with `parallel` and `by_weight` (the batch's
+/// `x_qgroup_batch`, which with `parallel` holds only under LOSAT_X_BNQGANY and
+/// LOSAT_X_QGROUPPAR's gate: off with either switch `=0` and on the diagnostic paths) the
+/// sequences are handed out from an atomic counter, the largest `weight` (its kept HSPs) first and
+/// ties in listed order (`x_qgroup_par::run`, `Stage::Listed`), so that a heavy sequence deep in
+/// the list does not start last and end the stage alone; each claim job makes one scratch at its
+/// first claim (there are at most as many jobs as the pool has threads). Every sequence is traced,
+/// and the results, put back at their listed places, are walked in listed order (`put_in_order`):
+/// the results and the first error come in the order of `listed`, as with the parallel iterator
+/// and its idle scratches that runs without `by_weight`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn traceback_listed<T, P, R, I, K, S, L, W>(
-    database: &BlastnDatabase,
-    gapped: bool,
-    hard_mask: Option<i32>,
-    pool: &SearchPool<'_>,
-    parallel: bool,
-    listed: &[(u32, P)],
-    new_scratch: &I,
-    traceback: &K,
-    spans: &S,
-    lists: &L,
-    weight: &W,
-) -> Result<Vec<R>>
-where
-    T: Send,
-    P: Sync,
-    R: Send + std::fmt::Debug,
-    I: Fn() -> T + Sync + Send,
-    K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R> + Sync + Send,
-    S: Fn(&P) -> Vec<(usize, usize)> + Sync + Send,
-    L: Fn(&P) -> Vec<P> + Sync + Send,
-    W: Fn(&P) -> usize + Sync + Send,
-{
-    traceback_listed_with(
-        database,
-        gapped,
-        hard_mask,
-        pool,
-        parallel,
-        listed,
-        new_scratch,
-        traceback,
-        spans,
-        lists,
-        weight,
-        super::x_qgroup_par::any(),
-    )
-}
-
-/// `traceback_listed`, its parallel sequences handed out by `weight` (`by_weight`, the switch
-/// LOSAT_X_BNQGANY) or by the parallel iterator.
-#[allow(clippy::too_many_arguments)]
-fn traceback_listed_with<T, P, R, I, K, S, L, W>(
     database: &BlastnDatabase,
     gapped: bool,
     hard_mask: Option<i32>,

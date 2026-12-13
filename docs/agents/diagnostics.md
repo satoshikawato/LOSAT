@@ -5304,6 +5304,33 @@ Scheduling (each value computed by one thread with the original function; order 
   blastn (0.93 -> 0.74, 0.80 -> 0.51 s), x1.00 with megablast, x0.97-0.99 with dc-megablast. With this switch the loop
   was still slower than the default slots of that date at 16-32 threads (31,168 cDNAs, blastn 7.70 against 5.89 s at 16 threads,
   megablast 1.23 against 0.96 s), at 121-250 instead of 287-1,484 MiB.
+- `LOSAT_X_BNQGANY=1` (BLASTN, every task, 2+ threads, `-db`, `-subject` with several records and subjects above 5 Mb;
+  speed; in the strict set from the pull request that added it (perf/paud-d1b-bnqgany, #2078), its workstation timing
+  pending (the workstation is off until 2026-12-14): on unless it is `0`)
+  extends `LOSAT_X_QGROUPPAR`'s per-query gapped stages to every subject: also to the subjects that the pool searches in
+  parallel (`use_parallel`: a `-db` search, `-subject` with several records) and to the chunk tasks of a subject above
+  5 Mb (`reuse_prelim_hits` false), whose per-query claim jobs the threads that are idle or wait in a join take
+  (rayon's idle workers, the `-db` stream's waiters, a thread that waits in another join). A `-db` search's traceback
+  hands its listed sequences out from an atomic counter, the sequence with the most kept HSPs first and ties in listed
+  order (`database::traceback_listed` through `x_qgroup_par::run`, `Stage::Listed`), each claim job with one scratch
+  made at its first claim, instead of rayon's parallel iterator over the list; the results are put back at their
+  listed places and walked in listed order, so the hit lists and the first error come in ordinal-id order as before.
+  Why exact: each stage's proof is `LOSAT_X_QGROUPPAR`'s, per chunk and per subject, and does not depend on the thread
+  that runs it; the order in which sequences are traced changes no result (a scratch's history does not). No deadlock:
+  every job on the pool is finite except the look-ahead helpers (`utils/xahead.rs`), which end with their owner's loop,
+  and that loop never waits on the pool (a per-query task runs without helpers). The switch acts only within
+  `LOSAT_X_QGROUPPAR`'s gate (2+ threads, a search pool, not the diagnostic paths: the batch's `x_qgroup_batch`): with
+  `LOSAT_X_BNQGANY=0` or `LOSAT_X_QGROUPPAR=0` the subjects searched in parallel and the chunk tasks keep the owner
+  loop and the traceback keeps the parallel iterator, the form before this switch. Each job of `x_qgroup_par::run`
+  makes its state (tree, alignment scratch) when it takes its first query, on every path (`=0` too: a job that finds
+  every query taken makes none). `LOSAT_X_REACH`: the new side where a batch searches subjects in parallel within the
+  gate (`subject_env`) or a chunk task groups its hits by query (`prelim_hsp_list`), the ref side where a batch within
+  the gate searches one subject at a time. `LOSAT_X_STATS`: the stages it adds count in `QGROUPPAR`'s `prelim=` and
+  `traceback=` (the listed sequences do not count); `LOSAT_WASI_THREADS_DEBUG=1`: `stage=traceback_listed`. Tests:
+  `x_qgroup_par_tests.rs` (lazy states, nested runs, no hang inside the `-db` stream and the look-ahead helpers),
+  `database_tests.rs` (the traceback by weight against the parallel iterator and the serial loop, the scratch bound,
+  the first error in listed order), `LOSAT/tests/blastn_qgroup_par.rs` and `LOSAT/tests/blastn_db_stream.rs` (the
+  default, `=0` and `LOSAT_X_QGROUPPAR=0` equal to one thread at 2, 4 and 16 threads, with the reach and the counters).
 - `LOSAT_X_DIAGLV=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`)
   blastn, every task, `-subject` and `-db`, with the diagonal hash (query block over 8000 letters): the
   table keeps per bucket an upper bound of the levels of its cells (the largest level an insert wrote since

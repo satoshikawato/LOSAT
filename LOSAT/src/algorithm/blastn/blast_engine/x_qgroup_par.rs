@@ -73,7 +73,9 @@
 //! listed sequences out through `run` too (`Stage::Listed`), the sequence with the most kept HSPs
 //! first (ties in listed order), each claim job with one scratch, and puts every result back at
 //! its listed place, so the results and the first error come in the order of the ordinal ids, as
-//! with the parallel iterator that `=0` runs. Nesting cannot hang: a thread waiting in a join of a
+//! with the parallel iterator that `=0` runs. It does so where the batch's gapped stages run per
+//! query (`x_qgroup_batch`), so LOSAT_X_QGROUPPAR=0 and the diagnostic paths keep the parallel
+//! iterator too: either switch `=0` runs the form without LOSAT_X_BNQGANY. Nesting cannot hang: a thread waiting in a join of a
 //! stage may take any job of the pool, but every job is finite except the look-ahead helpers
 //! (`utils/xahead.rs`), which end when their owner's loop ends, and that loop never waits on the
 //! pool (it only takes values; a per-query task runs without helpers). So no job waits for one
@@ -120,7 +122,8 @@ pub(super) fn on() -> bool {
 // for every subject, the order of the listed sequences) and changes no value NCBI computes.
 /// Whether the stages may run per query for every subject (also while the pool searches subjects
 /// in parallel, and in a long subject's chunk tasks), and a database's traceback hands its listed
-/// sequences out most kept HSPs first (the switch).
+/// sequences out most kept HSPs first (the switch; it acts only within LOSAT_X_QGROUPPAR's gate,
+/// `subject_env`'s `x_qgroup_batch`).
 pub(super) fn any() -> bool {
     static ANY: OnceLock<bool> = OnceLock::new();
     *ANY.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNQGANY"))

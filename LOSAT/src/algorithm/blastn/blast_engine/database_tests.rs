@@ -152,6 +152,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
             &|_: &()| Vec::new(),
             &|kept: &()| vec![*kept],
             &|_: &()| 1,
+            false,
         )
     })
     .unwrap();
@@ -792,6 +793,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                 &|_: &u32| Vec::new(),
                 &|kept: &u32| vec![*kept],
                 &|kept: &u32| *kept as usize,
+                true,
             )
         })
         .unwrap();
@@ -851,6 +853,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
                 &|_: &u32| Vec::new(),
                 &|kept: &u32| vec![*kept],
                 &|kept: &u32| *kept as usize,
+                false,
             )
         })
         .unwrap();
@@ -896,7 +899,7 @@ fn the_traceback_by_weight_gives_the_listed_order() {
     };
     let trace = |ordinal: u32, kept: &u32| (ordinal % 5 != 3).then(|| (*kept, work(*kept)));
     let serial = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
-        traceback_listed_with(
+        traceback_listed(
             &database,
             true,
             None,
@@ -917,7 +920,7 @@ fn the_traceback_by_weight_gives_the_listed_order() {
         for by_weight in [true, false] {
             let scratches = AtomicU64::new(0);
             let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
-                traceback_listed_with(
+                traceback_listed(
                     &database,
                     true,
                     None,

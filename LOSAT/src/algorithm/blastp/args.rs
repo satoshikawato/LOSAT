@@ -1777,10 +1777,7 @@ impl BlastpArgs {
             pssm.phi_pattern = None;
         }
         // The handler's lines of a `SetOptions` that fails before them are none.
-        let mut handler = crate::blastinput::report_counts::HandlerLines {
-            shown: Vec::new(),
-            saved: None,
-        };
+        let mut handler = crate::blastinput::report_counts::HandlerLines::default();
         let mut posts = Vec::new();
         let later = psi
             .check_options_with(run_formats, read_files, &mut posts, Some(&mut handler))

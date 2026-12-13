@@ -144,12 +144,19 @@ fn formats_share_a_run_only_with_one_hit_list_size() {
     assert!(run_report_counts("blastp", &[0, 6], None, Some(3), None).is_err());
     assert!(run_report_counts("blastp", &[6, 0], None, Some(3), None).is_err());
     // Neither option: format 0 shows 500 and 250, the tabular formats read the hit list.
-    let (counts, warnings) = run_report_counts("blastp", &[6, 0], None, None, None).unwrap();
+    let none = FormattingArgs::default();
+    let (counts, warnings) =
+        run_report_counts_with("blastp", &[6, 0], None, None, None, &none).unwrap();
     assert_eq!(counts, ReportCounts::default());
     assert!(warnings.shown.is_empty());
+    // The counts alone (LOSAT Web's checks, `web_adapter::run_report_counts`) are the same.
+    assert_eq!(
+        run_report_counts("blastp", &[6, 0], None, None, None).unwrap(),
+        counts
+    );
     // -num_descriptions 3 -num_alignments 500: one hit list size of 500.
     let (counts, warnings) =
-        run_report_counts("blastp", &[6, 0], None, Some(3), Some(500)).unwrap();
+        run_report_counts_with("blastp", &[6, 0], None, Some(3), Some(500), &none).unwrap();
     assert_eq!(
         (
             counts.hitlist_size,
@@ -162,7 +169,8 @@ fn formats_share_a_run_only_with_one_hit_list_size() {
         String::from_utf8(warnings.shown).unwrap(),
         "Warning: [blastp] The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output\n"
     );
-    let (counts, warnings) = run_report_counts("blastn", &[6, 7], Some(2), None, None).unwrap();
+    let (counts, warnings) =
+        run_report_counts_with("blastn", &[6, 7], Some(2), None, None, &none).unwrap();
     assert_eq!(counts.hitlist_size, 2);
     assert_eq!(
         String::from_utf8(warnings.shown).unwrap(),

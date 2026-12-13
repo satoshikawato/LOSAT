@@ -325,7 +325,7 @@ impl ReportCounts {
 /// the diagnostics stream writes (`report::archive::DiagTee`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2947-2989
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct HandlerLines {
     /// The lines of the run's first format, written to the diagnostics.
     pub shown: Vec<u8>,
@@ -354,7 +354,8 @@ impl HandlerLines {
 }
 
 /// The numbers of a run that writes the output formats `outfmts` (one for the command
-/// line), and the warnings of the formatting handler, which belong to the first format.
+/// line). The formatting handler's lines of the run (`HandlerLines`) are not part of them: only
+/// the programs' option checks write those (`run_report_counts_with`, `HandlerLines::write`).
 ///
 /// The search keeps one hit list per run, so output formats whose hit list sizes differ
 /// (possible only with `-num_descriptions` / `-num_alignments`, for example the formats 0
@@ -369,7 +370,7 @@ pub fn run_report_counts(
     max_target_seqs: Option<usize>,
     num_descriptions: Option<usize>,
     num_alignments: Option<usize>,
-) -> anyhow::Result<(ReportCounts, HandlerLines)> {
+) -> anyhow::Result<ReportCounts> {
     run_report_counts_with(
         program,
         outfmts,
@@ -378,11 +379,12 @@ pub fn run_report_counts(
         num_alignments,
         &FormattingArgs::default(),
     )
+    .map(|(counts, _)| counts)
 }
 
 /// `run_report_counts` of a run with the formatting options `formatting` (`-line_length`,
-/// `-sorthits`, `-sorthsps`), whose warnings come with the counts' in NCBI's order
-/// (`ReportCounts::warnings_with`).
+/// `-sorthits`, `-sorthsps`), with the formatting handler's lines of the run (`HandlerLines`),
+/// whose warnings come with the counts' in NCBI's order (`ReportCounts::warnings_with`).
 pub fn run_report_counts_with(
     program: &str,
     outfmts: &[i32],

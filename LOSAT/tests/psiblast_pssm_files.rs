@@ -1091,8 +1091,9 @@ fn a_missing_sequence_file_is_the_readers_database_error() {
 // NCBI 2.17.0 (line RG item X7-1r, probe x71r ps.ox.save; rows db.x7.ps.ox.i1.save and
 // db.x7.ps.o.i1.save): one round with -save_pssm_after_last_round saves each query's PSSM after
 // its report. With qo, then qx, whose database copy lcl|Query_2 NCBI's scope finds as that query,
-// LOSAT writes both reports and saves both PSSMs, qx's from the found query's letters, as NCBI
-// does (line PS item PS-FQB; LOSAT refused qx's PSSM before).
+// LOSAT writes both reports and saves each query's PSSM in turn, as NCBI does: the file keeps the
+// last, qx's, made from the found query's letters (line PS item PS-FQB; LOSAT refused qx's PSSM
+// before).
 #[test]
 fn one_round_saves_the_pssm_of_the_query_before_a_found_query() {
     let (_base, dir, home) = scratch("x7r_ox");
@@ -1137,8 +1138,9 @@ fn one_round_saves_the_pssm_of_the_query_before_a_found_query() {
 
 // NCBI 2.17.0 (line RG item X7-1r, probe x71r ps.xo.save; row db.x7.ps.xo.i1.save): with the
 // found query first (qx, whose database copy lcl|Query_1 NCBI's scope finds as that query), then
-// qo, LOSAT writes both reports and saves the PSSMs, qx's from the found query's letters, as NCBI
-// does (line PS item PS-FQB; LOSAT refused qx's PSSM before and made no file).
+// qo, LOSAT writes both reports and saves each query's PSSM in turn, qx's from the found query's
+// letters, as NCBI does: the file keeps the last, qo's (line PS item PS-FQB; LOSAT refused qx's
+// PSSM before and made no file).
 #[test]
 fn one_round_saves_the_pssms_where_the_first_query_is_found() {
     let (_base, dir, home) = scratch("x7r_xo");

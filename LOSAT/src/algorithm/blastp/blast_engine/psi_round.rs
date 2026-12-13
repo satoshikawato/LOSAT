@@ -1622,9 +1622,9 @@ fn search_delta_batch(
             let blocks = carried_ascii.get_or_insert_with(|| {
                 crate::algorithm::psi_profile::in_pssm_files::ascii_ancillary(&object).to_vec()
             });
-            current.ascii = Some(crate::algorithm::psi_profile::in_pssm_files::ascii_pssm_with(
-                &object, blocks,
-            ));
+            current.ascii = Some(
+                crate::algorithm::psi_profile::in_pssm_files::ascii_pssm_with(&object, blocks),
+            );
         }
         let record = &searched_queries[query];
         let ordinal = query_input.ordinal(query);

@@ -3325,13 +3325,13 @@ fn psiblast_pssm_aligns(
     use crate::algorithm::psi_profile::pssm::{PssmAlignment, PssmSeqAligns};
     for hit_list in hit_lists.iter().flatten() {
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-        let rows: std::collections::BTreeSet<crate::algorithm::psi_profile::rounds::SetKey> = hit_list
-            .hsplist_array[..count]
-            .iter()
-            .flat_map(|hsp_list| &hsp_list.hsps)
-            .filter(|hsp| psi_round::included(hsp.e_value, args.inclusion_ethresh))
-            .map(|hsp| keys.key(hsp.s_idx))
-            .collect();
+        let rows: std::collections::BTreeSet<crate::algorithm::psi_profile::rounds::SetKey> =
+            hit_list.hsplist_array[..count]
+                .iter()
+                .flat_map(|hsp_list| &hsp_list.hsps)
+                .filter(|hsp| psi_round::included(hsp.e_value, args.inclusion_ethresh))
+                .map(|hsp| keys.key(hsp.s_idx))
+                .collect();
         crate::algorithm::psi_profile::rounds::SetKey::check_handles(&rows, args.app)?;
     }
     Ok(hit_lists

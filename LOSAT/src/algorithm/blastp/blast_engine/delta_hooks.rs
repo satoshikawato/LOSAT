@@ -19,7 +19,9 @@ use super::{
 };
 use crate::algorithm::blastp::args::{BlastpArgs, DeltaOptions, ResolvedBlastpArgs};
 use crate::algorithm::blastp::hsp::BlastpHitList;
-use crate::algorithm::psi_profile::pssm::{cdd_query_pssm, PssmQueryRecord, PssmRequest, QueryPssm};
+use crate::algorithm::psi_profile::pssm::{
+    cdd_query_pssm, PssmQueryRecord, PssmRequest, QueryPssm,
+};
 use crate::algorithm::pssm_search::in_pssm::{engine_score_block, query_ungapped_block};
 use crate::algorithm::rps_search::cdd_input::{self, open_error, Hit};
 use crate::api::local_blast::ReportOutputs;

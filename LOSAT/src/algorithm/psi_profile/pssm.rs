@@ -340,10 +340,7 @@ pub(crate) fn seqalign_pssm_evalue(e_value: f64) -> f64 {
 impl<'a> PssmAlignment<'a> {
     /// The Seq-align of the BLASTP HSP `hsp` (1-based ends), whose query starts `q_shift` letters
     /// into the query's record (`-query_loc`).
-    pub(crate) fn of_hsp(
-        hsp: &'a crate::algorithm::aa::hsp::BlastpHsp,
-        q_shift: usize,
-    ) -> Self {
+    pub(crate) fn of_hsp(hsp: &'a crate::algorithm::aa::hsp::BlastpHsp, q_shift: usize) -> Self {
         PssmAlignment {
             subject: hsp.s_idx,
             e_value: crate::report::serial::seqalign::seqalign_evalue(hsp.e_value),

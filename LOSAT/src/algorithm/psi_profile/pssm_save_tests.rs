@@ -81,7 +81,8 @@ fn ascii_pssm_characters_with_no_width_are_puts() {
         num_matching_seqs: &[1],
         gapless_column_weights: &[0.0],
     };
-    let text = crate::algorithm::psi_profile::pssm::write_ascii_pssm(&scores, &[1], Some(long), &[]);
+    let text =
+        crate::algorithm::psi_profile::pssm::write_ascii_pssm(&scores, &[1], Some(long), &[]);
     let parts: Vec<(&[u8], bool)> = text.insertions().collect();
     let threes: Vec<usize> = (0..parts.len())
         .filter(|&at| parts[at] == (&b"   "[..], false))

@@ -2788,7 +2788,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
         let group = blastp_report_group(
             view.report_sort(sort),
             0,
-            (&rows, &[]),
+            (&rows, &[], &[]),
             &titles,
             section_joins(&parsed),
         )
@@ -2803,7 +2803,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
             sort,
             1,
             0,
-            (&rows, &[]),
+            (&rows, &[], &[]),
             &titles,
             &parsed,
             is_query,

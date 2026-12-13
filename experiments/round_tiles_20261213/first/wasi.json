@@ -1,0 +1,49 @@
+{
+  "run": 49079223801,
+  "job": 150970187364,
+  "sha256": "b78ce7a31d0888a7d4c6a5e3e28097822251ba3b5eac64654efc510d756a7d0f",
+  "results": [
+    {
+      "cmd": "blastn -task blastn-short -query short.fa -db direct -outfmt 6 -evalue 0.001 -num_threads 1",
+      "rows": 190,
+      "ncbi": "94ca166f6d099d3a3d1642185845ab689e763ffa0aa6a18afd5603ebfeb7f25a",
+      "wasi": "94ca166f6d099d3a3d1642185845ab689e763ffa0aa6a18afd5603ebfeb7f25a"
+    },
+    {
+      "cmd": "blastn -task blastn -query dna.fa -db direct -outfmt 6 -evalue 0.001 -num_threads 1",
+      "rows": 190,
+      "ncbi": "85bb718625a7a6ef2d77b7dbf01bfcc922de62594b6cbef212be59ef933a736d",
+      "wasi": "85bb718625a7a6ef2d77b7dbf01bfcc922de62594b6cbef212be59ef933a736d"
+    },
+    {
+      "cmd": "blastp -task blastp-short -query peptides.fa -db ref -outfmt 6 -evalue 0.001 -num_threads 1",
+      "rows": 128,
+      "ncbi": "c6c4ceb92b05e4e658730f3544eed113181a50960ace62f83b5c2ee7c1427782",
+      "wasi": "c6c4ceb92b05e4e658730f3544eed113181a50960ace62f83b5c2ee7c1427782"
+    },
+    {
+      "cmd": "blastp -task blastp -query iter.fa -db ref -outfmt 6 -evalue 0.001 -num_threads 1",
+      "rows": 26,
+      "ncbi": "8629b855b732b665b584cac5dec671a12c1f2c3e7b0a8b3361e180d428d415be",
+      "wasi": "8629b855b732b665b584cac5dec671a12c1f2c3e7b0a8b3361e180d428d415be"
+    },
+    {
+      "cmd": "tblastn -query iter.fa -db translated -outfmt 6 -evalue 0.001 -num_threads 1",
+      "rows": 26,
+      "ncbi": "c55ac6c2585fc50fe1aac988a2c533cda66d28f715aeb5d3d0c5a59aede183ed",
+      "wasi": "c55ac6c2585fc50fe1aac988a2c533cda66d28f715aeb5d3d0c5a59aede183ed"
+    },
+    {
+      "cmd": "tblastx -query x.fa -db translated -outfmt 6 -evalue 0.001 -num_threads 1",
+      "rows": 611,
+      "ncbi": "e48e8d9131d3528e6c4d37e76eba356bcd611a0b3465920fd274d93c8ea30695",
+      "wasi": "e48e8d9131d3528e6c4d37e76eba356bcd611a0b3465920fd274d93c8ea30695"
+    },
+    {
+      "cmd": "psiblast -num_iterations 3 -query iter.fa -db ref -outfmt 6 -evalue 0.001 -num_threads 1",
+      "rows": 92,
+      "ncbi": "6a1ccfae8c82107a40505be1ca5615cf6d8c1895b35563b70b3f97df88594fb9",
+      "wasi": "6a1ccfae8c82107a40505be1ca5615cf6d8c1895b35563b70b3f97df88594fb9"
+    }
+  ]
+}

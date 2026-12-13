@@ -1,0 +1,54 @@
+name: Establish additional round and strand controls on the previous implementation
+on:
+  push:
+    branches: [experiment/round-tiles-20261213]
+    paths:
+      - .github/workflows/experimental-round-tiles.yml
+      - experiments/round_tiles_20261213/*.py
+permissions:
+  contents: read
+  actions: read
+env:
+  BLAST_USAGE_REPORT: "false"
+  LC_ALL: C
+  TZ: UTC
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  CASES_ROOT: experiments/joined_scans_20261212
+  TRIAL_ROOT: experiments/round_tiles_20261213
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            experiments/joined_scans_20261212
+            experiments/round_tiles_20261213
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: baselines
+          path: bin
+          run-id: 49073503841
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: trial-losat
+          path: bin
+          run-id: 49073855700
+          github-token: ${{ github.token }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/ncbi.tar.gz
+          key: large-search-oracle-20261212-3888112d
+      - name: Check control data against dev and the previous release
+        run: |
+          set -euo pipefail
+          cp bin/dev-losat bin/previous
+          chmod +x bin/losat bin/previous
+          echo "40ae61882123d52ebeea3dddbd2dc6b8b5b78560cd2fdbbdb8fbcdd1d0fe5fd3  bin/losat" | sha256sum -c -
+          echo "41ab80eb030a501c70ddafca0087c9223ae90ee93ecdaa2e1206cf5e8be33dcc  bin/previous" | sha256sum -c -
+          bash "$CASES_ROOT/oracle.sh"
+          python3 -u "$TRIAL_ROOT/rounds.py"

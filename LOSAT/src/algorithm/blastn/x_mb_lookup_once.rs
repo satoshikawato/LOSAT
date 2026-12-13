@@ -123,7 +123,11 @@
 //! needed.
 //!
 //! The pool. As PAIRPAR's fill (`x_mb_lookup_par::parts`): a LOSAT search pool of two
-//! threads or more, no database word counts, no `BLEMIR_DEBUG`. Without the `parallel`
+//! threads or more, no `BLEMIR_DEBUG`. Also a table with the database word counts of
+//! `limit_lookup` (`WordCounts`, library only), which PAIRPAR's own fill leaves to the loop: the
+//! readers leave out a word whose count reaches the limit before they write or mark it, as the
+//! loop leaves it out (`Fill::read`, `COUNTS`), so its cell, counters and link are untouched as
+//! there. Without the `parallel`
 //! feature, or on wasm32 without `wasm-threads`, the loop runs; with `wasm-threads` the broadcast
 //! (or the scopes) runs on the search pool, which this module never builds (memory
 //! losat-wasm-threads-main-only).
@@ -203,7 +207,7 @@ use super::x_disc_lookup_par::{
 };
 use super::x_mb_lookup_par::{
     flush_private, lines_capacity, plan, timing_on, Copies, Line, Private, Shared, SharedTables,
-    Tables, Unready, Words, K_COMPRESSION_FACTOR_SHIFT,
+    Tables, Unready, WordCounts, Words, K_COMPRESSION_FACTOR_SHIFT,
 };
 use super::{build_unmasked_ranges, x_range_words, PvArrayType, PV_ARRAY_MASK};
 use std::cell::UnsafeCell;
@@ -527,6 +531,9 @@ struct Faults<'a> {
 /// No NCBI counterpart (scheduling only): the plan and the shared state of one fill.
 struct Fill<'a, 'w, 'c> {
     words: &'a Words<'w>,
+    /// The database word counts of `limit_lookup` (`read::<_, _, true>` leaves out the words the
+    /// loop leaves out), or none.
+    counts: Option<WordCounts<'a>>,
     segments: &'a [Segment<'w>],
     owner: &'a [u8],
     block_shift: usize,
@@ -551,15 +558,24 @@ impl Fill<'_, '_, '_> {
     /// bits (`Faults::marks`), after clearing them, the page of `hashtable` of each word's cell; the
     /// other chunks run the loop without the marking code. `H24` (LOSAT_X_MB24, with `MARK`): the
     /// cells are 3-byte elements, and the pages marked those of the words that hold the first and
-    /// the last byte of the cell's element.
+    /// the last byte of the cell's element. `COUNTS` (a table with the database word counts of
+    /// `limit_lookup`, `Fill::counts`): a word whose count reaches the limit is left out before it
+    /// is written or marked, as the loop leaves it out (it adds no hit for it,
+    /// blast_nalookup.c:1047-1059), so it gets no entry, no cell update and no link.
     ///
     /// SAFETY: `a < parts`, no other job of the phase uses reader `a`'s region, row or marks, and
     /// the span has at most `shape.half` positions (`s1 - s0 <= half`): each caller's `span` cuts a
     /// chunk of `L <= chunk.min(total)` positions into `parts` spans of at most `ceil(L / parts)`
     /// positions (`floor(L(a+1)/P) - floor(La/P) <= ceil(L/P)`), and the `half` of
     /// `Shape::new(chunk.min(total), parts)` is `ceil(chunk.min(total) / parts)` rounded up.
-    unsafe fn read<const MARK: bool, const H24: bool>(&self, a: usize, s0: usize, s1: usize) {
+    unsafe fn read<const MARK: bool, const H24: bool, const COUNTS: bool>(
+        &self,
+        a: usize,
+        s0: usize,
+        s1: usize,
+    ) {
         let words = self.words;
+        let word_counts = if COUNTS { self.counts } else { None };
         let lut_word_length = words.lut_word_length;
         let (marks, cells) = (self.faults.marks, self.faults.offset);
         if MARK {
@@ -588,6 +604,10 @@ impl Fill<'_, '_, '_> {
                     // A word ends `lut_word_length - 1` letters or more after `warm_start`, so at
                     // or after `first_pos` (`warm_start` is at most that many letters before it).
                     debug_assert!(pos >= first_pos);
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1047-1059
+                    if word_counts.is_some_and(|counts| counts.skips(current_kmer)) {
+                        return;
+                    }
                     let cell = current_kmer as usize;
                     let q_off_1 = (seg.query_offset + (pos + 1 - lut_word_length) + 1) as u32;
                     debug_assert!(n < self.arena.shape.half);
@@ -756,18 +776,22 @@ impl Fill<'_, '_, '_> {
     }
 
     /// `read` with the marks (`mark`, the first chunk when the prefault round runs) or not, for a
-    /// table of 3-byte cells (`h24`, LOSAT_X_MB24) or not.
+    /// table of 3-byte cells (`h24`, LOSAT_X_MB24) or not, with the database word counts
+    /// (`Fill::counts`) where the fill has them.
     ///
     /// SAFETY: as `read`'s.
     #[inline(always)]
     unsafe fn read_any(&self, mark: bool, h24: bool, a: usize, s0: usize, s1: usize) {
         // SAFETY: the caller's.
         unsafe {
-            match (mark, h24) {
-                (true, true) => self.read::<true, true>(a, s0, s1),
-                (true, false) => self.read::<true, false>(a, s0, s1),
+            match (mark, h24, self.counts.is_some()) {
+                (true, true, false) => self.read::<true, true, false>(a, s0, s1),
+                (true, false, false) => self.read::<true, false, false>(a, s0, s1),
                 // (the words are read alike; only the marks depend on the cells' width)
-                (false, _) => self.read::<false, false>(a, s0, s1),
+                (false, _, false) => self.read::<false, false, false>(a, s0, s1),
+                (true, true, true) => self.read::<true, true, true>(a, s0, s1),
+                (true, false, true) => self.read::<true, false, true>(a, s0, s1),
+                (false, _, true) => self.read::<false, false, true>(a, s0, s1),
             }
         }
     }
@@ -1142,10 +1166,13 @@ pub(super) struct OnceStats {
 /// must be zeroed (as `build_mb_lookup` allocates it, NCBI's `calloc`): the loop's
 /// empty cells, and the premise of the prefault round (LOSAT_X_MBLUTPREFAULT). `resident`: a table
 /// kept by LOSAT_X_MBLUTKEEP and zeroed, whose pages are mapped: no prefault round
-/// (`x_mb_lut_keep.rs`, "The prefault round").
+/// (`x_mb_lut_keep.rs`, "The prefault round"). `counts`: the database word counts of
+/// `limit_lookup`, whose words over the limit the readers leave out as the loop does
+/// (`Fill::read`).
 pub(super) fn fill(
     parts: usize,
     words: &Words<'_>,
+    counts: Option<WordCounts<'_>>,
     tables: Tables<'_>,
     in_pool: bool,
     timed: bool,
@@ -1157,6 +1184,7 @@ pub(super) fn fill(
     fill_chunked(
         parts,
         words,
+        counts,
         tables,
         in_pool,
         timed,
@@ -1172,6 +1200,7 @@ pub(super) fn fill(
 fn fill_chunked(
     parts: usize,
     words: &Words<'_>,
+    counts: Option<WordCounts<'_>>,
     tables: Tables<'_>,
     in_pool: bool,
     timed: bool,
@@ -1254,6 +1283,7 @@ fn fill_chunked(
     let checks = Checks::default();
     let fill = Fill {
         words,
+        counts,
         segments: &segments,
         owner: &owner,
         block_shift,
@@ -1527,7 +1557,7 @@ impl Fill<'_, '_, '_> {
 /// and whether the pool built it (otherwise `x_bn_csr::serial` did, on this thread: no pool of
 /// `parts` threads around it, or a build without threads).
 ///
-/// The words are read by this module's readers (`Fill::read::<false>`, which touches no table,
+/// The words are read by this module's readers (`Fill::read::<false, false, false>`, which touches no table,
 /// copy or prefault state; chunks of `chunk_positions(parts)` positions, each cut into the
 /// readers' spans in stream order) into the arena, once to count and once to place. Owner `o`
 /// holds a contiguous run of the cell blocks (block `b` goes to owner `b * parts / blocks`, so the
@@ -1644,7 +1674,7 @@ fn csr_on_pool(
         total <= u32::MAX as usize,
         "BNCSR: more positions than u32 offsets"
     );
-    // The reading-only `Fill`: `read::<false>` and `subrange` use only the words, the segments,
+    // The reading-only `Fill`: `read::<false, false, false>` and `subrange` use only the words, the segments,
     // the owners and the arena.
     let shape = Shape::new(chunk.min(total), parts);
     let mut arena: Vec<Line> = Vec::with_capacity(lines_capacity(shape.lines()));
@@ -1655,6 +1685,7 @@ fn csr_on_pool(
     let checks = Checks::default();
     let fill = Fill {
         words,
+        counts: None,
         segments: &segments,
         owner: &owner,
         block_shift,
@@ -1756,7 +1787,7 @@ fn csr_on_pool(
                 let mut got = 0u64;
                 for c in 0..chunks {
                     let (s0, s1) = span(c, o);
-                    fill.read::<false, false>(o, s0, s1);
+                    fill.read::<false, false, false>(o, s0, s1);
                     bar.wait();
                     for a in 0..parts {
                         let es = fill.subrange(a, o);
@@ -1802,7 +1833,7 @@ fn csr_on_pool(
                 }
                 for c in 0..chunks {
                     let (s0, s1) = span(c, o);
-                    fill.read::<false, false>(o, s0, s1);
+                    fill.read::<false, false, false>(o, s0, s1);
                     bar.wait();
                     for a in 0..parts {
                         for e in fill.subrange(a, o) {
@@ -1884,7 +1915,7 @@ fn csr_on_pool(
             let mut got = 0u64;
             for c in 0..chunks {
                 let (s0, s1) = span(c, o);
-                fill.read::<false, false>(o, s0, s1);
+                fill.read::<false, false, false>(o, s0, s1);
                 bar.wait();
                 for a in 0..parts {
                     let es = fill.subrange(a, o);
@@ -1916,7 +1947,7 @@ fn csr_on_pool(
             }
             for c in 0..chunks {
                 let (s0, s1) = span(c, o);
-                fill.read::<false, false>(o, s0, s1);
+                fill.read::<false, false, false>(o, s0, s1);
                 bar.wait();
                 for a in 0..parts {
                     for e in fill.subrange(a, o) {

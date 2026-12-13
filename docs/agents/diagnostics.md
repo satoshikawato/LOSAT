@@ -3911,7 +3911,9 @@ Scheduling (each value computed by one thread with the original function; order 
   (the allocation, the fill by the loop or on the pool with the re-threading of `ascending_cells`, and the longest
   chain; seconds, summed).
 - `LOSAT_X_MBLUTONCE=1` (BLASTN megablast and blastn wherever PAIRPAR fills the contiguous megablast lookup
-  table on a pool of two threads or more: `-subject` and `-db`, not with `-limit_lookup` or `BLEMIR_DEBUG`; in the
+  table on a pool of two threads or more: `-subject` and `-db`, also with the database word counts of `limit_lookup`
+  (library only; since 2026-12-13 its readers leave out each word whose count reaches the limit before they write it,
+  as the loop does, where PAIRPAR's own fill and `=0` leave such a table to the loop), not with `BLEMIR_DEBUG`; in the
   strict set since 2026-10-18 (perf/bn-memory-rules, evidence at the end of this entry, "Default ON"): on unless it
   is `0`) each
   query position of that fill is read once (`blastn/x_mb_lookup_once.rs`, the first

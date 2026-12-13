@@ -2206,3 +2206,73 @@ fn the_line_check_reads_each_header_once_without_a_list() {
     std::fs::write(&header, &bytes).unwrap();
     assert_eq!(answer(other.read(1).unwrap()), fresh[1]);
 }
+
+// Line PAUD PRE-RPSLINE: a check by OID (`LineCheck::reading`, the Seq-aligns of an RPS search,
+// `rps_search::volumes::report_ordinal_ids`) answers for each sequence, included or not, as the
+// read it keeps (`SeqDb::keeps_line_of_oid`, `SeqDb::erases_a_line_of_oid`), in any order and
+// again; once read, from its cache (the header file emptied: a new read fails); a read's error,
+// with the same words, each time, and not kept (the file back: the check reads it). ompx: the
+// alias files' OID_MASK_TYPE over omp, with OIDs 1 and 5 left out of its OIDLIST
+// (`seqdb::alias_tests`).
+#[cfg(unix)]
+#[test]
+fn a_check_by_oid_answers_as_each_read_of_the_header() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/oidmask");
+    let dir = crate::utils::test_dir::TempDir::unique("line-check-oid");
+    for entry in std::fs::read_dir(&source).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        if name.starts_with("omp.") || name == "ompx.pal" {
+            std::fs::copy(&path, dir.join(&name)).unwrap();
+        }
+    }
+    let db = SeqDb::open(dir.join("ompx").to_str().unwrap(), SeqType::Protein).unwrap();
+    assert!(db.drops_lineless_hits());
+    let keeps: Vec<bool> = (0..8)
+        .map(|oid| db.keeps_line_of_oid(oid).unwrap())
+        .collect();
+    let erases: Vec<bool> = (0..8)
+        .map(|oid| db.erases_a_line_of_oid(oid).unwrap())
+        .collect();
+    assert_eq!(erases, [false, true, true, true, false, true, false, false]);
+    assert!(keeps.contains(&true) && keeps.contains(&false), "{keeps:?}");
+    let keep_check = LineCheck::reading(&db, SeqDb::keeps_line_of_oid);
+    let erase_check = LineCheck::reading(&db, SeqDb::erases_a_line_of_oid);
+    for oid in (0..8).chain((0..8).rev()) {
+        assert_eq!(keep_check.read(oid).unwrap(), keeps[oid as usize], "{oid}");
+        assert_eq!(
+            erase_check.read(oid).unwrap(),
+            erases[oid as usize],
+            "{oid}"
+        );
+    }
+    // Past the volumes: the read's error, each time.
+    let past = db.keeps_line_of_oid(1000).unwrap_err().to_string();
+    for _ in 0..2 {
+        assert_eq!(keep_check.read(1000).unwrap_err().to_string(), past);
+    }
+    // The same file, which the database holds open, emptied.
+    let header = dir.join("omp.phr");
+    let bytes = std::fs::read(&header).unwrap();
+    std::fs::File::create(&header).unwrap();
+    for oid in 0..8 {
+        assert!(db.keeps_line_of_oid(oid).is_err(), "OID {oid} still reads");
+        assert!(
+            db.erases_a_line_of_oid(oid).is_err(),
+            "OID {oid} still reads"
+        );
+    }
+    for oid in 0..8 {
+        assert_eq!(keep_check.read(oid).unwrap(), keeps[oid as usize], "{oid}");
+        assert_eq!(
+            erase_check.read(oid).unwrap(),
+            erases[oid as usize],
+            "{oid}"
+        );
+    }
+    let other = LineCheck::reading(&db, SeqDb::keeps_line_of_oid);
+    let failed = db.keeps_line_of_oid(2).unwrap_err().to_string();
+    assert_eq!(other.read(2).unwrap_err().to_string(), failed);
+    std::fs::write(&header, &bytes).unwrap();
+    assert_eq!(other.read(2).unwrap(), keeps[2]);
+}

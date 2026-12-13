@@ -2048,9 +2048,18 @@ impl ReportedHeader {
 /// PAUD SIS-1: a batch's Seq-aligns ask about the same subjects again and again). A header that
 /// cannot be read as NCBI's header read adjusts it is not kept in the cache: each place decides
 /// what its error does, and the next ask reads it again.
-struct LineCheck<'a> {
+///
+/// The same cache keeps the answers of the other reads of a header by OID (`LineCheck::reading`:
+/// `A`, the answer; `read`, the read): the Seq-aligns of an RPS search read the header of each
+/// listed profile by OID, included or not, and ask the same profiles for each query
+/// (`rps_search::volumes::report_ordinal_ids`: `SeqDb::keeps_line_of_oid`,
+/// `SeqDb::erases_a_line_of_oid`), so a check of the call reads each profile once (line PAUD
+/// PRE-RPSLINE). Those reads post nothing (their errors are LOSAT's refusals or NCBI's
+/// exceptions, which are not kept), so an answer kept is the one a new read gives there too.
+pub(crate) struct LineCheck<'a, A> {
     db: &'a SeqDb,
-    kept: std::sync::Mutex<std::collections::HashMap<u32, LineRead>>,
+    read: fn(&SeqDb, u32) -> Result<A, SeqDbError>,
+    kept: std::sync::Mutex<std::collections::HashMap<u32, A>>,
 }
 
 /// What a `LineCheck` read of a header found: whether the sequence keeps a line, and whether
@@ -2061,33 +2070,44 @@ struct LineRead {
     utf8: bool,
 }
 
-impl<'a> LineCheck<'a> {
+impl<'a> LineCheck<'a, LineRead> {
     fn new(db: &'a SeqDb) -> Self {
+        LineCheck::reading(db, |db, ordinal| {
+            let (kept, utf8) = db.line_read(ordinal)?;
+            Ok(LineRead { kept, utf8 })
+        })
+    }
+}
+
+impl<'a, A: Copy> LineCheck<'a, A> {
+    /// The check of `db` whose answer for a sequence is `read`'s of it (by ordinal id or by OID,
+    /// as `read` takes it).
+    pub(crate) fn reading(db: &'a SeqDb, read: fn(&SeqDb, u32) -> Result<A, SeqDbError>) -> Self {
         LineCheck {
             db,
+            read,
             kept: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
-    /// What the read of `ordinal`'s header finds (read at its first check; the lock is not held
+    /// What the read of `id`'s header finds (read at its first check; the lock is not held
     /// while the header is read), or the reader's error (not kept: the next check reads again).
-    fn read(&self, ordinal: u32) -> Result<LineRead, SeqDbError> {
+    pub(crate) fn read(&self, id: u32) -> Result<A, SeqDbError> {
         let cached = self
             .kept
             .lock()
             .expect("the line cache is not poisoned")
-            .get(&ordinal)
+            .get(&id)
             .copied();
-        if let Some(read) = cached {
-            return Ok(read);
+        if let Some(answer) = cached {
+            return Ok(answer);
         }
-        let (kept, utf8) = self.db.line_read(ordinal)?;
-        let read = LineRead { kept, utf8 };
+        let answer = (self.read)(self.db, id)?;
         self.kept
             .lock()
             .expect("the line cache is not poisoned")
-            .insert(ordinal, read);
-        Ok(read)
+            .insert(id, answer);
+        Ok(answer)
     }
 }
 
@@ -2212,7 +2232,7 @@ impl FetchedUtf8 {
 /// `FetchedReads::unreadable`), and the redo's program refuses the search only where NCBI's redo
 /// fetches it (`refusal_at`, found as the reads of a UTF8String header are: `first_redo_fetch`).
 pub(crate) struct FetchExcluded<'a> {
-    check: LineCheck<'a>,
+    check: LineCheck<'a, LineRead>,
     /// The first of the reads of `excludes` that took a UTF8String for a VisibleString, in the
     /// ordinary traceback's order (`FetchedUtf8::traceback_first`).
     utf8: crate::seqdb::Utf8Reads,
@@ -2555,7 +2575,7 @@ impl std::error::Error for FetchRefusal {}
 /// negative seqid list the search's fetches have excluded them before
 /// (`FetchExcluded`), except a protein subject of an ungapped search, which no fetch checks.
 pub(crate) struct SeqAligned<'a> {
-    check: LineCheck<'a>,
+    check: LineCheck<'a, LineRead>,
     /// The first read that took a UTF8String for a VisibleString, before any read that failed
     /// (`first_utf8`).
     utf8: Option<crate::seqdb::SeqLocation>,

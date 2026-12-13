@@ -107,7 +107,7 @@ fn every_probed_query_set_is_written_as_ncbi_wrote_it() {
     assert!(checked >= 100, "{checked} cases");
 }
 
-/// The definition lines of probe I-D58a (fix-d58/probe, NCBI BLAST+ 2.17.0 on ws, 2026-12-08:
+/// The definition lines of NCBI BLAST+ 2.17.0 (probe of 2026-12-08, the `D58.*` import rows:
 /// the `Query=` lines of NCBI's report of each query set): the descriptors of the sets of an
 /// entry join its Bioseqs' through the generator (a set's title only for a PDB query, the first
 /// BioSource the innermost set's), and the queries set is no parent.
@@ -167,7 +167,7 @@ fn the_sets_of_an_entry_are_its_bioseqs_parents() {
             vec![set(SOURCE, &[q1("")]), protein("local str \"Q2\"", "")],
             ">lcl|Q1 unnamed protein product [Homo sapiens]\nACDE\n>lcl|Q2 unnamed protein product\n",
         ),
-        // x_sibling_after_set (probe I-D58b): a Bioseq after a nested set has the outer set only.
+        // x_sibling_after_set: a Bioseq after a nested set has the outer set only.
         (
             String::new(),
             vec![set(
@@ -188,8 +188,8 @@ fn the_sets_of_an_entry_are_its_bioseqs_parents() {
     }
 }
 
-/// Review r1 H1 and H2 (probe of 2026-12-09, NCBI BLAST+ 2.17.0, the `Query=` lines; the rows
-/// `QT.*` of the import cases): a query's title is makeblastdb's in its entry. A delta query's
+/// Titles through the entry's index (probe of 2026-12-09, NCBI BLAST+ 2.17.0, the `Query=` lines;
+/// the `QT.*` import rows): a query's title is makeblastdb's in its entry. A delta query's
 /// suffix counts the pieces of its map, which the entry's index reads (HTGS-1 drops the own
 /// title; HTGS-2 from a set; the UNORDERED keyword of a set). A `ref` query whose reference finds
 /// a Bioseq of its entry reads on through that Bioseq's descriptors and its sets' (its molinfo,
@@ -367,7 +367,7 @@ fn a_query_whose_reference_finds_itself_is_refused() {
 }
 
 /// A nucleotide query whose descriptors hold an `AutodefOptions` user object is titled by
-/// `CAutoDef` (probe I-D58a `n_set_autodef`: `Homo sapiens sequence`), which the import does not
+/// `CAutoDef` (probe of 2026-12-08 `n_set_autodef`: `Homo sapiens sequence`), which the import does not
 /// model: refused. A protein's is not read (`GenerateDefline` runs `CAutoDef` for nucleotides).
 #[test]
 fn an_autodef_user_object_is_refused_for_a_nucleotide_query_only() {

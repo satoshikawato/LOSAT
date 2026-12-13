@@ -375,7 +375,7 @@ struct QueryBioseq<'a> {
 /// The Bioseqs of an entry in the order of `CBioseq_CI` (`request::walk_entries`, the request's
 /// model's walk: `n_nested`, `n_nested_deep`), each with its parents. Each element of the queries
 /// set is added as a top-level entry of its own, so the queries set is no parent (its descriptors
-/// reach no title: probe I-D58a `d58t_*`), and every set of the entry is (`d58_*`, `x_two_levels`).
+/// reach no title: the `d58t_*` rows), and every set of the entry is (`d58_*`, `x_two_levels`).
 /// Annotations, of a set or a Bioseq, are refused: the generator names a Bioseq without a title
 /// from the features of its entry (a BioSource or Prot-ref feature, the CDS of a protein), which
 /// the import does not model.

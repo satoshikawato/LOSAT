@@ -1,6 +1,7 @@
 //! A wave of independent single-query rounds. The original round driver still decides
-//! when to rebuild the PSSM and when to stop. Only the position-specific database scans
-//! meet in the coordinator. Every other stage sees a serial pool within its worker.
+//! when to rebuild the PSSM and when to stop. DELTA lanes share one database
+//! scan. Two independent PSI drivers share the original pool without a barrier
+//! between their rounds, so a serial redo can overlap another query's scan.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
 //! NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242,291-447
@@ -79,10 +80,7 @@ pub(super) fn eligible(
     pool.enabled()
         && pool.threads() >= 2
         && batches.starts.len() > pool.threads().min(MAX_LANES)
-        // PSI starts with an ordinary protein search. Keep that first scan
-        // parallel over the DB, and avoid retaining several full query
-        // tables at once. DELTA can share both stages from round one.
-        && matches!(args.app, BlastpApp::Deltablast)
+        && matches!(args.app, BlastpApp::Psiblast | BlastpApp::Deltablast)
         && plan.num_iterations > 1
         && plan.input.is_none()
         && plan.file_request().is_none()
@@ -240,12 +238,19 @@ pub(super) fn drive(
     if !independent_domains(args, pool) {
         return run(first..batches, pool, outputs, files, None);
     }
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
+    // Keep at most one subsequent FASTA query live beside the oldest.
+    // Each gets its own tables, heaps and stopping decisions. No lane
+    // coordinates its iterations with another, so the first scan (a matrix
+    // search) and later PSSM searches can both use the same Rayon workers.
+    let psi = args.app == BlastpApp::Psiblast;
+    let width = if psi { 2 } else { pool.threads().min(MAX_LANES) };
     while first < batches {
-        let count = (batches - first).min(pool.threads()).min(MAX_LANES);
+        let count = (batches - first).min(width);
         if count == 1 || crate::ncbi_exception::main_diag_failbit() {
             return run(first..batches, pool, outputs, files, None);
         }
-        let reports = pssm_hooks::joined::coordinate(database, pool, count, |index, serial| {
+        let work = |index: usize, workers: &SearchPool<'_>| {
             let batch = first + index;
             let report = Mutex::new(Report::default());
             let mut stdout = Recorder {
@@ -273,7 +278,7 @@ pub(super) fn drive(
             let mut converged = false;
             run(
                 batch..batch + 1,
-                serial,
+                workers,
                 &mut buffered,
                 &mut local_files,
                 Some(&mut converged),
@@ -284,7 +289,13 @@ pub(super) fn drive(
             let mut report = report.into_inner().expect("round output");
             report.converged = converged;
             (!report.overflow).then_some(report)
-        });
+        };
+        let reports = if psi {
+            let (left, right) = pool.install(|| rayon::join(|| work(0, pool), || work(1, pool)));
+            vec![left, right]
+        } else {
+            pssm_hooks::joined::coordinate(database, pool, count, work)
+        };
         assert_eq!(reports.len(), count);
         for report in reports {
             let Some(report) = report.filter(|_| !crate::ncbi_exception::main_diag_failbit())

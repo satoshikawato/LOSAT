@@ -638,7 +638,12 @@ fn extend_short<S: XInitSink, M: TbxScore, const SENT: usize>(
 const START_BITS: u32 = 20;
 const START_MASK: u32 = (1 << START_BITS) - 1;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158
+#[path = "x_tbx_word_start.rs"]
+mod word_start;
+
 pub(super) struct ShortChains {
+    starts: OnceLock<Option<word_start::Starts>>,
     directory: Vec<u32>,
     offsets: Vec<u16>,
     // Inclusive upper bound of all relative offsets, checked during packing.
@@ -688,6 +693,7 @@ impl ShortChains {
             }
         }
         (count == offsets.len()).then_some(Self {
+            starts: OnceLock::new(),
             directory,
             offsets,
             span: x_unit_span(group),
@@ -817,6 +823,16 @@ fn short_chains<S: XInitSink, M: TbxScore, const SENT: usize>(
     sink: &mut S,
 ) {
     if let Some(chains) = group.short.get_or_init(|| ShortChains::build(group)) {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158
+        // The word scores belong to the lookup, independent of the subject.
+        if SENT == 3 && M::BLOSUM62 {
+            let starts = chains
+                .starts
+                .get_or_init(|| word_start::Starts::build(chains, group.q_min, h));
+            if let Some(starts) = starts {
+                return starts.scan(chains, group.q_min, h, diag, sink);
+            }
+        }
         return scan_flat::<S, M, SENT>(chains, group.q_min, h, diag, sink);
     }
     let lo = group.q_min.wrapping_sub(h.subject.len() as u32 - 1);

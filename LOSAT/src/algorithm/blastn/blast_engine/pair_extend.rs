@@ -1137,6 +1137,22 @@ pub(super) fn word_extend_pair(
         // NCBI BLAST: s_BlastNaExtend left/right extension uses packed subject
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1144
         let ext_to = word_length - lut_word_length;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1144
+        // A failed word makes no diagonal update. Keep diagnostics on
+        // the letter walk, including its exact iteration counters.
+        if !debug_enabled
+            && ext_to >= 7
+            && crate::algorithm::blastn::x_ungap_count::both_flanks_break(
+                encoded_query_concat_blastna_with_sentinels,
+                search_seq_packed,
+                q_off0 + 1,
+                kmer_start,
+                lut_word_length,
+                s_range,
+            )
+        {
+            return None;
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1101-1114
         let max_ext_left = ext_to.min(kmer_start).min(q_off0.saturating_add(1));
         let mut ext_left = 0usize;

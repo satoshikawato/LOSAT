@@ -88,6 +88,8 @@ pub(super) struct BlastpPrelimKernel<'a> {
     pub(super) window: i32,
     pub(super) word_size: i32,
     pub(super) x_ungap_sent: &'a Option<XSentQuery>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:60-99
+    pub(super) first_triplets: Option<&'a super::pssm_hooks::PackedTriplets<'a>>,
     pub(super) diag_mask: i32,
     pub(super) total_query_span: i32,
     pub(super) x_soft_subjects: Option<&'a [Vec<(i32, i32)>]>,
@@ -742,6 +744,36 @@ impl BlastpPrelimKernel<'_> {
                     word_size,
                     x_candidate,
                 );
+            } else if let Some(index) = self
+                .first_triplets
+                .filter(|_| !chunk && (3..=i32::MAX as usize).contains(&subject.aa_len))
+            {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-603
+                // Only the word scan and two-hit test use the profile scanner.
+                // Preserve the original context checks and BLOSUM62 extension.
+                let letters = &subject_sequence[..subject.aa_len];
+                let sent = x_sent16
+                    .map(|(q, s, _)| (q, s))
+                    .or_else(|| x_sent.map(|(q, s, _)| (q, s)));
+                if let Some((sent_query, sent_subject)) = sent {
+                    index.scan_two_hit(
+                        letters,
+                        &mut scratch.diag_array,
+                        diag_mask,
+                        subject_diag_offset,
+                        window,
+                        x_candidate_sent!(sent_query, sent_subject),
+                    );
+                } else {
+                    index.scan_two_hit(
+                        letters,
+                        &mut scratch.diag_array,
+                        diag_mask,
+                        subject_diag_offset,
+                        window,
+                        x_candidate,
+                    );
+                }
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
                 blastp::x_seed_fused::x_scan_two_hit(
                     aa_lookup,

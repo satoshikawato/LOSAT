@@ -18,12 +18,12 @@
 #[path = "bucket_pair.rs"]
 mod bucket_pair;
 
-use self::bucket_pair::BucketRows;
+use self::bucket_pair::{BucketRows, PackedView};
 use super::scan::{
     q_place, s_place, scan_group0, scan_subject, RpsBlockPool, RpsBuckets, RpsHits, RpsReadCursor,
     RpsTable, MAX_SCAN_HITS,
 };
-use super::score_rows::SharedScoreRows;
+use super::score_rows::{PackedIndex, PackedScoreRows, SharedScoreRows};
 use super::RpsRows;
 use crate::algorithm::blastp::extension::BlastpUngappedData;
 use crate::algorithm::pssm_search::rows::PssmRows;
@@ -216,6 +216,9 @@ pub(crate) struct RpsWordParams<'a> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:184-190
     /// Position-preserving representation of the entire score matrix, when available.
     pub(super) shared_scores: Option<&'a SharedScoreRows>,
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:938-1017
+    /// All scores of the selected direct matrix or row dictionary, when representable.
+    pub(super) packed_scores: Option<&'a PackedScoreRows>,
     /// `-window_size`; 0 is the one-hit finder.
     pub(crate) window: i32,
     /// `cutoffs->cutoff_score` of the query.
@@ -376,6 +379,32 @@ fn advance_bucket_cold(table: &mut [u32], mask: usize, prev: &mut usize, bucket:
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+// Every hit is processed in its original order. A post-extension cell
+// restarts on equality with its saved bound. An ordinary cell restarts
+// at the window, leaving only non-overlapping pairs to extend. Compare
+// the flagged bound directly, even at the ends of the signed Int4 range.
+// The ordinary subtraction keeps the original Int4 wrapping order.
+#[inline(always)]
+fn take_pair(entry: &mut u32, here: i32, window: i32) -> Option<i32> {
+    let raw = *entry;
+    let last = raw.last_hit();
+    let distance = here.wrapping_sub(last);
+    let flagged = raw.flag();
+    let restart = if flagged {
+        here >= last
+    } else {
+        distance >= window
+    };
+    let extend = !flagged & !restart & (distance >= RPS_WORDSIZE as i32);
+    *entry = if restart {
+        here as u32 & 0x7fff_ffff
+    } else {
+        raw
+    };
+    extend.then_some(last)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
 /// Processes one block of hits for `two_hit` (both full-table and bucket-sliding modes).
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
@@ -413,44 +442,31 @@ fn two_hit_block<R: BucketRows>(
         let s = s_place(hit_entry) as i32;
         let diag_coord = (q.wrapping_sub(s).wrapping_add(diag_base) & diag_mask) as usize;
         let entry = &mut table[diag_coord];
-        if entry.flag() {
-            if s + s_diag_offset < entry.last_hit() {
-                continue;
-            }
-            entry.set(s + s_diag_offset, false);
+        let here = s.wrapping_add(s_diag_offset);
+        let Some(previous) = take_pair(entry, here, window) else {
+            continue;
+        };
+        let query_offset = q_base + q;
+        let subject_offset = s_base + s;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157
+        let hit = rows.extend_pair(
+            subject,
+            previous.wrapping_sub(diag_offset) + wordsize,
+            subject_offset,
+            query_offset,
+            params.dropoff,
+        );
+        if hit.ungapped_data.score >= params.cutoff {
+            init_hsps.push(RpsInitHsp {
+                q_off: query_offset,
+                s_off: subject_offset,
+                ungapped: hit.ungapped_data,
+            });
+        }
+        if hit.right_extend {
+            entry.set(hit.s_last_off - (wordsize - 1) + diag_offset, true);
         } else {
-            // `last_hit - diag_offset` less the segment's first offset.
-            let last_hit = entry.last_hit() - s_diag_offset;
-            let diff = s - last_hit;
-            if diff >= window {
-                entry.set(s + s_diag_offset, entry.flag());
-                continue;
-            }
-            if diff < wordsize {
-                continue;
-            }
-            let query_offset = q_base + q;
-            let subject_offset = s_base + s;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157
-            let hit = rows.extend_pair(
-                subject,
-                s_base + last_hit + wordsize,
-                subject_offset,
-                query_offset,
-                params.dropoff,
-            );
-            if hit.ungapped_data.score >= params.cutoff {
-                init_hsps.push(RpsInitHsp {
-                    q_off: query_offset,
-                    s_off: subject_offset,
-                    ungapped: hit.ungapped_data,
-                });
-            }
-            if hit.right_extend {
-                entry.set(hit.s_last_off - (wordsize - 1) + diag_offset, true);
-            } else {
-                entry.set(s + s_diag_offset, entry.flag());
-            }
+            entry.set(here, false);
         }
     }
 }
@@ -827,7 +843,7 @@ fn finish_multipass_group<R: BucketRows, const TWO_HIT: bool>(
 }
 
 #[inline(never)]
-fn two_hit_sliding<R: BucketRows>(
+fn two_hit_sliding<R: BucketRows + PackedIndex>(
     params: &RpsWordParams<'_>,
     rows: &R,
     scratch: &mut RpsWordScratch,
@@ -835,7 +851,15 @@ fn two_hit_sliding<R: BucketRows>(
     ring_len: usize,
     init_hsps: &mut Vec<RpsInitHsp>,
 ) {
-    run_sliding_fast::<R, true>(params, rows, scratch, subject, ring_len, init_hsps);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+    // Dispatch once for the frame. All scans, including multipass scans,
+    // use the same concatenated positions and diagonal write-back.
+    if let Some(packed) = params.packed_scores {
+        let view = PackedView { rows, packed };
+        run_sliding_fast::<_, true>(params, &view, scratch, subject, ring_len, init_hsps);
+    } else {
+        run_sliding_fast::<R, true>(params, rows, scratch, subject, ring_len, init_hsps);
+    }
 }
 
 #[inline(never)]

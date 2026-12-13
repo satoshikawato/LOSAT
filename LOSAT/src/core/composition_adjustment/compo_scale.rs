@@ -200,7 +200,18 @@ pub(crate) fn pssm_score_probs<C: RedoInstance>(
     matrix: &[[i32; BLASTAA_SIZE]],
     subject_prob: &[f64; BLASTAA_SIZE],
 ) -> ScoreProbs {
-    let (obs_min, obs_max) = score_range::<C>(matrix);
+    pssm_probs_in_range(matrix, subject_prob, score_range::<C>(matrix))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:921-940
+// The score extrema belong to the starting matrix. Each subject still
+// contributes to each bin in the original row and column order.
+#[inline]
+fn pssm_probs_in_range(
+    matrix: &[[i32; BLASTAA_SIZE]],
+    subject_prob: &[f64; BLASTAA_SIZE],
+    (obs_min, obs_max): (i32, i32),
+) -> ScoreProbs {
     let mut probs = vec![0.0; (obs_max - obs_min + 1) as usize];
     let one_pos_frac = 1.0 / (matrix.len() as f64);
     for row in matrix {
@@ -287,14 +298,87 @@ pub(crate) fn scale_pssm<C: RedoInstance>(
         for (score, &ratio) in row.iter_mut().zip(ratios) {
             *score = freq_ratio_to_score::<C>(ratio, lambda);
         }
-        let x_score = calc_x_score::<C>(&row, col_prob);
-        row[ncbistdaa::X as usize] = x_score;
-        row[ncbistdaa::U as usize] = row[ncbistdaa::C as usize];
-        row[ncbistdaa::O as usize] = x_score;
-        for (cell, &score) in out.iter_mut().zip(&row) {
-            *cell = round_score::<C>(score);
+        finish_row::<C>(out, row, start, col_prob);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1025-1050
+#[inline(always)]
+fn finish_row<C: RedoInstance>(
+    out: &mut [i32; BLASTAA_SIZE],
+    mut row: [f64; BLASTAA_SIZE],
+    start: &[i32; BLASTAA_SIZE],
+    col_prob: &[f64; BLASTAA_SIZE],
+) {
+    let x_score = calc_x_score::<C>(&row, col_prob);
+    row[ncbistdaa::X as usize] = x_score;
+    row[ncbistdaa::U as usize] = row[ncbistdaa::C as usize];
+    row[ncbistdaa::O as usize] = x_score;
+    for (cell, &score) in out.iter_mut().zip(&row) {
+        *cell = round_score::<C>(score);
+    }
+    out[ncbistdaa::STOP as usize] = start[ncbistdaa::STOP as usize];
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:403-415,806-828,1104-1158
+/// The immutable part of one PSSM's X-drop redo. The borrow ties the logs
+/// and score range to that round's start matrix. A new round, even for the
+/// same query, always builds its own values.
+pub(crate) struct PreparedPssmScale<'a> {
+    info: &'a PosMatrixInfo,
+    range: (i32, i32),
+    logs: Vec<[f64; BLASTAA_SIZE]>,
+}
+
+impl<'a> PreparedPssmScale<'a> {
+    // A bounded side table. Longer PSSMs continue through scale_pssm.
+    const MAX_ROWS: usize = (1 << 20) / std::mem::size_of::<[f64; BLASTAA_SIZE]>();
+
+    pub(crate) fn new(info: &'a PosMatrixInfo) -> Option<Self> {
+        if info.start_freq_ratios.len() > Self::MAX_ROWS {
+            return None;
         }
-        out[ncbistdaa::STOP as usize] = start[ncbistdaa::STOP as usize];
+        let logs = info
+            .start_freq_ratios
+            .iter()
+            .map(|ratios| ratios.map(|r| if r == 0.0 { 0.0 } else { r.glibc_ln() }))
+            .collect();
+        Some(Self {
+            info,
+            range: score_range::<XDropRedo>(&info.start_matrix),
+            logs,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:403-415,1025-1050,1104-1158
+    // Test zero on the original ratios: the log of a unit ratio is zero
+    // too. Do the original division, never a reciprocal multiplication.
+    pub(crate) fn adjust(
+        &self,
+        matrix: &mut [[i32; BLASTAA_SIZE]],
+        subject_prob: &[f64; BLASTAA_SIZE],
+    ) -> f64 {
+        let info = self.info;
+        let probs = pssm_probs_in_range(&info.start_matrix, subject_prob, self.range);
+        let ratio = lambda_ratio::<XDropRedo>(probs, info.ungapped_lambda, false);
+        let lambda = info.ungapped_lambda / ratio;
+        for (((out, ratios), logs), start) in matrix
+            .iter_mut()
+            .zip(&info.start_freq_ratios)
+            .zip(&self.logs)
+            .zip(&info.start_matrix)
+        {
+            let mut row = [0.0; BLASTAA_SIZE];
+            for j in 0..BLASTAA_SIZE {
+                row[j] = if ratios[j] == 0.0 {
+                    COMPO_SCORE_MIN as f64
+                } else {
+                    logs[j] / lambda
+                };
+            }
+            finish_row::<XDropRedo>(out, row, start, subject_prob);
+        }
+        ratio
     }
 }
 

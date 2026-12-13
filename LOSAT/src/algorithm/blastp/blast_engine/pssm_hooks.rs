@@ -26,7 +26,8 @@ use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::gapalign::FirstWindowPast;
 use crate::algorithm::pssm_search::lookup::build_pssm_lookup_in;
-use crate::algorithm::pssm_search::prelim::{PackedTriplets, PssmPrelim, PssmSubjectScratch};
+pub(super) use crate::algorithm::pssm_search::prelim::PackedTriplets;
+use crate::algorithm::pssm_search::prelim::{PssmPrelim, PssmSubjectScratch};
 use crate::algorithm::pssm_search::redo1;
 use crate::algorithm::pssm_search::traceback0::PssmTraceback0;
 use crate::algorithm::pssm_search::PsiSearch;
@@ -38,6 +39,32 @@ use crate::core::composition_adjustment::compo_scale::PosMatrixInfo;
 use crate::core::link_hsps::{EvenGapLinkParams, LinkContext};
 use crate::stats::search_space::SearchSpace;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:60-99
+// The first, non-profile iteration also has a finalized AA lookup.
+// Decode its offsets in blocks, keeping the matrix extension below.
+pub(super) fn first_triplets<'a>(
+    args: &ResolvedBlastpArgs,
+    lookup: &'a BlastpRuntimeLookup,
+    window: i32,
+) -> Option<PackedTriplets<'a>> {
+    if args.app != super::BlastpApp::Psiblast
+        || args.psi_search.is_some()
+        || args.phi.is_some()
+        || args.db_mask.is_some()
+        || args.scoring.matrix != crate::config::ScoringMatrix::Blosum62
+        || args.word_size != 3
+        || window <= 0
+    {
+        return None;
+    }
+    match lookup {
+        BlastpRuntimeLookup::Aa(table) => PackedTriplets::new(table, window),
+        BlastpRuntimeLookup::Aa16(table) => PackedTriplets::narrow(table, window),
+        _ => None,
+    }
+}
 
 /// The lookup table of the PSSM and the query's contexts ([`psi_contexts`]): the PSSM's words
 /// over the query's lookup segments, the complement of its masks (`-seg`, `-lcase_masking`; with

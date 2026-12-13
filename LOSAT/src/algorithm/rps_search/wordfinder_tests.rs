@@ -69,6 +69,7 @@ fn diagonals_a_table_length_apart_share_an_entry_across_buckets() {
             past: None,
         },
         shared_scores: None,
+        packed_scores: None,
         table: RpsTable {
             cells: &cells,
             overflow: &[],
@@ -122,6 +123,7 @@ fn a_used_table_gives_the_hits_of_a_fresh_one() {
             past: None,
         },
         shared_scores: None,
+        packed_scores: None,
         table: RpsTable {
             cells: &cells,
             overflow: &overflow,
@@ -219,6 +221,7 @@ fn a_table_kept_from_another_volume_gives_the_hits_of_a_fresh_one() {
             past: None,
         },
         shared_scores: None,
+        packed_scores: None,
         table: RpsTable {
             cells: &cells_a,
             overflow: &overflow_a,
@@ -303,6 +306,7 @@ fn the_initial_hsps_do_not_depend_on_the_groups_of_buckets() {
                 past: None,
             },
             shared_scores: None,
+            packed_scores: None,
             table: RpsTable {
                 cells: &cells,
                 overflow: &overflow,
@@ -395,6 +399,7 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
                 past: None,
             },
             shared_scores: None,
+            packed_scores: None,
             table: RpsTable {
                 cells: &cells,
                 overflow: &overflow,
@@ -515,6 +520,8 @@ fn shared_score_rows_preserve_raw_hsps_with_and_without_diagonal_collisions() {
         }
     }
     let bank = SharedScoreRows::for_volume(&rows, 24_000).unwrap();
+    let narrow = PackedScoreRows::for_volume(&rows, None, 24_000).unwrap();
+    let indexed = PackedScoreRows::for_volume(&rows, Some(&bank), 24_000).unwrap();
     let mut cells = vec![[0i32; 4]; RPS_BACKBONE_SIZE + 1];
     let mut pv = vec![0u64; RPS_BACKBONE_SIZE / 64];
     let w = (1 << 10) | (1 << 5) | 1;
@@ -534,6 +541,7 @@ fn shared_score_rows_preserve_raw_hsps_with_and_without_diagonal_collisions() {
                 pv: &pv,
             },
             shared_scores: None,
+            packed_scores: None,
             window,
             cutoff: 1,
             dropoff: 12,
@@ -542,8 +550,20 @@ fn shared_score_rows_preserve_raw_hsps_with_and_without_diagonal_collisions() {
             shared_scores: Some(&bank),
             ..direct
         };
+        let packed_direct = RpsWordParams {
+            packed_scores: Some(&narrow),
+            ..direct
+        };
+        let packed_shared = RpsWordParams {
+            packed_scores: Some(&indexed),
+            ..shared
+        };
         let mut a = RpsWordScratch::new(Default::default());
         let mut b = RpsWordScratch::new(Default::default());
+        let mut c = RpsWordScratch::new(Default::default());
+        let mut d = RpsWordScratch::new(Default::default());
+        c.prepare_for(count, count as i32, window, 9_000);
+        d.prepare_for(count, count as i32, window, 9_000);
         a.prepare_for(count, count as i32, window, 9_000);
         b.prepare_for(count, count as i32, window, 9_000);
         for len in [240, 9_000, 239] {
@@ -556,6 +576,12 @@ fn shared_score_rows_preserve_raw_hsps_with_and_without_diagonal_collisions() {
             word_finder(&shared, &mut b, &frame, &mut actual);
             assert!(!expected.is_empty());
             assert_eq!(actual, expected, "window={window}, len={len}");
+            actual.clear();
+            word_finder(&packed_direct, &mut c, &frame, &mut actual);
+            assert_eq!(actual, expected, "packed window={window}, len={len}");
+            actual.clear();
+            word_finder(&packed_shared, &mut d, &frame, &mut actual);
+            assert_eq!(actual, expected, "indexed window={window}, len={len}");
         }
     }
 }
@@ -623,6 +649,16 @@ fn cached_triplet_preserves_both_offsets_for_shared_and_direct_rows() {
     };
     let whole = view.whole().unwrap();
     let shared = SharedScoreRows::for_volume(&rows, 4096).unwrap();
+    let packed_direct = PackedScoreRows::for_volume(&rows, None, 4096).unwrap();
+    let packed_shared = PackedScoreRows::for_volume(&rows, Some(&shared), 4096).unwrap();
+    let direct_view = PackedView {
+        rows: &whole,
+        packed: &packed_direct,
+    };
+    let shared_view = PackedView {
+        rows: &shared,
+        packed: &packed_shared,
+    };
     for trial in 0..20_000 {
         let mut letters = [0u8; 131];
         for code in &mut letters {
@@ -640,5 +676,62 @@ fn cached_triplet_preserves_both_offsets_for_shared_and_direct_rows() {
         let expected = pssm_extend_two_hit(&view, subject, first, s, q, x, 3);
         assert_eq!(whole.extend_pair(subject, first, s, q, x), expected);
         assert_eq!(shared.extend_pair(subject, first, s, q, x), expected);
+        assert_eq!(direct_view.extend_pair(subject, first, s, q, x), expected);
+        assert_eq!(shared_view.extend_pair(subject, first, s, q, x), expected);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+// Compare the updated 31-bit signed field, reset bit, and extension request
+// against the earlier split branches, including repeated visits to a cell.
+#[test]
+fn take_pair_matches_both_diagonal_states_and_window_edges() {
+    fn previous(entry: &mut u32, here: i32, window: i32) -> Option<i32> {
+        if entry.flag() {
+            if here >= entry.last_hit() {
+                entry.set(here, false);
+            }
+        } else {
+            let diff = here.wrapping_sub(entry.last_hit());
+            if diff >= window {
+                entry.set(here, false);
+            } else if diff >= RPS_WORDSIZE as i32 {
+                return Some(entry.last_hit());
+            }
+        }
+        None
+    }
+    let mut state = 0xa9c5_00acu32;
+    for window in [1, 2, 3, 4, 40, 127, i32::MAX] {
+        for flagged in [false, true] {
+            for start in [-(1 << 30), -40, 0, 17, (1 << 30) - 1] {
+                let mut expected = 0u32;
+                expected.set(start, flagged);
+                let mut actual = expected;
+                for trial in 0..4096 {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let last = expected.last_hit();
+                    let here = match trial % 9 {
+                        0 => last.wrapping_add(window - 1),
+                        1 => last.wrapping_add(window),
+                        2 => last.wrapping_add(2),
+                        3 => last.wrapping_add(3),
+                        4 => last,
+                        5 => last - 1,
+                        6 => i32::MIN,
+                        7 => i32::MAX,
+                        _ => state as i32,
+                    };
+                    let pair = previous(&mut expected, here, window);
+                    assert_eq!(take_pair(&mut actual, here, window), pair);
+                    assert_eq!(actual, expected);
+                    if pair.is_some() {
+                        // Emulate either kind of write-back after the extension.
+                        expected.set(state as i32, state & 0x200 != 0);
+                        actual = expected;
+                    }
+                }
+            }
+        }
     }
 }

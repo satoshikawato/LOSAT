@@ -16,7 +16,7 @@ use anyhow::Result;
 use super::prelim::{RpsPrelim, RpsPrelimScratch};
 use super::redo::RpsRedoParams;
 use super::scan::{RpsBlockPool, RpsTable};
-use super::score_rows::SharedScoreRows;
+use super::score_rows::{PackedScoreRows, SharedScoreRows};
 use super::traceback::{
     filter_results, formatter_identities, RpsTraceScratch, RpsTraceback, RpsTraced,
 };
@@ -600,7 +600,7 @@ impl RpsRun<'_> {
             .domain_scores
             .as_deref()
             .filter(|scores| exact_length && scores.len() == rows.len());
-        let batch_scores = if exact_length && domain_scores.is_none() {
+        let (batch_scores, packed_scores) = if exact_length && domain_scores.is_none() {
             let frame_letters = self
                 .queries
                 .iter()
@@ -609,9 +609,18 @@ impl RpsRun<'_> {
                 .flat_map(|(query, _)| &query.frames)
                 .filter(|frame| frame.valid)
                 .fold(0usize, |n, frame| n.saturating_add(frame.length()));
-            SharedScoreRows::for_volume(rows, frame_letters)
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1131-1158
+            // Share the checked scores across every frame of this batch.
+            // Single-query domain searches reuse a longer-lived dictionary.
+            let shared = SharedScoreRows::for_volume(rows, frame_letters);
+            let packed = if self.window > 0 && self.program != "DELTABLAST" {
+                PackedScoreRows::for_volume(rows, shared.as_ref(), frame_letters)
+            } else {
+                None
+            };
+            (shared, packed)
         } else {
-            None
+            (None, None)
         };
         let shared_scores = domain_scores.or(batch_scores.as_ref());
         // The preliminary stage of one context of a query (NCBI's frame loop: each context
@@ -630,6 +639,7 @@ impl RpsRun<'_> {
                     },
                     table,
                     shared_scores,
+                    packed_scores: packed_scores.as_ref(),
                     window: self.window,
                     cutoff: cutoffs.word_cutoff,
                     dropoff: cutoffs.x_dropoff,

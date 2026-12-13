@@ -34,7 +34,8 @@ use crate::core::composition_adjustment::adjust_scores::{
     blast_get_composition_range, read_aa_composition, BlastAminoAcidComposition,
 };
 use crate::core::composition_adjustment::compo_scale::{
-    pssm_composition_based_stats, FrameRedo, PosMatrixInfo, RedoInstance, XDropRedo,
+    pssm_composition_based_stats, FrameRedo, PosMatrixInfo, PreparedPssmScale, RedoInstance,
+    XDropRedo,
 };
 use crate::core::composition_adjustment::redo_alignment::{
     build_query_word_hashes, get_nucl_length, get_seq_frame, get_translated_length,
@@ -174,6 +175,8 @@ pub(crate) struct RedoRun<'a> {
     near_identical_cutoff: f64,
     /// The PSSM of NCBI's thread-local copy: what the last adjustment left.
     matrix: QueryPssm,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1104-1158
+    prepared: Option<PreparedPssmScale<'a>>,
     scratch: PssmGapScratch,
     /// RPS-BLAST: whether each adjusted matrix is checked against `INT4_MAX` (the sum of its
     /// rows' best scores), and the first sum that was above it.
@@ -311,6 +314,7 @@ impl<'a> RedoRun<'a> {
             near_identical_cutoff: (NEAR_IDENTICAL_BITS_PER_POSITION * std::f64::consts::LN_2)
                 / lambda,
             matrix,
+            prepared: None,
             scratch,
             bound_check: false,
             bound_exceeded: None,
@@ -511,6 +515,13 @@ impl PssmRedo1<'_> {
                 &mut preliminary_hit_lists[q_idx],
                 &mut compact_hit_lists[q_idx],
             );
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3254-3258,3525-3532
+            // Only the immutable initial matrix is shared across matches.
+            // Keep early termination, the previous adjusted matrix and heap
+            // updates on the original, sequential path.
+            if matches.len() > 1 && run.prepared.is_none() {
+                run.prepared = PreparedPssmScale::new(self.info);
+            }
             for (oid, best_evalue, hsps) in matches {
                 if hsps.is_empty() {
                     continue;
@@ -1127,11 +1138,16 @@ impl RedoMatch<'_> {
                         adjust_search_failed = true;
                     } else {
                         matrix_adjust_rule = EMatrixAdjustRule::CompoScaleOldMatrix;
-                        pssm_composition_based_stats::<XDropRedo>(
-                            &mut run.matrix.rows,
-                            self.info,
-                            &subject_composition.prob,
-                        );
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1104-1158
+                        if let Some(scale) = &run.prepared {
+                            scale.adjust(&mut run.matrix.rows, &subject_composition.prob);
+                        } else {
+                            pssm_composition_based_stats::<XDropRedo>(
+                                &mut run.matrix.rows,
+                                self.info,
+                                &subject_composition.prob,
+                            );
+                        }
                         if run.bound_check && run.bound_exceeded.is_none() {
                             let bound: i64 = run
                                 .matrix

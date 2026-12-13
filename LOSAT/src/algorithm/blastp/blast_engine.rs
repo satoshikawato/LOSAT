@@ -12212,6 +12212,8 @@ fn search_call<'a>(
     // calls it with the subject's preliminary statistics `values` (`prelim_run::
     // run_preliminary_with`), alone or inside the masked kernels (`db_masked.rs`).
     let tree_without_end = std::sync::atomic::AtomicBool::new(false);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:60-99
+    let first_triplets = pssm_hooks::first_triplets(&args, &lookup, window);
     let kernel = prelim_kernel::BlastpPrelimKernel {
         args: &args,
         query_ids: &query_ids,
@@ -12224,6 +12226,7 @@ fn search_call<'a>(
         window,
         word_size,
         x_ungap_sent: &x_ungap_sent,
+        first_triplets: first_triplets.as_ref(),
         diag_mask,
         total_query_span,
         x_soft_subjects,
@@ -12333,6 +12336,7 @@ fn search_call<'a>(
             outputs,
         )?,
     };
+    drop(first_triplets);
     if tree_without_end.load(std::sync::atomic::Ordering::Relaxed) {
         anyhow::bail!("BLASTP: an interval tree insertion of a whole subject never ends");
     }

@@ -367,3 +367,61 @@ fn a_gap_in_the_query_is_rejected() {
         );
     }
 }
+
+#[test]
+fn scaling_reuses_only_bit_identical_distributions() {
+    // Equal bounds and mean but distinct frequencies, alternating profiles,
+    // eviction and a distribution without a negative expectation.
+    let mut bracket = BracketStats::default();
+    let cases = [
+        [0.5, 0.25, 0.25],
+        [0.625, 0.0, 0.375],
+        [0.5, 0.25, 0.25],
+        [0.625, 0.0, 0.375],
+        [0.75, 0.125, 0.125],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0],
+        [0.5, 0.25, 0.25],
+    ];
+    for probs in cases {
+        let mean = probs[2] - probs[0];
+        let profile = ScoreFreqProfile::from_ncbi_parts(-1, probs.to_vec(), -1, 1, mean);
+        let direct = profile_block(&profile);
+        let cached = bracket.evaluate(profile);
+        assert_eq!(cached.lambda.to_bits(), direct.lambda.to_bits());
+        assert_eq!(cached.k.to_bits(), direct.k.to_bits());
+        assert_eq!(cached.h.to_bits(), direct.h.to_bits());
+    }
+}
+
+#[test]
+fn scaling_tables_preserve_the_original_sums() {
+    let sbp = blosum62();
+    let table = initialize_exp_num_observations(sbp.background);
+    for (j, value) in table.iter().enumerate().skip(1) {
+        let mut sum = 0.0;
+        for &p in sbp.background {
+            sum += (j as f64 * (1.0 - p).glibc_ln()).glibc_exp();
+        }
+        assert_eq!(value.to_bits(), (EFFECTIVE_ALPHABET as f64 - sum).to_bits());
+    }
+
+    let std = crate::stats::karlin_calc::compute_std_aa_composition();
+    let mut query = PURGE_TEST_QUERY;
+    query[0] = X;
+    query[97] = X;
+    let scores: Vec<_> = query.iter().map(|&r| sbp.matrix[r as usize]).collect();
+    let actual = compute_score_probabilities(&scores, &query, &std);
+    let length = query.iter().filter(|&&r| r != X).count() as f64;
+    for i in actual.obs_min()..=actual.obs_max() {
+        let mut expected: f64 = 0.0;
+        for (&q, column) in query.iter().zip(&scores) {
+            for &r in &STD_ALPHABET {
+                if q != X && column[r as usize] == i {
+                    expected += std[r as usize] / length;
+                }
+            }
+        }
+        assert_eq!(actual.get_prob(i).to_bits(), expected.to_bits());
+    }
+}

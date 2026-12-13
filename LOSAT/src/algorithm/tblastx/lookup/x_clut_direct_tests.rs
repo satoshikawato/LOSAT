@@ -3831,3 +3831,55 @@ fn refused_chunks_write_over_their_first_chunk() {
     }
     assert_eq!(chunks.total, X_BX_CHUNK as usize + 500);
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-396
+// Compare every word position and cell index with the scalar scan, including
+// empty lists and saturated presence bits for cells without actual hits.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn translated_five_lane_lists_equal_the_rolling_scan() {
+    if !std::is_x86_feature_detected!("avx2") || !std::is_x86_feature_detected!("popcnt") {
+        return;
+    }
+    let mut rng = XorShift(0x90a7_c284_2ade_56b7);
+    let (query, locations, _) = queries(&mut rng, &[130usize, 51], &LETTERS[..], 1);
+    let mut table = flat_table(x_try_build_flat_compressed_lookup(
+        5, 1900, &query, &locations,
+    ));
+    let mut cells = Vec::new();
+    let mut expected = Vec::new();
+    for fill in [None, Some(0), Some(0x4ad3_1e77), Some(u32::MAX)] {
+        if let Some(value) = fill {
+            table.pv.fill(value);
+        }
+        for length in (5..=39).chain(4089..=4100) {
+            for outside in [0, 2, 15, 256] {
+                let mut subject = random_subject(&mut rng, length, outside);
+                if outside == 256 && length >= 256 {
+                    // The entire byte domain, including codes with bit 7 set.
+                    for (n, code) in subject[..256].iter_mut().enumerate() {
+                        *code = n as u8;
+                    }
+                }
+                assert!(table.x_pairs_fit(&subject, length));
+                table.for_each_cell::<true, _>(&subject, length, &mut expected, |_, _| {});
+                // SAFETY: checked CPU and table, with 1 to 4096 starts.
+                let list = unsafe {
+                    list_five(
+                        &subject[..length],
+                        &table.scaled_compress_table_u8,
+                        &table.pv,
+                        &mut cells,
+                    )
+                };
+                let (words, hints) = list.split_at(list.len() - X_STARTS_AHEAD);
+                assert_eq!(hints, &[0; X_STARTS_AHEAD]);
+                let unpacked: Vec<_> = words
+                    .iter()
+                    .map(|&entry| ((entry >> 20) as i32, entry & 0x000f_ffff))
+                    .collect();
+                assert_eq!(unpacked, expected, "length {length}, fill {fill:?}");
+            }
+        }
+    }
+}

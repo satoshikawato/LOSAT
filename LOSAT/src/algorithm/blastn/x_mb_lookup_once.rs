@@ -1526,11 +1526,20 @@ fn csr_on_pool(
                     fill.read::<false, false>(o, s0, s1);
                     bar.wait();
                     for a in 0..parts {
-                        for e in fill.subrange(a, o) {
-                            let r = rank(e.value);
-                            // The replay visits each rank its counted number
-                            // of times, in encounter order, in its owner.
-                            place_packed(sb.ptr.add(r), qb.ptr, e.index, inline);
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1081-1091
+                        // Rank depends only on immutable presence bits.
+                        // Bring the scattered heads into cache before
+                        // replaying their updates in encounter order,
+                        // including repeated ranks within a tile.
+                        for tile in fill.subrange(a, o).chunks(64) {
+                            let mut ranks = [0usize; 64];
+                            for (slot, e) in ranks.iter_mut().zip(tile) {
+                                *slot = rank(e.value);
+                                prefetch(sb.ptr.wrapping_add(*slot));
+                            }
+                            for (&r, e) in ranks.iter().zip(tile) {
+                                place_packed(sb.ptr.add(r), qb.ptr, e.index, inline);
+                            }
                         }
                     }
                     if c + 1 < chunks {

@@ -585,3 +585,77 @@ fn inline_singletons_keep_the_order_of_spilled_hits_across_ring_wrap() {
     ring.flush(|c| *c, &mut emit);
     assert_eq!(got, [9, 30, 20, 10, 77, 99].repeat(RING + 1));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418,1482-1623,1978-2041
+#[test]
+fn ranked_runs_match_every_ordered_pair_at_all_phases_and_tails() {
+    let mut rng = Rng(0xed14_2944_190e_b283);
+    let subject: Vec<u8> = (0..1300).map(|_| rng.next() as u8).collect();
+    for width in [11usize, 12] {
+        let word = |pos: usize| {
+            (pos..pos + width).fold(0usize, |cell, i| {
+                let base = (subject[i / 4] >> (6 - 2 * (i % 4))) & 3;
+                (cell << 2) | usize::from(base)
+            })
+        };
+        let mut bits = vec![0u64; 2 * (1usize << (2 * width - 6))];
+        for pos in 0..5100 {
+            if pos % 5 != 2 {
+                let cell = word(pos);
+                bits[(cell >> 6) << 1] |= 1u64 << (cell & 63);
+            }
+        }
+        let mut occupied = 0u64;
+        for chunk in bits.chunks_exact_mut(2) {
+            chunk[1] = occupied;
+            occupied += u64::from(chunk[0].count_ones());
+        }
+        for inline in [false, true] {
+            let mut offsets = Vec::new();
+            let mut qs = Vec::new();
+            let mut words = 0;
+            for r in 0..occupied as u32 {
+                let first = 3 * r + 3;
+                if inline && r % 5 != 0 {
+                    offsets.push(first);
+                    words += 1;
+                    continue;
+                }
+                if inline {
+                    qs.push(3);
+                    offsets.push(SPILL | qs.len() as u32);
+                } else {
+                    offsets.push(qs.len() as u32);
+                }
+                qs.extend([first, first - 1, first - 2]);
+                words += 3;
+            }
+            offsets.push(words);
+            let csr = Csr {
+                offsets,
+                x_bits: bits.clone(),
+                qs,
+                x_keep: None,
+            };
+            let head = csr.x_packed().unwrap();
+            assert_eq!(head.inline, inline);
+            for len in [0usize, 10, 11, 12, 13, 14, 15, 16, 139, 480, 5089, 5090, 5091, 5092] {
+                let packed = &subject[..len.div_ceil(4)];
+                for step in [1, 2, 3, 4, 5, 16, 17, 20] {
+                    let mut got = Vec::new();
+                    head.ranked_runs(packed, len, width, step, |s, run| {
+                        assert!(!run.is_empty());
+                        got.extend(run.iter().map(|&q| (s, q)));
+                    });
+                    let mut expected = Vec::new();
+                    if len >= width {
+                        for pos in (0..=len - width).step_by(step) {
+                            expected.extend(head.run(word(pos)).iter().map(|&q| (pos, q)));
+                        }
+                    }
+                    assert_eq!(got, expected, "len {len}, width {width}, step {step}");
+                }
+            }
+        }
+    }
+}

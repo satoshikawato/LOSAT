@@ -1682,7 +1682,7 @@ fn diagonals_hard_table_and_pair_clear_match_ncbi() {
     assert_eq!(packed.offset, 40);
     assert_eq!(
         packed.entries,
-        XDiagCells::Packed(vec![0; packed.entries.len()])
+        XDiagCells::Packed(vec![DiagStruct::default(); packed.entries.len()])
     );
 }
 
@@ -1954,4 +1954,126 @@ fn word_context_matches_the_search_at_every_query_position() {
             check(&starts, starts[i] as usize + 200);
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:494-607
+/// Compare the shared AVX2 test with an actual buffered lookup, before HSP
+/// sorting. Repeated words and random contexts give both full and tail
+/// batches, with the ring carried between frames and cleared near INT4_MAX/4.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn dense_aa_two_hit_matches_buffered_units_and_state() {
+    use super::super::search_seed::{x_scan_plan, x_scan_unit, XCompressedSide};
+    use crate::algorithm::tblastx::x_scan_byte::{x_scan_byte, XScanByte};
+    if !matches!(x_scan_byte(), XScanByte::On { avx2: true })
+        || !super::super::x_tbn_hitbf::x_hit_steps()
+        || crate::algorithm::tblastx::x_aascan_bf::x_stats()
+    {
+        return;
+    }
+    const N: usize = 64;
+    let alphabet = b"ACDEFGHIKLMNPQRSTVWY";
+    let mut seed = 0x2198_1937u32;
+    let proteins: Vec<Vec<u8>> = (0..N)
+        .map(|i| {
+            let mut sequence = alphabet.repeat(2);
+            for _ in 0..(180 + i) {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                sequence.push(alphabet[(seed >> 16) as usize % alphabet.len()]);
+            }
+            sequence
+        })
+        .collect();
+    let queries: Vec<_> = proteins.iter().map(Vec::as_slice).collect();
+    let dna = b"GCCTGTGATGAATTTGGCCATATTAAGCTGATGAACCCTCAGCGTTCCACCGTTTGGTAC".repeat(13);
+    let plan = x_scan_plan(
+        &queries,
+        SubjectNt::Letters(&dna).into(),
+        1,
+        None,
+        13,
+        false,
+        ScoringMatrix::Blosum62,
+        3,
+        &std::sync::OnceLock::new(),
+        &XCompressedSide::default(),
+        None,
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    let (query, contexts) = x_concatenated(&queries);
+    let blocks = context_blocks(&contexts, query.len());
+    let make = |packed| {
+        let mut finder = XTwoHit::x_with_layout(
+            packed,
+            None,
+            &query,
+            &contexts,
+            &[16; N],
+            &[24; N],
+            ScoringMatrix::Blosum62,
+            40,
+            3,
+        );
+        finder.context_blocks = &blocks;
+        finder.diagonals.offset = i32::MAX / 4 - 40;
+        finder
+    };
+    let mut buffered = make(true);
+    let mut fused = make(true);
+    let mut pairs = Vec::new();
+    let mut total = 0;
+    for (unit, (frame_i, chunk, ranges)) in plan.subject.units.iter().enumerate() {
+        let frame = &plan.subject.frames[*frame_i];
+        let residues = &frame.aa_seq[1 + chunk.offset..];
+        let subject = &residues[..chunk.length];
+        let mut expected = Vec::new();
+        x_scan_unit(&plan, unit, residues, 0, &mut pairs, |filled| {
+            buffered.pairs(frame.frame, 23, subject, filled, &mut expected);
+        });
+        let before = fused.x_table();
+        let mut hits = Vec::new();
+        assert!(!fused.try_aa_two_hit(
+            &plan.lookup,
+            &[(1, 9)],
+            frame.frame,
+            23,
+            subject,
+            &mut hits,
+        ));
+        assert!(!fused.try_aa_two_hit(
+            &plan.lookup,
+            &[(0, 2)],
+            frame.frame,
+            23,
+            &subject[..2],
+            &mut hits,
+        ));
+        assert!(!make(false).try_aa_two_hit(
+            &plan.lookup,
+            ranges,
+            frame.frame,
+            23,
+            subject,
+            &mut hits,
+        ));
+        assert!(hits.is_empty());
+        assert_eq!(before, fused.x_table());
+        assert!(fused.try_aa_two_hit(
+            &plan.lookup,
+            ranges,
+            frame.frame,
+            23,
+            subject,
+            &mut hits,
+        ));
+        assert_eq!(hits, expected, "unit {unit}");
+        assert_eq!(fused.x_table(), buffered.x_table(), "unit {unit}");
+        total += hits.len();
+        fused.exit(chunk.ncbi_length);
+        buffered.exit(chunk.ncbi_length);
+        assert_eq!(fused.offset(), buffered.offset());
+    }
+    assert!(total > 0);
 }

@@ -386,6 +386,91 @@ impl<'a> XPacked<'a> {
         self.bits[(cell >> 6) << 1] & (1u64 << (cell & 63)) != 0
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418,1482-1623,1978-2041
+    // Unmasked contiguous scan with one range. Fuse each presence
+    // test with its rank, then expand only occupied ranks. A missing
+    // word writes the pending slot without advancing it, so it never
+    // reaches the consumer. The rank of a present word is x_rank's.
+    // This removes the second bitmap load, per-hit FIFO operations
+    // and storage of the word and range in each FIFO entry.
+    #[inline(never)]
+    pub(crate) fn ranked_runs(
+        self,
+        packed: &[u8],
+        len: usize,
+        width: usize,
+        step: usize,
+        mut emit: impl FnMut(usize, &'a [u32]),
+    ) {
+        debug_assert!((11..=12).contains(&width));
+        debug_assert!(len <= i32::MAX as usize && (1..=i32::MAX as usize).contains(&step));
+        debug_assert!(packed.len() >= len.div_ceil(4));
+        let Some(last) = len.checked_sub(width) else {
+            return;
+        };
+        // All scanned words fit in four bytes at their starting phase.
+        // A final three-byte word needs one zero byte below its last
+        // base. A tile holds 128 occupied ranks at most (1 KiB).
+        let mask = (1u32 << (2 * width)) - 1;
+        // A short subject may have just one occupied word. Avoid
+        // zeroing the entire tile before every subject.
+        let mut tile = [MaybeUninit::<(u32, u32)>::uninit(); 128];
+        let mut used = 0;
+        let mut pos = 0;
+        while pos <= last {
+            let byte = pos / 4;
+            let block = if let Some(four) = packed.get(byte..byte + 4) {
+                u32::from_be_bytes(four.try_into().unwrap())
+            } else {
+                u32::from_be_bytes([packed[byte], packed[byte + 1], packed[byte + 2], 0])
+            };
+            let shift = 2 * (16 - width - pos % 4);
+            let cell = ((block >> shift) & mask) as usize;
+            let j = (cell >> 6) << 1;
+            let flags = self.bits[j];
+            let bit = 1u64 << (cell & 63);
+            let rank = self.bits[j + 1] as usize + self.pop.ones(flags & (bit - 1));
+            // There are at most 4^12 ranks. A chunk's offsets fit in
+            // i32, and the final increment still fits usize on wasm32.
+            tile[used].write((pos as u32, rank as u32));
+            used += usize::from(flags & bit != 0);
+            pos += step;
+            if used == tile.len() || pos > last {
+                // SAFETY: every advance of used follows a write to that
+                // slot, and no slot below used is overwritten until
+                // expand_ranks returns. MaybeUninit has T's layout.
+                let rows = unsafe { std::slice::from_raw_parts(tile.as_ptr().cast(), used) };
+                self.expand_ranks(rows, &mut emit);
+                used = 0;
+            }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
+    // Bring the scattered addresses in together, then use the original
+    // ordered run reader. The tile boundary never flushes offset pairs.
+    #[inline(never)]
+    fn expand_ranks(self, tile: &[(u32, u32)], emit: &mut impl FnMut(usize, &'a [u32])) {
+        for &(_, rank) in tile {
+            x_ahead(self.offsets, rank as usize);
+        }
+        if self.inline {
+            for &(_, rank) in tile {
+                let entry = self.offsets[rank as usize];
+                if entry & SPILL != 0 {
+                    x_ahead(self.qs, (entry & !SPILL) as usize - 1);
+                }
+            }
+        } else {
+            for &(_, rank) in tile {
+                x_ahead(self.qs, self.offsets[rank as usize] as usize);
+            }
+        }
+        for &(position, rank) in tile {
+            emit(position as usize, self.run_at(rank as usize));
+        }
+    }
+
     /// `Csr::run` of a packed head: an empty cell has no element of it.
     #[inline(always)]
     pub(crate) fn run(self, cell: usize) -> &'a [u32] {

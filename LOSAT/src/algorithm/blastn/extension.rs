@@ -225,7 +225,13 @@ pub fn query_four_base_byte(query: &[u8], start: usize) -> u8 {
     let q: &[u8; 4] = query[start..start + 4]
         .try_into()
         .expect("four query letters");
-    (q[0] << 6) | (q[1] << 4) | (q[2] << 2) | q[3]
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:292-294,322-324
+    // One load. Align bytes 0 and 2 with 1 and 3, respectively, with
+    // two extra bits of shift. The two pairs overlap by four bits,
+    // so the final merge is OR even when the codes exceed three.
+    let raw = u32::from_le_bytes(*q);
+    let pairs = raw | ((raw & 0x00ff_00ff) << 10);
+    ((pairs >> 24) | ((pairs >> 4) & 0xf0)) as u8
 }
 
 // The byte of `query_four_base_byte` at every starting offset (the tests' reference).

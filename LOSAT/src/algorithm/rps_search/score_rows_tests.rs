@@ -66,3 +66,44 @@ fn joined_delta_rows_are_owned_and_exact_for_single_queries() {
     let distinct: Vec<Row> = (0..8192).map(|i| [i; BLASTAA_SIZE]).collect();
     assert!(SharedScoreRows::for_domain(&distinct).is_none());
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:184-190
+#[test]
+fn packed_rows_require_every_score_to_fit_without_rounding() {
+    let mut rows = vec![[0; BLASTAA_SIZE]; RPS_BUCKET_SIZE + 1];
+    for (pos, row) in rows.iter_mut().enumerate() {
+        row[0] = i32::from(i16::MIN);
+        row[1] = i32::from(i16::MAX);
+        row[2] = pos as i32 - 1_000;
+        row[BLASTAA_SIZE - 1] = -32_767;
+    }
+    assert!(PackedScoreRows::for_volume(&rows, None, 240).is_none());
+    let packed = PackedScoreRows::for_volume(&rows, None, 4096).unwrap();
+    for (pos, row) in rows.iter().enumerate() {
+        for (letter, &score) in row.iter().enumerate() {
+            assert_eq!(packed.score(pos, letter as u8), score);
+        }
+    }
+    for wide in [i32::MIN, -32_769, 32_768, i32::MAX] {
+        rows[RPS_BUCKET_SIZE][BLASTAA_SIZE - 1] = wide;
+        assert!(PackedScoreRows::for_volume(&rows, None, 4096).is_none());
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:184-190
+#[test]
+fn packed_dictionary_preserves_the_entire_matrix_or_declines_it() {
+    let mut rows: Vec<Row> = (0..4096).map(|i| [i % 37 - 18; BLASTAA_SIZE]).collect();
+    rows[101] = [-32_767; BLASTAA_SIZE];
+    let bank = SharedScoreRows::for_volume(&rows, 4096).unwrap();
+    let packed = PackedScoreRows::for_volume(&rows, Some(&bank), 4096).unwrap();
+    assert_eq!(packed.values.len(), 38);
+    for (pos, row) in rows.iter().enumerate() {
+        for (letter, &score) in row.iter().enumerate() {
+            assert_eq!(packed.score(bank.packed_index(pos), letter as u8), score);
+        }
+    }
+    rows[103][BLASTAA_SIZE - 1] = 32_768;
+    let wide = SharedScoreRows::for_volume(&rows, 4096).unwrap();
+    assert!(PackedScoreRows::for_volume(&rows, Some(&wide), 4096).is_none());
+}

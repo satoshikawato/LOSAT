@@ -125,6 +125,37 @@ impl XDiagCell for u32 {
     }
 }
 
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
+// Use the same four-byte storage as the shared protein scan. Keep TBLASTN's
+// raw operations, including clearing the flag when writing just last_hit.
+impl XDiagCell for crate::algorithm::common::diag_entry::DiagStruct {
+    const PACKED: bool = true;
+
+    #[inline(always)]
+    fn get(self) -> (i32, bool) {
+        self.raw_bits().get()
+    }
+
+    #[inline(always)]
+    fn set(&mut self, last_hit: i32, flag: bool) {
+        let mut raw = 0u32;
+        raw.set(last_hit, flag);
+        self.set_raw_bits(raw);
+    }
+
+    #[inline(always)]
+    fn set_last_hit(&mut self, last_hit: i32) {
+        let mut raw = 0u32;
+        raw.set_last_hit(last_hit);
+        self.set_raw_bits(raw);
+    }
+
+    #[inline(always)]
+    fn bf_read(self) -> (i32, bool) {
+        self.raw_bits().bf_read()
+    }
+}
+
 /// Whether `x_hits_bf` gives the reference's outcomes for this
 /// window and word size (module doc): `0 <= wordsize < window`.
 pub(super) fn fits(window: i32, word_size: usize) -> bool {

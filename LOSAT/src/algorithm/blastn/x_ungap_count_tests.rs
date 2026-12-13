@@ -324,3 +324,35 @@ fn shared_flanks_match_the_walk_for_all_eight_base_masks() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1144
+#[test]
+fn four_base_breaks_require_mismatches_on_both_sides() {
+    let mut rng = 0x5fbe_e4c2_f43a_297a;
+    let mut packed = [0u8; 20];
+    for byte in &mut packed {
+        *byte = next(&mut rng) as u8;
+    }
+    let base = |pos: usize| (packed[pos / 4] >> (6 - 2 * (pos % 4))) & 3;
+    for width in 8..=12 {
+        for s in 4..12 {
+            for q in 4..12 {
+                for mask in 0..=255u8 {
+                    let mut query = [15u8; 32];
+                    for i in 0..4 {
+                        if mask & (1 << i) == 0 {
+                            query[q - i - 1] = base(s - i - 1);
+                        }
+                        if mask & (16 << i) == 0 {
+                            query[q + width + i] = base(s + width + i);
+                        }
+                    }
+                    let both = mask & 15 != 0 && mask & 240 != 0;
+                    assert_eq!(both_flanks_break(&query, &packed, q, s, width, 80), both);
+                    let edge = s + width + 4;
+                    assert!(!both_flanks_break(&query, &packed, q, s, width, edge));
+                }
+            }
+        }
+    }
+}

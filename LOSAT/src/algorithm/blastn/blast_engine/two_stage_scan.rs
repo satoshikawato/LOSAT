@@ -597,6 +597,71 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             }};
         }
         match csr.x_packed() {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418,1482-1623,1978-2041
+            // The unmasked scan starts at zero and ends at the last
+            // complete lookup word. The packed bitmap is exact, so the
+            // coarse presence vector cannot remove an occupied rank.
+            // Preserve both checks around a whole run, including runs
+            // that cross the nominal offset array size.
+            Some(packed)
+                if rank_once
+                    && !subject_masked
+                    && subject_seq_ranges.len() == 1
+                    && !scan.diagnostics
+                    && !timing_enabled
+                    && (11..=12).contains(&lut_word_length)
+                    && s_len <= i32::MAX as usize
+                    && (1..=i32::MAX as usize).contains(&scan_step)
+                    && (x_bn_pv_once(&packed) || lut_word_length == 12) =>
+            {
+                packed.ranked_runs(
+                    search_seq_packed,
+                    s_len,
+                    lut_word_length,
+                    scan_step,
+                    |kmer_start, run| {
+                        if offset_pairs_len >= OFFSET_ARRAY_SIZE {
+                            pair_extend::extend_offset_pairs(
+                                scan,
+                                &pair_inputs,
+                                &mut pair_state,
+                                offset_pairs,
+                                &mut offset_pairs_len,
+                                &mut scan_pause_ns,
+                                true,
+                            );
+                        }
+                        for &q_off_1 in run {
+                            // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1144
+                            // The pair loop prefetches the query for
+                            // later positions only. Cover the first
+                            // group during lookup, including short runs
+                            // that never reach the loop's look-ahead.
+                            if x_hit_prefetch && offset_pairs_len < super::X_HIT_AHEAD {
+                                x_dc_csr::prefetch(
+                                    encoded_query_concat_blastna
+                                        .as_ptr()
+                                        .wrapping_add(q_off_1 as usize - 1),
+                                );
+                            }
+                            offset_pairs[offset_pairs_len] =
+                                OffsetPair::from_lookup(q_off_1, kmer_start, s_len);
+                            offset_pairs_len += 1;
+                        }
+                        if offset_pairs_len >= offset_array_size {
+                            pair_extend::extend_offset_pairs(
+                                scan,
+                                &pair_inputs,
+                                &mut pair_state,
+                                offset_pairs,
+                                &mut offset_pairs_len,
+                                &mut scan_pause_ns,
+                                true,
+                            );
+                        }
+                    },
+                );
+            }
             Some(packed) if x_bn_pv_once(&packed) => {
                 x_scan_csr!(packed, |k| packed.x_present(k as usize))
             }

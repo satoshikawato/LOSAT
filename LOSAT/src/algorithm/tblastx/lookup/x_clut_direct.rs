@@ -6289,6 +6289,134 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341
+// Indexes and offsets fit together for a 4096-start block: 15^5 < 2^20.
+// Each row lists the lanes with a presence bit, in increasing subject order.
+#[cfg(target_arch = "x86_64")]
+const FIVE_LANES: [[u8; 8]; 256] = {
+    let mut rows = [[0; 8]; 256];
+    let mut mask = 0;
+    while mask < 256 {
+        let mut lane = 0;
+        let mut n = 0;
+        while lane < 8 {
+            if mask & (1 << lane) != 0 {
+                rows[mask][n] = lane as u8;
+                n += 1;
+            }
+            lane += 1;
+        }
+        mask += 1;
+    }
+    rows
+};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:859-909,1337-1347
+/// Eight independent compressed words at a time, including the presence tests.
+/// Returns packed positions in scan order, followed by X_STARTS_AHEAD cache hints.
+///
+/// # Safety
+/// The CPU supports AVX2 and POPCNT. The caller supplies the scaled table and
+/// one-bit-per-cell vector of a 15-letter, word-size-five table.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,popcnt")]
+unsafe fn list_five<'a>(
+    subject: &[u8],
+    scaled: &[i32; 256],
+    pv: &[u32],
+    cells: &'a mut Vec<(i32, u32)>,
+) -> &'a [u32] {
+    use std::arch::x86_64::*;
+    assert!((5..=4100).contains(&subject.len()));
+    assert!(pv.len() >= 759_375usize.div_ceil(32));
+    const _: () = assert!(X_STARTS_AHEAD >= 8 && PV_ARRAY_BTS == 5);
+    let count = subject.len() - 4;
+    // The scratch allocation is empty throughout. Use only its spare bytes,
+    // never a tuple's field order. The scalar scan can reuse it after the borrow.
+    const _: () = assert!(std::mem::size_of::<(i32, u32)>() >= 8);
+    const _: () = assert!(std::mem::align_of::<(i32, u32)>() >= 4);
+    cells.clear();
+    cells.reserve((count + X_STARTS_AHEAD).div_ceil(2));
+    let out = cells.as_mut_ptr().cast::<u32>();
+
+    // The builder encodes a digit as d * 15^4, or -1 for an invalid
+    // letter. Multiplying the low byte by 65 inverts 15^4 modulo 256;
+    // -1 maps to 191, with its high bit set. Codes >= 32 lie outside the
+    // builder's NCBISTDAA alphabet and always mark the word invalid.
+    let digits: [u8; 32] = std::array::from_fn(|i| (scaled[i] as u8).wrapping_mul(65));
+    // SAFETY: two 16-byte halves of the digit array.
+    let lo = unsafe { _mm_loadu_si128(digits.as_ptr().cast()) };
+    let hi = unsafe { _mm_loadu_si128(digits.as_ptr().add(16).cast()) };
+    let weights = _mm_set1_epi16(0x0f01);
+    let mut listed = 0usize;
+    for s in (0..count).step_by(8) {
+        let remaining = subject.len() - s;
+        let input = if remaining >= 16 {
+            // SAFETY: 16 bytes are available at this start.
+            unsafe { _mm_loadu_si128(subject.as_ptr().add(s).cast()) }
+        } else {
+            let mut tail = [0u8; 16];
+            tail[..remaining].copy_from_slice(&subject[s..]);
+            // SAFETY: the tail is 16 bytes; missing word starts are masked below.
+            unsafe { _mm_loadu_si128(tail.as_ptr().cast()) }
+        };
+        let mapped = _mm_blendv_epi8(
+            _mm_shuffle_epi8(lo, input),
+            _mm_shuffle_epi8(hi, input),
+            _mm_cmpgt_epi8(input, _mm_set1_epi8(15)),
+        );
+        let outside = _mm_or_si128(input, _mm_cmpgt_epi8(input, _mm_set1_epi8(31)));
+        let bad = _mm_movemask_epi8(_mm_or_si128(mapped, outside)) as u32;
+        // The rolling scanner skips all starts covering a bad letter. Limit
+        // even those lanes to real digit values before the presence gather.
+        let two = bad | (bad >> 1);
+        let skip = two | (two >> 2) | (bad >> 4);
+        let d = _mm_min_epu8(mapped, _mm_set1_epi8(14));
+
+        // Two adjacent digits give d0 + 15*d1 <= 224. Interleave the pairs
+        // starting at even and odd positions. The first four digits give at
+        // most 50624, so low-half products and sums are exact unsigned words.
+        let even = _mm_maddubs_epi16(d, weights);
+        let odd = _mm_maddubs_epi16(_mm_srli_si128::<1>(d), weights);
+        let ab = _mm_unpacklo_epi16(even, odd);
+        let cd = _mm_unpacklo_epi16(_mm_srli_si128::<2>(even), _mm_srli_si128::<2>(odd));
+        let four = _mm_add_epi16(ab, _mm_mullo_epi16(cd, _mm_set1_epi16(225)));
+        let e = _mm256_cvtepu8_epi32(_mm_srli_si128::<4>(d));
+        let index = _mm256_add_epi32(
+            _mm256_cvtepu16_epi32(four),
+            _mm256_mullo_epi32(e, _mm256_set1_epi32(50_625)),
+        );
+
+        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57
+        // SAFETY: each index lies in 0..759375; the vector covers all of them.
+        let words = unsafe {
+            _mm256_i32gather_epi32::<4>(pv.as_ptr().cast(), _mm256_srli_epi32::<5>(index))
+        };
+        let shift = _mm256_andnot_si256(index, _mm256_set1_epi32(31));
+        let sign = _mm256_sllv_epi32(words, shift);
+        let bits = _mm256_movemask_ps(_mm256_castsi256_ps(sign)) as u32;
+        let mask = bits & !skip & ((1 << (count - s).min(8)) - 1);
+        // SAFETY: a mask has at most eight bits, each row holds eight bytes.
+        let row = unsafe { _mm_loadl_epi64(FIVE_LANES[mask as usize].as_ptr().cast()) };
+        let offsets = _mm256_add_epi32(
+            _mm256_set1_epi32(s as i32),
+            _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7),
+        );
+        let packed = _mm256_or_si256(index, _mm256_slli_epi32::<20>(offsets));
+        let ordered = _mm256_permutevar8x32_epi32(packed, _mm256_cvtepu8_epi32(row));
+        // SAFETY: listed <= s < count, with at least eight more slots reserved.
+        unsafe { _mm256_storeu_si256(out.add(listed).cast(), ordered) };
+        listed += mask.count_ones() as usize;
+    }
+    // SAFETY: listed <= count. The valid lanes initialize the prefix and
+    // these zeros initialize the lookahead. Nothing else reads the allocation.
+    unsafe {
+        out.add(listed).write_bytes(0, X_STARTS_AHEAD);
+        std::slice::from_raw_parts(out, listed + X_STARTS_AHEAD)
+    }
+}
+
 impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     /// The hits of cell `index`, in NCBI's scan order.
     #[inline(always)]
@@ -6600,6 +6728,37 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                 };
                 if !self.x_pairs_fit(bytes, span) {
                     self.for_each_cell::<true, _>(bytes, span, &mut cells, emit);
+                    continue;
+                }
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-396
+                // For five-letter words, gather the presence bits together.
+                // Keep the same cell order and prefetch distances as the rolling loop.
+                #[cfg(target_arch = "x86_64")]
+                if word == 5
+                    && span >= word
+                    && std::is_x86_feature_detected!("avx2")
+                    && std::is_x86_feature_detected!("popcnt")
+                {
+                    // SAFETY: the CPU was checked, and x_pairs_fit established
+                    // the alphabet, reciprocal, vector shift and index bounds.
+                    let list = unsafe {
+                        list_five(
+                            &bytes[..span],
+                            &self.scaled_compress_table_u8,
+                            &self.pv,
+                            &mut cells,
+                        )
+                    };
+                    const INDEX: u32 = (1 << 20) - 1;
+                    for window in list.windows(X_STARTS_AHEAD + 1) {
+                        let ahead = (window[X_STARTS_AHEAD] & INDEX) as usize;
+                        let later = (window[X_HITS_AHEAD] & INDEX) as usize;
+                        x_prefetch(self.starts.as_ptr().wrapping_add(ahead));
+                        let first = self.starts[later] as usize;
+                        x_prefetch(self.hits.as_ptr().wrapping_add(first));
+                        let position = window[0];
+                        emit((position >> 20) as i32, self.cell((position & INDEX) as usize));
+                    }
                     continue;
                 }
                 // SAFETY: x_pairs_fit checked the subject, index range and presence bits.

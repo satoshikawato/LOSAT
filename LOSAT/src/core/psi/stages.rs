@@ -832,11 +832,12 @@ pub(super) fn column_freq_ratios(
 // `expno[MAX_IND_OBSERVATIONS]` is never written nor read (`s_effectiveObservations` stops at
 // `MAX_IND_OBSERVATIONS - 1`).
 fn initialize_exp_num_observations(background: &[f64; 20]) -> [f64; MAX_IND_OBSERVATIONS] {
+    let log_absent = background.map(|probability| (1.0 - probability).glibc_ln());
     let mut expno = [0.0; MAX_IND_OBSERVATIONS];
     for (j, value) in expno.iter_mut().enumerate().skip(1) {
         let mut weighted_sum = 0.0;
-        for &probability in background.iter().take(EFFECTIVE_ALPHABET) {
-            weighted_sum += (j as f64 * (1.0 - probability).glibc_ln()).glibc_exp();
+        for &log_probability in &log_absent {
+            weighted_sum += (j as f64 * log_probability).glibc_exp();
         }
         *value = EFFECTIVE_ALPHABET as f64 - weighted_sum;
     }
@@ -1025,9 +1026,12 @@ pub(super) fn scale_matrix(
         k: -1.0,
         h: -1.0,
     });
-    let update = |internal: &InternalPssm, kbp_psi: &mut KarlinBlk| match stale {
-        Some(_) if !factor_one_score_range_is_valid(&internal.pssm, query) => {}
-        _ => *kbp_psi = update_lambda_k(&internal.pssm, query, std_probs),
+    let mut bracket = BracketStats::default();
+    let mut update = |internal: &InternalPssm, kbp_psi: &mut KarlinBlk| {
+        if stale.is_none() || factor_one_score_range_is_valid(&internal.pssm, query) {
+            let profile = compute_score_probabilities(&internal.pssm, query, std_probs);
+            *kbp_psi = bracket.evaluate(profile);
+        }
     };
     loop {
         rescale(internal, factor, stale.is_some())?;
@@ -1115,8 +1119,43 @@ fn update_lambda_k(
     query: &[u8],
     std_probs: &[f64; BLASTAA_SIZE],
 ) -> KarlinBlk {
-    let sfp = compute_score_probabilities(pssm, query, std_probs);
-    match compute_karlin_params_ungapped(&sfp) {
+    profile_block(&compute_score_probabilities(pssm, query, std_probs))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2509-2593
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2699-2734
+/// Nearby factors can give the same integer score frequencies. Remember
+/// two distinct distributions within this scaling call. Every factor still
+/// rescales the entire matrix, validates its range and adds in order.
+/// The origin of these profiles is the minimum score. Both bounds are
+/// inclusive. Failed blocks also carry the original error to the caller.
+#[derive(Default)]
+struct BracketStats {
+    entries: [Option<(ScoreFreqProfile, KarlinBlk)>; 2],
+}
+
+impl BracketStats {
+    fn evaluate(&mut self, profile: ScoreFreqProfile) -> KarlinBlk {
+        let low = profile.obs_min();
+        let high = profile.obs_max();
+        for (prev, block) in self.entries.iter().flatten() {
+            if prev.obs_min() == low
+                && prev.obs_max() == high
+                && prev.score_avg().to_bits() == profile.score_avg().to_bits()
+                && (low..=high).all(|i| prev.get_prob(i).to_bits() == profile.get_prob(i).to_bits())
+            {
+                return *block;
+            }
+        }
+        let block = profile_block(&profile);
+        self.entries[1] = self.entries[0].take();
+        self.entries[0] = Some((profile, block));
+        block
+    }
+}
+
+fn profile_block(sfp: &ScoreFreqProfile) -> KarlinBlk {
+    match compute_karlin_params_ungapped(sfp) {
         Ok(params) => KarlinBlk {
             lambda: params.lambda,
             k: params.k,
@@ -1513,9 +1552,11 @@ fn compute_score_probabilities(
         min_score = min_score.min(score);
     }
     let mut sprob = vec![0.0; (max_score - min_score + 1).max(0) as usize];
-    for (residue, score) in scores() {
-        sprob[(score - min_score) as usize] +=
-            std_probs[residue as usize] / effective_length as f64;
+    if min_score <= max_score {
+        let mass = std_probs.map(|p| p / effective_length as f64);
+        for (residue, score) in scores() {
+            sprob[(score - min_score) as usize] += mass[residue as usize];
+        }
     }
     let mut score_avg = 0.0;
     for (offset, probability) in sprob.iter().enumerate() {

@@ -177,6 +177,40 @@ const UNPACK: [u32; 256] = {
     table
 };
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1144
+// If the nearest four bases on each side include a mismatch, the
+// two contiguous extensions sum to at most six. Only callers needing
+// seven or more extra letters can reject such a word. Compare raw
+// BLASTNA, including sentinels and ambiguous letters. q indexes the
+// first lookup letter in the query buffer including its outer sentinel.
+#[inline(always)]
+pub(crate) fn both_flanks_break(
+    query: &[u8],
+    packed: &[u8],
+    q: usize,
+    s: usize,
+    width: usize,
+    s_range: usize,
+) -> bool {
+    // The second packed byte exists with five bases available at
+    // every starting phase. Fall back to the scalar walk at the ends.
+    if q < 4
+        || s < 4
+        || query.len().saturating_sub(q) < width + 4
+        || s_range.saturating_sub(s) < width + 5
+    {
+        return false;
+    }
+    let four = |at: usize| {
+        let i = at / 4;
+        let bytes = u16::from_be_bytes([packed[i], packed[i + 1]]);
+        UNPACK[((bytes >> (8 - 2 * (at % 4))) & 255) as usize]
+    };
+    let left = u32::from_le_bytes(query[q - 4..q].try_into().unwrap());
+    let right = u32::from_le_bytes(query[q + width..q + width + 4].try_into().unwrap());
+    (left != four(s - 4)) & (right != four(s + width))
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
 // Unpack the subject once per scanned word, independently of how many
 // query positions share that key. The third byte requires a ninth base.

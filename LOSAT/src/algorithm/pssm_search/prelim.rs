@@ -30,7 +30,7 @@ use crate::algorithm::tblastx::blast_aascan::{
     s_blast_aa_scan_subject_one_range, BlastOffsetPair as OffsetPair,
 };
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
-use crate::algorithm::tblastx::lookup::BlastAaLookupTable;
+use crate::algorithm::tblastx::lookup::{BackboneCell16, BlastAaLookupTable, XCell, XHit};
 use crate::core::blast_util::BLASTAA_SIZE;
 use crate::core::link_hsps::{EvenGapLinkParams, LinkContext};
 use crate::stats::KarlinParams;
@@ -59,18 +59,26 @@ fn triplet_hit(entry: &mut DiagStruct, s: i32, offset: i32, window: i32) -> Opti
     ((diff >= 3) & !restart).then_some((s - diff, diff))
 }
 
-/// Index a three-letter PSSM word with the same 15 bits as the ordinary amino-acid
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
+// The first PSI iteration may use 16-bit offsets, subsequent iterations
+// have a wide PSSM table. Only long chains need the original storage.
+enum TripletSource<'a> {
+    Wide(&'a BlastAaLookupTable),
+    Narrow(&'a BlastAaLookupTable<BackboneCell16>),
+}
+
+/// Index a three-letter PSI word with the same 15 bits as the ordinary amino-acid
 /// backbone. Each entry packs up to four 10-bit query offsets in 16-bit lanes. The
 /// six free bits of each lane hold a subject position in a block of 64 words. Before
 /// scanning, three of those free bits in the last lane hold the number of lanes.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
-/// The finalized PSSM table is the source of the offsets, including their order.
+/// The finalized table is the source of the offsets, including their order.
 /// Longer chains use one escape lane, replayed from that table at the same position.
 /// This index is immutable and shared by all workers searching the same PSSM.
 pub(crate) struct PackedTriplets<'a> {
     words: Box<[u64; 1 << 15]>,
-    lookup: &'a BlastAaLookupTable,
+    lookup: TripletSource<'a>,
 }
 
 impl<'a> PackedTriplets<'a> {
@@ -79,6 +87,21 @@ impl<'a> PackedTriplets<'a> {
     const POSITION: u64 = 0x0400_0400_0400_0400;
 
     pub(crate) fn new(lookup: &'a BlastAaLookupTable, window: i32) -> Option<Self> {
+        Self::build(lookup, window, TripletSource::Wide(lookup))
+    }
+
+    pub(crate) fn narrow(
+        lookup: &'a BlastAaLookupTable<BackboneCell16>,
+        window: i32,
+    ) -> Option<Self> {
+        Self::build(lookup, window, TripletSource::Narrow(lookup))
+    }
+
+    fn build<C: XCell>(
+        lookup: &'a BlastAaLookupTable<C>,
+        window: i32,
+        source: TripletSource<'a>,
+    ) -> Option<Self> {
         // The last possible offset is query_length - 3. Leave the one-hit scan
         // and tables whose offsets cannot fit to the generic scanner.
         if window == 0
@@ -91,13 +114,14 @@ impl<'a> PackedTriplets<'a> {
         }
         let mut words = vec![0u64; 1 << 15];
         for (index, word) in words.iter_mut().enumerate().take(lookup.backbone.len()) {
-            let hits = lookup.get_hits(index);
+            let hits = lookup.backbone[index].hits(&lookup.overflow);
             if hits.len() > 4 {
                 *word = (1u64 << 61) | u64::from(Self::ESCAPE);
                 continue;
             }
             *word = (hits.len() as u64) << 61;
             for (lane, &q) in hits.iter().enumerate() {
+                let q = q.q();
                 if !(0..i32::from(Self::ESCAPE)).contains(&q) {
                     return None;
                 }
@@ -106,7 +130,7 @@ impl<'a> PackedTriplets<'a> {
         }
         Some(Self {
             words: words.into_boxed_slice().try_into().ok()?,
-            lookup,
+            lookup: source,
         })
     }
 
@@ -151,8 +175,17 @@ impl<'a> PackedTriplets<'a> {
                         | (usize::from(subject[s + 1]) << 5)
                         | usize::from(subject[s + 2]))
                         & 0x7fff;
-                    for &offset in self.lookup.get_hits(key) {
-                        hit(offset, s as i32);
+                    match &self.lookup {
+                        TripletSource::Wide(table) => {
+                            for &offset in table.get_hits(key) {
+                                hit(offset, s as i32);
+                            }
+                        }
+                        TripletSource::Narrow(table) => {
+                            for &offset in table.backbone[key].hits(&table.overflow) {
+                                hit(i32::from(offset), s as i32);
+                            }
+                        }
                     }
                 } else {
                     hit(i32::from(q), s as i32);

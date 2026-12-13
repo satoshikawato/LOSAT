@@ -438,7 +438,10 @@ impl TblastnArgs {
             // read without a message and reported when the formatter sets up the subjects
             // (`before_prolog`).
             let config = ReaderConfig::subject("TBLASTN", false, settings.data_loaders)
-                .with_defline(archive.is_some() || args.strategy.is_some())
+                .with_record_files(crate::api::input::RecordFiles {
+                    archive: archive.is_some(),
+                    strategy: args.strategy.is_some(),
+                })
                 .with_parse_deflines(args.parse_deflines);
             // EXPERIMENT (LOSAT_X_TBNSTORE): each record's letters packed as it is read
             // (`x_read_subject_stores`), with a subject range after the record is cut to its
@@ -980,7 +983,10 @@ fn search_cli(
     // standard input too, `cin` has reached its end (a failed stream), so NCBI gets no
     // position for the query either, and its reader is at its end: no query batch is read.
     let config = ReaderConfig::query("TBLASTN", true, settings.data_loaders)
-        .with_defline(args.archive.is_some() || args.strategy.is_some())
+        .with_record_files(crate::api::input::RecordFiles {
+            archive: args.archive.is_some(),
+            strategy: args.strategy.is_some(),
+        })
         .with_parse_deflines(args.parse_deflines);
     let (mut query_source, query_empty) = match query_input {
         Input::File(query_file) => {
@@ -2013,21 +2019,38 @@ fn posts_from_failed<T>(
 fn refuse_parsed_records(
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     subjects: &[FastaRecord],
+    listing: &crate::report::db_subject::ArchiveListing,
     results: &[super::stage_d_results::KappaResultHitList],
     batch_spans: &[std::ops::Range<usize>],
     gapped: bool,
+    sort: crate::report::hit_sort::ReportSort,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     let believed: Vec<_> = subjects.iter().map(|record| record.believed()).collect();
-    let prefetch = crate::algorithm::common::database::BatchPrefetch::of(
-        super::database::prefetch_format(&outputs.formats),
-        results.len(),
-        0,
-        batch_spans,
-        |span| super::database::seq_aligns_of(&results[span], gapped),
-        |_| false,
+    let batches_of = |format| {
+        crate::algorithm::common::database::BatchPrefetch::of(
+            format,
+            results.len(),
+            0,
+            batch_spans,
+            |span| super::database::seq_aligns_of(&results[span], gapped),
+            |_| false,
+        )
+    };
+    let prefetch = batches_of(super::database::prefetch_format(&outputs.formats));
+    // Each format's batches as its own command line's run prefetches them, a later format's where
+    // it answers otherwise than the first (`common::database::FormatBatches`; review 3 of the
+    // s7dl merge, S1: an archive after outfmt 6).
+    let format_batches = crate::algorithm::common::database::FormatBatches::of(
+        &outputs
+            .formats
+            .iter()
+            .map(super::database::format_prefetch)
+            .collect::<Vec<_>>(),
+        prefetch.limit(),
+        batches_of,
     );
-    for format in outputs.formats.iter_mut() {
+    for (index, format) in outputs.formats.iter_mut().enumerate() {
         let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
         if (0..=4).contains(&number) {
             format
@@ -2041,22 +2064,27 @@ fn refuse_parsed_records(
         if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
             format.report_format(),
             super::tabular::tabular_spec(format.outfmt).as_ref(),
+            sort,
             crate::blastinput::app::Program::Tblastn,
         ) {
+            let batch_reads = |batch: std::ops::Range<usize>| {
+                crate::report::db_subject::SeqAlignReads::of_report(
+                    results[batch]
+                        .iter()
+                        .flat_map(super::stage_d_results::KappaResultHitList::aligned_subjects),
+                )
+            };
             format
                 .refusal
                 .check(crate::report::db_subject::refuse_weak_batches(
                     &believed,
                     lookups,
-                    &crate::report::db_subject::RecordHits::default(),
-                    prefetch.report_batches().map(|(batch, one_by_one)| {
-                        (
-                            one_by_one,
-                            results[batch].iter().flat_map(
-                                super::stage_d_results::KappaResultHitList::aligned_subjects,
-                            ),
-                        )
-                    }),
+                    listing,
+                    &mut crate::report::db_subject::RecordHits::default(),
+                    format_batches
+                        .format(index, &prefetch)
+                        .report_batches()
+                        .map(|(batch, one_by_one)| (one_by_one, batch_reads(batch))),
                     "TBLASTN",
                 ))?;
         }
@@ -2262,6 +2290,12 @@ fn search(
     }
     app::check_search_environment("TBLASTN", database.is_none())?;
     let subjects = subject_records;
+    // The archive's listing of the `-subject` records, made once before the search
+    // (`db_subject::archive_listed`); `refuse_parsed_records` raises its refusal.
+    let listing = crate::report::db_subject::ArchiveListing::of_run(
+        subjects.iter().map(FastaRecord::believed),
+        outputs.writes_archive(),
+    );
     // The search reads the residues of the subject records in place (NCBI's subjects stay in the
     // reader's records, `CBlastQueryVector`); they are not copied for it. EXPERIMENT
     // (LOSAT_X_TBNSTORE): or from their packed form.
@@ -3455,9 +3489,11 @@ fn search(
             refuse_parsed_records(
                 &records_parsed,
                 subjects,
+                &listing,
                 &results,
                 &batch_spans,
                 resolved.gapped,
+                resolved.formatting.report_sort(),
                 outputs,
             )?;
         }
@@ -3482,6 +3518,7 @@ fn search(
                 ShownSubjects::Fasta {
                     path: subject_path.expect("a search of -subject has its path"),
                     parsed: &records_parsed,
+                    listing: &listing,
                 },
             ),
         };

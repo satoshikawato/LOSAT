@@ -14,6 +14,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+
 const N1: &str = "ATGCTGTGTCGCATATTTAAGGACCACTTGCATCAGGAGTGGCGCGCACCCAATATAATT";
 const N2: &str = "CTGCGGTGCCACGACGTCCTCCCCTCACGGCGTTGTGCCAACGACTCGGACATGTGGACA";
 const P1: &str = "MLCRIFKDHLHQEWRAPNIILRCHDVLPSRRCANDSDMWTYDMFNCDELHKGDKAHEATQ";
@@ -73,10 +76,9 @@ fn run(
             command.env_remove(&*name);
         }
     }
+    empty_home(&mut command, &home);
     let output = command
         .current_dir(dir)
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
         .envs(env.iter().copied())
         .arg(program)
         .arg("-query")
@@ -178,10 +180,12 @@ fn with_the_data_loaders_off_the_line_is_read_as_ncbi_reads_it() {
     let dir = temp_dir("off");
     let rc_dir = dir.join("rc");
     std::fs::create_dir_all(&rc_dir).unwrap();
-    // The registry file NCBI (and LOSAT) reads in the current directory: `ncbi.ini` on Windows
-    // (ncbi_environment.rs `SYSTEM_WIDE_REGISTRY`).
-    let rc_name = if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" };
-    std::fs::write(rc_dir.join(rc_name), "[BLAST]\nDATA_LOADERS = none\n").unwrap();
+    // The registry file NCBI (and LOSAT) reads in the current directory.
+    std::fs::write(
+        rc_dir.join(SYSTEM_WIDE_REGISTRY),
+        "[BLAST]\nDATA_LOADERS = none\n",
+    )
+    .unwrap();
     let off: [(&Path, &[(&str, &str)]); 2] = [
         (&dir, &[("NCBI_CONFIG__BLAST__DATA_LOADERS", "")]),
         (&rc_dir, &[]),

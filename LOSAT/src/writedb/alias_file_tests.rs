@@ -23,3 +23,15 @@ fn filter_keys_are_ncbis() {
     assert_eq!(FilterType::SeqIdList.key(), "SEQIDLIST");
     assert_eq!(FilterType::TaxIdList.key(), "TAXIDLIST");
 }
+
+// NCBI's `ofstream` of an alias file is in text mode: its lines end in `\r\n` on Windows only.
+#[test]
+fn an_alias_file_s_lines_end_as_the_host_s_text_mode() {
+    let text = b"#\n# Alias file created: Dec 10, 2026  5:00 PM\n#\nDBLIST a \n";
+    let expected: &[u8] = if cfg!(windows) {
+        b"#\r\n# Alias file created: Dec 10, 2026  5:00 PM\r\n#\r\nDBLIST a \r\n"
+    } else {
+        text
+    };
+    assert_eq!(&*text_file(text), expected);
+}

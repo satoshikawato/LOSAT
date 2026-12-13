@@ -35,7 +35,14 @@ class LineMentionTest(unittest.TestCase):
     def test_possessive_with_one_word_before_the_stage(self) -> None:
         self.assertEqual(line_ids.ids_in("(line WQA's sweep, D7, 2026-11-20)"), {"WQA D7"})
         self.assertEqual(line_ids.ids_in("line WQA's sweep D3)"), {"WQA D3"})
-        self.assertEqual(line_ids.ids_in("line NP's series M4b"), {"NP M4b"})
+        self.assertEqual(line_ids.ids_in("line NP's item O4b."), {"NP O4b"})
+
+    def test_possessive_probe_or_question_is_not_a_stage(self) -> None:
+        # A probe or a question of a line has no row (no state); before the word was narrowed to
+        # "item" and "sweep", these gave "BDC J120", "BDC M784" and "NP Q5".
+        self.assertEqual(line_ids.ids_in("(line BDC's probe J120, and K13 on"), {"BDC"})
+        self.assertEqual(line_ids.ids_in("(line BDC's probe M784: `120-161` is"), {"BDC"})
+        self.assertEqual(line_ids.ids_in("whose Q7 is line NP's question Q5 of"), {"NP"})
 
     def test_possessive_without_a_stage_is_the_line(self) -> None:
         self.assertEqual(line_ids.ids_in("line DBID's lookup that throws"), {"DBID"})

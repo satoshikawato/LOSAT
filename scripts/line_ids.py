@@ -35,6 +35,7 @@ DECISIONS = ROOT / "docs" / "decisions"  # the registries themselves; not citati
 REGISTRY = DECISIONS / "LINE_IDS.md"
 FRAGMENTS = DECISIONS / "LINE_IDS.d"  # one file per pull request (docs/decisions/README.md)
 SELF = Path(__file__).resolve()  # its patterns are not citations
+TESTS = ROOT / "LOSAT" / "tests" / "test_line_ids.py"  # nor are its tests' example lines
 EXTS = (".md", ".tsv", ".txt", ".json", ".py", ".sh", ".yml", ".yaml", ".rs", ".ts", ".vue", ".toml",
         ".js", ".mjs", ".html", ".css")
 SKIP_PREFIXES = ("LOSAT/tests/fixtures/",)
@@ -49,7 +50,8 @@ LINES = {"SF", "NP", "DI", "DBID", "BDC", "OF", "CLI", "PS", "GZ", "WF", "WA", "
 
 def _line_mention(m: re.Match[str]) -> str | None:
     """'line X', 'Line X, S1', '線 X', 'plan v4 line W', 'structural line S3', and the possessive
-    'line X's S1' and 'line X's sweep, S1' (one word between the line and its stage)."""
+    'line X's S1', 'line X's item S1' and 'line X's sweep, S1' (another word before the ID, as in
+    'line X's probe J1' or 'line X's question Q5', names no stage: that is the line alone)."""
     pre, code, stage = m.group("pre") or "", m.group("code"), m.group("stage")
     if "structural" in pre and re.fullmatch(r"S[0-9]+", code):
         return "SF " + code
@@ -72,7 +74,7 @@ def _line_mention(m: re.Match[str]) -> str | None:
 _RAW: list[tuple[str, Callable[[re.Match[str]], str | None]]] = [
     (r"(?P<pre>(?:plan v4 |v4 |structural )?)(?:\b[Ll]ines?|線) `?(?P<code>[A-Z][A-Za-z0-9]*"
      r"(?:-[0-9]+[a-z]?|-[A-Z][A-Z0-9]*\b)?)`?"
-     r"(?:(?:,? (?:item )?|'s (?:[a-z]+,? )?)(?P<stage>[A-Z]{1,4}[0-9]+[a-z]?|s[0-9]+|session [0-9]+))?",
+     r"(?:(?:,? (?:item )?|'s (?:(?:item|sweep),? )?)(?P<stage>[A-Z]{1,4}[0-9]+[a-z]?|s[0-9]+|session [0-9]+))?",
      _line_mention),
     (r"\bDI-?([0-9]+[a-z]?)\b", lambda m: "DI-" + m.group(1)),
     (r"\bDBID (?:item )?([A-Z]{1,2}[0-9]+[a-z]?)\b", lambda m: "DBID " + m.group(1)),
@@ -110,7 +112,7 @@ def files(whole_tree: bool) -> list[Path]:
         if not whole_tree and rel != "CHANGELOG.md" and not rel.startswith(("changelog.d/", "docs/")):
             continue
         path = ROOT / rel
-        if path.is_file() and path != SELF and DECISIONS not in path.parents:
+        if path.is_file() and path not in (SELF, TESTS) and DECISIONS not in path.parents:
             out.append(path)
     return sorted(set(out))
 

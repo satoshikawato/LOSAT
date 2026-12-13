@@ -1,5 +1,6 @@
 use super::super::hsp::{BlastnHsp, BlastnHspList};
 use super::*;
+use crate::blastinput::fasta_reader::FastaRecord;
 use std::io::Write;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
@@ -124,12 +125,14 @@ fn case(rng: &mut Rng, queries: usize, max_rows: u64) -> Case {
 }
 
 /// What the report's writer and the warnings' sink saw, in order: each write of the report (one
-/// insertion of NCBI's, `ReportWrite::insert_cut_run`), the report's flushes and the sink's bytes
-/// (writes one after another joined).
+/// insertion of NCBI's, `ReportWrite::insert_cut_run`), the report's flushes (`Write::flush`) and
+/// NCBI's flushes of it (`ReportWrite::ncbi_flush`), and the sink's bytes (writes one after
+/// another joined).
 #[derive(Debug, PartialEq)]
 enum Event {
     Report(Vec<u8>),
     Flush,
+    NcbiFlush,
     Sink(Vec<u8>),
 }
 
@@ -139,7 +142,14 @@ struct Side {
     sink: bool,
 }
 
-impl crate::report::ostream::ReportWrite for Side {}
+impl crate::report::ostream::ReportWrite for Side {
+    fn ncbi_flush(&mut self) -> io::Result<()> {
+        if !self.sink {
+            self.log.lock().unwrap().push(Event::NcbiFlush);
+        }
+        Ok(())
+    }
+}
 
 impl Write for Side {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -163,13 +173,14 @@ impl Write for Side {
     }
 }
 
-/// The log of the serial writer (`pool` `None`) or of the pool's: the report, its flushes and
-/// the warnings in the order they were written.
+/// The log of the serial writer (`pool` `None`) or of the pool's pieces of `cut`: the report, its
+/// flushes and the warnings in the order they were written.
 fn run(
     case: &Case,
     format: BlastnOutputFormat,
     epilog: Option<usize>,
     pool: Option<&SearchPool<'_>>,
+    cut: Cut,
 ) -> Vec<Event> {
     let log = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut report = Side {
@@ -191,6 +202,7 @@ fn run(
     match pool {
         Some(pool) => write_on_pool(
             pool,
+            cut,
             args.0,
             &mut report,
             args.1,
@@ -255,7 +267,20 @@ fn rows_on_the_pool_are_the_serial_writers_bytes() {
     .into_iter()
     .map(|(queries, max_rows)| case(&mut rng, queries, max_rows))
     .collect();
-    // Warnings between the queries' rows (the order of report, flush and sink is compared).
+    // Warnings between the queries' rows (the order of report, flush and sink is compared), in
+    // the report's pieces and windows and in pieces of one row and of a few (windows of a few
+    // pieces per thread).
+    let cuts = [
+        CUT,
+        Cut {
+            piece: 1,
+            window: 200,
+        },
+        Cut {
+            piece: 300,
+            window: 1000,
+        },
+    ];
     let mut sinks = 0;
     for threads in [2usize, 3, 8] {
         crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
@@ -266,12 +291,14 @@ fn rows_on_the_pool_are_the_serial_writers_bytes() {
                     BlastnOutputFormat::TabularWithComments,
                 ] {
                     for epilog in [None, Some(queries + 3)] {
-                        let serial = run(case, format, epilog, None);
-                        let pooled = run(case, format, epilog, Some(pool));
-                        assert_eq!(
-                            serial, pooled,
-                            "threads {threads} queries {queries} {format:?} {epilog:?}"
-                        );
+                        let serial = run(case, format, epilog, None, CUT);
+                        for cut in cuts {
+                            let pooled = run(case, format, epilog, Some(pool), cut);
+                            assert_eq!(
+                                serial, pooled,
+                                "threads {threads} queries {queries} {format:?} {epilog:?} {cut:?}"
+                            );
+                        }
                         sinks += serial
                             .iter()
                             .filter(|event| matches!(event, Event::Sink(_)))
@@ -306,71 +333,126 @@ fn a_query_larger_than_a_window_and_many_small_ones() {
         BlastnOutputFormat::Tabular,
         BlastnOutputFormat::TabularWithComments,
     ] {
-        let serial = run(&case, format, None, None);
+        let serial = run(&case, format, None, None, CUT);
         crate::utils::threading::with_search_pool(2, "blastn", |pool| {
-            assert_eq!(serial, run(&case, format, None, Some(pool)), "{format:?}");
+            assert_eq!(
+                serial,
+                run(&case, format, None, Some(pool), CUT),
+                "{format:?}"
+            );
             Ok(())
         })
         .unwrap();
         assert!(report_bytes(&serial).len() > ROWS_PER_THREAD * 2 * 40);
     }
-    let first = pieces(&case, 0)
+    // The big query's rows are estimated alike (its ids and `ROW_BYTES`): each piece but its last
+    // takes the rows that reach `PIECE_BYTES`, and the query is more than a window of two threads.
+    let row = case.query_ids[0].len() + ROW_BYTES + case.subject_ids[1].as_deref().unwrap().len();
+    assert!((ROWS_PER_THREAD * 2 + 17) * row > WINDOW_BYTES * 2);
+    let first = pieces(&case, 0, RowBytes::STD, PIECE_BYTES)
         .take_while(|piece| piece.q_idx == 0)
         .count();
-    assert_eq!(first, (ROWS_PER_THREAD * 2 + 17).div_ceil(PIECE_ROWS));
+    assert_eq!(
+        first,
+        (ROWS_PER_THREAD * 2 + 17).div_ceil(PIECE_BYTES.div_ceil(row))
+    );
 }
 
-fn pieces(case: &Case, header_bytes: usize) -> Pieces<'_> {
-    Pieces {
-        hit_lists: &case.hit_lists,
-        query_ids: &case.query_ids,
-        subject_ids: &case.subject_ids,
+fn pieces(case: &Case, header_bytes: usize, row: RowBytes, piece_bytes: usize) -> Pieces<'_> {
+    Pieces::new(
+        &case.hit_lists,
+        &case.query_ids,
+        &case.subject_ids,
         header_bytes,
-        q_idx: 0,
-        list: 0,
-        hsp: 0,
-        header: true,
-    }
+        row,
+        piece_bytes,
+    )
 }
 
 #[test]
 fn pieces_take_every_row_once_in_order() {
     let mut rng = Rng(0x5eed);
+    let letters = RowBytes {
+        fixed: 30,
+        letters: 2,
+    };
     for (queries, max_rows) in [(0usize, 0u64), (30, 0), (40, 7), (12, 1500), (3, 5000)] {
         let case = case(&mut rng, queries, max_rows);
-        let mut seen = vec![0usize; queries];
-        let mut last = None;
-        for piece in pieces(&case, 0) {
-            assert!(piece.rows <= PIECE_ROWS);
-            // A query's first piece has its header; the queries come in order, none skipped.
-            assert_eq!(
-                piece.header,
-                last != Some(piece.q_idx),
-                "{queries} {max_rows}"
-            );
-            if piece.header {
-                assert_eq!(piece.q_idx, last.map_or(0, |q| q + 1));
-                assert_eq!((piece.list, piece.hsp), (0, 0));
+        for (row, header_bytes, piece_bytes) in [
+            (RowBytes::STD, 0, PIECE_BYTES),
+            (RowBytes::STD, 400, 1),
+            (RowBytes::STD, 400, 2000),
+            (letters, 0, PIECE_BYTES),
+            (letters, 400, 5000),
+        ] {
+            let what = format!("{queries} {max_rows} {row:?} {header_bytes} {piece_bytes}");
+            let mut seen = vec![0usize; queries];
+            let mut last = None;
+            // Whether the piece before ended its query.
+            let mut ended = true;
+            for piece in pieces(&case, header_bytes, row, piece_bytes) {
+                // A query's first piece has its header and follows the last piece of the query
+                // before; the queries come in order, none skipped.
+                assert_eq!(piece.header, last != Some(piece.q_idx), "{what}");
+                assert_eq!(piece.header, ended, "{what}");
+                if piece.header {
+                    assert_eq!(piece.q_idx, last.map_or(0, |q| q + 1), "{what}");
+                    assert_eq!((piece.list, piece.hsp), (0, 0), "{what}");
+                }
+                // The piece starts where the query's rows written so far end.
+                let lists = lists_of(&case.hit_lists, piece.q_idx);
+                let before: usize = lists[..piece.list]
+                    .iter()
+                    .map(|list| list.hsps.len())
+                    .sum::<usize>()
+                    + piece.hsp;
+                assert_eq!(before, seen[piece.q_idx], "{what}");
+                // Its estimate is the header's bytes and each row's; the rows before its last
+                // stay below `piece_bytes`, which a piece that does not end its query reaches.
+                let estimates: Vec<usize> = lists
+                    .iter()
+                    .flat_map(|list| &list.hsps)
+                    .skip(before)
+                    .take(piece.rows)
+                    .map(|hsp| {
+                        case.query_ids[piece.q_idx].len()
+                            + row.fixed
+                            + case.subject_ids[hsp.s_idx as usize]
+                                .as_deref()
+                                .map_or(0, <[u8]>::len)
+                            + row.letters * hsp.length
+                    })
+                    .collect();
+                assert_eq!(estimates.len(), piece.rows, "{what}");
+                let header = if piece.header { header_bytes } else { 0 };
+                assert_eq!(
+                    piece.bytes,
+                    header + estimates.iter().sum::<usize>(),
+                    "{what}"
+                );
+                if let Some((_, rows_before)) = estimates.split_last() {
+                    assert!(
+                        rows_before.is_empty()
+                            || header + rows_before.iter().sum::<usize>() < piece_bytes,
+                        "{what}"
+                    );
+                }
+                assert!(piece.last || piece.bytes >= piece_bytes, "{what}");
+                // A piece of no row is the report of a query without rows.
+                assert!(piece.rows > 0 || (piece.header && piece.last), "{what}");
+                seen[piece.q_idx] += piece.rows;
+                ended = piece.last;
+                last = Some(piece.q_idx);
             }
-            // The piece starts where the query's rows written so far end.
-            let lists = case.hit_lists[piece.q_idx]
-                .as_ref()
-                .map_or(&[][..], |list| &list.hsplist_array[..]);
-            let before: usize = lists[..piece.list]
-                .iter()
-                .map(|list| list.hsps.len())
-                .sum::<usize>()
-                + piece.hsp;
-            assert_eq!(before, seen[piece.q_idx]);
-            seen[piece.q_idx] += piece.rows;
-            last = Some(piece.q_idx);
-        }
-        assert_eq!(last.map_or(0, |q| q + 1), queries);
-        for (q_idx, rows) in seen.into_iter().enumerate() {
-            let all: usize = case.hit_lists[q_idx].as_ref().map_or(0, |list| {
-                list.hsplist_array.iter().map(|hsps| hsps.hsps.len()).sum()
-            });
-            assert_eq!(rows, all, "query {q_idx}");
+            assert!(ended, "{what}");
+            assert_eq!(last.map_or(0, |q| q + 1), queries, "{what}");
+            for (q_idx, rows) in seen.into_iter().enumerate() {
+                let all: usize = lists_of(&case.hit_lists, q_idx)
+                    .iter()
+                    .map(|list| list.hsps.len())
+                    .sum();
+                assert_eq!(rows, all, "query {q_idx} {what}");
+            }
         }
     }
 }
@@ -425,6 +507,428 @@ fn a_format_observer_keeps_the_serial_writer() {
         assert_eq!(serial, report(Some(pool), Some(&mut observer)));
         // The observer saw every row: the serial writer wrote them, not the pool's path.
         assert_eq!(observer.0, rows);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `n` random letters.
+fn bases(rng: &mut Rng, n: usize) -> Vec<u8> {
+    (0..n).map(|_| b"ACGT"[rng.below(4) as usize]).collect()
+}
+
+/// An ungapped plus-strand HSP of query `q_idx` of `q_len` letters and subject `s_idx` of
+/// `s_len`, inside both (the rows of `qseq`, `sseq` and `btop` read their letters).
+fn inside_hsp(
+    rng: &mut Rng,
+    (q_idx, q_len): (u32, usize),
+    (s_idx, s_len): (u32, usize),
+) -> BlastnHsp {
+    let length = 1 + rng.below(q_len.min(s_len).min(300) as u64) as usize;
+    let q_start = 1 + rng.below((q_len - length + 1) as u64) as usize;
+    let s_start = 1 + rng.below((s_len - length + 1) as u64) as usize;
+    let num_ident = rng.below(length as u64 + 1) as usize;
+    let base = hsp(rng, q_idx, s_idx);
+    BlastnHsp {
+        identity: 100.0 * num_ident as f64 / length as f64,
+        length,
+        mismatch: length - num_ident,
+        gapopen: 0,
+        q_start,
+        q_end: q_start + length - 1,
+        s_start,
+        s_end: s_start + length - 1,
+        num_ident,
+        query_frame: 1,
+        query_length: q_len,
+        internal_q_offset_0: (q_start - 1) as i32,
+        internal_q_end_0: (q_start + length - 1) as i32,
+        internal_s_offset_0: s_start - 1,
+        internal_s_end_0: s_start + length - 1,
+        internal_query_context_offset: 0,
+        gap_info: None,
+        num_positives: num_ident,
+        ..base
+    }
+}
+
+/// The records, hit lists and warnings of a field-list report (`field_run`).
+struct FieldCase {
+    queries: Vec<FastaRecord>,
+    query_ids: Vec<Arc<[u8]>>,
+    query_titles: Vec<Arc<[u8]>>,
+    query_lengths: Vec<usize>,
+    subjects: Vec<FastaRecord>,
+    subject_ids: Vec<SubjectId>,
+    subject_lengths: Vec<usize>,
+    unsearched: Vec<bool>,
+    hit_lists: Vec<Option<BlastnHitList>>,
+    warnings: Vec<crate::report::diag_log::Posts>,
+    reads: Vec<crate::report::query_warnings::QueryReads>,
+    decodes: TitleDecodes,
+}
+
+/// `queries` queries of 200-999 letters and three subjects of 500-1999: hit lists as
+/// `hit_lists` makes them (HSPs inside the records), the warnings of some queries, the reads of
+/// some subjects with texts in each query, and posts at each read of the titles of subjects 1
+/// and 2.
+fn field_case(rng: &mut Rng, queries: usize, max_rows: u64) -> FieldCase {
+    let mut query_records = Vec::new();
+    for q in 0..queries {
+        let length = 200 + rng.below(800) as usize;
+        let letters = bases(rng, length);
+        query_records.push(FastaRecord::new(
+            format!("Query_{}", q + 1),
+            format!("query {q}").as_bytes(),
+            &letters,
+        ));
+    }
+    let mut subjects = Vec::new();
+    for s in 0..3 {
+        let length = 500 + rng.below(1500) as usize;
+        let letters = bases(rng, length);
+        subjects.push(FastaRecord::new(
+            format!("Subject_{}", s + 1),
+            format!("subject title {s}").as_bytes(),
+            &letters,
+        ));
+    }
+    let query_lengths: Vec<usize> = query_records.iter().map(|r| r.seq().len()).collect();
+    let subject_lengths: Vec<usize> = subjects.iter().map(|r| r.seq().len()).collect();
+    let hit_lists: Vec<Option<BlastnHitList>> = (0..queries)
+        .map(|q| {
+            if rng.below(5) == 0 {
+                return None;
+            }
+            let hit = rng.below(4) as u32;
+            let mut list = BlastnHitList::new(hit.max(1) as usize);
+            for s_idx in 0..hit {
+                let rows = rng.below(max_rows + 1);
+                let hsps = (0..rows)
+                    .map(|_| {
+                        inside_hsp(
+                            rng,
+                            (q as u32, query_lengths[q]),
+                            (s_idx, subject_lengths[s_idx as usize]),
+                        )
+                    })
+                    .collect();
+                list.hsplist_array.push(BlastnHspList {
+                    oid: s_idx,
+                    query_index: q as u32,
+                    hsps,
+                    best_evalue: 0.0,
+                });
+            }
+            list.hsplist_count = list.hsplist_array.len();
+            Some(list)
+        })
+        .collect();
+    let warnings: Vec<crate::report::diag_log::Posts> = (0..queries)
+        .map(|q| {
+            if rng.below(4) == 0 {
+                crate::report::diag_log::Posts::of_lines(
+                    format!("Warning: [blastn] Query_{q} warning\n").into_bytes(),
+                )
+            } else {
+                crate::report::diag_log::Posts::new()
+            }
+        })
+        .collect();
+    let reads: Vec<crate::report::query_warnings::QueryReads> = (0..queries)
+        .map(|q| {
+            (0..3u32)
+                .filter(|_| rng.below(2) == 0)
+                .map(|s| {
+                    crate::report::query_warnings::SubjectRead::of_text(
+                        s,
+                        format!("T{q}.{s}\n").as_bytes(),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    let mut decodes = TitleDecodes::default();
+    decodes.insert(1, b"D1\n".to_vec());
+    decodes.insert(2, b"D2\n".to_vec());
+    FieldCase {
+        query_ids: ids("Query_", queries),
+        query_titles: ids("Query_ query ", queries),
+        query_lengths,
+        queries: query_records,
+        subject_ids: ids("s", 3).into_iter().map(Some).collect(),
+        subject_lengths,
+        subjects,
+        unsearched: (0..queries).map(|_| rng.below(9) == 0).collect(),
+        hit_lists,
+        warnings,
+        reads,
+        decodes,
+    }
+}
+
+/// A writer of a field list's report (`field_run`): the serial writer or the pool's.
+type FieldWriter<'w> = dyn Fn(
+        &BlastnTabular<'_>,
+        &mut dyn ReportWrite,
+        Option<&mut QueryWarnings<'_>>,
+    ) -> anyhow::Result<()>
+    + 'w;
+
+/// What `write` did with the report of `spec` over `case` (`BlastnTabular`; `ungapped`, outfmt
+/// 7's last line where `epilog`): the log of its writer and of its warnings, and the text of its
+/// error (`None` where it ended well).
+fn field_run(
+    case: &FieldCase,
+    spec: &TabularSpec,
+    ungapped: bool,
+    epilog: Option<usize>,
+    write: &FieldWriter<'_>,
+) -> (Vec<Event>, Option<String>) {
+    let query_input = crate::blastinput::seq_range::QueryInput::default();
+    let lengths = &case.subject_lengths;
+    let length = move |s_idx: usize| lengths.get(s_idx).copied().unwrap_or_default();
+    let tab = BlastnTabular {
+        spec,
+        queries: &case.queries,
+        query_records: super::super::pairwise::QueryRecords::new(
+            &case.queries,
+            &query_input,
+            &case.queries,
+            0,
+        ),
+        query_ids: &case.query_ids,
+        query_titles: &case.query_titles,
+        searched_lengths: &case.query_lengths,
+        range_length: None,
+        shown_lengths: &case.query_lengths,
+        ungapped,
+        database: b"User specified sequence set (Input: subjects.fa)",
+        subjects: crate::algorithm::common::tabular::TabularSubjects::Records {
+            ids: &case.subject_ids,
+            length: &length,
+            parsed: &[],
+            records: &case.subjects,
+        },
+        letters: super::super::x_subject_store::SubjectLetters::new(&case.subjects, None),
+        unsearched: &case.unsearched,
+        epilog,
+        taxdb_found: false,
+        app: crate::blastinput::app::Program::Blastn,
+        names: None,
+    };
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut report = Side {
+        log: log.clone(),
+        sink: false,
+    };
+    let mut sink = Side {
+        log: log.clone(),
+        sink: true,
+    };
+    let mut warnings = QueryWarnings::of_posts(&case.warnings, None, &mut sink)
+        .with_subject_reads(&case.reads)
+        .with_title_decodes(Some(&case.decodes));
+    let error = write(&tab, &mut report, Some(&mut warnings))
+        .err()
+        .map(|error| format!("{error:#}"));
+    // The warnings end (`QueryWarnings`'s drop writes any read's text not placed) before the
+    // sink is read.
+    drop(warnings);
+    drop((report, sink));
+    (Arc::try_unwrap(log).unwrap().into_inner().unwrap(), error)
+}
+
+// A field list's report written in pieces on the pool makes the serial writer's writes, flushes
+// and posts in the same order (the reads of subjects, the reads of titles that post, the
+// queries' warnings): pieces of one row (parts that start within a list and at each list's
+// first row), of a few rows and of whole queries, `qcovs` and `qcovus` of queries in many
+// pieces and windows, rows with alignment letters (whose estimate is their length), the
+// delimiters of outfmt 10 and 20, and outfmt 7's header and last line.
+#[test]
+fn field_lists_on_the_pool_are_the_serial_writers_bytes() {
+    let mut rng = Rng(0xf1e1_d5);
+    let cases: Vec<FieldCase> = [(1usize, 0u64), (1, 6), (9, 4), (40, 12), (3, 300)]
+        .into_iter()
+        .map(|(queries, max_rows)| field_case(&mut rng, queries, max_rows))
+        .collect();
+    let specs = [
+        (
+            TabularKind::Tabular,
+            "qseqid sseqid pident length mismatch gapopen qstart qend sstart send evalue bitscore",
+            "\t",
+        ),
+        (
+            TabularKind::Commented,
+            "qseqid sseqid qcovs qcovus qcovhsp stitle evalue bitscore",
+            "\t",
+        ),
+        (
+            TabularKind::Tabular,
+            "qseqid sacc qstart qend qseq sseq btop",
+            "\t",
+        ),
+        (
+            TabularKind::Csv,
+            "qseqid sseqid qcovs stitle score nident",
+            ",",
+        ),
+        (
+            TabularKind::CsvWithHeader,
+            "qaccver saccver qcovus qlen slen length sseq",
+            ",",
+        ),
+        (TabularKind::Commented, "qseqid stitle qcovs qcovus", "\t"),
+    ];
+    let cuts = [
+        Cut {
+            piece: 1,
+            window: 100,
+        },
+        Cut {
+            piece: 150,
+            window: 400,
+        },
+        Cut {
+            piece: 3000,
+            window: 9000,
+        },
+        CUT,
+    ];
+    let (mut sinks, mut flushes) = (0, 0);
+    for threads in [2usize, 3] {
+        crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+            for case in &cases {
+                let queries = case.hit_lists.len();
+                for (n, &(kind, fields, delimiter)) in specs.iter().enumerate() {
+                    let spec = TabularSpec {
+                        kind,
+                        fields: crate::report::tabular::parse_fields(fields),
+                        delimiter: delimiter.as_bytes().to_vec(),
+                    };
+                    let ungapped = n % 2 == 0;
+                    for epilog in [None, Some(queries + 2)] {
+                        let serial = field_run(case, &spec, ungapped, epilog, &|tab, out, warn| {
+                            write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
+                        });
+                        let what = format!(
+                            "threads {threads} queries {queries} {fields} {kind:?} {epilog:?}"
+                        );
+                        assert_eq!(serial.1, None, "{what}");
+                        for cut in cuts {
+                            let pooled =
+                                field_run(case, &spec, ungapped, epilog, &|tab, out, warn| {
+                                    write_lines_on_pool(
+                                        pool,
+                                        cut,
+                                        tab,
+                                        &case.hit_lists,
+                                        &case.subject_ids,
+                                        out,
+                                        warn,
+                                    )
+                                });
+                            assert_eq!(serial, pooled, "{what} {cut:?}");
+                        }
+                        sinks += serial
+                            .0
+                            .iter()
+                            .filter(|event| matches!(event, Event::Sink(_)))
+                            .count();
+                        flushes += serial
+                            .0
+                            .iter()
+                            .filter(|event| matches!(event, Event::NcbiFlush))
+                            .count();
+                    }
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+    assert!(sinks > 100, "{sinks} posts");
+    assert!(flushes > 100, "{flushes} flushes");
+}
+
+// The field-list writer's dispatcher (`write_tabular`) writes the serial writer's bytes: on the
+// pool where every lookup of the subjects finds what it asks, by the serial writer where a
+// subject's id fails (whose rows carry the subject before them, `TabularRows`) and with a
+// format observer (which counts every row).
+#[test]
+fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
+    let found = field_case(&mut Rng(0xd15c), 12, 30);
+    let mut failing = field_case(&mut Rng(0xd15c), 12, 30);
+    failing.subject_ids[2] = None;
+    let mut rng = Rng(5);
+    let hsps: Vec<BlastnHsp> = (0..4)
+        .map(|_| {
+            inside_hsp(
+                &mut rng,
+                (0, failing.query_lengths[0]),
+                (2, failing.subject_lengths[2]),
+            )
+        })
+        .collect();
+    let mut list = BlastnHitList::new(1);
+    list.hsplist_array.push(BlastnHspList {
+        oid: 2,
+        query_index: 0,
+        hsps,
+        best_evalue: 0.0,
+    });
+    list.hsplist_count = 1;
+    failing.hit_lists[0] = Some(list);
+    let spec = TabularSpec {
+        kind: TabularKind::Commented,
+        fields: crate::report::tabular::parse_fields("qseqid sseqid qcovs stitle evalue"),
+        delimiter: b"\t".to_vec(),
+    };
+    crate::utils::threading::with_search_pool(3, "blastn", |pool| {
+        for (case, finds) in [(&found, true), (&failing, false)] {
+            let serial = field_run(case, &spec, true, Some(12), &|tab, out, warn| {
+                write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
+            });
+            let dispatched = field_run(case, &spec, true, Some(12), &|tab, out, warn| {
+                assert_eq!(finds_every_lookup(pool, tab, &case.hit_lists), finds);
+                write_tabular(
+                    Some(pool),
+                    tab,
+                    &case.hit_lists,
+                    &case.subject_ids,
+                    out,
+                    warn,
+                    None,
+                )
+            });
+            assert_eq!(serial, dispatched, "{finds}");
+        }
+        // With a format observer the serial writer marks every row.
+        let rows: usize = found
+            .hit_lists
+            .iter()
+            .flatten()
+            .flat_map(|list| &list.hsplist_array)
+            .map(|list| list.hsps.len())
+            .sum();
+        assert!(rows > 0);
+        let observed = |pool: Option<&SearchPool<'_>>| {
+            field_run(&found, &spec, true, None, &|tab, out, warn| {
+                let mut seen = Rows(0);
+                let result = write_tabular(
+                    pool,
+                    tab,
+                    &found.hit_lists,
+                    &found.subject_ids,
+                    out,
+                    warn,
+                    Some(&mut FormatProbe::new(&mut seen, 0)),
+                );
+                assert_eq!(seen.0, rows);
+                result
+            })
+        };
+        assert_eq!(observed(None), observed(Some(pool)));
         Ok(())
     })
     .unwrap();

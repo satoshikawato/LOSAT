@@ -476,13 +476,6 @@ impl SubjectValues<'_> {
     /// lookup is `SubjectLookup::Found` (no load throws, no id fails) and none of its definition
     /// lines lacks a Seq-id (where `sallacc` stops a row, `RowRefusal::LinelessAccession`). Its
     /// rows then neither stop nor read the subject of an earlier row (`TabularRows::last_found`).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the pre-check of LOSAT_X_BNFIELDPAR's parallel writer calls it"
-        )
-    )]
     pub(crate) fn finds_every_lookup(&self) -> bool {
         matches!(self.lookup(), crate::report::tabular::SubjectLookup::Found)
             && !self.all_ids.iter().any(|ids| ids.lineless)

@@ -104,6 +104,13 @@ and 7 is refused (§7). `run` finds the
 handles of the argv's program before it parses the argv, so it reports an unknown program
 as `unknown program '<name>'`; a host validates the argv first.
 
+In addition to the ABI v2 functions and `memory` below (and `wasi_thread_start` on the threaded
+module), the threaded module optionally exports `__losat_wasm_guard_cells`: an immutable `i32`
+global aligned to 64 bytes at offset 1,024 or above that reserves 576 `.bss` bytes above
+`--stack-first`'s main-thread stack for the shared-memory guard's `GROWN_PAGES`, `WAITS_ENDING`
+and `WAIT_TABLE` cells (`inspectReactor` reads it when present). `losat_web2_abi_version()` stays
+unchanged because the export is optional and hosts fall back to offset `0` when it is absent.
+
 | Export | Arguments | Result |
 |---|---|---|
 | `losat_web2_abi_version()` | — | `18` (§10) |

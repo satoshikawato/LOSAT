@@ -20,6 +20,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod temp_support;
+use temp_support::empty_home;
+
 mod thread_freeze_support;
 
 /// Rows where LOSAT must refuse (exit status 1, standard error starting `Error: ` and containing
@@ -339,9 +342,9 @@ fn command(binary: &Path, cwd: &Path, home: &Path, row: &Row) -> Command {
             command.env_remove(&name);
         }
     }
+    command.env("NCBI_CONFIG_PATH", home);
+    empty_home(&mut command, home);
     command
-        .env("NCBI_CONFIG_PATH", home)
-        .env("HOME", home)
         .env("TZ", "UTC")
         .env("LC_ALL", "C")
         .env("BLAST_USAGE_REPORT", "false");
@@ -869,8 +872,9 @@ fn run_losat_sub_prefixed(
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("TZ", "UTC")
-        .env("LC_ALL", "C")
-        .env("HOME", &home)
+        .env("LC_ALL", "C");
+    empty_home(&mut sub_cmd, &home);
+    sub_cmd
         .env("NCBI_CONFIG_PATH", &home)
         .env("BLAST_USAGE_REPORT", "false");
     if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {

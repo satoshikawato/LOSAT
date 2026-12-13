@@ -23,6 +23,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// One frozen case: NCBI's verdict (`kind`), its posts (`posts`) and the words after the
@@ -100,10 +103,9 @@ fn folder(name: &str) -> PathBuf {
 /// `losat <program> <words>` in `dir`, in an environment of NCBI's probes (`env -i PATH HOME`).
 fn run_in(dir: &Path, case: &Case) -> Output {
     let mut command = Command::new(BIN);
+    command.env_clear().env("PATH", "/usr/bin:/bin");
+    empty_home(&mut command, "/nonexistent");
     command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", "/nonexistent")
         .current_dir(dir)
         .arg(&case.program)
         .args(&case.words)

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod temp_support;
-use temp_support::SYSTEM_WIDE_REGISTRY;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
 
 const N1: &str = "ATGCTGTGTCGCATATTTAAGGACCACTTGCATCAGGAGTGGCGCGCACCCAATATAATT";
 const N2: &str = "CTGCGGTGCCACGACGTCCTCCCCTCACGGCGTTGTGCCAACGACTCGGACATGTGGACA";
@@ -76,10 +76,9 @@ fn run(
             command.env_remove(&*name);
         }
     }
+    empty_home(&mut command, &home);
     let output = command
         .current_dir(dir)
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
         .envs(env.iter().copied())
         .arg(program)
         .arg("-query")

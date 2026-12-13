@@ -21,6 +21,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+mod temp_support;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 fn scratch(name: &str) -> PathBuf {
@@ -37,10 +40,9 @@ fn scratch(name: &str) -> PathBuf {
 /// its standard output on `stdout`.
 fn run_to(dir: &Path, program: &str, words: &[&str], stdout: Stdio) -> Output {
     let mut command = Command::new(BIN);
+    command.env_clear().env("PATH", "/usr/bin:/bin");
+    empty_home(&mut command, "/nonexistent");
     command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", "/nonexistent")
         .env("BLAST_USAGE_REPORT", "false")
         .current_dir(dir)
         .arg(program)
@@ -256,13 +258,13 @@ fn the_full_versions_come_before_the_configuration() {
         // A malformed `<program>.ini` and `.ncbirc` are not read (probes `vf_ini_bad`,
         // `vf_ncbirc_bad`); a `-logfile` file is made, empty (`vf_log`, `log_vf`).
         fs::write(dir.join(format!("{program}.ini")), "[x\n").unwrap();
-        fs::write(dir.join(".ncbirc"), "[x\n").unwrap();
+        fs::write(dir.join(SYSTEM_WIDE_REGISTRY), "[x\n").unwrap();
         let output = run_in(&dir, program, &["-version-full"]);
         assert_eq!(output.status.code(), Some(0), "{program}");
         assert_eq!(String::from_utf8_lossy(&output.stdout), text, "{program}");
         assert!(output.stderr.is_empty(), "{program}");
         fs::remove_file(dir.join(format!("{program}.ini"))).unwrap();
-        fs::remove_file(dir.join(".ncbirc")).unwrap();
+        fs::remove_file(dir.join(SYSTEM_WIDE_REGISTRY)).unwrap();
         for words in [
             &["-version-full", "-logfile", "log.txt"][..],
             &["-logfile", "log.txt", "-version-full"],
@@ -313,10 +315,9 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
     let example = crate::library_examples::example_binary("library_command_line");
     let library = |program: &str, words: &[&str]| {
         let mut command = Command::new(&example);
+        command.env_clear().env("PATH", "/usr/bin:/bin");
+        empty_home(&mut command, "/nonexistent");
         command
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", "/nonexistent")
             .env("BLAST_USAGE_REPORT", "false")
             .current_dir(&dir)
             .arg(program)

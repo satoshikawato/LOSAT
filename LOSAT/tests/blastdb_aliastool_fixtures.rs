@@ -21,6 +21,7 @@ use crate::ncbi_windows_paths::{
 };
 
 mod temp_support;
+use temp_support::empty_home;
 mod windows_text_mode_support;
 use windows_text_mode_support::windows_text_mode;
 
@@ -104,11 +105,9 @@ fn command(binary: &Path, dir: &Path) -> Command {
             command.env_remove(&name);
         }
     }
-    command
-        .env("NCBI_CONFIG_PATH", dir)
-        .env("HOME", dir)
-        .env("TZ", "UTC")
-        .current_dir(dir);
+    command.env("NCBI_CONFIG_PATH", dir);
+    empty_home(&mut command, dir);
+    command.env("TZ", "UTC").current_dir(dir);
     command
 }
 

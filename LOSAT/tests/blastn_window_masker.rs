@@ -28,7 +28,7 @@ use std::process::Command;
 use std::sync::Once;
 
 mod temp_support;
-use temp_support::{TempFile, SYSTEM_WIDE_REGISTRY};
+use temp_support::{TempFile, HOME_VARIABLE, SYSTEM_WIDE_REGISTRY};
 
 fn engine() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -196,7 +196,7 @@ fn make_counts() {
                 "taxid/10/wmasker.obinary".into(),
                 std::fs::read(work.join("ascii.counts")).unwrap(),
             ),
-            ("home_rc/.ncbirc".into(), rc.clone()),
+            (system_wide("home_rc"), rc.clone()),
             ("cfg_inidont/blastn.ini".into(), ini_dont.clone()),
             (system_wide("cfg_inidont"), rc),
             ("cfg_rcbad/blastn.ini".into(), ini_dont.clone()),
@@ -252,10 +252,13 @@ fn cases() -> Vec<Case> {
             let cols: Vec<&str> = line.split('\t').collect();
             Case {
                 name: cols[0].to_string(),
+                // The cases' `HOME` (NCBI's Linux runs) is the home directory of the registry
+                // search, which NCBI's Windows build takes from `APPDATA` (`HOME_VARIABLE`).
                 env: cols[1]
                     .split_whitespace()
                     .map(|item| {
                         let (key, value) = item.split_once('=').unwrap();
+                        let key = if key == "HOME" { HOME_VARIABLE } else { key };
                         (key.to_string(), value.to_string())
                     })
                     .collect(),
@@ -283,9 +286,6 @@ fn runs_here(case: &Case) -> bool {
                 && std::fs::File::open(engine().join("target/winmask_blastn/unreadable.obinary"))
                     .is_err()
         }
-        // Windows has no `HOME` in NCBI's search path (`CDir::GetHome` reads `APPDATA` and
-        // `USERPROFILE`, ncbi_environment.rs `ncbi_home`).
-        "taxid_ncbirc" => cfg!(unix),
         "taxid_unreadable" => {
             cfg!(unix)
                 && std::fs::File::open(

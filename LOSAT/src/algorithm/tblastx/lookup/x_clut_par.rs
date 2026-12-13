@@ -1735,9 +1735,6 @@ enum XFlatStage<H: XQueryOffset = i32> {
     Appends(XAppendsStage),
 }
 
-// SAFETY: all-zero bytes are 0 for `usize` (`x_try_zeroed` of the stripes' hits, `x_wave_appends`).
-unsafe impl XZeroed for usize {}
-
 // No NCBI counterpart: the values the build's first pass hands to its second; it changes no value
 // NCBI computes.
 struct XAppendsStage {

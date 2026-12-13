@@ -787,12 +787,8 @@ fn out_counts_only_the_files_that_a_database_looks_up() {
         "-in",
         db.to_str().unwrap(),
     ]);
-    let has = |files: &[Vec<u8>], name: &str| {
-        let want = dir.join(name);
-        files
-            .iter()
-            .any(|p| p.as_slice() == want.as_os_str().as_encoded_bytes())
-    };
+    let has =
+        |files: &[Vec<u8>], name: &str| crate::utils::test_dir::lists_file(files, &dir.join(name));
     let not_in_out = [
         "v.nhr", "v.nsq", "v.ndb", "v.nsi", "v.nsd", "v.nni", "v.nnd", "v.nog", "v.naa", "m.njs",
         "m.ndb", "mk.gni", "mk.gno",

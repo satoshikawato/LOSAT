@@ -51,4 +51,5 @@ jobs:
           echo "40ae61882123d52ebeea3dddbd2dc6b8b5b78560cd2fdbbdb8fbcdd1d0fe5fd3  bin/losat" | sha256sum -c -
           echo "41ab80eb030a501c70ddafca0087c9223ae90ee93ecdaa2e1206cf5e8be33dcc  bin/previous" | sha256sum -c -
           bash "$CASES_ROOT/oracle.sh"
-          python3 -u "$TRIAL_ROOT/rounds.py"
+      - name: Run PSI and translated controls
+        run: python3 -u "$TRIAL_ROOT/rounds.py"

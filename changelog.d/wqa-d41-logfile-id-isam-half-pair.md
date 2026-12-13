@@ -14,10 +14,10 @@
 - `makeblastdb` and `makeprofiledb`: `-logfile` naming the alias file of `-out`, `index.alx` of its
   folder, or an alias file or volume that these name, is now refused with exit status 1, as NCBI
   BLAST+ 2.17.0's build looks these files up (and reads them) before it writes its database (LOSAT's
-  makeblastdb does too; its makeprofiledb only in the current folder). For a relative `-out`
-  these are the files in the current folder, where LOSAT's makeblastdb and makeprofiledb look for
-  them (NCBI BLAST+ 2.17.0's makeprofiledb looks along the database search path as well:
-  `PD-LOSAT-NCBI-DEFECTS` exception #2082).
+  makeblastdb and makeprofiledb do too). For a relative `-out` these are the files in the current
+  folder for makeblastdb and along the database search path for makeprofiledb, where NCBI BLAST+
+  2.17.0's programs look for them (in a current folder of 4095 bytes or more, which NCBI BLAST+
+  cannot read, makeblastdb's too are looked for along the search path).
 - `blastn -filtering_db`: the repeat search of the filter database looks up no id index, as NCBI's
   does (it opens no `.Xsi`, `.Xsd`, `.Xni`, `.Xnd`, `.Xti` or `.Xtd` file of it), so a `-logfile`
   naming one of these files of that database is not refused for it, and a filter database with one

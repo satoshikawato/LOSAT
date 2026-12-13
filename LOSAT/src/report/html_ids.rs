@@ -201,8 +201,8 @@ impl HtmlReport {
 /// from 1: `QueryGroup::heading`), the `blast_rank` of its links; and the reads of the
 /// registries that the heading's links make (`posts`, `HtmlPost`), which its writer takes
 /// (`take_posts`) and writes before the heading's lines; the Seq-align id of the subject's
-/// alignments where the report holds it (`align_id`: blast_formatter's run id,
-/// `PairwiseConfig::run_ids`, which can be another of the sequence's ids than its parsed
+/// alignments where the report holds it (`align_id`: an archive's, `PairwiseConfig::seq_align_id`
+/// of the subject's first HSP, which can be another of the sequence's ids than its parsed
 /// subject's), which NCBI's line in place of each alignment names (`parsed_skipped_id`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HtmlHeading<'a> {

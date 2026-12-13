@@ -160,7 +160,7 @@ pub(crate) fn check_bioseq_record_title(
             crate::report::defline::punctuation_title!("NCBI BLAST+ 2.17.0 crashes in outfmt 0"),
         )));
     }
-    Ok(Some(throws))
+    Ok(())
 }
 
 /// The end of a read of a sequence's letters (`LetterEnd`): NCBI's exception is refused, as the
@@ -410,13 +410,15 @@ impl PlannedQuery<'_> {
     }
 
     /// The Seq-align ids that the writer compares (`PairwiseConfig::seq_align_ids`) where a
-    /// run's id can `Match` one of an earlier run (`ids_shared`), else none: each stretch of
-    /// equal ids once, by the index of its first Seq-align, which is its HSP's index in the
-    /// query's hits (`build_query_hits` makes one hit of each Seq-align, in order).
+    /// run's id can `Match` one of an earlier run (`ids_shared`), or that NCBI's lines in place
+    /// of the alignments name (`html_throws`: a `-html` report whose registry's read throws,
+    /// `HtmlReport::links_throw`), else none: each stretch of equal ids once, by the index of
+    /// its first Seq-align, which is its HSP's index in the query's hits (`build_query_hits`
+    /// makes one hit of each Seq-align, in order).
     /// (Most queries share no ids: their call leaves `out` empty, inlined.)
     #[inline(always)]
-    fn seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
-        if !self.ids_shared {
+    fn seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>, html_throws: bool) {
+        if !self.ids_shared && !html_throws {
             if !out.is_empty() {
                 out.clear();
             }
@@ -1756,7 +1758,11 @@ pub(super) fn print_object(
             .end
             .as_deref()
             .map(|(_, exception)| Box::new(exception.clone()));
-        pq.seq_align_ids(&mut config.seq_align_ids);
+        let html_throws = config
+            .html
+            .as_ref()
+            .is_some_and(crate::report::html_ids::HtmlReport::links_throw);
+        pq.seq_align_ids(&mut config.seq_align_ids, html_throws);
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));
         given.borrow_mut().clear();

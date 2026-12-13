@@ -18,32 +18,6 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
     assert!(stored_gap_columns(&ds, b"ACDEFGH", 1).is_empty());
 }
 
-// The check of a protein record's title makes its heading's definition line first and tells
-// whether it throws (the record keeps it for the walk of the headings); a nucleotide record's
-// check makes none.
-#[test]
-fn a_protein_records_check_tells_whether_its_heading_throws() {
-    assert_eq!(
-        check_bioseq_record_title(b"rec protein", true).unwrap(),
-        Some(false)
-    );
-    assert_eq!(
-        check_bioseq_record_title(b"id \x81 x", true).unwrap(),
-        Some(crate::report::defline::generate_defline_throws(
-            b"id \x81 x",
-            true
-        ))
-    );
-    assert_eq!(
-        check_bioseq_record_title(b"id \x81 x", true).unwrap(),
-        Some(true)
-    );
-    assert_eq!(
-        check_bioseq_record_title(b"id \x81 x", false).unwrap(),
-        None
-    );
-}
-
 // `CheckedExtents` holds each subject source's checked letters in 4 bytes a position, 12 bytes a
 // source as dev's `Option<(u32, u32)>`, and gives each position back whole: 0, 2^31, 2^32 - 3,
 // 2^32 - 2, 2^32 - 1, 2^32 + 15 and 2^33 (a range of letters holds no NCBI -1). A range that
@@ -511,8 +485,8 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     // it), and in one where the hits that show it are one (noted twice, or its own).
     let ids = [ParsedSeqId::Gi(11), ParsedSeqId::Gi(12)];
     let mut joined = JoinedBioseqs::default();
-    joined.note(0, 7, &ids[0], 1);
-    joined.note(0, 7, &ids[1], 2);
+    joined.note(0, 7, &ids[0], false, 1);
+    joined.note(0, 7, &ids[1], false, 2);
     let runs = [8u32, 9, 7];
     assert!(!of_runs(&runs));
     let with_joined =

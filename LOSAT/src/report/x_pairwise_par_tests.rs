@@ -1070,10 +1070,12 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
 }
 
 /// Whether each subject `s` (one HSP each, `skips`: every HSP skipped before the heading) of a
-/// group follows a shown alignment of a matching Seq-align id (`QueryGroup::continues`), where
-/// its Seq-align id is `ids[s]` (`None`: its load throws, `AlignId::Hidden`) and its heading
-/// starts `starts[s]`.
+/// group continues the alignment the display showed last (`QueryGroup::heading`), where its
+/// Seq-align id is `ids[s]` (`None`: its load throws, `HeadingStarts::Never`) and its heading
+/// starts `starts[s]`; two ids match where `compare` finds them the same, as
+/// `PairwiseConfig::seq_align_ids_match` asks.
 fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> Vec<bool> {
+    use crate::seqid::defline_set::{compare, Sic};
     let hits: Vec<PairwiseHit> = (0..ids.len())
         .map(|s| {
             let mut hit = hit(0, s as u32, 10 + s);
@@ -1094,28 +1096,22 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
             })
         })
         .collect();
-    let of = |s: u32| {
-        let id = parsed[s as usize].as_ref().map(AlignId::Parsed)?;
-        let starts = starts[s as usize];
-        Some((move || id, move || starts))
+    let same_ids = |a: HspIndex, b: HspIndex| matches!((&parsed[a], &parsed[b]), (Some(a), Some(b)) if compare(a, b) == Sic::Yes);
+    let starts_of = |s: u32| match ids[s as usize] {
+        None => HeadingStarts::Never,
+        Some(_) => starts[s as usize],
     };
-    // `plain` tells a heading that starts once without `of`, or tells none: the same subjects
-    // follow.
-    let plain = |s: u32| ids[s as usize].is_some() && starts[s as usize] == HeadingStarts::Once;
-    let [told, untold] = [true, false].map(|tell| {
-        let group = QueryGroup::new(&query_hits, &titles(), |_, _| false).unwrap();
-        (0..ids.len() as u32)
-            .map(|s| group.continues(s, |s| tell && plain(s), of))
-            .collect::<Vec<bool>>()
-    });
-    assert_eq!(told, untold);
-    told
+    let group = QueryGroup::new(&query_hits, &titles(), |_, _| false).unwrap();
+    (0..ids.len() as u32)
+        .map(|s| group.heading(s, same_ids, starts_of).continued)
+        .collect()
 }
 
 // Review 1 of item 6h-D, H-1 (showalign.cpp:1971-1972): NCBI compares each Seq-align's own id
 // with the last shown one's (`CSeq_id::Match`): `blast_formatter`'s two runs of one sequence
 // under `gb|AB000011.1|` and `gi|900011`, around a Seq-align that no Bioseq holds or next to
-// each other after `-sorthits`, are two headings; under one id the second follows the first.
+// each other after `-sorthits`, are two headings; under one id the second follows the first
+// (`QueryGroup::heading`, the one walk of NCBI's `previousId`).
 #[test]
 fn a_subject_follows_a_shown_alignment_of_a_matching_own_id() {
     use HeadingStarts::Once;
@@ -1143,17 +1139,8 @@ fn a_subject_follows_a_shown_alignment_of_a_matching_own_id() {
             &skips
         ),
         [false, false, true]
-    ); // Two subjects next to each other in the report's order never have matching Seq-aligns
-       // (they are one subject's hit): the second does not follow the first, where no HSP of the
-       // first is skipped (`QueryGroup::after_previous`).
-    assert_eq!(
-        continued(
-            &[Some("gb|AB000011.1|"), Some("gb|AB000011")],
-            &[Once; 2],
-            &skips
-        ),
-        [false, false]
     );
+    // Each HSP of the first is skipped before the heading: no alignment was shown.
     assert_eq!(
         continued(
             &[Some("gb|AB000011.1|"), Some("gb|AB000011")],

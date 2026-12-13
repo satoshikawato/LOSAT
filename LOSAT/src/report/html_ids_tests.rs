@@ -445,7 +445,8 @@ fn a_registry_that_throws_skips_the_heading() {
     );
     let other = io::Error::other("write failed");
     assert!(HtmlHeading::skips(other, Vec::new).is_err());
-    // Every id link of the report throws (`QueryGroup::continues` then holds no heading plain).
+    // Every id link of the report throws (`InitConfig::throws`): the archive's Seq-align ids are
+    // then read for the lines in place of the alignments (`PairwiseConfig::seq_align_ids`).
     assert!(report.links_throw());
     assert!(!HtmlReport::new(&Arc::new(links(None, b"")), []).links_throw());
     // Review 3 L-1 of #1995: the line names the Seq-align's own id where the report holds it (a

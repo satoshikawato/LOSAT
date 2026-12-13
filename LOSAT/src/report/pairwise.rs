@@ -88,8 +88,10 @@ pub struct PairwiseConfig {
     /// `Match`es that of the alignment it showed last (`x_pairwise_par::QueryGroup::heading`'s
     /// `continued`): `blast_formatter` gives them for a query where a run of its Seq-aligns has
     /// an id that can `Match` one of an earlier run (a later, non-adjacent run of a subject of
-    /// an archive, each its own subject). Empty for its other queries and for every search,
-    /// where no subject continues another.
+    /// an archive, each its own subject), and for a `-html` query whose registry's read throws,
+    /// where NCBI's line in place of each alignment names its Seq-align's id (`seq_align_id`,
+    /// `HtmlHeading::align_id`). Empty for its other queries and for every search, where no
+    /// subject continues another.
     pub(crate) seq_align_ids: Vec<(u32, crate::seqid::ParsedSeqId)>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
@@ -147,13 +149,19 @@ impl PairwiseConfig {
     /// has none.
     pub(crate) fn seq_align_ids_match(&self, a: HspIndex, b: HspIndex) -> bool {
         use crate::seqid::defline_set::{compare, Sic};
-        let id = |hsp: HspIndex| {
-            let after = self
-                .seq_align_ids
-                .partition_point(|&(first, _)| first as usize <= hsp);
-            after.checked_sub(1).map(|at| &self.seq_align_ids[at].1)
-        };
-        matches!((id(a), id(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
+        matches!(
+            (self.seq_align_id(a), self.seq_align_id(b)),
+            (Some(a), Some(b)) if compare(a, b) == Sic::Yes
+        )
+    }
+
+    /// The Seq-align id of the query's HSP `hsp` (by index in its hits) where the config holds
+    /// them (`seq_align_ids`), else `None`.
+    pub(crate) fn seq_align_id(&self, hsp: HspIndex) -> Option<&crate::seqid::ParsedSeqId> {
+        let after = self
+            .seq_align_ids
+            .partition_point(|&(first, _)| first as usize <= hsp);
+        after.checked_sub(1).map(|at| &self.seq_align_ids[at].1)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
@@ -1473,7 +1481,7 @@ fn write_subject_part<'h, W: Write>(
                 let html_throws = config
                     .html
                     .as_ref()
-                    .is_some_and(|report| report.links.registry.throws());
+                    .is_some_and(super::html_ids::HtmlReport::links_throw);
                 heading_of(subject).starts(protein, html_throws)
             },
         )
@@ -1494,6 +1502,7 @@ fn write_subject_part<'h, W: Write>(
         s_idx,
         rank: heading(s_idx).rank,
         posts: &posts,
+        align_id: indices.first().and_then(|&hsp| config.seq_align_id(hsp)),
     });
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
     // The line in place of an alignment of another subject shown in the hit (`joins_in_hit`)

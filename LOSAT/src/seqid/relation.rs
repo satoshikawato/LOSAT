@@ -570,38 +570,42 @@ pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
     held: &[(&ParsedSeqId, T)],
     sure: impl Fn(usize) -> bool,
 ) -> Option<T> {
-    use super::mask_handle::{mask_handle_order, mask_handle_packed};
+    use super::mask_handle::{handle_tree, mask_handle_order, mask_handle_packed};
     let better = |a: usize, b: usize| better_handle(held[a].0, held[b].0);
+    // `better_handle` holds only within one text tree.
+    let tree = |at: usize| held[at].0.textseq().map(|_| handle_tree(held[at].0));
     let mut order: Vec<(u64, usize)> = held
         .iter()
         .enumerate()
         .map(|(at, (id, _))| (mask_handle_order(mask_handle_packed(id)), at))
         .collect();
     order.sort_unstable();
-    // The handles that the walk may have taken after the groups so far (`None`: none yet):
-    // within a group, of the handle taken before, the one it is better than every member of
-    // stays; else a member that the set surely holds and that is better than every other is
-    // taken (the one before is not better than it, as `better_handle` is transitive), else any
-    // member may be, and the one before where the set may hold no member that it is not better
-    // than (a superset, which refuses at worst).
+    // The handles that the walk may have taken after the groups so far (`None`: none yet). A
+    // group's members come in any order, each one that the set may hold (`!sure`) there or not.
+    // After a handle better than `m`, every handle that the walk holds in `m`'s tree is better
+    // than `m` (it takes only a handle that the one before is not better than), so the walk ends
+    // at a member `m` exactly where the members that `m` is not better than can come first and
+    // leave a handle not better than `m`: where another member is of another tree than `m` (or of
+    // none; walked last of them, it leaves a handle of its tree), or where no sure member is better
+    // than `m` and the one before is not either (the members that `m` is better than come after
+    // it). It ends at the one before where that one is better than every sure member.
     let mut taken: Vec<Option<usize>> = vec![None];
     for group in order.chunk_by(|a, b| a.0 == b.0) {
         let members = || group.iter().map(|&(_, at)| at);
-        let best = members().find(|&m| sure(m) && members().all(|o| o == m || better(m, o)));
+        let apart =
+            |m: usize| members().any(|o| o != m && (tree(o).is_none() || tree(o) != tree(m)));
+        let topped = |m: usize| members().any(|o| sure(o) && better(o, m));
         let mut next = Vec::new();
         for &before in &taken {
-            match (before, best) {
-                (Some(before), _) if members().all(|m| better(before, m)) => {
-                    next.push(Some(before))
-                }
-                (_, Some(best)) => next.push(Some(best)),
-                _ => {
-                    if members().all(|m| !sure(m) || before.is_some_and(|b| better(b, m))) {
-                        next.push(before);
-                    }
-                    next.extend(members().map(Some));
-                }
+            let beats = |m: usize| before.is_some_and(|b| better(b, m));
+            if members().all(|m| !sure(m) || beats(m)) {
+                next.push(before);
             }
+            next.extend(
+                members()
+                    .filter(|&m| apart(m) || !(topped(m) || beats(m)))
+                    .map(Some),
+            );
         }
         next.sort_unstable();
         next.dedup();

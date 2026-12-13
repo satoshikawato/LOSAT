@@ -2478,6 +2478,19 @@ enum LoaderShown {
     Ordinal(OrdinalShown),
 }
 
+/// A subject of a call's main reports that a loader answers in `ListedTitles::domain_walk`.
+struct DomainAnswer<'w> {
+    rank: usize,
+    /// The Seq-align id asked for (`gnl|BL_ORD_ID|<OID>` for a subject without parsed Seq-ids).
+    id: &'w crate::seqid::ParsedSeqId,
+    /// What the domain database's loader serves for it; `None` where `-db`'s does.
+    served: Option<&'w LoaderShown>,
+    /// Whether a PSSM of the batch reads the subject (`LoaderAsk::pssm_read`).
+    pssm_read: bool,
+    /// Whether only a PSSM's read reaches it, no report or further prefetched subject.
+    read_after: bool,
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3408-3460
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-66
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
@@ -3361,7 +3374,9 @@ impl ListedTitles<'_> {
     /// reads, and where it runs, or a PSSM reads the subject, the batch's scope asks for it
     /// whatever the formats (`LoaderAsk::batch_load`), a PSSM's read reading the answer there
     /// (`LoaderAsk::pssm_read`); `last_report`, whether the reports are the batch's last
-    /// (`LoaderAsk::last_report`).
+    /// (`LoaderAsk::last_report`). The report call's (`report_prep::call_domain_records`), the
+    /// one that records the call's asks; the batch's prefetch pass asks the same walk without them
+    /// (`domain_served`).
     pub(super) fn domain_shown(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -3371,6 +3386,66 @@ impl ListedTitles<'_> {
         last_report: bool,
     ) -> Result<DomainShown> {
         let mut answers = answers.lock().expect("deltablast's loader answers");
+        let batch_prefetches =
+            (0..hit_lists.len()).all(|query| !batch_prefetch.loads_one_by_one(query));
+        let prefetch_runs = prefetch_runs(batch_prefetch, hit_lists.len());
+        self.domain_walk(hit_lists, (prefetched, after), (domain, main), |answer| {
+            let ordinal = match answer.served {
+                Some(LoaderShown::Bioseq(bioseq)) => bioseq.ordinal(),
+                Some(LoaderShown::Ordinal(sequence)) => sequence.ordinal,
+                None => self.listed.ordinals[answer.rank],
+            };
+            let ask = LoaderAsk {
+                section: false,
+                domain: answer.served.is_some(),
+                ordinal,
+                prefetched: batch_prefetches && !answer.read_after,
+                batch_load: prefetch_runs || answer.pssm_read,
+                pssm_read: answer.pssm_read,
+                last_report,
+            };
+            let held = match answer.served {
+                Some(LoaderShown::Bioseq(bioseq)) => bioseq.record.bioseq_defline().ids.as_slice(),
+                _ => &[],
+            };
+            let asked = (answer.rank, (answer.id, held), ask);
+            self.joined_ask(&mut answers, asked, (domain, main))
+        })
+    }
+
+    /// `domain_shown`'s subjects without its asks of the run's `LoaderAnswers`, for the batch's
+    /// prefetch pass (`blast_engine::pass_subjects`), which leaves the subjects of a later call of
+    /// the batch that the domain loader serves out of `-db`'s pass before that call's report asks
+    /// for them (`domain_shown`, which records each ask once, in the run's order). NCBI's one
+    /// prefetch of the batch (`BlastFormatter_PreFetchSequenceData`, `LoadSequencesToScope` of
+    /// every Seq-align id of the batch's results) is the load that those asks already hold
+    /// (`LoaderAsk::prefetched`, `LoaderAsk::batch_load`), so the pass records none. What a loader
+    /// serves for an id is that loader's own answer (`loader_shown`), not the run's asks', so the
+    /// pass gives for its ranks the split of the report call; where NCBI's scope shows another
+    /// sequence for a handle after an earlier ask of the run, of this batch or an earlier one (the
+    /// domain loader's kept sequences, the other ids of a domain Bioseq that it loaded), the
+    /// report call refuses (`joined_ask`), and no ask of a later batch changes what an earlier
+    /// batch's pass gives.
+    pub(super) fn domain_served(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        (prefetched, after): (&[Vec<usize>], &[Vec<usize>]),
+        (domain, main): (&BlastpDatabase, &BlastpDatabase),
+    ) -> Result<DomainShown> {
+        self.domain_walk(hit_lists, (prefetched, after), (domain, main), |_| Ok(()))
+    }
+
+    /// The walk of `domain_shown` and `domain_served` (the rules at `domain_shown`): gives each
+    /// subject that a loader answers to `answered` (`DomainAnswer`) right after that loader's
+    /// answer, before the next subject's, so a refusal of `answered` comes where the walk makes
+    /// it.
+    fn domain_walk(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        (prefetched, after): (&[Vec<usize>], &[Vec<usize>]),
+        (domain, main): (&BlastpDatabase, &BlastpDatabase),
+        mut answered: impl FnMut(DomainAnswer<'_>) -> Result<()>,
+    ) -> Result<DomainShown> {
         let mut shown = Vec::new();
         let mut ordinals = Vec::new();
         let mut ranks = Self::reported(hit_lists);
@@ -3382,9 +3457,6 @@ impl ListedTitles<'_> {
             .filter(|rank| !ranks.contains(rank))
             .collect();
         ranks.extend(&read_after);
-        let batch_prefetches =
-            (0..hit_lists.len()).all(|query| !batch_prefetch.loads_one_by_one(query));
-        let prefetch_runs = prefetch_runs(batch_prefetch, hit_lists.len());
         let db = domain.seqdb();
         // NCBI's warning of a UTF8String header is posted once per process
         // (`SeqDb::take_utf8_post`, shared by the two databases as the domain search's reads
@@ -3465,25 +3537,13 @@ impl ListedTitles<'_> {
                 ("the domain database", "domain sequence"),
             );
             let served = self.loader_shown(loader, (rank, subject, id), &refuse, &mut faults)?;
-            let ordinal = match &served {
-                Some(LoaderShown::Bioseq(bioseq)) => bioseq.ordinal(),
-                Some(LoaderShown::Ordinal(sequence)) => sequence.ordinal,
-                None => self.listed.ordinals[rank],
-            };
-            let ask = LoaderAsk {
-                section: false,
-                domain: served.is_some(),
-                ordinal,
-                prefetched: batch_prefetches && !read_after.contains(&rank),
-                batch_load: prefetch_runs || pssm_read.contains(&rank),
+            answered(DomainAnswer {
+                rank,
+                id,
+                served: served.as_ref(),
                 pssm_read: pssm_read.contains(&rank),
-                last_report,
-            };
-            let held = match &served {
-                Some(LoaderShown::Bioseq(bioseq)) => bioseq.record.bioseq_defline().ids.as_slice(),
-                _ => &[],
-            };
-            self.joined_ask(&mut answers, (rank, (id, held), ask), (domain, main))?;
+                read_after: read_after.contains(&rank),
+            })?;
             match served {
                 Some(LoaderShown::Bioseq(bioseq)) => shown.push((rank, bioseq)),
                 Some(LoaderShown::Ordinal(sequence)) => ordinals.push((rank, sequence)),

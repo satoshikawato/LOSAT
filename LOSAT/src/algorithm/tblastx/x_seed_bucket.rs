@@ -71,7 +71,7 @@ static BUCKET_FLUSHES: AtomicU64 = AtomicU64::new(0);
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub fn print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_some() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] SEEDBUCKET bucketed_scans={} flushes={}",
             BUCKETED_SCANS.load(Ordering::Relaxed),
             BUCKET_FLUSHES.load(Ordering::Relaxed)

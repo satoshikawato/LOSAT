@@ -117,7 +117,7 @@ pub fn print_summary() {
         return;
     }
     let load = |c: &AtomicU64| c.load(AtomicOrdering::Relaxed);
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[X_STATS] HSPINPLACE sorts={} linkings={} hits={} groups={} replay_inplace={} replay_fallbacks={} gate_reference={}",
         load(&SORTS),
         load(&LINKINGS),

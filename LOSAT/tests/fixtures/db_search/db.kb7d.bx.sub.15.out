@@ -1,0 +1,166 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastx",
+      "version": "BLASTX 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "BDT61857.1",
+          "BDT61858.1",
+          "BDT61861.1",
+          "BDT61864.1",
+          "BDT61865.1",
+          "BDT61866.1",
+          "BDT61867.1",
+          "BDT61868.1",
+          "BDT61874.1",
+          "BDT61876.1",
+          "BDT61877.1",
+          "BDT61886.1",
+          "BDT61889.1",
+          "BDT61891.1",
+          "BDT61892.1",
+          "BDT61894.1",
+          "BDT61897.1",
+          "BDT61900.1",
+          "BDT61901.1",
+          "BDT61913.1",
+          "BDT61930.1",
+          "BDT61932.1",
+          "BDT61938.1",
+          "BDT61939.1",
+          "BDT61945.1",
+          "BDT61950.1",
+          "BDT61954.1",
+          "BDT61955.1",
+          "BDT61956.1",
+          "BDT61959.1",
+          "BDT61960.1",
+          "BDT61961.1",
+          "BDT61962.1",
+          "BDT61963.1",
+          "BDT61964.1"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "query_gencode": 1
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "q1",
+            "query_title": "a",
+            "query_len": 90,
+            "query_masking": [
+              {
+                "from": 39,
+                "to": 69
+              }
+            ],
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "dbj|BDT61938.1|",
+                    "accession": "BDT61938",
+                    "title": "wsv308-like protein [Penaeus monodon majanivirus A]"
+                  }
+                ],
+                "len": 592,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 16.5494,
+                    "score": 31,
+                    "evalue": 0.996889,
+                    "identity": 5,
+                    "positive": 7,
+                    "query_from": 15,
+                    "query_to": 35,
+                    "query_frame": -2,
+                    "hit_from": 80,
+                    "hit_to": 86,
+                    "align_len": 7,
+                    "gaps": 0,
+                    "qseq": "MKMQSVY",
+                    "hseq": "LKMQAVY",
+                    "midline": "+KMQ+VY"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "dbj|BDT61960.1|",
+                    "accession": "BDT61960",
+                    "title": "hypothetical protein [Penaeus monodon majanivirus A]"
+                  }
+                ],
+                "len": 492,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 14.6234,
+                    "score": 26,
+                    "evalue": 8.58015,
+                    "identity": 5,
+                    "positive": 6,
+                    "query_from": 73,
+                    "query_to": 90,
+                    "query_frame": -1,
+                    "hit_from": 58,
+                    "hit_to": 63,
+                    "align_len": 6,
+                    "gaps": 0,
+                    "qseq": "KLASCT",
+                    "hseq": "ELASCT",
+                    "midline": "+LASCT"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 5,
+              "eff_space": 355400,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          },
+          {
+            "query_id": "q1",
+            "query_title": "a",
+            "query_len": 90,
+            "query_masking": [
+              {
+                "from": 39,
+                "to": 69
+              }
+            ],
+            "hits": [
+            ],
+            "stat": {
+              "hsp_len": 0,
+              "eff_space": 0,
+              "kappa": -1,
+              "lambda": -1,
+              "entropy": -1
+            },
+            "message": "q1 a:  q1 a: CSeqVector_CI: cannot locate segment at 90  No hits found"
+          }
+        ]
+      }
+    }
+  }
+]
+}

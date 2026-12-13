@@ -7,8 +7,12 @@
 // integration tests run natively only (WASI has no `std::env::temp_dir()` or `std::process::id()`)
 #![allow(clippy::disallowed_methods)]
 
+#[path = "../archive_dust.rs"]
+mod archive_dust;
 #[path = "../archive_replaced_bytes.rs"]
 mod archive_replaced_bytes;
+#[path = "../archive_seq_data.rs"]
+mod archive_seq_data;
 #[path = "../balanced_title.rs"]
 mod balanced_title;
 #[path = "../blastdb_aliastool_fixtures.rs"]
@@ -39,6 +43,8 @@ mod blastx_library_db_hold;
 mod cleanup_blastdb_volumes_fixtures;
 #[path = "../cli_smoke.rs"]
 mod cli_smoke;
+#[path = "../closed_pipe.rs"]
+mod closed_pipe;
 #[path = "../compressed_clut_pairs.rs"]
 mod compressed_clut_pairs;
 #[path = "../database_sequence_without_letters.rs"]
@@ -55,6 +61,8 @@ mod db_stop_held_batches;
 mod db_taxdb_unreadable;
 #[path = "../db_taxid_root.rs"]
 mod db_taxid_root;
+#[path = "../db_tool_own_output_failures.rs"]
+mod db_tool_own_output_failures;
 #[path = "../db_unreadable_files.rs"]
 mod db_unreadable_files;
 #[path = "../default_bundle.rs"]
@@ -87,14 +95,20 @@ mod library_out_taxdb;
 mod library_strategy;
 #[path = "../llvm_profile.rs"]
 mod llvm_profile;
+#[path = "../lmdb_pages.rs"]
+mod lmdb_pages;
 #[path = "../logfile_self_ref.rs"]
 mod logfile_self_ref;
+#[path = "../mac_file_buffer.rs"]
+mod mac_file_buffer;
 #[path = "../makeblastdb_closed_pipe.rs"]
 mod makeblastdb_closed_pipe;
 #[path = "../makeblastdb_failed_index.rs"]
 mod makeblastdb_failed_index;
 #[path = "../makeblastdb_gi_mask.rs"]
 mod makeblastdb_gi_mask;
+#[path = "../makeblastdb_long_cwd.rs"]
+mod makeblastdb_long_cwd;
 #[path = "../makeblastdb_ncbi_exceptions.rs"]
 mod makeblastdb_ncbi_exceptions;
 #[path = "../makeblastdb_output_streams.rs"]

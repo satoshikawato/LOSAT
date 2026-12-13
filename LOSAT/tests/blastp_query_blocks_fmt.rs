@@ -26,8 +26,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod reach_support;
 mod temp_support;
-use temp_support::InLosatWords;
 use temp_support::TempPath;
+use temp_support::{empty_home, InLosatWords};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -72,7 +72,7 @@ fn run_files(command: &mut Command) -> (TempPath, Option<TempPath>) {
     );
     let home = TempPath::new(std::env::temp_dir().join(format!("losat-bpqblockfmt-home-{tag}")));
     std::fs::create_dir_all(&home).expect("empty home");
-    command.env("HOME", &home).env("USERPROFILE", &home);
+    empty_home(command, &home);
     let log = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
         .is_none()
         .then(|| {
@@ -1975,8 +1975,10 @@ fn an_unopenable_side_file_stops_the_blocks_where_it_stops_the_search_of_all_que
 
 // A side file that is a link to `/dev/full`, in the second block: the write fails
 // after the file was opened. As NCBI's (line RG item T6a), a document that the file's buffer writes
-// before its end fails there (802.5 `write fault`): the run stops with status 0 and an empty master;
-// one that the buffer holds to its end fails at its last flush and the run goes on. The blocks do
+// before its end fails there (802.5 `write fault`): the run stops with an empty master; one that
+// the buffer holds to its end fails at its last flush and the run goes on. Both end with
+// `BLAST failed to write output`, status 6, where NCBI's end with status 0 (the Owner's decision
+// RGCUT-1, 2026-12-04; line RG-T item W2c). The blocks do
 // the same at the same report with the same files. Outfmt 14 only, at one thread, in the second block (the first block's
 // stop is that of the test above, and outfmt 13 writes through the same `FsSideFiles`).
 // Linux only: macOS has no `/dev/full`, so the link cannot be opened and the run ends with status 1.
@@ -2012,7 +2014,15 @@ fn a_side_file_that_cannot_be_written_stops_the_blocks_where_it_stops_the_search
                     )
                 };
                 let reference = run(&[SWITCH_OFF], "ref");
-                assert_eq!(reference.0.code, Some(0), "{what}: {}", reference.0.stderr);
+                assert_eq!(reference.0.code, Some(6), "{what}: {}", reference.0.stderr);
+                assert!(
+                    reference
+                        .0
+                        .stderr
+                        .ends_with("BLAST failed to write output\n"),
+                    "{what}: {}",
+                    reference.0.stderr
+                );
                 // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
                     reference.0.stderr.contains(&*losat::wording::losat_text(

@@ -24,7 +24,7 @@ pub use reader::ArgvError;
 
 // NCBI's buffers of a report stream (`NcbiStdio`, `NcbiBuffer`).
 mod stdio_buffer;
-pub use stdio_buffer::{NcbiBuffer, NcbiStdio, NCBI_BUFSIZ};
+pub use stdio_buffer::{largest_block, NcbiBuffer, NcbiStdio, Written, NCBI_BUFSIZ};
 
 // The process's standard output and standard error with no buffer of Rust's, under the command
 // line's writers.
@@ -236,20 +236,26 @@ where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    read_cli(argv, reader::Caller::NoStart, &DiagTarget::Stderr)
+    read_cli(argv, reader::Caller::NoStart, &DiagTarget::Stderr, None)
 }
 
 /// `try_parse_from` for a caller whose calls run an NCBI application start of their own and return
 /// reports: the library API (`api::search`). `-logfile`, `-conffile` and `-dryrun` are the
 /// start's, whose `-logfile` target (`target`) takes the posts of an argument error, as the
 /// command line's; the versions and `-xmlhelp`, whose texts the library has no place for, are
-/// refused (`version_word_refusal`, `xml_help_refusal`).
-pub(crate) fn try_parse_with_own_start<I, S>(argv: I, target: &DiagTarget) -> Result<Cli, ArgvError>
+/// refused (`version_word_refusal`, `xml_help_refusal`). The reader takes `checked`, the start's
+/// reading of the same words (`api::start::Started::reading`), as the command line's takes its own
+/// (`reader::read_argv`).
+pub(crate) fn try_parse_with_own_start<I, S>(
+    argv: I,
+    target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
+) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    read_cli(argv, reader::Caller::OwnStart, target)
+    read_cli(argv, reader::Caller::OwnStart, target, checked)
 }
 
 /// `try_parse_from` for LOSAT Web's ABI v2, whose runs make their own NCBI application start
@@ -259,27 +265,34 @@ where
 /// command line's, and `-xmlhelp` prints the XML, as on the command line (`ArgvError::Printed`).
 /// The versions are printed before the arguments are read (`ncbi_version_request`,
 /// `api::start::CallerStart::version`), so a version word that reaches this reader is refused
-/// (`version_word_refusal`).
+/// (`version_word_refusal`). The reader takes `checked`, the start's reading of the same words
+/// (`api::start::CallerStart`), as the command line's takes its own (`reader::read_argv`).
 pub(crate) fn try_parse_with_printing_start<I, S>(
     argv: I,
     target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
 ) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    read_cli(argv, reader::Caller::PrintingStart, target)
+    read_cli(argv, reader::Caller::PrintingStart, target, checked)
 }
 
 /// `reader::read_argv` of `argv` for `caller`, with the posts of an argument error going to
-/// `target`, as `Cli`.
-fn read_cli<I, S>(argv: I, caller: reader::Caller, target: &DiagTarget) -> Result<Cli, ArgvError>
+/// `target` and the start's reading `checked`, as `Cli`.
+fn read_cli<I, S>(
+    argv: I,
+    caller: reader::Caller,
+    target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
+) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
     let argv: Vec<OsString> = argv.into_iter().map(Into::into).collect();
-    reader::read_argv(&argv, caller, target).map(|command| Cli { command })
+    reader::read_argv(&argv, caller, target, checked).map(|command| Cli { command })
 }
 
 /// What LOSAT's top level writes for `argv` (`losat <words>`, whose first word names no program on
@@ -480,11 +493,13 @@ pub(crate) fn run_refusal(program: &str, name: &str) -> String {
 /// (`blastn -out -version` prints the version) but not as the value of `-logfile` or
 /// `-conffile`, and also when other arguments are invalid; the first one is printed.
 /// `-version` prints the two lines that the flags `fVersionInfo` and `fPackageShort` select: the
-/// program name and version, then the package. NCBI's second line names its own package and build
-/// date; LOSAT's names LOSAT and the BLAST+ release its output follows. The full versions are
-/// NCBI's forms with LOSAT's values (`ncbi_version::print`, line RG item E3). `makeblastdb` prints
-/// `makeblastdb`, as NCBI's program does. `main` prints the text on stdout and exits 0, before any
-/// argument is parsed. The top level's `losat --version` is not read here (`top_level`).
+/// program name and version, then the package. LOSAT's first line is NCBI's, then LOSAT's name
+/// and version (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`). NCBI's second line names its own
+/// package and build date; LOSAT's names LOSAT and the BLAST+ release its output follows. The
+/// full versions are NCBI's forms with LOSAT's values (`ncbi_version::print`, line RG item E3).
+/// `makeblastdb` prints `makeblastdb`, as NCBI's program does. `main` prints the text on stdout
+/// and exits 0, before any argument is parsed. The top level's `losat --version` is not read here
+/// (`top_level`).
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:972-977
 pub fn ncbi_version_request<I, S>(argv: I) -> Option<String>
@@ -494,16 +509,16 @@ where
 {
     let tokens: Vec<OsString> = argv.into_iter().map(Into::into).collect();
     // A program's name (`is_program`).
-    let name = tokens.get(1)?.to_str().filter(|word| is_program(word))?;
+    let tool = tokens.get(1)?.to_str().and_then(reader::tool)?;
     // NCBI's reading of the words before the arguments (`ncbi_environment::preparse`): not
     // after `--`, nor as the value of `-logfile` or `-conffile` (`blastn -logfile -version`
     // logs to the file `-version`).
     match crate::blastinput::ncbi_environment::preparse(&tokens[2..]) {
         crate::blastinput::ncbi_environment::Preparsed::Version(request) => {
-            // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:388
-            // Every program prints LOSAT's version (NCBI's rpsbproc its own 0.5.1, the BLAST+
-            // programs 2.17.0+; the Owner 2026-11-21 「Q1=B」).
-            Some(crate::ncbi_version::print(request, name))
+            // NCBI's first line, then LOSAT's name and version (`blastn: 2.17.0+ compatible
+            // (LOSAT 0.2.0)`, `rpsbproc: 0.5.1 compatible (LOSAT 0.2.0)`; `Tool::ncbi_version`,
+            // the Owner 2026-12-10 「Q-VERLINE=A」).
+            Some(crate::ncbi_version::print(request, tool))
         }
         _ => None,
     }
@@ -710,9 +725,17 @@ impl fmt::Display for NativeError {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-184
 impl std::error::Error for NativeError {}
 
-/// Whether `error` is `NativeError::silent_end` (including a writer's `StrategyWriteFault`).
+/// Whether `error` is `NativeError::silent_end`.
 pub(crate) fn is_silent_end(error: &anyhow::Error) -> bool {
     NativeError::caught(error).is_some_and(|native| native.exit == 0 && native.message.is_empty())
+}
+
+/// Whether `error` carries a failed piece write of `-export_search_strategy`
+/// (`report::ostream::StrategyWriteFault`), which ends the run (`NativeError::of_writer_exception`).
+pub(crate) fn is_strategy_write_fault(error: &anyhow::Error) -> bool {
+    error
+        .find::<std::io::Error>()
+        .is_some_and(crate::report::ostream::is_strategy_write_fault)
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/ncbiexpt.hpp:946
@@ -735,9 +758,12 @@ impl NativeError {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
     /// The end of a run by a `CIOException` other than `eFlush`, which `CATCH_ALL` ends without a
     /// post and with the run's status, 0 (a `CEofException` of a PSSM file that ends after its
-    /// header; the failed write of the object manager's message after the diagnostic stream
-    /// failed). The programs that write an error archive write it of the messages saved before
-    /// (`is_silent_end`).
+    /// header). The programs that write an error archive write it of the messages saved before
+    /// (`is_silent_end`). NCBI's other such ends are failed writes, which end LOSAT's run with
+    /// `write_failure` (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A): a piece write of the
+    /// search strategy file (`of_writer_exception`), of an outfmt 13 or 14 side file
+    /// (`report::ostream::write_side_file`), and of the object manager's message after the
+    /// diagnostic stream failed (`objmgr::annot_index::End::FailedWrite`).
     pub(crate) fn silent_end() -> Self {
         Self {
             exit: 0,
@@ -844,6 +870,18 @@ impl NativeError {
         }
     }
 
+    /// `write_failure` after `posts`, the posts that NCBI made where the write failed and that
+    /// the run writes with the error (the report stream's region, `ostream::Core::finish`; a side
+    /// file's write fault, `ostream::write_side_file`): their text, then "BLAST failed to write
+    /// output", exit status 6.
+    pub(crate) fn write_failure_after(posts: &[u8]) -> NativeError {
+        let failure = NativeError::write_failure();
+        NativeError {
+            exit: failure.exit,
+            message: [posts, &failure.message].concat(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:256-259
     /// `CATCH_ALL`'s report of a `std::bad_alloc` (a string or byte block of a PSSM file in ASN.1
     /// binary whose length passes every allocation, `report::serial::asn_input::reserve`): exit
@@ -874,11 +912,18 @@ impl NativeError {
     /// one mapping of such an error: at the programs' report boundaries (`of_writer`, BLASTX's
     /// `native::report_error`) and, through `caught`, at the command line's end
     /// (`exit_on_native_error`) and in the library's message (`api::error::chain_bytes`), so the
-    /// library's bytes are the command line's.
+    /// library's bytes are the command line's. A failed piece write of the search strategy file
+    /// (`report::ostream::StrategyWriteFault`), which NCBI's `CATCH_ALL` swallows (exit status 0),
+    /// ends LOSAT's run as a failed write (`write_failure`, after the write fault's post that the
+    /// stream made; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
     pub(crate) fn of_writer_exception<E: CaughtError + ?Sized>(error: &E) -> Option<NativeError> {
         let io = error.find::<std::io::Error>()?;
         if crate::report::ostream::is_strategy_write_fault(io) {
-            return Some(NativeError::silent_end());
+            return Some(NativeError::write_failure());
+        }
+        // A save among the posts that ended the run (psiblast's PSSM file, `Posts::save`).
+        if let Some(end) = crate::report::diag_log::save_end(io) {
+            return NativeError::caught(end).map(std::borrow::Cow::into_owned);
         }
         crate::ncbi_exception::NcbiException::of_io_error(io).map(NativeError::exception)
     }
@@ -970,6 +1015,17 @@ pub(crate) fn create_out_file(path: &std::path::Path) -> anyhow::Result<std::fs:
 /// (`report::ostream::cerr_post`); the C++ runtime's text before an abort (exit -6, `std::terminate`)
 /// is written to C's `stderr` whatever `cerr`'s state.
 pub fn exit_on_native_error(error: &anyhow::Error) {
+    exit_on_native_error_deleting(error, ());
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:118 and :572-585
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:105 and :454-461, :598-601
+/// `exit_on_native_error` of an application whose argument object writes at its deletion,
+/// `app_object` (psiblast's and deltablast's `-out_ascii_pssm` stream, `pssm::PssmVersions`):
+/// NCBI's `CATCH_ALL` posts in `Run`, and the application object, its arguments with it, is
+/// deleted after `AppMain` returns, before the process exits; `std::terminate` (a negative exit)
+/// deletes nothing. A run that did not end with a `NativeError` deletes `app_object` here.
+pub fn exit_on_native_error_deleting<T>(error: &anyhow::Error, app_object: T) {
     if let Some(e) = NativeError::caught(error) {
         if posted(&e.message) {
         } else if e.exit < 0 {
@@ -982,8 +1038,42 @@ pub fn exit_on_native_error(error: &anyhow::Error) {
         if e.exit < 0 {
             std::process::abort();
         }
-        std::process::exit(e.exit);
+        drop(app_object);
+        // An end without a post (`NativeError::silent_end`, exit status 0) ends as a run that
+        // ends well, after its posts to the file of `-logfile` (`log_end`).
+        std::process::exit(log_end(e.exit));
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6683-6697 (cited at
+// `ncbi_app::Diag::write_log_file`: the file's handler ignores what a write returns)
+/// The exit status of the command line's run that ends with `status` after its posts to the file
+/// of `-logfile` (`ncbi_environment::log_write_failed`): where one failed and the run ends with
+/// exit status 0, LOSAT's text of a failed write, "BLAST failed to write output", on the
+/// terminal's standard error (where the run's messages went to the file,
+/// `ncbi_environment::terminal_stderr`), not in the file, as `ncbi_app::Diag::write_failure`
+/// writes it, else on standard error as `exit_on_native_error` posts a run's error
+/// (`report::ostream::cerr_post`), and exit status 6 (`NativeError::write_failure`), where
+/// NCBI's is 0 (a closed pipe there ends NCBI's process by SIGPIPE): a failed run never ends with
+/// 0 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; a closed pipe too, Owner 2026-12-04
+/// Q-RGT-PIPE=A; line RG-T item W2i). A run that ends with an error keeps it. Every end of a
+/// command line's run with exit status 0 comes here: the run that returns (`main_entry`), a help
+/// text after the load's post, and an end without a post (`exit_on_native_error` of
+/// `NativeError::silent_end`, the end of a `-in_pssm` file after its header).
+pub(crate) fn log_end(status: i32) -> i32 {
+    if status != 0 || !crate::blastinput::ncbi_environment::log_write_failed() {
+        return status;
+    }
+    let failure = NativeError::write_failure();
+    match crate::blastinput::ncbi_environment::terminal_stderr() {
+        Some(mut terminal) => {
+            let _ = std::io::Write::write_all(&mut terminal, &failure.text());
+        }
+        None => {
+            let _ = crate::report::ostream::cerr_post(catch_all_text(&failure.text()));
+        }
+    }
+    failure.exit
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-176 (`CATCH_ALL`'s one clause

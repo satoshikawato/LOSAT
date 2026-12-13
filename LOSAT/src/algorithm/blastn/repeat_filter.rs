@@ -249,7 +249,7 @@ impl RepeatFilter {
 /// its `masks` (`combine`), in the record's letters with the masks `outside` its interval, then
 /// cut to the interval; the letters before the interval that the combination joins are added to
 /// `outside` (`RepeatFilter::add_masks`).
-fn join(
+pub(super) fn join(
     hits: &[(usize, usize)],
     masks: &[MaskedInterval],
     length: usize,
@@ -332,7 +332,7 @@ pub(crate) fn rejection(filter: &RepeatFilter, error: RepeatError, program: &str
         RepeatError::Posted(text) => anyhow::anyhow!(
             "the repeat search of -filtering_db {} stops with an error ({}) where NCBI BLAST+ reports it otherwise; this is not supported by LOSAT's {program}",
             filter.database.to_string_lossy(),
-            String::from_utf8_lossy(&text)
+            crate::wording::quoted_ncbi_message(&text)
         ),
     }
 }

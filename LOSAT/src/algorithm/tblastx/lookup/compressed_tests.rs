@@ -88,6 +88,7 @@ fn compressed_all_batches_table_is_the_words_in_order() {
     expected.finalize();
 
     let table = try_build_blosum62_compressed_lookup(5, LOW_THRESHOLD, &query, &locations)
+        .map(Result::unwrap)
         .expect("word size 5");
     assert_same_table(&table, &expected);
     let table = try_build_compressed_lookup(
@@ -97,6 +98,7 @@ fn compressed_all_batches_table_is_the_words_in_order() {
         &query,
         &locations,
     )
+    .map(Result::unwrap)
     .expect("word size 5");
     assert_same_table(&table, &expected);
 }
@@ -127,6 +129,7 @@ fn compressed_score_matrix_of_each_search_matrix() {
     let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
     let (query, locations) = concatenated_queries(&mut rng, &[300, 250], &FEW_LETTERS);
     let want = try_build_blosum62_compressed_lookup(5, LOW_THRESHOLD, &query, &locations)
+        .map(Result::unwrap)
         .expect("word size 5");
     let got = try_build_compressed_lookup(
         ScoringMatrix::Blosum62,
@@ -135,11 +138,13 @@ fn compressed_score_matrix_of_each_search_matrix() {
         &query,
         &locations,
     )
+    .map(Result::unwrap)
     .expect("word size 5");
     assert_same_table(&got, &want);
     // Another matrix's words fill other cells.
     let pam30 =
         try_build_compressed_lookup(ScoringMatrix::Pam30, 5, LOW_THRESHOLD, &query, &locations)
+            .map(Result::unwrap)
             .expect("word size 5");
     assert!(
         pam30.backbone != want.backbone,
@@ -190,6 +195,7 @@ fn compressed_overflow_cells_follow_the_offsets_of_each_backbone_cell() {
         assert_eq!(whole.overflow_cells.len(), cells, "round {round}");
         whole.finalize();
         let table = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+            .map(Result::unwrap)
             .expect("word size 5");
         assert_same_table(&table, &whole);
     }
@@ -443,6 +449,69 @@ fn a_threshold_past_int4_takes_every_word() {
     assert!(lookup.overflow_cells.len() > COMPRESSED_OVERFLOW_CELLS_IN_BANK);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:759-768
+// Overflow cells that cannot grow (on wasm32 when they double past 107,371,520 cells of 20 bytes,
+// more than `isize::MAX` bytes, where `reserve_exact` panicked with "capacity overflow"; here the
+// test's limit `X_TEST_MAX_OVERFLOW_CELLS`, past which the growth asks for `usize::MAX` more cells)
+// end the build with LOSAT's out-of-memory failure (exit status 4), not a panic: at the first bank
+// and at a later doubling. The table keeps the offsets added before (no cell index past the
+// cells), and without the limit the same words build.
+#[test]
+fn cells_that_cannot_grow_end_the_build_out_of_memory() {
+    struct Limit;
+    impl Limit {
+        fn set(cells: usize) -> Self {
+            X_TEST_MAX_OVERFLOW_CELLS.with(|limit| limit.set(cells));
+            Limit
+        }
+    }
+    impl Drop for Limit {
+        fn drop(&mut self) {
+            X_TEST_MAX_OVERFLOW_CELLS.with(|limit| limit.set(usize::MAX));
+        }
+    }
+    // Every word is a neighbor (`a_threshold_past_int4_takes_every_word`): one overflow cell in
+    // each backbone cell, 15^5 cells, which double twice past the first bank.
+    let query = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0];
+    let words = 15usize.pow(5);
+    let build = |cells: usize| {
+        let _limit = Limit::set(cells);
+        try_build_blosum62_compressed_lookup(5, i32::MIN, &query, &[(1, 11)]).expect("word size 5")
+    };
+    for cells in [0, 2 * COMPRESSED_OVERFLOW_CELLS_IN_BANK] {
+        let error = build(cells).expect_err("cells past the limit");
+        assert_eq!(error.exit, 4, "limit {cells}");
+        assert_eq!(error.message, b"BLAST ran out of memory\n", "limit {cells}");
+    }
+    let table = build(usize::MAX).expect("no limit");
+    assert_eq!(table.overflow_cells.len(), words);
+    assert!(!table.x_cells_out_of_memory);
+
+    // One backbone cell: its offsets stop at the last cell the limit gives, in NCBI's order (the
+    // backbone's three, then the newest cell first; see
+    // `compressed_word_hit_overflow_matches_ncbi_scan_order`).
+    let _limit = Limit::set(COMPRESSED_OVERFLOW_CELLS_IN_BANK);
+    let mut lookup = BlastCompressedAaLookupTable::new(5, 19.3).expect("compressed lookup");
+    let kept = 4 * COMPRESSED_OVERFLOW_CELLS_IN_BANK + 3;
+    for offset in 0..kept as i32 + 9 {
+        lookup.add_word_hit(42, offset);
+    }
+    assert!(lookup.x_cells_out_of_memory);
+    assert_eq!(lookup.backbone[42].num_used as usize, kept);
+    assert_eq!(
+        lookup.overflow_cells.len(),
+        COMPRESSED_OVERFLOW_CELLS_IN_BANK
+    );
+    let mut offsets = lookup.query_offsets_in_scan_order(42);
+    let last = kept as i32 - 1;
+    assert_eq!(offsets[..7], [0, 1, 2, last - 3, last - 2, last - 1, last]);
+    offsets.sort_unstable();
+    assert!(offsets.into_iter().eq(0..kept as i32));
+    // A backbone cell of at most 5 offsets takes no overflow cell.
+    lookup.add_word_hit(7, 100);
+    assert_eq!(lookup.backbone[7].num_used, 1);
+}
+
 #[test]
 fn compressed_word_hit_overflow_matches_ncbi_scan_order() {
     let mut lookup = BlastCompressedAaLookupTable::new(5, 19.3).expect("compressed lookup");
@@ -616,4 +685,43 @@ fn compressed_scan_subject_small_buffer_resumes_without_splitting_subject_offset
             (15, 6),
         ]
     );
+}
+
+// No NCBI counterpart: memory only (line RG item X-cell). The cells are NCBI's
+// (blast_aalookup.h:203-231): an overflow cell holds four offsets and the next cell's index in a
+// pointer's width, 24 bytes on a 64-bit target and 20 on wasm32; a backbone cell holds `num_used`,
+// `query_offset` and NCBI's union of 16 bytes, the overflow list's head in two `u32` halves, 24
+// bytes on every target. So the reference table takes NCBI's memory for the same cells and as many
+// cells as memory holds (no index runs out first).
+#[test]
+fn compressed_cells_take_ncbis_size() {
+    use core::mem::size_of;
+    assert_eq!(
+        size_of::<CompressedOverflowCell>(),
+        COMPRESSED_HITS_PER_OVERFLOW_CELL * size_of::<i32>() + size_of::<*const u8>()
+    );
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(size_of::<CompressedOverflowCell>(), 24);
+    assert_eq!(size_of::<CompressedLookupBackboneCell>(), 24);
+    let cell = CompressedOverflowCell::default();
+    assert_eq!(cell.next, COMPRESSED_NO_CELL);
+    assert_eq!(cell.next_cell(), None);
+    let linked = CompressedOverflowCell {
+        next: 7,
+        ..CompressedOverflowCell::default()
+    };
+    assert_eq!(linked.next_cell(), Some(7));
+    assert_eq!(overflow_head_cell(7), 7);
+    // The head's two halves: an index past `u32::MAX` (a 64-bit target) comes back whole, and
+    // words 0-1 keep the cell's offsets.
+    let mut backbone = CompressedLookupBackboneCell {
+        payload: [11, 12, 13, 14],
+        ..CompressedLookupBackboneCell::default()
+    };
+    let far = usize::try_from(u64::from(u32::MAX) + 5).unwrap_or(usize::MAX - 1);
+    for head in [0, 7, u32::MAX as usize - 1, far] {
+        backbone.set_overflow_head(head);
+        assert_eq!(backbone.overflow_head(), head);
+        assert_eq!(backbone.payload[..2], [11, 12]);
+    }
 }

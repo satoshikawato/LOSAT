@@ -98,19 +98,20 @@ test("a query whose reader fails on a later record runs, and the run ends with t
   expect(cli.stdout).toBe('');
 });
 
-// BLASTP reads 10000 letters a batch: ten records of 1100 fill the first. Two records named q1 in the
-// first batch end the command line there under -parse_deflines, before it reads the record of the
-// second batch whose Seq-id is a database-ordinal id (`gnl|BL_ORD_ID|1`) that the reader refuses; the
-// Web read every record before the run and failed with the second error (review of line WQA's D7, L1).
+// BLASTP reads 10000 letters a batch: ten records of 1100 fill the first. A record whose ids meet q1's
+// in part (`gi|5|lcl|q1` after `q1`) in the first batch ends the command line there under
+// -parse_deflines, before it reads the record of the second batch whose Seq-id is a database-ordinal
+// id (`gnl|BL_ORD_ID|1`) that the reader refuses; the Web read every record before the run and failed
+// with the second error (review of line WQA's D7, L1). Two records named q1 are searched as NCBI BLAST+
+// searches them (line RG-KB item 7d): they no longer end the run.
 test('under -parse_deflines an error of an earlier query batch comes before the reader\'s error of a later one', async ({ page }, testInfo) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no ids of the deflines: the engine build runs this test');
   const protein = letters('ACDEFGHIKLMNPQRSTVWY', 11, 1100);
-  // The second q1 has another defline: a record repeated as written (defline and letters) is searched as read.
-  const names = ['q1', 'q1 other', ...Array.from({ length: 9 }, (_, i) => `q${i + 3}`), 'gnl|BL_ORD_ID|1'];
+  const names = ['q1', 'gi|5|lcl|q1', ...Array.from({ length: 9 }, (_, i) => `q${i + 3}`), 'gnl|BL_ORD_ID|1'];
   const query = names.map((name) => `>${name}\n${protein}\n`).join('');
   const subject = `>s1\n${protein.slice(0, 300)}\n`;
   const message =
-    "two query records have the Seq-id lcl|q1 under -parse_deflines in one query batch, or in any with -subject or outfmt 5, but other letters or another defline (NCBI BLAST+'s scope holds both and searches the letters of the first for both); this is not supported by LOSAT's BLASTP";
+    "two query records have the Seq-id lcl|q1 under -parse_deflines in one query batch, or in any with -subject or outfmt 5 (NCBI BLAST+'s scope picks among partial or split id matches); this is not supported by LOSAT's BLASTP";
   await program(page, 'blastp');
   await paste(page, 'subject', subject);
   await paste(page, 'query', query);

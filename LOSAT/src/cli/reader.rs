@@ -26,6 +26,7 @@ macro_rules! tool {
             refusal_name: $shown,
             help: $help,
             post_prefix: None,
+            ncbi_version: crate::wording::NCBI_VERSION,
             components: &[],
             help_full: None,
             short_description: None,
@@ -111,6 +112,8 @@ static RPSBPROC: Tool = Tool {
         "   Process output from offline rpsblast to annotate sequence with conserved\n   domain \
          information\n",
     ),
+    // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:388
+    ncbi_version: crate::wording::NCBI_RPSBPROC_VERSION,
     ..tool!("rpsbproc", "rpsbproc", include_str!("../rpsbproc/help.txt"))
 };
 
@@ -254,11 +257,15 @@ pub(crate) enum Caller {
 /// error logs when the target is not `cerr`), then, unless the argv is a dry run, LOSAT's refusals
 /// (`refusal_after_read`), then the program's options (`options`). A caller without a start
 /// (`Caller::NoStart`) gives `cerr` (`DiagTarget::Stderr`): the posts are then the report's. An
-/// argv that names no program on this reader is read by the top level (`top_level`).
+/// argv that names no program on this reader is read by the top level (`top_level`). The reader
+/// takes `checked`, the reading of the same words that the start's `-logfile` check made
+/// (`RunFiles::log_target_for`), in place of a reading of its own (`ncbi_app::read`); `None` where
+/// the start made none.
 pub(crate) fn read_argv(
     argv: &[OsString],
     caller: Caller,
     target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
 ) -> Result<Commands, ArgvError> {
     let Some(tool) = argv.get(1).and_then(|word| word.to_str()).and_then(tool) else {
         let top_level = super::top_level(argv);
@@ -307,6 +314,7 @@ pub(crate) fn read_argv(
         &mut diag,
         xml_help,
         &crate::report::run_files::OpenFiles::disk(),
+        checked,
     ) {
         Ok(args) => args,
         Err(ReadEnd::Exit(0)) => {

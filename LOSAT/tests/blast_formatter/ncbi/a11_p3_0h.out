@@ -1,0 +1,163 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           4 sequences; 1,690 total letters
+
+
+
+<b>Query=</b> local query
+
+Length=340
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for LOCUS3" href="https://www.ncbi.nlm.nih.gov/protein/LOCUS3?report=genbank&log$=prottop&blast_rank=1&RID=" >LOCUS3 </a>first                                                          <a href=#LOCUS3>712</a>     0.0  
+<a title="Show report for MIDDLE3" href="https://www.ncbi.nlm.nih.gov/protein/MIDDLE3?report=genbank&log$=prottop&blast_rank=2&RID=" >MIDDLE3 </a>mid                                                           <a href=#MIDDLE3>20.8</a>    0.20 
+
+
+><a title="Show report for LOCUS3" href="https://www.ncbi.nlm.nih.gov/protein/LOCUS3?report=genbank&log$=protalign&blast_rank=1&RID=0" >LOCUS3</a><a name=LOCUS3></a> first
+Length=450
+
+ Score = 712 bits (1838),  Expect = 0.0, Method: Compositional matrix adjust.
+ Identities = 23/340 (7%), Positives = 64/340 (19%), Gaps = 0/340 (0%)
+
+Query  1    FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  60
+                    +  +     W         G +   +    + YK      +  R +    + 
+Sbjct  1    MPLRVEIMMMMQSNVMQWIADFRIKTCGCNAQKEEHALWFYKAPWHWVSEQRHYPSYKQT  60
+
+Query  61   IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQVPMQWARWMLSVTM  120
+                         +  +     +   ++      +   +         +     +L    
+Sbjct  61   WAKMSVLTDCTVRNMRILIMHCDFAHKQHGARHVKNEWAILVCKYYEWIWVTIKILQYKD  120
+
+Query  121  DSNTFNHRYNHCLMTLFKYWDHHHSCHMDTRHAGICWSHQSWQKSQIVPYCIVPMVLVSA  180
+            +   +N       +  FK  D   S     +      +                 + +  
+Sbjct  121  NHKHYNASNKIAHLCTFKSCDLIKSQPAFRQGGWGPKNTVYLVLRAGNNRFPNKQIFMQP  180
+
+Query  181  QGWMPNELGGHTCHLANQECSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFF  240
+              W P            +E       ++ + +     N  ++  + G       I+  F 
+Sbjct  181  CTWWPVGQLPCCFFTHIKETENESKFIQNSNSAMVDDNELEARQNDGSLDISIPIASHFC  240
+
+Query  241  CCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLAT  300
+                   + F     +   +   W          +         +            LA 
+Sbjct  241  KETCLCQEMFGNPNEVQDYMQHQWCNSLEFSHSRKMECKLIHYCWYTIEFWCMNLDGLAH  300
+
+Query  301  DCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  340
+            +       W  +  +                         
+Sbjct  301  EIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCV  340
+
+
+ Score = 219 bits (558),  Expect = 1e-73, Method: Compositional matrix adjust.
+ Identities = 1/107 (1%), Positives = 18/107 (17%), Gaps = 0/107 (0%)
+
+Query  1    FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  60
+               +       +               G++       +        +           ++
+Sbjct  140  CDLIKSQPAFRQGGWGPKNTVYLVLRAGNNRFPNKQIFMQPCTWWPVGQLPCCFFTHIKE  199
+
+Query  61   IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQV  107
+             + +  + ++          +       +       ++         
+Sbjct  200  TENESKFIQNSNSAMVDDNELEARQNDGSLDISIPIASHFCKETCLC  246
+
+
+ Score = 220 bits (560),  Expect = 4e-72, Method: Compositional matrix adjust.
+ Identities = 101/107 (94%), Positives = 104/107 (97%), Gaps = 0/107 (0%)
+
+Query  1    FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  60
+            FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ
+Sbjct  290  FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  349
+
+Query  61   IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQV  107
+            IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPD  ++ +
+Sbjct  350  IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDMYVKNI  396
+
+
+ Score = 15.4 bits (28),  Expect = 8.6, Method: Compositional matrix adjust.
+ Identities = 5/14 (36%), Positives = 8/14 (57%), Gaps = 0/14 (0%)
+
+Query  160  QSWQKSQIVPYCIV  173
+            Q+W K  ++  C V
+Sbjct  59   QTWAKMSVLTDCTV  72
+
+
+><a title="Show report for MIDDLE3" href="https://www.ncbi.nlm.nih.gov/protein/MIDDLE3?report=genbank&log$=protalign&blast_rank=2&RID=0" >MIDDLE3</a><a name=MIDDLE3></a> mid
+Length=340
+
+ Score = 20.8 bits (42),  Expect = 0.20, Method: Compositional matrix adjust.
+ Identities = 27/106 (25%), Positives = 43/106 (41%), Gaps = 27/106 (25%)
+
+Query  26   MHGDHHNDKWLKWFDYKRVMFLCNCVRVH---------------QGTFEQIDADPSYFKH  70
+            MH  HH+D W     YK +  LC+  R +               Q   +Q+ +DPS   +
+Sbjct  193  MHCSHHHD-W-----YKFLTMLCHNYRHNFTNSDMTVSLMWRAWQMPVQQLVSDPS---N  243
+
+Query  71   YRMHDTLHGCIFNINAQKAKISQRQRSN---SPDSVLQQVPMQWAR  113
+             R   ++     NIN     ++   R +   SPD+ +Q+   Q  R
+Sbjct  244  SRQRQSIKAKQANINFICGHLTDHMRYHKFYSPDADIQEFTGQHVR  289
+
+
+ Score = 17.3 bits (33),  Expect = 2.4, Method: Compositional matrix adjust.
+ Identities = 13/39 (33%), Positives = 15/39 (38%), Gaps = 0/39 (0%)
+
+Query  1    FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWF  39
+            FW +  D      MP D  W  D PM      D  + WF
+Sbjct  302  FWKLWKDNHHDGHMPHDAYWTWDKPMIEHALGDLNMCWF  340
+
+
+ Score = 16.5 bits (31),  Expect = 4.8, Method: Compositional matrix adjust.
+ Identities = 7/27 (26%), Positives = 13/27 (48%), Gaps = 0/27 (0%)
+
+Query  114  WMLSVTMDSNTFNHRYNHCLMTLFKYW  140
+            W   +TM  + + H + +  MT+   W
+Sbjct  201  WYKFLTMLCHNYRHNFTNSDMTVSLMW  227
+
+
+
+Lambda      K        H
+   0.327    0.138    0.520 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 385956
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 1,690
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

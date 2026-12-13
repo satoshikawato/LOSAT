@@ -1,0 +1,99 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12g_bx_s.faa
+           2 sequences; 325 total letters
+
+
+
+Query= first
+
+Length=450
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+t2 second                                                             270      303    100%   3e-99   81%       
+t1 first                                                              284      317    100%   5e-105  95%       
+
+
+
+For reading frame +1 of query sequence:
+
+t1  1    ATGAACTGGAGTCTACGATGAGTGTACGAACGTCAGCTGGAACAGGCTTCCCACCAGGGT  60
+t2  1    ............................................................  60
+
+t1  61   TGCTACTTATCATTTATCCGGCCCCTAAAATAAAGAACTCGATAACTAACAATGGTCCCG  270
+t2  61   ...............T.T.TTGTGGCTGGT.CG.T.CAAG.TACCGATTATCA..C.G.A  145
+                        \                                            
+                        |                                            
+         ATTGTACGTTCAAAGGCGTGGTTTG
+
+t1  271  AGGAAGGACAGGTAGCAAGATATGAGCCCT  300
+t2  146  .AATTAACAC.T..C.TTTTGTA.G.GAAG  175
+
+For reading frame -2 of query sequence:
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 36507
+
+
+Query= second
+
+Length=525
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+t1 first                                                              270      304    100%   4e-99   81%       
+t2 second                                                             275      308    100%   3e-100  95%       
+
+
+
+For reading frame +1 of query sequence:
+
+t2  1    ATGAACTGGAGTCTACGATGAGTGTACGAACGTCAGCTGGAACAGGCTTCCCACCAGGGT  60
+t1  1    ............................................................  60
+
+t2  61   TGCTACTTATCATTTCCCCCCCCCCCCCCCCAGCAGCAGCATCCGGCCCCTAAAATAAAG  320
+t1  61   ...............-------------------------..TGTA.GTTC...GGCGT.  95
+
+t2  321  AACTCGATAACTAACAATGGTCCCGAGGAAGGACAGGTAGCAAGATATGAGCCCT  375
+t1  96   GTT.GTT.CTTGTGGCTG.T..GAT.CA.G.T..C.A.TATC..GCCGC.AAAT.  150
+
+For reading frame -2 of query sequence:
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 36507
+
+
+  Database: in/kb12g_bx_s.faa
+    Posted date:  Dec 5, 2026  12:45 AM
+  Number of letters in database: 325
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

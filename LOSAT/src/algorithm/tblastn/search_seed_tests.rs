@@ -1663,7 +1663,10 @@ fn x_compressed_unit_scan_finds_ncbis_hits_in_order() {
         // The side holds the flat table, so that the plan takes it whatever LOSAT_X_BPCLUT says.
         let flat = std::sync::Arc::new(XCompressedLookup::Flat(flat));
         let compressed = XCompressedSide::default();
-        assert!(compressed.table.set(std::sync::Arc::clone(&flat)).is_ok());
+        assert!(compressed
+            .table
+            .set(Ok(std::sync::Arc::clone(&flat)))
+            .is_ok());
         let mut plan = x_scan_plan(
             &query_refs,
             SubjectNt::Letters(&subject).into(),
@@ -1687,7 +1690,9 @@ fn x_compressed_unit_scan_finds_ncbis_hits_in_order() {
         let mut tables = vec![flat];
         if word == 5 {
             let reference =
-                try_build_blosum62_compressed_lookup(word, threshold, &query, &locations).unwrap();
+                try_build_blosum62_compressed_lookup(word, threshold, &query, &locations)
+                    .map(Result::unwrap)
+                    .unwrap();
             let XCompressedLookup::Flat(flat) = &*tables[0] else {
                 unreachable!()
             };
@@ -1717,6 +1722,45 @@ fn x_compressed_unit_scan_finds_ncbis_hits_in_order() {
             }
         }
     }
+}
+
+// A compressed table whose build ends out of memory (cells that cannot grow) is built once for
+// the query set: the next subject returns the same failure without building again (with threads,
+// every subject of a chunk would otherwise run the whole failing build once more before the
+// search ends). A refusal leaves nothing behind, and the next subject builds again.
+#[test]
+fn a_compressed_build_out_of_memory_runs_once_for_the_query_set() {
+    use crate::cli::NativeError;
+    let compressed = XCompressedSide::default();
+    let builds = std::cell::Cell::new(0);
+    for _ in 0..2 {
+        let error = compressed
+            .table(|| -> Result<XCompressedLookup> {
+                builds.set(builds.get() + 1);
+                Err(NativeError::out_of_memory().into())
+            })
+            .err()
+            .expect("the build fails");
+        let native = error
+            .downcast_ref::<NativeError>()
+            .expect("LOSAT's out-of-memory failure");
+        assert_eq!(native.exit, 4);
+        assert_eq!(native.message, NativeError::out_of_memory().message);
+    }
+    assert_eq!(builds.get(), 1, "one build for the query set");
+    let refused = XCompressedSide::default();
+    let refusals = std::cell::Cell::new(0);
+    for _ in 0..2 {
+        let outcome = refused.table(|| -> Result<XCompressedLookup> {
+            refusals.set(refusals.get() + 1);
+            bail!("refused")
+        });
+        assert_eq!(
+            outcome.err().map(|error| error.to_string()).as_deref(),
+            Some("refused")
+        );
+    }
+    assert_eq!(refusals.get(), 2, "a refusal is not kept");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:496-501 and

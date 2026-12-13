@@ -342,6 +342,16 @@ pub fn bare(id: &ParsedSeqId, out: &mut Vec<u8>) {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:623-666
+/// `CAlignFormatUtil::GetSeqIdString` of a Bioseq with the ids `ids`, believing local ids (the
+/// registry's `LONG_SEQID`, which LOSAT refuses, unset): the `bare` label of the best id by
+/// `WorstRank` (`rank::text_score`); nothing without ids.
+pub fn seq_id_string<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>, out: &mut Vec<u8>) {
+    if let Some(best) = crate::seqid::rank::find_best(ids, crate::seqid::rank::text_score) {
+        bare(best, out);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:155-189
 /// `CShowBlastDefline::GetSeqIdListString` of `ids` with `show_gi`: the first GI in FASTA form
 /// (with `show_gi`), then `|` and the FASTA form of the `Score`-best id unless that is the GI (a

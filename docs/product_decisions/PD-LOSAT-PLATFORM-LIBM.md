@@ -1,12 +1,14 @@
 # Product Decision: a platform's libm and the last digit of a full-precision value
 
+New entries go into `PD-LOSAT-PLATFORM-LIBM.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-LOSAT-PLATFORM-LIBM`
 - Version: 1.2 (2026-11-20, Owner: the WASI clause of 1.1 is retired)
 - Date: 2026-10-25 (1.0, macOS: Owner, release board question 2, option (a); for v0.2.0);
   2026-11-18 (1.1, WASI: Owner, see Amendments); 2026-11-20 (1.2, WASI retired: Owner, see
   Amendments)
-- Status: macOS clause (1.0): Accepted for v0.2.0; it stays, and is unverified on macOS (no Apple
-  device). WASI clause (1.1): retired by 1.2 (Owner, 2026-11-20) because `exp`, `log`, `log10` and
+- Status: macOS clause (1.0): retired by #2052 (Owner, 2026-12-11; [2052.md](PD-LOSAT-PLATFORM-LIBM.d/2052.md)).
+  WASI clause (1.1): retired by 1.2 (Owner, 2026-11-20) because `exp`, `log`, `log10` and
   `pow` give the bits of glibc 2.35's FMA versions on one Rust path on every target (#1344: the code
   of Arm Optimized Routines, MIT, and Sun's fdlibm for `log10`).
 

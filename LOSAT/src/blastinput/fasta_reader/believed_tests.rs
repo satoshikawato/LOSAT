@@ -116,26 +116,30 @@ fn one_scope(fasta: &[u8], program: &'static str) -> Result<(), String> {
 }
 
 // Two queries of one scope (series Q of line RG, Q1c): the reader reads them, the batch that
-// holds both refuses them, two batches do not (NCBI empties its scope after a batch) but with
-// `-subject` and outfmt 5 (`QueryScopeSpan::Run`).
+// holds both refuses them where NCBI's search does not go on past the second (PSIBLAST, whose
+// second reads past its earlier record's letters, `follows_repeats`), two batches do not (NCBI
+// empties its scope after a batch) but with `-subject` and outfmt 5 (`QueryScopeSpan::Run`).
+// Where NCBI's search goes on (BLASTP, the second read within the earlier record's letters), the
+// batch is searched (`RepeatQuery`, line RG-KB item 7d).
 #[test]
 fn two_records_with_one_id_are_refused_in_one_scope() {
+    one_scope(b">dup1 a\nACGT\n>dup1 b\nACGT\n", "BLASTP").unwrap();
     for fasta in [
-        &b">dup1 a\nACGT\n>dup1 b\nACGT\n"[..],
-        b">abc a\nACGT\n>ABC b\nACGT\n",
-        b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGT\n",
-        b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGT\n",
-        b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGT\n",
-        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGT\n",
+        &b">dup1 a\nACGT\n>dup1 b\nACGTACGT\n"[..],
+        b">abc a\nACGT\n>ABC b\nACGTACGT\n",
+        b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGTACGT\n",
+        b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGTACGT\n",
+        b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGTACGT\n",
+        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGTACGT\n",
     ] {
         let records = read(fasta, false).unwrap();
-        let error = one_scope(fasta, "BLASTP").unwrap_err();
+        let error = one_scope(fasta, "PSIBLAST").unwrap_err();
         assert!(error.contains("two query records"), "{error}");
         use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
-        let mut batches = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+        let mut batches = QueryScopes::new(QueryScopeSpan::Batch, "PSIBLAST");
         batches.add_batch(&records[..1], &[false], 0).unwrap();
         batches.add_batch(&records[1..], &[false], 1).unwrap();
-        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+        let mut run = QueryScopes::new(QueryScopeSpan::Run, "PSIBLAST");
         run.add_batch(&records[..1], &[false], 0).unwrap();
         let error = run
             .add_batch(&records[1..], &[false], 1)
@@ -171,6 +175,43 @@ fn an_accession_with_and_without_a_version_is_refused_by_blastn_only() {
     let error = one_scope(fasta, "BLASTN").unwrap_err();
     assert!(error.contains("with and without a version"), "{error}");
     one_scope(fasta, "TBLASTX").unwrap();
+}
+
+// Line DBID item s7wk-a11 (probes `blastdb-ids-20261021/R/ad70/a11/i2/probe/`, s_v2 to s_v4 and
+// n_v4; of its fix round 1, `R/ad72/a11/fix1/probe/` nd to n2): two subjects of one accession with
+// and without a version, or of one name with and without an accession (either order), are
+// refused, but in a run that writes the archive, whose list answers them
+// (`report::db_subject::archive_listed`), BLASTN's too.
+#[test]
+fn subjects_of_a_weak_family_are_left_to_the_archive() {
+    for (fasta, refusal) in [
+        (
+            &b">gb|LOCUSV.1| a\nACGT\n>gb|LOCUSV| b\nACGT\n"[..],
+            "with and without a version",
+        ),
+        (
+            b">gb|AB000001.1|LOCN a\nACGT\n>gb||LOCN b\nACGT\n",
+            "with and without an accession",
+        ),
+        (
+            b">gb||LOCN a\nACGT\n>gb|AB000001.1|LOCN b\nACGT\n",
+            "with and without an accession",
+        ),
+    ] {
+        for program in ["BLASTP", "BLASTN"] {
+            let read = |archive: bool| {
+                let config = ReaderConfig::subject(program, program == "BLASTP", false)
+                    .with_parse_deflines(true)
+                    .with_defline(archive)
+                    .with_archive(archive);
+                let mut source = FastaInputSource::from_bytes(fasta, config);
+                read_all(&mut source, &mut |_| Ok(())).map_err(|error| error.to_string())
+            };
+            let error = read(false).unwrap_err();
+            assert!(error.contains(refusal), "{error}");
+            assert_eq!(read(true).unwrap().len(), 2);
+        }
+    }
 }
 
 // fasta.cpp:1005, 2117-2125: the message names the molecule that the accession named.
@@ -441,13 +482,12 @@ fn one_record_is_marked_whatever_the_case_of_either_copy() {
 }
 
 // Line DBID item U1d (2026-12-01; R2): `BelievedIds` keeps no per-record hash mark (zero
-// growth over dev); `written_ids` fits in the existing trailing padding, and `IdScope` tracks
-// exact query repeats only when an `IdScope` is attached (`-subject`).
+// growth over dev); `written_ids` fits in the existing trailing padding.
 #[test]
 fn believed_ids_size_and_written_ids_flag() {
-    use crate::blastinput::fasta_reader::believed::BelievedIds;
     // Pin `size_of::<BelievedIds>()` to dev's size (264 bytes on 64-bit) so per-record memory
-    // under `-parse_deflines` does not grow (no `Option<RecordMark>` field on `BelievedIds`).
+    // under `-parse_deflines` does not grow (no `Option<RecordMark>` field on `BelievedIds`). The
+    // module's own type (`super::*`): a 32-bit build (wasm32), without the check, imports nothing.
     #[cfg(target_pointer_width = "64")]
     assert_eq!(std::mem::size_of::<BelievedIds>(), 264);
     let records = read(
@@ -466,20 +506,20 @@ fn believed_ids_size_and_written_ids_flag() {
     let subjects = read_all(&mut source, &mut |_| Ok(())).unwrap();
     assert!(!ids_of(&subjects[0]).written_ids);
     assert!(ids_of(&subjects[1]).written_ids);
+    // `IdScope` keeps the first query's mark when a later query repeats its Seq-id with other
+    // letters, matching NCBI's scope where the first Bioseq stays bound to the id.
     let scope = std::sync::Arc::new(IdScope::default());
-    let _queries = read_in(
+    read_in(
         &scope,
         "query",
         "BLASTN",
         false,
-        b">lcl|q1 t\nACGT\n>lcl|q1 t\nacGT\n>lcl|q1 u\nACGT\n>lcl|q1 t\nACGA\n>q1 t\nACGT\n",
+        b">lcl|q1 t\nACGT\n>lcl|q1 u\nTTTT\n",
     )
     .unwrap();
-    assert!(!scope.is_exact_query_repeat(0));
-    assert!(scope.is_exact_query_repeat(1));
-    assert!(!scope.is_exact_query_repeat(2));
-    assert!(!scope.is_exact_query_repeat(3));
-    assert!(!scope.is_exact_query_repeat(4));
+    read_in(&scope, "subject", "BLASTN", false, b">lcl|q1 t\nACGT\n").unwrap();
+    let error = read_in(&scope, "subject", "BLASTN", false, b">lcl|q1 u\nTTTT\n").unwrap_err();
+    assert!(error.contains("a query and a subject"), "{error}");
 }
 
 // BLASTX and TBLASTN: a nucleotide and a protein reader never read one record (DECISIONS 19).

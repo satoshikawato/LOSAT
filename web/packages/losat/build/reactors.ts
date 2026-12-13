@@ -30,7 +30,14 @@ interface Guarded {
   readonly grow: number;
   readonly atomic: number;
   /** The guard's record in the module, or null when it found nothing to guard. */
-  readonly record: { readonly version: number; readonly fill: number; readonly copy: number; readonly grow: number; readonly atomic: number } | null;
+  readonly record: {
+    readonly version: number;
+    readonly fill: number;
+    readonly copy: number;
+    readonly grow: number;
+    readonly atomic: number;
+    readonly cells_base?: number;
+  } | null;
 }
 
 /** The guard of LOSAT/tests/wasi_shared_memory.js, loaded only for a build with the engine. */
@@ -86,6 +93,11 @@ export function readReactors(dir: string): ReactorBuild {
     if (guarded.record === null) throw new Error(`${path}: the shared-memory guard found no memory.fill, memory.copy, memory.grow or atomic instruction to guard`);
     if (!guarded.slicesWaits) {
       throw new Error(`${path}: the threaded module does not import wasi_snapshot_preview1.sched_yield, so its waits would not end when the page ends their worker`);
+    }
+    if (guarded.record.cells_base === undefined || guarded.record.cells_base < 1_048_576) {
+      throw new Error(
+        `${path}: the threaded module lacks a __losat_wasm_guard_cells reservation at or above 1048576 bytes (cells_base=${String(guarded.record.cells_base)})`,
+      );
     }
     const where = guarded.fill + guarded.copy + guarded.grow + guarded.atomic === 0 ? 'in the artifact' : 'LOSAT/tests/wasi_shared_memory.js';
     return {

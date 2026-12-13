@@ -22,6 +22,7 @@ import {
   openFiles,
   openParameters,
   openSearch,
+  openToolTab,
   pickRun,
   program,
   storedOutputs,
@@ -92,12 +93,12 @@ function trackExternalNet(page: Page): string[] {
 
 async function openWindowMasker(page: Page): Promise<void> {
   await openSearch(page);
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'tab-windowmasker');
   await described(page, 'wm-panel', 'ready');
 }
 
 async function showWmTab(page: Page): Promise<void> {
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'tab-windowmasker');
   await described(page, 'wm-panel', 'ready');
 }
 
@@ -496,7 +497,7 @@ test.describe('real reactors and native CLI parity', () => {
       await expect(page.getByTestId('run-window-masker')).toContainText(
         `${TAXID}: wmasker.obinary made in this browser by run ${mkRun}`,
       );
-      await expect(page.getByTestId('run-window-masker')).toContainText(`SHA-256 ${sha256(countsBytes)}`);
+      await expect(page.getByTestId('run-window-masker')).toHaveAttribute('data-sha256', sha256(countsBytes));
       await expect(page.getByTestId('run-window-masker-url')).toHaveCount(0);
     }
 
@@ -593,15 +594,14 @@ test.describe('real reactors and native CLI parity', () => {
     const away = trackExternalNet(page);
     await openWindowMasker(page);
 
-    // 1) Supported badge for default -mk_counts (in cases.tsv).
+    // 1) Supported default -mk_counts (in cases.tsv): no badge and no "Support status" heading.
     await page.getByTestId('wm-fasta-input').fill('>t\nACGTACGTACGTACGTACGT\n');
     await submitWm(page);
     await waitStatus(page, 1, 'completed', 120_000);
     await pickRun(page, 1);
-    const badge = page.getByTestId('verification-badge');
-    await expect(badge).toHaveText('Supported');
-    await badge.click();
-    await expect(page.getByTestId('verification-details')).toContainText('Supported');
+    await expect(page.getByTestId('verification-badge')).toHaveCount(0);
+    await page.getByTestId('results-view-details').click();
+    await expect(page.getByTestId('verification-details')).toHaveCount(0);
 
     // 2) Not yet supported badge for an option set outside cases.tsv (-unit 11).
     await showWmTab(page);

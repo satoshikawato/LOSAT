@@ -27,6 +27,7 @@ use crate::algorithm::blastn::scoring::{
     check_greedy_matrix_only, context_blocks, context_blocks_ungapped, karlin_error,
 };
 use crate::report::pairwise::BlastnIntro;
+use crate::report::query_warnings::setup_message;
 use crate::wording::ENGINE_ERROR;
 use anyhow::Result;
 
@@ -120,15 +121,8 @@ fn karlin_blocks<const UNGAPPED: bool>(
     outputs: BatchOutputs<'_, '_>,
 ) -> Result<(Vec<Option<ContextKarlin>>, bool)> {
     let &ContextInputs {
-        args,
         context_ungapped,
         scoring_spec,
-        query_contexts,
-        query_lengths,
-        batching,
-        first_batch,
-        intro,
-        shown,
         ..
     } = inputs;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2758-2792
@@ -144,66 +138,96 @@ fn karlin_blocks<const UNGAPPED: bool>(
     } else {
         context_blocks(context_ungapped, &scoring_spec)
     };
-    let (context_karlin, round_down_evalue_score) = match context_blocks_result {
-        Ok(blocks) => blocks,
-        Err(message) => {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:170-172
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2784-2791
-            // NCBI raises the error only when the first message of the batch is it: an
-            // invalid context puts its warning first, and NCBI then goes on without the
-            // gapped blocks (it crashes; with a first batch of invalid queries only, a later
-            // batch raises it). LOSAT reproduces the error only for a first batch of valid
-            // queries (the error does not depend on the queries, so the first batch with a valid
-            // query meets it; NCBI writes the results and warnings of the batches before it).
-            // The contexts of a query without letters are invalid from their set-up and put
-            // no message here (`context_ungapped_blocks`). LOSAT's refusal comes where NCBI's
-            // search of the batch would crash: after the reports of the batches before (whose
-            // queries were all invalid) in both paths of LOSAT_X_RPTSTREAM, or in the first
-            // batch after the prologs (`setup_failure`).
-            if query_contexts
-                .iter()
-                .zip(context_ungapped)
-                .any(|(context, block)| context.len != 0 && block.is_none())
-            {
-                let refusal = anyhow::anyhow!(
-                    "these scoring options have no Karlin-Altschul values, and the query batch (up to {} residues) has an invalid query; NCBI BLAST+ goes on without the gapped values and crashes, which is not supported by LOSAT's {}",
-                    batching.batch_size,
-                    args.app().name()
-                );
-                return Err(setup_failure(
-                    refusal,
-                    first_batch,
-                    false,
-                    outputs,
-                    intro,
-                    shown,
-                ));
-            }
-            // A query without letters (also a `-query_loc` interval that holds none) keeps its
-            // warning in the error (`karlin_error`).
-            let empty_queries = query_lengths.iter().map(|&length| length == 0);
-            // A batch after the first: every batch before it had only invalid queries (one
-            // with a valid query would have raised the error), and NCBI has written their
-            // reports (`run_in_pool`).
-            if !first_batch {
-                return Err(after_batch_reports(karlin_error(&message, empty_queries)));
-            }
-            // The prologs that come with the first report (outfmt 0 to 4's and outfmt 20's were
-            // written before the search).
-            let (outputs, output_formats) = outputs.expect(FIRST_BATCH_OUTPUTS);
-            for (format, &output_format) in outputs.formats.iter_mut().zip(output_formats) {
-                if prolog_with_report(output_format) {
-                    let posts = crate::report::query_warnings::html_posts_sink(
-                        outputs.html_posts.as_deref_mut(),
-                        &mut *outputs.diagnostics,
-                    );
-                    write_format_prolog(format, output_format, intro, shown, posts)?;
-                }
-            }
-            return Err(karlin_error(&message, empty_queries));
-        }
+    context_blocks_result.map_err(|message| karlin_blocks_error(inputs, outputs, &message))
+}
+
+/// The error of `karlin_blocks` for scoring options without Karlin-Altschul values (`message`,
+/// `context_blocks`), after what NCBI writes before it. Kept out of line, one copy for both
+/// searches, so the search of a batch carries none of it.
+#[cold]
+#[inline(never)]
+fn karlin_blocks_error(
+    inputs: &ContextInputs<'_>,
+    outputs: BatchOutputs<'_, '_>,
+    message: &str,
+) -> anyhow::Error {
+    let &ContextInputs {
+        args,
+        context_ungapped,
+        query_contexts,
+        query_lengths,
+        batching,
+        first_batch,
+        stage,
+        intro,
+        shown,
+        ..
+    } = inputs;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:170-172
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2784-2791
+    // NCBI raises the error only when the first message of the batch is it: an
+    // invalid context puts its warning first, and NCBI then goes on without the
+    // gapped blocks (it crashes; with a first batch of invalid queries only, a later
+    // batch raises it). LOSAT reproduces the error only for a first batch of valid
+    // queries (the error does not depend on the queries, so the first batch with a valid
+    // query meets it; NCBI writes the results and warnings of the batches before it).
+    // The contexts of a query without letters are invalid from their set-up and put
+    // no message here (`context_ungapped_blocks`), nor do those of a query whose read
+    // passes its earlier record (`BatchStage::Search`'s `repeats`, line RG-KB item 7d).
+    // LOSAT's refusal comes where NCBI's search of the batch would crash: after the
+    // reports of the batches before (whose queries were all invalid) in both paths of
+    // LOSAT_X_RPTSTREAM, or in the first batch after the prologs (`setup_failure`).
+    let repeats = match stage {
+        BatchStage::Search { repeats, .. } => repeats,
+        BatchStage::ChunkPrelim { .. } => &[],
     };
-    Ok((context_karlin, round_down_evalue_score))
+    let repeat_of = |query: usize| repeats.get(query).copied().flatten();
+    if query_contexts
+        .iter()
+        .zip(context_ungapped)
+        .any(|(context, block)| {
+            context.len != 0
+                && block.is_none()
+                && repeat_of(context.query_idx as usize)
+                    .and_then(crate::blastinput::query_batch::RepeatQuery::message)
+                    .is_none()
+        })
+    {
+        let refusal = anyhow::anyhow!(
+            "these scoring options have no Karlin-Altschul values, and the query batch (up to {} residues) has an invalid query; NCBI BLAST+ goes on without the gapped values and crashes, which is not supported by LOSAT's {}",
+            batching.batch_size,
+            args.app().name()
+        );
+        return setup_failure(refusal, first_batch, false, outputs, intro, shown);
+    }
+    // A query invalid from its set-up (without letters, also a `-query_loc` interval that
+    // holds none; or read past its earlier record) keeps its warning in the error
+    // (`karlin_error`).
+    let setup_messages = query_lengths
+        .iter()
+        .enumerate()
+        .map(|(query, &length)| setup_message(repeat_of(query), length == 0));
+    // A batch after the first: every batch before it had only invalid queries (one
+    // with a valid query would have raised the error), and NCBI has written their
+    // reports (`run_in_pool`).
+    if !first_batch {
+        return after_batch_reports(karlin_error(message, setup_messages));
+    }
+    // The prologs that come with the first report (outfmt 0 to 4's and outfmt 20's were
+    // written before the search).
+    let (outputs, output_formats) = outputs.expect(FIRST_BATCH_OUTPUTS);
+    for (format, &output_format) in outputs.formats.iter_mut().zip(output_formats) {
+        if prolog_with_report(output_format) {
+            let posts = crate::report::query_warnings::html_posts_sink(
+                outputs.html_posts.as_deref_mut(),
+                &mut *outputs.diagnostics,
+            );
+            if let Err(error) = write_format_prolog(format, output_format, intro, shown, posts) {
+                return error;
+            }
+        }
+    }
+    karlin_error(message, setup_messages)
 }
 
 /// LOSAT's refusal of the greedy set-up of `BLAST_GapAlignSetUp` (`s_BlastGreedyAlignMemAlloc`),

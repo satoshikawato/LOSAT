@@ -1,0 +1,128 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 880 total letters
+
+
+
+Query= first
+
+Length=400
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+q1 first                                                              739     0.0   
+q2 second                                                             372     3e-107
+
+
+
+q1  1    TGGCTAGTGTCACTGCGCACAGTAAACATTATCGCACATTTTTAACGGGTGAGCGGGCAT  60
+q1  1    ............................................................  60
+q2  1    ............................................................  60
+
+q1  61   TAACTATCACCAGATGTGATGCGGTTTCCTGCCCAGGCCAACAGCAGGACTTGGTCTGAG  120
+q1  61   ............................................................  120
+q2  61   ............................................................  120
+
+q1  121  GTCGGAAACGTCCCTTAGATTATCGGTCACAAATCTAGCGGTACTCATGGAGCAGGCTGC  180
+q1  121  ............................................................  180
+q2  121  ............................................................  180
+
+q1  181  ACTTTCAGTCGACAGGGCTGCCGCTTCTTACTTTAAGGAGTGGCCTCCGTATGGTGTGCC  240
+q1  181  ............................................................  240
+q2  181  .....................                                         201
+q2  281                      ........................................  320
+
+q1  241  GATTTGGTTTTTCCCGAGAGGCGCAGAACCCCGCCGAAGTCTAACTTGTGTTAGACTGAT  300
+q1  241  ............................................................  300
+q2  321  ............................................................  380
+
+q1  301  TGACGACATAAACAAACTCTGTGCTAGAGCGATCGACCATTGTGGTTGCGACGTGCTGGG  360
+q1  301  ............................................................  360
+q2  381  ............................................................  440
+
+q1  361  TAATCGCGTGGGGGTACTCGGGCGGGTAGAAGCTAGCTCG  400
+q1  361  ........................................  400
+q2  441  ........................................  480
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 333762
+
+
+Query= second
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+q2 second                                                             887     0.0   
+q1 first                                                              372     3e-107
+
+
+
+q2  1    TGGCTAGTGTCACTGCGCACAGTAAACATTATCGCACATTTTTAACGGGTGAGCGGGCAT  60
+q2  1    ............................................................  60
+q1  1    ............................................................  60
+
+q2  61   TAACTATCACCAGATGTGATGCGGTTTCCTGCCCAGGCCAACAGCAGGACTTGGTCTGAG  120
+q2  61   ............................................................  120
+q1  61   ............................................................  120
+
+q2  121  GTCGGAAACGTCCCTTAGATTATCGGTCACAAATCTAGCGGTACTCATGGAGCAGGCTGC  180
+q2  121  ............................................................  180
+q1  121  ............................................................  180
+
+q2  181  ACTTTCAGTCGACAGGGCTGCACACACACACACACACACACACACACACACACACACACA  240
+q2  181  ............................................................  240
+q1  181  .....................                                         201
+
+q2  241  CACACACACACACACACACACACACACACACACACACACACCGCTTCTTACTTTAAGGAG  300
+q2  241  ............................................................  300
+q1  201                                          ....................  220
+
+q2  301  TGGCCTCCGTATGGTGTGCCGATTTGGTTTTTCCCGAGAGGCGCAGAACCCCGCCGAAGT  360
+q2  301  ............................................................  360
+q1  221  ............................................................  280
+
+q2  361  CTAACTTGTGTTAGACTGATTGACGACATAAACAAACTCTGTGCTAGAGCGATCGACCAT  420
+q2  361  ............................................................  420
+q1  281  ............................................................  340
+
+q2  421  TGTGGTTGCGACGTGCTGGGTAATCGCGTGGGGGTACTCGGGCGGGTAGAAGCTAGCTCG  480
+q2  421  ............................................................  480
+q1  341  ............................................................  400
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 333762
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 880
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

@@ -53,13 +53,13 @@ impl RequestRecord for crate::blastinput::fasta_reader::FastaRecord {
     }
 
     fn lowercase_runs(&self) -> Vec<(i32, i32)> {
-        crate::algorithm::common::masks::lowercase_runs(self.archive_letters())
+        self.archive_lowercase_runs()
     }
 
     fn mask(&self, frame: Frame, intervals: Vec<(i32, i32)>) -> MaskEntry {
         MaskEntry {
             id: self.local_id.clone(),
-            best: self.believed().map(|ids| ids.best.clone()),
+            best: self.seq_loc_believed().map(|ids| ids.best.clone()),
             frame,
             intervals,
         }
@@ -125,10 +125,14 @@ pub(crate) struct RequestPolicy {
 
 /// The requests of a run's query batches (or of the batches of one call that writes their
 /// archives): the policy, the `-subject` records as the Bioseqs that every request holds (made
-/// once; `None` for `-db`) and the PSSM of a PSSM query (`with_pssm_query`).
+/// once; `None` for `-db`), the record that the archive lists in each one's place (`with_listing`)
+/// and the PSSM of a PSSM query (`with_pssm_query`).
 pub(crate) struct RunRequests<'a> {
     policy: RequestPolicy,
     subjects: Vec<BioseqInput<'a>>,
+    /// The run's `db_subject::archive_listed` of the `-subject` records, which the archive writes
+    /// (`with_listing`); each record its own for the search strategy and for `-db`.
+    listed: &'a crate::report::db_subject::ArchiveListing,
     /// The PSSM that every request holds in place of the batch's queries (`with_pssm_query`).
     pssm: Option<Arc<PssmWithParameters>>,
 }
@@ -139,6 +143,7 @@ impl<'a> RunRequests<'a> {
     pub(crate) fn new<R: RequestRecord>(policy: RequestPolicy, subjects: Option<&'a [R]>) -> Self {
         RunRequests {
             policy,
+            listed: crate::report::db_subject::ArchiveListing::own(),
             subjects: subjects
                 .unwrap_or_default()
                 .iter()
@@ -149,6 +154,16 @@ impl<'a> RunRequests<'a> {
                 .collect(),
             pssm: None,
         }
+    }
+
+    /// The requests of the archive of a run whose `-subject` records the archive lists as
+    /// `listing` (the run's `db_subject::archive_listed`, which the run checked before the search).
+    pub(crate) fn with_listing(
+        mut self,
+        listing: &'a crate::report::db_subject::ArchiveListing,
+    ) -> Self {
+        self.listed = listing;
+        self
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:338-340
@@ -176,6 +191,7 @@ impl<'a> RunRequests<'a> {
             return each(&RequestInputs {
                 queries: RequestQueries::Pssm(pssm),
                 subjects: &self.subjects,
+                listed_subjects: self.listed,
                 required: None,
                 lcase_masks: &[],
             });
@@ -185,15 +201,20 @@ impl<'a> RunRequests<'a> {
             .map(|record| record.bioseq(self.policy.query_protein))
             .collect();
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:587-605
-        // `RequiredStart` / `RequiredEnd`: the interval of the batch's first query when a range
-        // cut it to less than its record.
+        // `RequiredStart` / `RequiredEnd`: the interval of the batch's first query when its length
+        // is not that of the request's first Bioseq (whose letters are the whole ones of the
+        // Bioseq that the scope holds for the query's id): a range cut it to less than its
+        // record, or the query repeats an earlier record's ids (`query_batch::RepeatQuery`: that
+        // record's Bioseq) and its interval has another length (NCBI BLAST+ 2.17.0, probe 4 of
+        // line RG-KB item 7d: `>q1` of 80 letters first in the second batch of a `-subject` search
+        // after `>q1` of 30 in the first, `RequiredEnd 79`).
         let required = queries
             .first()
-            .zip(first_placement)
-            .and_then(|(query, placement)| {
+            .zip(query_inputs.first())
+            .and_then(|(query, input)| {
+                let offset = first_placement.map_or(0, |placement| placement.offset);
                 let cut = query.searched_len();
-                (cut != placement.length)
-                    .then_some((placement.offset as i32, (placement.offset + cut) as i32 - 1))
+                (cut != input.letters.len()).then_some((offset as i32, (offset + cut) as i32 - 1))
             });
         let lcase_masks = self
             .policy
@@ -202,6 +223,7 @@ impl<'a> RunRequests<'a> {
         each(&RequestInputs {
             queries: RequestQueries::Bioseqs(&query_inputs),
             subjects: &self.subjects,
+            listed_subjects: self.listed,
             required,
             lcase_masks: &lcase_masks,
         })

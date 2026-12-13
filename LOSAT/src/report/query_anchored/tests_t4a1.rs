@@ -3,7 +3,8 @@
 //! item 12d).
 
 use super::aln_vec::{AlnMap, MapBuffers};
-use super::{fill_loc_list, fill_row_loc_list, Denseg, LocRow, Mask, SeqKey, NO_ROW};
+use super::{fill_loc_list, fill_row_loc_list, Denseg, LocRow, Mask, SeqKey, DENSEG_GAP, NO_ROW};
+use crate::core::subject_pos::WidePositions;
 
 /// A small xorshift generator: the cases are the same on every run.
 struct Rng(u64);
@@ -18,8 +19,8 @@ impl Rng {
 }
 
 /// A random Dense-seg of two rows (no segment of two gaps, each row with a residue), its rows'
-/// strands, widths and first positions random.
-fn random_denseg(rng: &mut Rng) -> Denseg {
+/// strands, widths and first positions random, `base` positions in.
+fn random_denseg(rng: &mut Rng, base: u64) -> Denseg {
     loop {
         let num_segs = 1 + rng.below(6) as usize;
         let mut lens = Vec::new();
@@ -37,7 +38,8 @@ fn random_denseg(rng: &mut Rng) -> Denseg {
         }
         let widths = [1 + 2 * rng.below(2), 1 + 2 * rng.below(2)];
         let plus = [rng.below(2) == 0, rng.below(2) == 0];
-        let mut starts = vec![-1i32; num_segs * 2];
+        let mut starts = vec![DENSEG_GAP; num_segs * 2];
+        let mut wide = WidePositions::default();
         for row in 0..2 {
             let first = rng.below(20);
             let total: u32 = (0..num_segs)
@@ -56,7 +58,7 @@ fn random_denseg(rng: &mut Rng) -> Denseg {
                 } else {
                     first + total - done - size
                 };
-                starts[s * 2 + row] = start as i32;
+                starts[s * 2 + row] = wide.encode(s * 2 + row, base + u64::from(start));
                 done += size;
             }
         }
@@ -64,6 +66,7 @@ fn random_denseg(rng: &mut Rng) -> Denseg {
             ids: vec![SeqKey::Query, SeqKey::Subject(0)],
             lens,
             starts,
+            wide,
             plus: plus.to_vec(),
             widths: if widths == [1, 1] {
                 Vec::new()
@@ -76,14 +79,17 @@ fn random_denseg(rng: &mut Rng) -> Denseg {
 
 /// Masks inside, outside and across the ends of the row `lo..=hi`, adjacent, of one position, at
 /// its first position (column 0 or the row's first residue), with frames, added to `masks`.
-fn random_masks(rng: &mut Rng, (lo, hi): (u32, u32), masks: &mut Vec<Mask>) {
-    for _ in 0..1 + rng.below(4) {
-        let from = (lo + rng.below(hi - lo + 12)).saturating_sub(6);
-        let to = from + rng.below(8);
-        masks.push((from, to, rng.below(3) as i8 - 1));
+fn random_masks(rng: &mut Rng, (lo, hi): (u64, u64), masks: &mut Vec<Mask>) {
+    // The rows are short: their lengths fit the generator's `u32`.
+    let mut below = |n: u64| rng.below(u32::try_from(n).unwrap());
+    let lo = u32::try_from(lo).unwrap();
+    for _ in 0..1 + below(4) {
+        let from = (lo + below(hi - u64::from(lo) + 12)).saturating_sub(6);
+        let to = from + below(8);
+        masks.push((from, to, below(3) as i8 - 1));
     }
     if let Some(&(_, to, frame)) = masks.last() {
-        masks.push((to + 1, to + 1 + rng.below(3), frame));
+        masks.push((to + 1, to + 1 + below(3), frame));
     }
     masks.push((lo, lo, 0));
 }
@@ -92,7 +98,7 @@ fn random_masks(rng: &mut Rng, (lo, hi): (u32, u32), masks: &mut Vec<Mask>) {
 fn row_letters(ds: &Denseg, row: usize) -> Vec<u8> {
     (0..ds.lens.len())
         .flat_map(|s| {
-            let letter = if ds.starts[s * 2 + row] >= 0 {
+            let letter = if ds.starts[s * 2 + row] != DENSEG_GAP {
                 b'A'
             } else {
                 b'-'
@@ -102,14 +108,16 @@ fn row_letters(ds: &Denseg, row: usize) -> Vec<u8> {
         .collect()
 }
 
-#[test]
-fn row_loc_list_matches_fill_loc_list() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+/// `fill_row_loc_list` of the rows of `cases` random HSPs (`random_denseg`, `base` positions in)
+/// with random masks that meet them, each against `fill_loc_list` over the HSP's map; the lists.
+fn row_loc_lists(seed: u64, base: u64, cases: u32) -> Vec<Vec<(i64, i64, i8)>> {
+    let mut rng = Rng(seed);
     let mut buffers = MapBuffers::default();
     // One buffer of gap runs and one list for every row, as a reused `HspMasks` keeps them.
     let (mut gaps, mut list) = ([Vec::new(), Vec::new()], Vec::new());
-    for case in 0..20_000 {
-        let ds = random_denseg(&mut rng);
+    let mut lists = Vec::new();
+    for case in 0..cases {
+        let ds = random_denseg(&mut rng, base);
         let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
         for row in 0..2 {
             let (lo, hi) = (map.seq_start(row), map.seq_stop(row));
@@ -133,23 +141,30 @@ fn row_loc_list_matches_fill_loc_list() {
             );
             // The rows of two sequences whose ids do not match.
             let expected = fill_loc_list(&map, map.seq_key(row), |a, b| a == b, &masks);
-            assert_eq!(list, expected, "case {case} row {row} {masks:?}");
+            assert_eq!(
+                list, expected,
+                "base {base} case {case} row {row} {masks:?}"
+            );
+            lists.push(list.clone());
         }
     }
+    lists
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4292-4338
-// The rows of a pair whose Seq-ids match (`seqid::relation::RowPairs`): each row's masks go to the
-// first of the two rows, in the rows' order, whose range they meet; `fill_row_loc_list` with the
-// query's row first and the subject's second against `fill_loc_list` over the HSP's map with every
-// row matching every mask, for the masks of each row.
 #[test]
-fn pair_loc_list_matches_fill_loc_list() {
-    let mut rng = Rng(0x5851_f42d_4c95_7f2d);
+fn row_loc_list_matches_fill_loc_list() {
+    row_loc_lists(0x9e37_79b9_7f4a_7c15, 0, 20_000);
+}
+
+/// The lists of `cases` random HSPs' pairs of rows whose Seq-ids match (`random_denseg`, `base`
+/// positions in), each against `fill_loc_list` over the HSP's map; the lists.
+fn pair_loc_lists(seed: u64, base: u64, cases: u32) -> Vec<Vec<(i64, i64, i8)>> {
+    let mut rng = Rng(seed);
     let mut buffers = MapBuffers::default();
     let (mut gaps, mut list) = ([Vec::new(), Vec::new()], Vec::new());
-    for case in 0..20_000 {
-        let ds = random_denseg(&mut rng);
+    let mut lists = Vec::new();
+    for case in 0..cases {
+        let ds = random_denseg(&mut rng, base);
         let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
         let letters = &[row_letters(&ds, 0), row_letters(&ds, 1)];
         let rows = [0, 1].map(|row| LocRow {
@@ -173,8 +188,50 @@ fn pair_loc_list_matches_fill_loc_list() {
                 &mut list,
             );
             let expected = fill_loc_list(&map, map.seq_key(row), |_, _| true, &masks);
-            assert_eq!(list, expected, "case {case} row {row} {masks:?}");
+            assert_eq!(
+                list, expected,
+                "base {base} case {case} row {row} {masks:?}"
+            );
+            lists.push(list.clone());
         }
+    }
+    lists
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4292-4338
+// The rows of a pair whose Seq-ids match (`seqid::relation::RowPairs`): each row's masks go to the
+// first of the two rows, in the rows' order, whose range they meet; `fill_row_loc_list` with the
+// query's row first and the subject's second against `fill_loc_list` over the HSP's map with every
+// row matching every mask, for the masks of each row.
+#[test]
+fn pair_loc_list_matches_fill_loc_list() {
+    pair_loc_lists(0x5851_f42d_4c95_7f2d, 0, 20_000);
+}
+
+// No NCBI counterpart: 32-bit query/database masks (`Mask = (u32, u32, i8)`) never meet a subject
+// row whose coordinates lie at or past 2^32, and `fill_row_loc_list` / `fill_loc_list` agree on
+// empty results without overflow on either strand.
+#[test]
+fn masks_miss_rows_past_u32_without_overflow() {
+    let start = (1u64 << 33) + 5;
+    let letters = [b'A'; 30];
+    for plus in [true, false] {
+        let (mut gaps, mut list) = ([Vec::new(), Vec::new()], Vec::new());
+        let own = LocRow {
+            letters: &letters,
+            residue: |_: usize| true,
+            seq_range: (start, start + 29),
+            plus,
+            width: 1,
+        };
+        fill_row_loc_list(
+            Some(&own),
+            NO_ROW.as_ref(),
+            [(0, 10, 0), (u32::MAX - 5, u32::MAX, 0)],
+            &mut gaps,
+            &mut list,
+        );
+        assert!(list.is_empty());
     }
 }
 

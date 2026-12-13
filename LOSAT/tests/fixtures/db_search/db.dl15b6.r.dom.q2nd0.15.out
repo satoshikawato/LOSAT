@@ -1,0 +1,247 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/x7r/dommain"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "q1 first query",
+              "query_len": 18,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "myprof",
+                      "accession": "myprof",
+                      "title": "cd00002, YbaK_deacylase, This CD includes cysteinyl-tRNA(Pro) deacylases from Haemophilus influenzae and Escherichia coli and other related bacterial proteins. These trans-acting, single-domain proteins are homologs of ProX and also the cis-acting prolyl-tRNA synthetase (ProRS) inserted (INS) editing domain.  The bacterial amino acid trans-editing enzyme YbaK is a deacylase that hydrolyzes cysteinyl-tRNA(Pro)'s mischarged by prolyl-tRNA synthetase.   YbaK also hydrolyzes glycyl-tRNA's, alanyl-tRNA's, seryl-tRNA's, and prolyl-tRNA's.  YbaK is homologous to the INS domain of prolyl-tRNA synthetase (ProRS) as well as the trans-editing enzyme ProX of Aeropyrum pernix which hydrolyzes alanyl-tRNA's and glycyl-tRNA's.",
+                      "taxid": 2
+                    }
+                  ],
+                  "len": 18,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 33.1944,
+                      "score": 77,
+                      "evalue": 2.91887e-10,
+                      "identity": 18,
+                      "positive": 18,
+                      "query_from": 1,
+                      "query_to": 18,
+                      "hit_from": 1,
+                      "hit_to": 18,
+                      "align_len": 18,
+                      "gaps": 0,
+                      "qseq": "KTPAIRLLDKAKIPYELH",
+                      "hseq": "KTPAIRLLDKAKIPYELH",
+                      "midline": "KTPAIRLLDKAKIPYELH"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 60,
+                "hsp_len": 0,
+                "eff_space": 1080,
+                "kappa": 0.083460288,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "q1 first query",
+              "query_len": 18,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "sp|P00002.1|MAIN2",
+                      "accession": "P00002",
+                      "title": "main protein 2"
+                    }
+                  ],
+                  "len": 18,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 30.4249,
+                      "score": 68,
+                      "evalue": 4.22781e-09,
+                      "identity": 18,
+                      "positive": 18,
+                      "query_from": 1,
+                      "query_to": 18,
+                      "hit_from": 1,
+                      "hit_to": 18,
+                      "align_len": 18,
+                      "gaps": 0,
+                      "qseq": "KTPAIRLLDKAKIPYELH",
+                      "hseq": "KTPAIRLLDKAKIPYELH",
+                      "midline": "KTPAIRLLDKAKIPYELH"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 60,
+                "hsp_len": 0,
+                "eff_space": 1080,
+                "kappa": 0.0539039620045566,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/x7r/dommain"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "Query_2",
+              "query_title": "cd00003, PNPsynthase, Pyridoxine 5'-phosphate (PNP) synthase domain; pyridoxal 5'-phosphate is the active form of vitamin B6 that acts as an essential, ubiquitous coenzyme in amino acid metabolism. In bacteria, formation of pyridoxine 5'-phosphate is a step in the biosynthesis of vitamin B6. PNP synthase, a homooctameric enzyme, catalyzes the final step in PNP biosynthesis, the condensation of 1-amino-acetone 3-phosphate and 1-deoxy-D-xylulose 5-phosphate. PNP synthase adopts a TIM barrel topology, intersubunit contacts are mediated by three ''extra'' helices, generating a tetramer of symmetric dimers with shared active sites; the open state has been proposed to accept substrates and to release products, while most of the catalytic events are likely to occur in the closed state; a hydrophilic channel running through the center of the barrel was identified as the essential structural feature that enables PNP synthase to release water molecules produced during the reaction from the closed, solvent-shielded active site",
+              "query_len": 20,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gi|777|Query_2",
+                      "accession": "Query_2",
+                      "title": "cd00003, PNPsynthase, Pyridoxine 5'-phosphate (PNP) synthase domain; pyridoxal 5'-phosphate is the active form of vitamin B6 that acts as an essential, ubiquitous coenzyme in amino acid metabolism. In bacteria, formation of pyridoxine 5'-phosphate is a step in the biosynthesis of vitamin B6. PNP synthase, a homooctameric enzyme, catalyzes the final step in PNP biosynthesis, the condensation of 1-amino-acetone 3-phosphate and 1-deoxy-D-xylulose 5-phosphate. PNP synthase adopts a TIM barrel topology, intersubunit contacts are mediated by three ''extra'' helices, generating a tetramer of symmetric dimers with shared active sites; the open state has been proposed to accept substrates and to release products, while most of the catalytic events are likely to occur in the closed state; a hydrophilic channel running through the center of the barrel was identified as the essential structural feature that enables PNP synthase to release water molecules produced during the reaction from the closed, solvent-shielded active site.",
+                      "taxid": 131567
+                    }
+                  ],
+                  "len": 20,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 37.8655,
+                      "score": 89,
+                      "evalue": 4.68983e-12,
+                      "identity": 20,
+                      "positive": 20,
+                      "query_from": 1,
+                      "query_to": 20,
+                      "hit_from": 1,
+                      "hit_to": 20,
+                      "align_len": 20,
+                      "gaps": 0,
+                      "qseq": "RLGVNIDHVATLRNARGTNY",
+                      "hseq": "RLGVNIDHVATLRNARGTNY",
+                      "midline": "RLGVNIDHVATLRNARGTNY"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 60,
+                "hsp_len": 0,
+                "eff_space": 1200,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "Query_2",
+              "query_title": "cd00003, PNPsynthase, Pyridoxine 5'-phosphate (PNP) synthase domain; pyridoxal 5'-phosphate is the active form of vitamin B6 that acts as an essential, ubiquitous coenzyme in amino acid metabolism. In bacteria, formation of pyridoxine 5'-phosphate is a step in the biosynthesis of vitamin B6. PNP synthase, a homooctameric enzyme, catalyzes the final step in PNP biosynthesis, the condensation of 1-amino-acetone 3-phosphate and 1-deoxy-D-xylulose 5-phosphate. PNP synthase adopts a TIM barrel topology, intersubunit contacts are mediated by three ''extra'' helices, generating a tetramer of symmetric dimers with shared active sites; the open state has been proposed to accept substrates and to release products, while most of the catalytic events are likely to occur in the closed state; a hydrophilic channel running through the center of the barrel was identified as the essential structural feature that enables PNP synthase to release water molecules produced during the reaction from the closed, solvent-shielded active site",
+              "query_len": 20,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "sp|P00003.1|MAIN3",
+                      "accession": "P00003",
+                      "title": "main protein 3"
+                    }
+                  ],
+                  "len": 20,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 33.6835,
+                      "score": 77,
+                      "evalue": 2.67031e-10,
+                      "identity": 20,
+                      "positive": 20,
+                      "query_from": 1,
+                      "query_to": 20,
+                      "hit_from": 1,
+                      "hit_to": 20,
+                      "align_len": 20,
+                      "gaps": 0,
+                      "qseq": "RLGVNIDHVATLRNARGTNY",
+                      "hseq": "RLGVNIDHVATLRNARGTNY",
+                      "midline": "RLGVNIDHVATLRNARGTNY"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 60,
+                "hsp_len": 0,
+                "eff_space": 1200,
+                "kappa": 0.0614286931618026,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

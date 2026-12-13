@@ -392,12 +392,14 @@ fn namespace_prefixes_and_nil_are_read_as_ncbi_reads_them() {
         match read(bad.as_bytes(), named::DBTAG).0 {
             Err(ReadError::Exception(e)) => {
                 // The report in LOSAT's words, where the string exception's position reads
-                // `(position 0)` (`crate::wording`).
+                // `(position 0)` and the member's frame `In member db` (`crate::wording`).
                 let report = String::from_utf8_lossy(&e.ncbi_what()).into_owned();
                 assert!(
                     report.contains(
                         "NStr::StringToBool() - String cannot be converted to bool (position 0)"
-                    ) && report.contains("Member name= db"),
+                    ) && report.contains(&*crate::wording::losat_text(
+                        "Frame type= eFrameClassMember, Member name= db"
+                    )),
                     "{report}"
                 );
             }

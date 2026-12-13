@@ -1,0 +1,1 @@
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a query in which a subject that no sequence holds (a local or SRA Seq-id) is in two hits, with two hits of matching subject ids that the sort of -sorthits or -sorthsps (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one hit are not supported by LOSAT's BLAST_FORMATTER

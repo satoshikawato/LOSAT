@@ -1,0 +1,77 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: 6h_n.fa
+           2 sequences; 900 total letters
+
+
+
+Query= qn test nucleotide query
+
+Length=300
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+AB000012.1 accession hit                                              521      521    100%   5e-152  98%       
+SRA:srahit Unknown                                                    521      521    100%   5e-152  98%       
+nowhere Unknown                                                       521      521    100%   5e-152  98%       
+subjA Unknown                                                         521      521    100%   5e-152  98%       
+
+
+>AB000012.1 accession hit
+Length=500
+
+ Score = 521 bits (282),  Expect = 5e-152
+ Identities = 294/300 (98%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGTTTCACAGGAAAAGGGAGCTACATTACATCCACTTCGAATGGTCGGGGAAGTTACTT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||| ||||||||||
+Sbjct  101  ATGTTTCACAGGAAAAGGGAGCTACATTACATCCACTTCGAATGGTCGGTGAAGTTACTT  160
+
+Query  61   CAATTCGAAATACCAAAACCCCCTAATTACGCTCATATGGTCCACCACGATTGGGCATTC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||| ||||||||
+Sbjct  161  CAATTCGAAATACCAAAACCCCCTAATTACGCTCATATGGTCCACCACGATAGGGCATTC  220
+
+Query  121  GTCGCCCATGGCGCTTGTATTCCTAATTGTTTTGCTATGAACCAAGCTAAATGCGACGAA  180
+            |||||||||||||||||| ||||||||||||||||||||||||||||||||| |||||| 
+Sbjct  221  GTCGCCCATGGCGCTTGTCTTCCTAATTGTTTTGCTATGAACCAAGCTAAATTCGACGAC  280
+
+Query  181  TGGAACGATTATCATTTGCATCAGGCCCACCGGCATCCAACTAGATACCCTGGCTACGGC  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||| ||||
+Sbjct  281  TGGAACGATTATCATTTGCATCAGGCCCACCGGCATCCAACTAGATACCCTGGCTCCGGC  340
+
+Query  241  AATTGGCAAAGTCAGAAGCGGTATTATTTCCCTGAGCGAGGCATGAGATCCGACGGGTAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  341  AATTGGCAAAGTCAGAAGCGGTATTATTTCCCTGAGCGAGGCATGAGATCCGACGGGTAT  400
+
+
+Sequence with id SRA:srahit no longer exists in database...alignment skipped
+Sequence with id nowhere no longer exists in database...alignment skipped
+Sequence with id subjA no longer exists in database...alignment skipped
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 673920
+
+
+  Database: 6h_n.fa
+    Posted date:  Dec 7, 2026  11:27 PM
+  Number of letters in database: 900
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

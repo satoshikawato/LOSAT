@@ -1,0 +1,15 @@
+# BLASTP 2.17.0+
+# Query: AB12 query gb name AB12
+# Database: db/d_gipir
+# Fields: query id, query gi, query acc., query acc.ver, query length, subject id, subject ids, subject gi, subject gis, subject acc., subject acc.ver, subject accs., subject length, q. start, q. end, s. start, s. end, query seq, subject seq, evalue, bit score, score, alignment length, % identity, identical, mismatches, positives, gap opens, gaps, % positives, query/sbjct frames, query frame, sbjct frame, BTOP, subject tax ids, subject sci names, subject com names, subject blast names, subject super kingdoms, subject title, subject titles, subject strand, % query coverage per subject, % query coverage per hsp, % query coverage per uniq subject
+# 1 hits found
+gb||AB12	0	AB12	AB12	105	gi|5|pir|AB12|	gi|5|pir|AB12|	5	5	AB12	AB12	AB12	105	1	105	1	105	MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR	MKTAYIAKERQISFVKSHFSRQLEERLGLIDVQAPILSRVGDGTQDNLSGAEKAVKVKVKALPDAQFEVIHSLAKWKRQSLGQHDFSAGEGLYSHMKALRPDEDR	2.86e-77	209	532	105	94.286	99	6	105	0	0	100.00	1/1	1	1	8QE21ED24QK13VI9TS13TS11	0	N/A	N/A	N/A	N/A	db gi 5 pir AB12	db gi 5 pir AB12	N/A	100	100	N/A
+# BLASTP 2.17.0+
+# Query: ABXY query two gb ABXY
+# Database: db/d_gipir
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: local query nine
+# Database: db/d_gipir
+# 0 hits found
+# BLAST processed 3 queries

@@ -4,10 +4,12 @@ use super::{
     runtime::BatchResults,
 };
 use crate::algorithm::tblastx::report::display_codon;
-use crate::{common::GapEditOp, report::query_warnings::EMPTY_DATABASE_MESSAGE};
+use crate::common::GapEditOp;
+use crate::report::query_warnings::{messages_of, QueryRead, INVALID_QUERY_MESSAGE};
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use super::empty_rows::SubjectLoc;
 use super::PROTEIN_SUBJECTS;
+use crate::blastinput::seq_range::RecordPlacement;
 use crate::report::query_anchored::MaskSeek;
 use crate::utils::matrix::protein_display_score;
 use anyhow::{ensure, Result};
@@ -120,13 +122,16 @@ pub(super) fn display_query_residue(
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:200-244
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:996-1028
+/// `query_place` is the query's place in its Bioseq (`FastaRecord::bioseq_placement`), found
+/// once per query by the caller.
 pub(crate) fn alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
+    query_place: RecordPlacement,
     code: &crate::utils::genetic_code::GeneticCode,
 ) -> Result<DisplayAlignment> {
-    Ok(display_alignment(hsp, subject, query_record, code, None)?.0)
+    Ok(display_alignment(hsp, subject, query_record, query_place, code, None)?.0)
 }
 
 /// `alignment` and the counts of its rows (`RowCounts`), the positives by `matrix` (the
@@ -135,10 +140,11 @@ pub(crate) fn counted_alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
+    query_place: RecordPlacement,
     code: &crate::utils::genetic_code::GeneticCode,
     matrix: crate::config::ScoringMatrix,
 ) -> Result<(DisplayAlignment, RowCounts)> {
-    display_alignment(hsp, subject, query_record, code, Some(matrix))
+    display_alignment(hsp, subject, query_record, query_place, code, Some(matrix))
 }
 
 /// The display alignment of `alignment`, with the counts of its rows where `counts` gives the
@@ -150,6 +156,7 @@ fn display_alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
+    query_place: RecordPlacement,
     code: &crate::utils::genetic_code::GeneticCode,
     counts: Option<crate::config::ScoringMatrix>,
 ) -> Result<(DisplayAlignment, RowCounts)> {
@@ -207,7 +214,8 @@ fn display_alignment(
     // A record cut to `-query_loc`: the reports read the frame from the record
     // (NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422,
     // `seq_range::record_frame`).
-    let query_place = query_record.placement();
+    // A query whose ids repeat an earlier record's: in the length of that record, whose Bioseq
+    // NCBI's scope finds (`FastaRecord::bioseq_placement`).
     let frame = if query_place.offset == 0 && query_place.length == query_length {
         raw.frame
     } else {
@@ -314,6 +322,15 @@ pub(crate) enum ShownSubjects<'a> {
 }
 
 impl<'a> ShownSubjects<'a> {
+    /// The archive's listing of the run's `-subject` records (`RecordsParsed::with_listing`);
+    /// each its own for a database.
+    pub(crate) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {
+        match self {
+            ShownSubjects::Fasta { parsed, .. } => &parsed.listing,
+            ShownSubjects::Database { .. } => crate::report::db_subject::ArchiveListing::own(),
+        }
+    }
+
     /// The Seq-align id of subject `index` (`subjects`, the records of the report's subjects): a
     /// `-subject` record's (`FastaRecord::seq_id`), a reported database sequence's
     /// (`query_anchored::database_seq_id`).
@@ -388,19 +405,13 @@ impl<'a> ShownSubjects<'a> {
 /// by one's ids (`db_subject::refuse_weak_records`), made where `RecordsParsed::of` reads them; the
 /// other formats' refusals come with each batch's reports (`RecordsParsed::refuse_weak_records`).
 pub(crate) fn refuse_archived_records(
-    subjects: &[FastaRecord],
+    listing: &crate::report::db_subject::ArchiveListing,
     options: &ResolvedOptions,
 ) -> Result<()> {
     if i32::from(options.outfmt) != crate::blastinput::app::output_format::ARCHIVE_FORMAT {
         return Ok(());
     }
-    let believed: Vec<_> = subjects.iter().map(FastaRecord::believed).collect();
-    crate::report::db_subject::refuse_weak_records(
-        &believed,
-        |_| true,
-        crate::report::db_subject::RecordLookups::Archive,
-        options.app.name(),
-    )
+    listing.check(options.app.name())
 }
 
 /// The records of a subject set whose ids `-parse_deflines` read, by subject index: as subjects
@@ -414,7 +425,10 @@ pub(crate) struct RecordsParsed {
     /// each format's reports are those of its command line's run, `render_queries_with`), for
     /// LOSAT's refusal of the records that NCBI's scope takes for one
     /// (`db_subject::refuse_weak_batches`).
-    hits: std::cell::RefCell<Vec<crate::report::db_subject::RecordHits>>,
+    hits: std::cell::RefCell<crate::report::db_subject::FormatRecordHits>,
+    /// The archive's listing of the run's `-subject` records (`db_subject::archive_listed`),
+    /// made once by the run before its search (`with_listing`).
+    listing: crate::report::db_subject::ArchiveListing,
 }
 
 /// `sseqid`, `sacc` and `saccver` (`None` where the lookup throws, `ParsedSubject::tabular_ids`),
@@ -426,6 +440,20 @@ pub(crate) struct RecordTabularIds {
 }
 
 impl RecordsParsed {
+    /// The archive's listing of the run's `-subject` records (`with_listing`).
+    pub(crate) fn archive_listing(&self) -> &crate::report::db_subject::ArchiveListing {
+        &self.listing
+    }
+
+    /// The records with the run's archive listing `listing` (`ArchiveListing::of_run`).
+    pub(crate) fn with_listing(
+        mut self,
+        listing: crate::report::db_subject::ArchiveListing,
+    ) -> Self {
+        self.listing = listing;
+        self
+    }
+
     /// LOSAT's refusal of the records `subjects` that NCBI's scope takes for one where it looks
     /// them up one by one, in the reports of the format `options` (the run's report `report`,
     /// `LocalReport::report`) of the query batch `batches` (one call of `render_queries_with`),
@@ -445,11 +473,15 @@ impl RecordsParsed {
         let Some(lookups) = crate::report::db_subject::RecordLookups::of(
             crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt)),
             options.tabular_report(),
+            options.report_sort(),
             crate::blastinput::app::Program::Blastx,
         ) else {
             return Ok(());
         };
         let believed: Vec<_> = subjects.iter().map(FastaRecord::believed).collect();
+        // The lists in the reports' order (`BatchResults::put_in_report_order`): the reads in
+        // NCBI's order (`db_subject::SeqAlignReads`).
+        debug_assert!(batches.iter().all(|batch| batch.in_report_order));
         let with_hits = || {
             batches
                 .iter()
@@ -458,17 +490,19 @@ impl RecordsParsed {
                 .map(|list| list.oid)
         };
         let mut hits = self.hits.borrow_mut();
-        if hits.len() <= report {
-            hits.resize_with(report + 1, Default::default);
-        }
+        let hits = hits.format(report);
         crate::report::db_subject::refuse_weak_batches(
             &believed,
             lookups,
-            &hits[report],
-            [(prefetch.loads_one_by_one(), with_hits())],
+            &self.listing,
+            hits,
+            [(
+                prefetch.loads_one_by_one(),
+                crate::report::db_subject::SeqAlignReads::of_report(with_hits()),
+            )],
             options.app.name(),
         )?;
-        hits[report].add(with_hits());
+        hits.add(with_hits());
         Ok(())
     }
 
@@ -531,6 +565,7 @@ impl RecordsParsed {
             subjects,
             tabular,
             hits: std::cell::RefCell::default(),
+            listing: crate::report::db_subject::ArchiveListing::default(),
         })
     }
 }
@@ -668,18 +703,18 @@ pub(super) fn reported_hsps(batches: &[BatchResults], gapped: bool) -> usize {
         .sum()
 }
 
-/// What LOSAT's refusal at a tabular row where NCBI has no result (`report::tabular::RowStop`)
-/// says of its subject `oid`: a database sequence (`failed_database_subject`) or a `-subject`
-/// record (`failed_record_title`).
+/// How the end of the run at a tabular row where NCBI has no result (`report::tabular::RowStop`)
+/// names its subject `oid` (`report::tabular::StoppedSubject`): a database sequence
+/// (`failed_database_subject`) or a `-subject` record (`failed_record_title`).
 pub(super) fn stopped_subject(
     shown: &ShownSubjects<'_>,
     subjects: &[FastaRecord],
     oid: usize,
     lineless: bool,
-) -> String {
+) -> crate::report::tabular::StoppedSubject {
     match shown {
         ShownSubjects::Database { reported, .. } => {
-            crate::report::tabular::failed_database_subject(
+            crate::report::tabular::StoppedSubject::database(
                 reported.oid(oid),
                 reported.loads().thrown(oid),
                 reported.parsed_subject(oid),
@@ -687,7 +722,7 @@ pub(super) fn stopped_subject(
             )
         }
         ShownSubjects::Fasta { .. } => {
-            crate::report::tabular::failed_record_title(oid, subjects[oid].shown_id())
+            crate::report::tabular::StoppedSubject::record(oid, subjects[oid].shown_id())
         }
     }
 }
@@ -774,8 +809,19 @@ pub(super) fn render_queries_with(
     }
     if options.pairwise_view().is_some() {
         return write_pairwise(
-            writer, stderr, options, queries, subjects, shown, batches, made_hits, probe,
-            first_hsp, pool, html_posts,
+            writer,
+            stderr,
+            options,
+            queries,
+            subjects,
+            shown,
+            batches,
+            query_scopes,
+            made_hits,
+            probe,
+            first_hsp,
+            pool,
+            html_posts,
         );
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1444
@@ -841,7 +887,17 @@ pub(super) fn render_queries_with(
         )
     })?;
     super::tabular::write_blastx_tabular(
-        writer, stderr, options, spec, queries, subjects, shown, batches, probe, first_hsp,
+        writer,
+        stderr,
+        options,
+        spec,
+        queries,
+        subjects,
+        shown,
+        batches,
+        query_scopes,
+        probe,
+        first_hsp,
     )
 }
 
@@ -856,6 +912,7 @@ fn write_pairwise(
     subjects: &[FastaRecord],
     shown: &ShownSubjects<'_>,
     batches: &[BatchResults],
+    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     made_hits: Option<&[crate::report::pairwise::PairwiseHit]>,
     probe: Option<&mut crate::api::local_blast::FormatProbe<'_>>,
     first_hsp: crate::api::local_blast::HspIndex,
@@ -871,12 +928,18 @@ fn write_pairwise(
     // The texts of the subjects that each query's report reads one by one, which the writer
     // places where it reads each (`ShownSubjects::query_reads`).
     let mut reads = Vec::new();
+    let repeats = crate::blastinput::query_batch::repeat_slice_from(query_scopes);
     for batch in batches {
         for qidx in 0..batch.queries.len() {
             let absolute = batch.query_ordinal + qidx;
             let query = &queries[absolute];
             let first = (qidx * 6..qidx * 6 + 6).find(|&c| batch.parameters[c].valid);
             let stat = first.map(|c| &batch.parameters[c]);
+            let query_length = if repeats.is_empty() {
+                query.placement().length
+            } else {
+                query.bioseq_length()
+            };
             qinfo.push(BlastpPairwiseQuery {
                 // The footer's Karlin blocks (`write_translated_query_footer`).
                 valid: first.is_some(),
@@ -884,12 +947,19 @@ fn write_pairwise(
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:630-637
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:732-743
                 query_name: query.query_line().into_owned(),
-                query_length: query.placement().length,
+                // The query record's length, also with `-query_loc`; of the earlier record whose
+                // Bioseq the scope finds for a query read past it.
+                query_length,
                 ungapped_karlin: stat.map_or(batch.parameters[qidx * 6].ungapped, |p| p.ungapped),
                 effective_search_space: stat.map_or(0, |p| p.search_space),
             });
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-            let mut query_warnings = query_warning(options, query, batch.search_skipped);
+            let mut query_warnings =
+                if query_may_warn(options, query, batch.search_skipped, !repeats.is_empty()) {
+                    query_warning_cold(options, query, batch.search_skipped, repeats.get(absolute))
+                } else {
+                    Vec::new()
+                };
             query_warnings.extend_from_slice(shown.query_fetches(batch.query_ordinal + qidx));
             warnings.push(crate::report::diag_log::Posts::of_lines(query_warnings));
             reads.push(shown.query_reads(batch.query_ordinal + qidx).clone());
@@ -1049,28 +1119,24 @@ fn write_pairwise(
                 ranks.push(hit.hit.s_idx);
             }
         }
-        let ids: Vec<(
-            &str,
-            Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
-        )> = queries
+        let ids: Vec<&str> = queries
             .iter()
-            .map(|query| (query.internal_id.as_str(), query.believed()))
+            .map(|query| query.internal_id.as_str())
             .collect();
-        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_ids(
+        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_local_ids(
             &ids,
             batches
                 .iter()
                 .map(|batch| batch.query_ordinal..batch.query_ordinal + batch.queries.len())
                 .collect(),
         );
-        crate::algorithm::common::database::refuse_display_ids_of_queries(
+        crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
             0..queries.len(),
             |q_idx| std::mem::take(&mut reported_ranks[q_idx]),
             described,
-            (parsed, &[]),
+            parsed,
             |rank| reported.oid(rank as usize),
-            |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
-            scopes.generated(),
+            (query_scopes, &scopes),
             options.program().refusal,
         )?;
     }
@@ -1195,6 +1261,8 @@ pub(super) fn pairwise_hits(
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let absolute = batch.query_ordinal + qidx;
             let query = &queries[absolute];
+            // The query's place in its Bioseq, once per query (`FastaRecord::bioseq_placement`).
+            let query_place = query.bioseq_placement();
             // The query's masks (as the query-anchored reports read them), by frame.
             let query_masks = if lists.is_empty() {
                 Vec::new()
@@ -1214,8 +1282,14 @@ pub(super) fn pairwise_hits(
                     if !has_seqalign(hsp, options.gapped) {
                         continue;
                     }
-                    let (a, counts) =
-                        counted_alignment(hsp, subject, query, &code, options.scoring)?;
+                    let (a, counts) = counted_alignment(
+                        hsp,
+                        subject,
+                        query,
+                        query_place,
+                        &code,
+                        options.scoring,
+                    )?;
                     let raw = &hsp.hsp;
                     // The report's hit is the HSP's Seq-align, so its offsets end where the
                     // Seq-align does (`Hsp::seqalign_ends`); their one reader here is
@@ -1235,7 +1309,8 @@ pub(super) fn pairwise_hits(
                         bit_score: hsp.bit_score,
                         num_ident: counts.identity,
                         query_frame: i32::from(a.frame),
-                        query_length: query.placement().length,
+                        // The Bioseq's, which the frame is read in.
+                        query_length: query_place.length,
                         q_idx: u32::try_from(absolute)?,
                         s_idx: u32::try_from(list.oid)?,
                         raw_score: raw.score,
@@ -1374,7 +1449,14 @@ fn query_row_masks<R: Fn(usize) -> bool>(
     }
     let (first, last) = (ends.0.min(ends.1), ends.0.max(ends.1));
     let range = ((first - 1) as u32, (last - 1) as u32);
-    let also = subject.as_ref().map(|subject| subject.seq_range);
+    // The query's masks lie at a query's positions (`u32`): a subject's row past them meets
+    // none, and one that ends past them meets those that it meets up to there.
+    let also = subject.as_ref().and_then(|subject| {
+        Some((
+            u32::try_from(subject.seq_range.0).ok()?,
+            u32::try_from(subject.seq_range.1).unwrap_or(u32::MAX),
+        ))
+    });
     masks.add_meeting(seek, range.0, range.1, also, |from, to| (from, to, frame));
     let letters = row.as_bytes();
     masks.set_row_met(
@@ -1383,7 +1465,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
         crate::report::query_anchored::LocRow {
             letters,
             residue: |column: usize| letters[column] != b'-',
-            seq_range: range,
+            seq_range: (u64::from(range.0), u64::from(range.1)),
             plus: frame > 0,
             width: 3,
         },
@@ -1426,7 +1508,7 @@ pub(crate) fn lower_row_masks(
             residue: move |column: usize| {
                 sseq[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
             },
-            seq_range: (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+            seq_range: (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
             plus: true,
             width: 1,
         });
@@ -1678,10 +1760,22 @@ pub(crate) fn write_epilog(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1042-1052
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:294-303
 // Global errorId0 "Could..." precedes per-query "Sequence..." after Combine.
-pub(super) fn query_warning(
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:154-156
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:246-247
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:196-221
+/// `past_first`: a query whose set-up read passes its earlier record's end
+/// (`query_batch::RepeatQuery`), whose message takes the place of `Sequence contains no data`.
+/// A batch NCBI did not search posts the Karlin-Altschul message (id `kBlastMessageNoContext`)
+/// for every query, this one too, and it stays first: its id is below the query's, and the last
+/// sort of the query's messages, where the batch's search is skipped, meets it after the query's
+/// own message (`TSearchMessages::Combine`; `CSearchMessage::operator<` orders by any field).
+#[cold]
+#[inline(never)]
+pub(super) fn query_warning_cold(
     options: &ResolvedOptions,
     query: &FastaRecord,
     search_skipped: bool,
+    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
 ) -> Vec<u8> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:173
     // RPSTBLASTN's results of a database of several volumes are merged, which keeps the
@@ -1689,8 +1783,8 @@ pub(super) fn query_warning(
     if options.merged_volumes() {
         return Vec::new();
     }
-    let empty_database = options.filtered_empty && !search_skipped;
-    if !query.sequence.is_empty() && !search_skipped && !empty_database {
+    let messages = query_messages(query, past_first, search_skipped, options.filtered_empty);
+    if messages.is_empty() {
         return Vec::new();
     }
     // The id and the title, cut as every program's query warning (`RecordNames::warning_query_id`).
@@ -1698,18 +1792,60 @@ pub(super) fn query_warning(
     let mut bytes = format!("Warning: [{}] ", options.app_name()).into_bytes();
     bytes.extend_from_slice(&id);
     bytes.extend_from_slice(b": ");
-    if search_skipped {
-        bytes.extend_from_slice(b"Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Please verify the query sequence(s) and/or filtering options ");
-    }
-    if query.sequence.is_empty() {
-        bytes.extend_from_slice(b"Sequence contains no data ");
-    }
-    if empty_database {
-        bytes.extend_from_slice(EMPTY_DATABASE_MESSAGE.as_bytes());
+    // Each message in LOSAT's words (`crate::wording::internal_names_bytes`: a read past an
+    // earlier record's end; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12), in this order.
+    for message in &messages {
+        bytes.extend_from_slice(&crate::wording::internal_names_bytes(message.as_bytes()));
         bytes.push(b' ');
     }
     bytes.push(b'\n');
     bytes
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
+/// The messages of a query's result in the order of its warning (`query_warning_cold`; BLAST
+/// XML's `Iteration_message`): the Karlin-Altschul message of a batch NCBI did not search, then
+/// the query's own (`report::query_warnings::messages_of`: the message of its set-up, a read
+/// past its earlier record's end (`past_first`) or a record without letters; a database that a
+/// list left empty, in a searched batch).
+#[cold]
+#[inline(never)]
+pub(super) fn query_messages(
+    query: &FastaRecord,
+    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
+    search_skipped: bool,
+    filtered_empty: bool,
+) -> Vec<String> {
+    let mut messages = Vec::new();
+    if search_skipped {
+        messages.push(INVALID_QUERY_MESSAGE.to_string());
+    }
+    messages.extend(messages_of(
+        &query.sequence,
+        QueryRead::Translated,
+        past_first,
+        true,
+        false,
+        filtered_empty && !search_skipped,
+    ));
+    messages
+}
+
+/// Whether a query can have a warning (`query_warning_cold`): a batch NCBI did not search, a list
+/// that left the database empty, a record without letters, or a read past an earlier record's end
+/// (`repeat`). The writers test it before they call `query_warning_cold`, with `repeat` true when
+/// the call has any query that repeats an earlier record's ids (`RepeatSlice::is_empty`), so a
+/// run without these tests no query further; `query_warning_cold` writes nothing for a query
+/// without messages (`query_messages`). A condition of a new warning goes here, so that every
+/// writer meets it.
+#[inline(always)]
+pub(super) fn query_may_warn(
+    options: &ResolvedOptions,
+    query: &FastaRecord,
+    search_skipped: bool,
+    repeat: bool,
+) -> bool {
+    repeat || search_skipped || options.filtered_empty || query.sequence.is_empty()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:123-135

@@ -318,7 +318,8 @@ fn for_each_batch(
     let requests = requests(
         matches!(data.shown, ShownSubjects::Fasta { .. }).then_some(data.subject_records),
         data.mask_lowercase,
-    );
+    )
+    .with_listing(data.shown.archive_listing());
     for span in spans.iter().cloned() {
         if span.is_empty() {
             continue;
@@ -342,7 +343,9 @@ fn for_each_batch(
                 if !intervals.is_empty() {
                     results_masks.push(MaskEntry {
                         id: records[offset].local_id.clone(),
-                        best: records[offset].believed().map(|ids| ids.best.clone()),
+                        best: records[offset]
+                            .seq_loc_believed()
+                            .map(|ids| ids.best.clone()),
                         frame: Frame::NotSet,
                         intervals,
                     });

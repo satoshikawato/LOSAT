@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for db_search_fixtures.py's limits on the runs it starts (no LOSAT binary is run).
+"""Tests for db_search_fixtures.py's limits on the runs it starts and its expectation of a run that fails a write
+(no LOSAT binary is run).
 
 No NCBI counterpart: the harness's process settings, not ported behavior."""
 from __future__ import annotations
@@ -61,6 +62,35 @@ class NoCoreDumpTests(unittest.TestCase):
         run = subprocess.run([sys.executable, "-I", "-c", script, str(TESTS)], capture_output=True, text=True,
                              timeout=60, preexec_fn=soft_core_zero)
         self.assertEqual(run.stdout, "True 6 False\n", run.stderr)
+
+
+class LosatEndTests(unittest.TestCase):
+    """The end of LOSAT's run of a row whose NCBI run ends with exit status 0 after a failed write (`losat_end`):
+    ` | losat-write-failure` and ` | losat-file-write-failure` (an `-out_pssm` file that cannot be opened)."""
+
+    ROW = {"row_id": "db.ps.asn.nodir.7", "kind": "ncbi",
+           "covers": "PS3; a file that cannot be opened | losat-file-write-failure"}
+    POST = b"Error: (802.5) [psiblast] CObjectOStream: error at byte 4093: stack is empty: write fault\n"
+
+    def test_a_pssm_file_that_cannot_be_written_ends_with_the_write_failure(self):
+        end = db_search_fixtures.losat_end
+        self.assertTrue(db_search_fixtures.losat_file_write_failure(self.ROW))
+        self.assertEqual(end(self.ROW, 0, b"report", self.POST),
+                         (6, b"report", self.POST + b"BLAST failed to write output\n", None))
+        # The flag is a part after the first ` | `, as `losat-write-failure`.
+        self.assertFalse(db_search_fixtures.losat_file_write_failure({"covers": "losat-file-write-failure"}))
+        # NCBI's run ending other than 0 is a problem of the row.
+        rc, _, err, problem = end(self.ROW, 255, b"report", self.POST)
+        self.assertEqual((rc, err), (255, self.POST))
+        self.assertEqual(problem, "losat-file-write-failure, but NCBI's exit status is 255, not 0")
+
+    def test_the_report_write_failure_and_unflagged_rows_keep_their_ends(self):
+        end = db_search_fixtures.losat_end
+        device = {"covers": "T6a | device: fsize=10 | losat-write-failure"}
+        self.assertEqual(end(device, 0, b"out", b"err"), (6, b"out", b"errBLAST failed to write output\n", None))
+        muted = {"covers": "f33 | losat-write-failure"}
+        self.assertEqual(end(muted, 0, b"out", b"err"), (6, b"out", b"err\n", None))
+        self.assertEqual(end({"covers": "PS3"}, 0, b"out", b"err"), (0, b"out", b"err", None))
 
 
 if __name__ == "__main__":

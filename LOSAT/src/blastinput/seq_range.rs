@@ -291,8 +291,8 @@ pub struct QueryInput {
     /// The 0-based position in the input of each searched query: NCBI's reader numbers
     /// the records it reads (`Query_<n>`), skipped ones too.
     pub ordinals: Vec<usize>,
-    /// The length of each record of the input, and whether it is skipped (its interval
-    /// starts more than one letter past its end).
+    /// The length of each record of the input as its batch counts it (`batches`), and whether it
+    /// is skipped (its interval starts more than one letter past its end).
     pub input_lengths: Vec<usize>,
     pub skipped: Vec<bool>,
     /// The length of the range as given (the tabular `qlen`), with `-query_loc`.
@@ -356,11 +356,11 @@ impl QueryInput {
     /// The query batches of the input with a fixed batch size: NCBI reads batches while
     /// records remain (`End` of the input is false), so a batch can hold only skipped records (NCBI then
     /// stops with `Empty CBlastQueryVector`, and no batch follows). A batch size of 0
-    /// reads no record: one empty batch. Each record counts its own letters: under
-    /// `-parse_deflines` NCBI's reader counts a record otherwise only where it repeats an id of
-    /// its scope (`query_batch::BatchCount`), and the run stops at the batch of the first such
-    /// record (`query_batch::QueryScopes::add_batch`), so the batches before it are NCBI's and the
-    /// program's loop (`query_batch::read_query_batches`) cuts that batch as NCBI does.
+    /// reads no record: one empty batch. Each record counts its `input_lengths`: its own letters,
+    /// but under `-parse_deflines`, once the program has read its batches
+    /// (`query_batch::read_query_batches`), a searched query that repeats an earlier record's ids
+    /// counts that record's letters, as NCBI's reader counts it (`query_batch::BatchCount`,
+    /// `query_batch::repeat_counted_input`), so that these batches are the reader's.
     pub fn batches(&self, batch_size: u32) -> Vec<RangedBatch> {
         let mut batches = Vec::new();
         let mut start = 0;

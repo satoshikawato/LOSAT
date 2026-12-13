@@ -1569,6 +1569,108 @@ fn a_log_name_is_read_on_windows_as_ncbi_reads_it() {
     }
 }
 
+/// `CreateAbsolutePath` on Windows (by NCBI's source, ncbifile.cpp:664-710; no Windows run): a
+/// disk's or a network path normalized; a name from a separator after the first 3 bytes of the
+/// working directory as it is (also where it cannot be read: the name alone); a relative name
+/// joined to the working directory and normalized; a name with a disk's ':' that is not a disk's
+/// path refused (`CFileException::eRelativePath`).
+#[test]
+fn a_name_is_made_absolute_on_windows_as_ncbi_makes_it() {
+    let absolute = |name: &str, cwd: &str| {
+        PathRules::Windows
+            .create_absolute_path(name.as_bytes(), || cwd)
+            .map(|path| String::from_utf8(path).unwrap())
+    };
+    let cwd = "C:\\w";
+    for (name, made) in [
+        ("/tmp/x/db", Some("C:\\/tmp/x/db")),
+        ("\\tmp\\x\\db", Some("C:\\\\tmp\\x\\db")),
+        ("\\tmp/x/db", Some("C:\\\\tmp/x/db")),
+        ("/tmp/x/db/", Some("C:\\/tmp/x/db/")),
+        ("/ db", Some("C:\\/ db")),
+        ("C:db", None),
+        ("C:sub\\db", None),
+        ("sub\\a:b", None),
+        ("//server/s/db", Some("\\\\server\\s\\db")),
+        ("C:/x/db", Some("C:\\x\\db")),
+        ("C:\\x\\..\\db\\", Some("C:\\db")),
+        ("sub/db", Some("C:\\w\\sub\\db")),
+        ("sub\\", Some("C:\\w\\sub")),
+        (" db\t", Some("C:\\w\\db")),
+        ("..\\..\\db", Some("C:\\..\\db")),
+    ] {
+        assert_eq!(absolute(name, cwd), made.map(String::from), "{name:?}");
+    }
+    // `GetCwd` gives "" (a working directory that cannot be read, or of 4095 UTF-16 units or
+    // more): the name from a separator as it is, a relative name normalized, still relative.
+    for (name, made) in [
+        ("/tmp/x/db", Some("/tmp/x/db")),
+        ("sub/./db", Some("sub\\db")),
+        ("C:db", None),
+    ] {
+        assert_eq!(absolute(name, ""), made.map(String::from), "{name:?}");
+    }
+}
+
+/// `CreateAbsolutePath` on Unix (ncbifile.cpp:664-710, 776-788): an absolute name normalized
+/// without following links; a relative one joined to the working directory with the C spaces at
+/// both ends cut (makeblastdb 2.17.0 printed "New DB name:   <cwd>/t" for `-out $'t\t'`, and
+/// "<parent>/sp/m" for `-out m` in a directory `sp `) and normalized; without a working directory
+/// (`GetCwd` gives "") the name normalized, still relative (makeblastdb 2.17.0 in a working
+/// directory of 4095 and of 4300 bytes printed "New DB name:   db" for `-out db`, line RL4's C6,
+/// 2026-12-10).
+#[test]
+fn a_name_is_made_absolute_on_unix_as_ncbi_makes_it() {
+    let absolute = |name: &str, cwd: &str| {
+        String::from_utf8(
+            PathRules::Unix
+                .create_absolute_path(name.as_bytes(), || cwd)
+                .expect("Unix's rules refuse no name"),
+        )
+        .unwrap()
+    };
+    for (name, made) in [
+        ("/a//b/./c/../d/", "/a/b/d"),
+        ("/a/b/..", "/a"),
+        ("/../a", "/a"),
+        ("/a/./", "/a"),
+        ("/", "/"),
+        ("/a/..", "/"),
+        ("C:db", "/w/C:db"),
+    ] {
+        assert_eq!(absolute(name, "/w"), made, "{name:?}");
+    }
+    for (cwd, name, made) in [
+        ("/w", "n", "/w/n"),
+        ("/w/", "n", "/w/n"),
+        ("/", "n", "/n"),
+        ("/w", "./sub/../n", "/w/n"),
+        ("/w", "../n", "/n"),
+        ("/w", "sub/", "/w/sub"),
+        ("/w", "/abs//n/", "/abs/n"),
+        ("/w", "t\t", "/w/t"),
+        ("/w", "\t/x", "/w/x"),
+        ("/w/sp ", "m", "/w/sp/m"),
+    ] {
+        assert_eq!(absolute(name, cwd), made, "{cwd:?} {name:?}");
+    }
+    for (name, made) in [
+        ("", ""),
+        ("n", "n"),
+        ("./n", "n"),
+        ("a/./b//c/", "a/b/c"),
+        ("a/../b", "b"),
+        ("a/..", "."),
+        ("../a/../../b", "../../b"),
+        (".", "."),
+        (".//a", ".//a"),
+        ("./a/../n\t", "n"),
+        ("\t/x", "/x"),
+    ] {
+        assert_eq!(absolute(name, ""), made, "{name:?}");
+    }
+}
+
 /// `CDir::GetCwd` reads a working directory of up to 4094 characters (`getcwd` with a buffer of
 /// 4095 bytes), and NCBI's free space is its `Uint8` product, modulo 2^64: 2^64 bytes free is none
 /// (line WQA's D11 round 3, 2026-11-20).

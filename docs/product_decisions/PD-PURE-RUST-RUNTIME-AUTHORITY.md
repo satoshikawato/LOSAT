@@ -1,5 +1,7 @@
 # Product Decision: Pure-Rust runtime authority
 
+New entries go into `PD-PURE-RUST-RUNTIME-AUTHORITY.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-PURE-RUST-RUNTIME-AUTHORITY`
 - Version: 1.2
 - Date: 2026-08-30 (1.0); 1.1 2026-09-02 (oracle line endings moved to Gate B of `PD-NCBI-PLATFORM-VARIANCE`); 1.2 2026-11-30 (approved exception 1, the `cleanup-blastdb-volumes.py` SIGXFSZ setting, Owner `Q-D2-XFSZ=A`)

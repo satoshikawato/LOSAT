@@ -1,0 +1,122 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), \"A greedy algorithm for aligning DNA sequences\", J Comput Biol 2000; 7(1-2):203-14.",
+      "search_target": {
+        "subjects": [
+          "a_l6k",
+          "a_mut_8pct",
+          "b_p6k",
+          "c_amb",
+          "d_mut_15pct",
+          "e_p2k"
+        ]
+      },
+      "params": {
+        "expect": 10,
+        "sc_match": 1,
+        "sc_mismatch": -2,
+        "gap_open": 0,
+        "gap_extend": 0,
+        "filter": "m;"
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "q1",
+            "query_title": "a",
+            "query_len": 100,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "a_l6k",
+                    "title": "exact slice of LC738875"
+                  }
+                ],
+                "len": 6000,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 185.785,
+                    "score": 100,
+                    "evalue": 2.79088e-50,
+                    "identity": 100,
+                    "query_from": 1,
+                    "query_to": 100,
+                    "query_strand": "Plus",
+                    "hit_from": 1001,
+                    "hit_to": 1100,
+                    "hit_strand": "Plus",
+                    "align_len": 100,
+                    "gaps": 0,
+                    "qseq": "TATGGGCTTGAACATTGTTAAGTACATATATCACTTATACTGAGGACTTCATGTGAGAATAATCACATTTATATACTTGAACATTTTAAAGTACGTGTAT",
+                    "hseq": "TATGGGCTTGAACATTGTTAAGTACATATATCACTTATACTGAGGACTTCATGTGAGAATAATCACATTTATATACTTGAACATTTTAAAGTACGTGTAT",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "a_mut_8pct",
+                    "title": "substitutions and indels"
+                  }
+                ],
+                "len": 6011,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 132.232,
+                    "score": 71,
+                    "evalue": 3.68767e-34,
+                    "identity": 89,
+                    "query_from": 2,
+                    "query_to": 99,
+                    "query_strand": "Plus",
+                    "hit_from": 1002,
+                    "hit_to": 1099,
+                    "hit_strand": "Plus",
+                    "align_len": 98,
+                    "gaps": 0,
+                    "qseq": "ATGGGCTTGAACATTGTTAAGTACATATATCACTTATACTGAGGACTTCATGTGAGAATAATCACATTTATATACTTGAACATTTTAAAGTACGTGTA",
+                    "hseq": "ATGGGAATGAACATTGCTAAGTACCTTTATCACTTATACTGAGGACTTCATGTGAGAATAATCACATTTATATACTGGCGCATTGTAAAGTACGTGTA",
+                    "midline": "|||||  ||||||||| ||||||| | ||||||||||||||||||||||||||||||||||||||||||||||||| |  |||| |||||||||||||"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 14,
+              "eff_space": 2358722,
+              "kappa": 0.46,
+              "lambda": 1.28,
+              "entropy": 0.85
+            }
+          },
+          {
+            "query_id": "q1",
+            "query_title": "a",
+            "query_len": 100,
+            "hits": [
+            ],
+            "stat": {
+              "hsp_len": 0,
+              "eff_space": 0,
+              "kappa": -1,
+              "lambda": -1,
+              "entropy": -1
+            },
+            "message": "q1 a:  q1 a: CSeqVector_CI: cannot locate segment at 100  No hits found"
+          }
+        ]
+      }
+    }
+  }
+]
+}

@@ -150,12 +150,15 @@ export interface FakeCountsFile {
 
 /**
  * A downloader that serves the files of a table by taxonomy ID, as the site does: the whole file,
- * or the rest of it for a `resume`. `cutAfter` ends the next download early (a cut connection).
+ * or the rest of it for a `resume`. `cutAfter` ends the next download early (a cut connection):
+ * the bytes that came are kept, as the browser's downloader keeps them.
  */
 export class FakeCountsDownloader implements CountsDownloader {
   readonly requests: CountsRequest[] = [];
   /** The result that the next download answers with, instead of the file. */
   next: CountsResult | undefined;
+  /** Ends the next download after this many bytes of its body (a cut connection). */
+  cutAfter: number | undefined;
 
   constructor(
     private readonly store: CountsStore,
@@ -175,15 +178,25 @@ export class FakeCountsDownloader implements CountsDownloader {
     const resumed = request.resume !== undefined && request.resume.lastModified === file.lastModified;
     const from = resumed ? request.resume!.savedBytes : 0;
     const start = { url: request.url, lastModified: file.lastModified, size: file.bytes.length, from };
+    const cutAfter = this.cutAfter;
+    this.cutAfter = undefined;
+    const end = cutAfter === undefined ? file.bytes.length : Math.min(file.bytes.length, from + cutAfter);
+    const cut: CountsResult = { ok: false, reason: 'unreachable', detail: 'the connection ended early' };
     const token = await this.store.beginCounts(request.taxid, start);
     onProgress({ bytes: from, total: file.bytes.length });
     if (token === undefined) {
+      // Nothing is kept: a cut leaves nothing to continue.
+      if (end < file.bytes.length) return cut;
       onProgress({ bytes: file.bytes.length, total: file.bytes.length });
       const copy: CountsCopy = { taxid: request.taxid, url: request.url, lastModified: file.lastModified, size: file.bytes.length, savedBytes: file.bytes.length, complete: true, savedAt: 0 };
       return { ok: true, copy, file: new File([file.bytes], 'wmasker.obinary'), kept: false };
     }
-    await this.store.appendCounts(token, file.bytes.slice(from));
-    onProgress({ bytes: file.bytes.length, total: file.bytes.length });
+    await this.store.appendCounts(token, file.bytes.slice(from, end));
+    onProgress({ bytes: end, total: file.bytes.length });
+    if (end < file.bytes.length) {
+      await this.store.closeCounts(token);
+      return cut;
+    }
     const saved = await this.store.finishCounts(token);
     return { ok: true, copy: saved.copy, file: saved.file!, kept: true };
   }

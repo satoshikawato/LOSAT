@@ -1,0 +1,107 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: kc12c kcp
+           20 sequences; 3,200 total letters
+
+
+
+<b>Query=</b> KCNAMEE q weak_name pos2
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb4 kc12c weak_name better                                           <a href=#kcb4>421</a>     2e-154
+<a title="Show report for KCNAMEE" href="https://www.ncbi.nlm.nih.gov/protein/KCNAMEE?report=genbank&log$=prottop&blast_rank=2&RID=" >KCNAMEE </a>q weak_name pos2                                              <a href=#KCNAMEE>255</a>     2e-90 
+
+
+>kcb4<a name=kcb4></a> kc12c weak_name better
+Length=200
+
+ Score = 421 bits (1082),  Expect = 2e-154, Method: Compositional matrix adjust.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+
+Query  1    CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEE  60
+            CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEE
+Sbjct  1    CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEE  60
+
+Query  61   SHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQH  120
+            SHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQH
+Sbjct  61   SHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQH  120
+
+Query  121  DLCQIVNHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNH  180
+            DLCQIVNHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNH
+Sbjct  121  DLCQIVNHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNH  180
+
+Query  181  DSAMYYESRFWNLPWPPEYV  200
+            DSAMYYESRFWNLPWPPEYV
+Sbjct  181  DSAMYYESRFWNLPWPPEYV  200
+
+
+><a title="Show report for KCNAMEE" href="https://www.ncbi.nlm.nih.gov/protein/KCNAMEE?report=genbank&log$=protalign&blast_rank=2&RID=0" >KCNAMEE</a><a name=KCNAMEE></a> q weak_name pos2
+Length=320
+
+ Score = 255 bits (652),  Expect = 2e-90, Method: Compositional matrix adjust.
+ Identities = 5/120 (4%), Positives = 15/120 (13%), Gaps = 0/120 (0%)
+
+Query  201  FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVC  260
+             F  N        L   + M ++ +     +      +         +            
+Sbjct  1    CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEE  60
+
+Query  261  RAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK  320
+                          +                                  + D+       
+Sbjct  61   SHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQH  120
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.139    0.517    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+  Database: kc12c kcp
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

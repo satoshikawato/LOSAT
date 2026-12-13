@@ -359,6 +359,7 @@ export interface KeeperCommand {
   readonly type: 'keep';
   readonly memory: WebAssembly.Memory;
   readonly maximumPages: number;
+  readonly guardCellsBase?: number;
   readonly signals: SharedArrayBuffer;
   readonly host: number;
 }

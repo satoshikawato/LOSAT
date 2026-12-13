@@ -200,14 +200,14 @@ pub(super) fn print_summary() {
         return;
     }
     let s = |c: &AtomicU64| load(c) as f64 / 1e9;
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] x_mb_lookup_build: {:.3}s (builds={} parallel={} once={})",
         s(&BUILD_NANOS),
         load(&BUILDS),
         load(&BUILDS_ON_POOL),
         load(&BUILDS_ONCE)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] x_mb_lookup_split: alloc={:.4}s loop={:.4}s pool_fill={:.4}s chain={:.4}s",
         s(&ALLOC_NANOS),
         s(&LOOP_NANOS),

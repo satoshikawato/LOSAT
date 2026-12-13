@@ -13,9 +13,9 @@
 //! outfmt 5) and finds a sequence again by its id, so of two queries with one id there it searches
 //! the first's letters twice, and it shows a database sequence with the id of such a query as that
 //! query (probe of 2026-10-30; per batch: series Q of line RG, Q1c, `query_batch::QueryScopes`).
-//! A query that repeats the earlier one as written (its defline and its letters) is the record that
-//! NCBI finds again, so LOSAT searches it as read (`query_batch::QueryScope::repeats_record`, line
-//! DBID item U1d); a repeat with other letters or another defline stays refused.
+//! A query whose Seq-ids repeat an earlier query of its scope (`query_batch::RepeatQuery`) is
+//! searched in that earlier record's letters (or invalidated past its end), as NCBI BLAST+ does;
+//! partial or split id matches and `psiblast` past-end repeats stay refused.
 //! When an id's accession names the other molecule (`named_molecule`), LOSAT reproduces NCBI's
 //! deterministic reading (`fasta_reader::reader::FastaReader::parse_data_line`, line RG-XT item X7-5).
 
@@ -152,7 +152,10 @@ impl BelievedIds {
         if let Some(id) = find_best(&self.ids, text_score) {
             label::bare(id, &mut out);
         }
-        String::from_utf8_lossy(&out).into_owned()
+        // `from_utf8_lossy` of the bytes, without a copy where they are UTF-8 (every id but one
+        // of bytes that are not).
+        String::from_utf8(out)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
     }
 }
 
@@ -313,22 +316,32 @@ impl SeenIds for HashSet<u64> {
 }
 
 /// LOSAT's refusal of the ids of a record, or `None`: an id that a record of the role read before
-/// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`, which does not
-/// ask for a query that repeats its earlier record as written, `QueryScope::repeats_record`: the
-/// refusal names a repeat with other letters or another defline). The readers
-/// refuse what `refused_id` refuses first. An accession with a version and the same accession without one
-/// count as one id for two subjects, and in BLASTN two queries (`dropin-survey-20261029/DI7/
-/// DECISIONS.md` 11, 12). Adds the ids to `seen`, each after its checks (its own keys answer none
-/// of them). A record of the other role is `crate::seqid::id_scope::IdScope::add_record`'s.
+/// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`, which follows
+/// full-id repeats via `RepeatQuery` and refuses partial or split id matches and `psiblast`
+/// past-end repeats). The readers
+/// refuse what `refused_id` refuses first. A name with and without an accession count as one id
+/// for two records, and so do an accession with a version and the same accession without one for
+/// two subjects and in BLASTN two queries (`dropin-survey-20261029/DI7/DECISIONS.md` 11, 12):
+/// these two weak families are refused, but in a run that writes the archive (`archive`). Adds the
+/// ids to `seen`, each after its checks (its own keys answer none of them). A record of the other
+/// role is `crate::seqid::id_scope::IdScope::add_record`'s.
 /// `program`: the program whose rules of the queries' scope apply (BLASTN's, PSIBLAST's); `name`:
 /// the name in the refusal (`program`'s, or the running application's where it runs another
-/// program's strategy).
+/// program's strategy). `archive`: the subjects of a run that writes the archive (`-outfmt 11`),
+/// whose list answers both weak families (the record that the scope finds weakly among those read
+/// before, `report::db_subject::archive_listed`; probes of line DBID item s7wk-a11,
+/// `blastdb-ids-20261021/R/ad70/a11/i2/probe/` s_v2 to s_v4, n_v4 of BLASTN, which writes no
+/// warning there, and `R/ad72/a11/fix1/probe/` nd to n2, a name with and without an accession in
+/// either order): they are not refused here. The library's reader, which reads before it knows
+/// the formats, reads them so too, and its search checks the records again with `archive` false
+/// where it writes another format (`api::input::check_subject_id_families`).
 pub(crate) fn duplicate_id(
     ids: &[ParsedSeqId],
     seen: &mut impl SeenIds,
     role: &str,
     program: &str,
     name: &str,
+    archive: bool,
 ) -> Option<anyhow::Error> {
     let fasta = |id: &ParsedSeqId| {
         let mut out = Vec::new();
@@ -337,20 +350,15 @@ pub(crate) fn duplicate_id(
     };
     // Where two queries are in one scope (`query_batch::QueryScopeSpan`): psiblast's batches
     // hold one query, after each of which NCBI's formatter empties the scope against a database
-    // (`CBlastFormat::ResetScopeHistory`), so only `-subject` keeps two, where NCBI BLAST+ 2.17.0
-    // searches the first's letters for both or crashes (review of RG Q1, S1; series Q, Q1c; review
-    // 5 of line WQA D10, L3: g2a with `-subject` exits 1 with the reader's error after two searched
-    // batches, g2b crashes, exit 139).
+    // (`CBlastFormat::ResetScopeHistory`), so only `-subject` and outfmt 5 keep two, where NCBI
+    // BLAST+ 2.17.0 searches the first's letters for both or crashes (review of RG Q1, S1; series
+    // Q, Q1c; review 5 of line WQA D10, L3: g2a with `-subject` exits 1 with the reader's error
+    // after two searched batches, g2b crashes, exit 139; probe 4 of line RG-KB item 7d: a repeat
+    // read past its earlier record's end crashes with `-subject` and with `-db` in outfmt 5).
     let scope = match (role, program) {
-        ("query", "PSIBLAST") => " with -subject",
+        ("query", "PSIBLAST") => " with -subject or outfmt 5",
         ("query", _) => " in one query batch, or in any with -subject or outfmt 5",
         _ => "",
-    };
-    // A query that repeats its earlier record as written is not refused (`QueryScopes`).
-    let differs = if role == "query" {
-        ", but other letters or another defline"
-    } else {
-        ""
     };
     let mut keys = Vec::new();
     for id in ids {
@@ -359,18 +367,23 @@ pub(crate) fn duplicate_id(
         if keys.iter().any(|&key| seen.holds(key)) {
             let why = match (role, program) {
                 ("query", "PSIBLAST") => {
-                    "NCBI BLAST+'s psiblast searches the letters of the first for both, or crashes"
+                    "NCBI BLAST+'s psiblast crashes where a repeat reads past its earlier record's \
+                     end, or its scope picks among partial or split id matches"
                 }
-                ("query", _) => {
-                    "NCBI BLAST+'s scope holds both and searches the letters of the first for both"
-                }
+                ("query", _) => "NCBI BLAST+'s scope picks among partial or split id matches",
                 _ => "NCBI BLAST+ shows the first for both",
             };
             return Some(anyhow::anyhow!(
-                "two {role} records have the Seq-id {} under -parse_deflines{scope}{differs} \
-                 ({why}); this is not supported by LOSAT's {name}",
+                "two {role} records have the Seq-id {} under -parse_deflines{scope} ({why}); this \
+                 is not supported by LOSAT's {name}",
                 fasta(id)
             ));
+        }
+        // The two weak families below (a name with and without an accession, an accession with
+        // and without a version): the archive's list answers them for subjects (`archive`).
+        if role == "subject" && archive {
+            seen.add_id(id, &keys);
+            continue;
         }
         if seen.has_other_name_kind(id) {
             return Some(anyhow::anyhow!(

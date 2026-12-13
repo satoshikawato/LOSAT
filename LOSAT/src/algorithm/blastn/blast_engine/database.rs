@@ -738,7 +738,7 @@ impl BlastnDatabase {
             ordinals,
             &reported,
             parsed,
-            self.program,
+            (self.program, true),
         )
     }
 
@@ -1896,7 +1896,7 @@ pub(super) fn x_tb_range_print_summary() {
         return;
     }
     let [ranged, fenced, bases, in_ranges] = X_TB_RANGE_COUNTS.each_ref().map(|c| c.load(Relaxed));
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[X_BNTBRANGE] sequences in ranges {ranged}, traced again whole {fenced}, bases {bases}, in ranges {in_ranges}"
     );
 }
@@ -1961,10 +1961,11 @@ impl BlastnDatabase {
         hit_lists: &mut [Option<BlastnHitList>],
         (titles, posts): (&mut DatabaseTitles, &mut crate::report::diag_log::Posts),
         prefetch: bool,
+        hits_only: bool,
     ) -> Result<()> {
         let aligned = drop_unaligned(self, hit_lists);
         let earlier = shared::EarlierUtf8::of_batch(0, fetched, aligned);
-        let read = read_titles(self, hit_lists, earlier, titles);
+        let read = read_titles(self, hit_lists, earlier, titles, hits_only);
         let first = shared::Utf8Read::of_read(&read, Option::as_ref);
         let warning =
             shared::Utf8Read::post_of(first, &self.db, self.taxdb.prefix("blastn").as_deref());
@@ -2043,6 +2044,7 @@ pub(super) fn read_titles(
     hit_lists: &[Option<BlastnHitList>],
     earlier: shared::EarlierUtf8,
     titles: &mut DatabaseTitles,
+    hits_only: bool,
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
     headers.note_earlier(earlier);
@@ -2055,7 +2057,13 @@ pub(super) fn read_titles(
             if titles.contains_key(&hsp_list.oid) {
                 continue;
             }
-            let title = shared::read_header(&headers, hsp_list.oid, query, database.program)?;
+            // The search of the repeats of `-filtering_db` (`hits_only`) has no data loader: its
+            // titles are read without the lookup of their Seq-ids (no id index is opened).
+            let title = if hits_only {
+                shared::read_header_without_lookup(&headers, hsp_list.oid, query, database.program)
+            } else {
+                shared::read_header(&headers, hsp_list.oid, query, database.program)
+            }?;
             titles.insert(hsp_list.oid, title);
         }
     }
@@ -2143,15 +2151,19 @@ pub(super) fn prefetch_format(output_formats: &[BlastnOutputFormat]) -> shared::
 pub(super) type LoadedBefore<'a> = shared::LoadedBefore<'a, Option<BlastnHitList>>;
 
 pub(super) fn seq_aligns_of(hit_lists: &[Option<BlastnHitList>], gapped: bool) -> usize {
-    hit_lists
-        .iter()
-        .flatten()
-        .flat_map(|hit_list| {
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            &hit_list.hsplist_array[..count]
-        })
+    seq_align_lists(hit_lists)
         .map(|hsp_list| shared::subject_seq_aligns(hsp_list.hsps.len(), gapped))
         .sum()
+}
+
+/// The HSP lists of the final hit lists `hit_lists` (by query) that make Seq-aligns, in the
+/// reports' order: the one walk of them for the count of the batches' prefetch (`seq_aligns_of`)
+/// and the reads of the `-subject` records in NCBI's order (`db_subject::SeqAlignReads`,
+/// `run::write_reports_untimed`).
+pub(super) fn seq_align_lists(
+    hit_lists: &[Option<BlastnHitList>],
+) -> impl Iterator<Item = &BlastnHspList> {
+    hit_lists.iter().flat_map(shown_lists)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
@@ -2836,8 +2848,9 @@ pub(super) fn reported_subjects(
                 let taxdb = shown.pairwise && *taxdb_found.get_or_init(|| db.taxdb_found());
                 let shown = reads.shown(shown, ordinal);
                 let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
+                let (load, seen_by_scope) = loads.load_seen(ordinal as usize, finds.every);
                 let shown_bioseq = holders.shown(
-                    &loads,
+                    loads.merged(),
                     ordinal as usize,
                     (ordinal, subject),
                     (shown.holder_tables, finds),
@@ -2846,7 +2859,7 @@ pub(super) fn reported_subjects(
                 let written = crate::report::shown_bioseq::Written::of(
                     shown_bioseq.as_ref(),
                     (ordinal, subject),
-                    || loads.load_seen(ordinal as usize, finds.every),
+                    || load,
                 );
                 shared::check_reported_parsed(
                     db,
@@ -2860,7 +2873,7 @@ pub(super) fn reported_subjects(
                         lookups,
                         loads.prefetched_batches(ordinal as usize),
                     ),
-                    written.seen_by_scope(finds.every),
+                    written.seen_by_scope(seen_by_scope),
                     database.program,
                 )?;
                 (

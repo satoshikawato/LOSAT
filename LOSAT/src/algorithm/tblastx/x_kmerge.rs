@@ -540,7 +540,7 @@ pub(super) fn merge_subject(x_units: XSubjectUnits, inp: &XSubject<'_>) -> Vec<U
 pub(super) fn print_summary() {
     let load = |c: &AtomicU64| c.load(AtomicOrdering::Relaxed);
     if on() && std::env::var_os("LOSAT_X_STATS").is_some() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] TBXKMERGE subjects={} chunks={} tie_runs={} k1_fallback={} frame_unsorted={}",
             load(&KM_SUBJECTS),
             load(&KM_CHUNKS),

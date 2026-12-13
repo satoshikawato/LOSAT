@@ -1015,7 +1015,7 @@ mod par {
     }
 
     fn print_timing(counts: &SwC0Counts) {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_bpredopar: matches={} jobs={} windows={} split=0 ended={} skipped={} wasted={} par_s={:.6} replay_s={:.6}{} turned={} continued={} cont_stop=0 cont_ahead=0 cont_bound=0 carried_max=0",
             counts.matches,
             counts.jobs,

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "d_x3",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "fa/d_x3.fa",
+  "number-of-letters": 15783,
+  "number-of-sequences": 202,
+  "last-updated": "2026-12-06T22:40:00",
+  "number-of-volumes": 1,
+  "bytes-total": 95726,
+  "bytes-to-cache": 17690,
+  "files": [
+    "d_x3.pdb",
+    "d_x3.phr",
+    "d_x3.pin",
+    "d_x3.pog",
+    "d_x3.pos",
+    "d_x3.pot",
+    "d_x3.psq",
+    "d_x3.ptf",
+    "d_x3.pto"
+  ]
+}

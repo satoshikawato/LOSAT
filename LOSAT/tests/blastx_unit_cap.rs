@@ -376,7 +376,8 @@ fn a_split_query_gives_the_report_without_the_switches() {
 /// equals that of `=0` (K = 8: no cap at 4 threads) and of all the switches off, for several query
 /// batches and for a split query. Its own K holds with any number of subjects: one subject at 4
 /// threads and 8 subjects at 16 threads are capped at K = 1 too (no `ceil(threads / subjects)`
-/// clause for this table: Owner, 2026-11-14).
+/// clause for this table: Owner, 2026-11-14). The switch holds the compressed lookup table's units
+/// the same way since 2026-11-30 (Owner; `tests/blastx_fast_flat.rs`).
 #[test]
 fn four_letter_tables_give_the_report_without_their_cap() {
     let dir = temp_dir("w4");

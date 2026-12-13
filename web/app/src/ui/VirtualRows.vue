@@ -69,16 +69,41 @@ const positions = computed(() => {
 });
 
 /**
- * Scrolls the list so that the row at `position` is in view. False when the list is not shown
- * (`display: none`), where scrolling has no effect.
+ * Whether the list had a box at the last resize: a list in a tab that `v-show` hid has none, and
+ * scrolling it has no effect.
+ */
+let shown = false;
+/**
+ * Scrolls the list to `top` (px). The rows of the new place are drawn first, and the box is
+ * scrolled in the same update, right after they are drawn, so that the rows are drawn once and
+ * the page is laid out once, with the rows that the box will show. Nothing is read here: the
+ * box's scroll event tells where the box went. A list that has no box (hidden in the same update)
+ * does not scroll and keeps `top`, where it is drawn when it is shown.
+ */
+let scrollTarget: number | undefined;
+const scrollRequests = ref(0);
+function scrollTo(top: number): void {
+  scrollTop.value = top;
+  scrollTarget = top;
+  scrollRequests.value++;
+}
+watch(
+  scrollRequests,
+  () => {
+    if (scrollTarget !== undefined && viewport.value !== undefined) viewport.value.scrollTop = scrollTarget;
+    scrollTarget = undefined;
+  },
+  { flush: 'post' },
+);
+/**
+ * Scrolls the list so that the row at `position` is in view, from the place where the list is
+ * (no layout is read). False when the list is not shown (`display: none`).
  */
 function revealPosition(position: number): boolean {
-  const element = viewport.value;
-  if (element === undefined || element.clientHeight === 0) return false;
+  if (viewport.value === undefined || !shown) return false;
   const top = position * props.rowPx;
-  if (top < element.scrollTop) element.scrollTop = top;
-  else if (top + props.rowPx > element.scrollTop + heightPx.value) element.scrollTop = top + props.rowPx - heightPx.value;
-  scrollTop.value = element.scrollTop;
+  if (top < scrollTop.value) scrollTo(top);
+  else if (top + props.rowPx > scrollTop.value + heightPx.value) scrollTo(top + props.rowPx - heightPx.value);
   return true;
 }
 /** The selected row could not be brought into view while the list was not shown (WA2-SC-01). */
@@ -89,7 +114,8 @@ function revealSelected(): void {
   if (position === undefined || position < 0) return;
   revealPending = !revealPosition(position);
 }
-watch(() => [props.revealKey, props.count] as const, revealSelected, { flush: 'post' });
+// The watchers that scroll run before the rows are drawn, so that the rows are drawn at their new place.
+watch(() => [props.revealKey, props.count] as const, revealSelected);
 // Another selection, order or set of rows (a view filter): Tab stops at the selected row again.
 watch(
   () => [props.revealKey, props.orderKey, props.count] as const,
@@ -100,20 +126,12 @@ watch(
 );
 watch(
   () => props.orderKey,
-  () => {
-    if (viewport.value === undefined) return;
-    viewport.value.scrollTop = 0;
-    scrollTop.value = 0;
-  },
-  { flush: 'post' },
+  () => scrollTo(0),
 );
 watch(
   () => props.count,
   () => {
-    if (viewport.value !== undefined && viewport.value.scrollTop > props.count * props.rowPx) {
-      viewport.value.scrollTop = 0;
-      scrollTop.value = 0;
-    }
+    if (scrollTop.value > props.count * props.rowPx) scrollTo(0);
   },
 );
 
@@ -205,24 +223,20 @@ function measureGutter(): void {
 }
 watch(() => props.count, measureGutter, { flush: 'post' });
 /**
- * Whether the list was shown at the last resize. A list in a tab that `v-show` hid is drawn
- * again with its selected row in view when the selection changed meanwhile (WA2-SC-01), else
- * where it was.
+ * A list shown again (a list in a tab that `v-show` hid, which lost its scroll position with its
+ * box) is drawn where it was, and with its selected row in view when the selection changed
+ * meanwhile (WA2-SC-01).
  */
-let shown = false;
 function onResize(): void {
   measureGutter();
   const element = viewport.value;
   if (element === undefined) return;
-  const visible = element.clientHeight > 0;
-  if (visible && !shown) {
-    if (revealPending) revealSelected();
-    else {
-      element.scrollTop = scrollTop.value;
-      scrollTop.value = element.scrollTop;
-    }
-  }
-  shown = visible;
+  const was = shown;
+  shown = element.clientHeight > 0;
+  if (!shown || was) return;
+  element.scrollTop = scrollTop.value;
+  scrollTop.value = element.scrollTop;
+  if (revealPending) revealSelected();
 }
 let observer: ResizeObserver | undefined;
 onMounted(() => {

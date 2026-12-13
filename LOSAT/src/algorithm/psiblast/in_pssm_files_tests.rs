@@ -99,6 +99,7 @@ fn the_ascii_pssm_letters_are_defined_for_ncbistdaa_residues_only() {
         object: file_pssm,
         computed: false,
         valid: true,
+        ascii_refusal: None,
     };
     let error = written_back_refusal(&file, &request(false, true)).unwrap_err();
     assert!(error.to_string().contains("memory it never set"), "{error}");
@@ -176,6 +177,7 @@ fn rounds_input_keeps_the_id_and_refuses_what_ncbi_writes_otherwise() {
             object,
             computed,
             valid: true,
+            ascii_refusal: None,
         }
     };
     let refusal = |input: InPssmRounds| input.refuse_written_back().map(|()| input);
@@ -247,6 +249,22 @@ fn rounds_input_keeps_the_id_and_refuses_what_ncbi_writes_otherwise() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("informationContent"), "{error}");
+    // A PSSM with scores whose query value NCBI's ASCII PSSM reads and LOSAT refuses at the query
+    // set-up (`InPssmFile::ascii_refusal`; line WQA D48, review r3 M1 and L1): the ASCII PSSM is
+    // refused before any file, the ASN.1 PSSM is written back before the set-up's stop.
+    let at_set_up = || {
+        let mut stopped = file(vec![], false, true);
+        stopped.ascii_refusal = Some("the ASCII PSSM's refusal".to_string());
+        stopped
+    };
+    let error = refusal(rounds_input(at_set_up(), &request(true, true)))
+        .unwrap_err()
+        .to_string();
+    assert_eq!(error, "the ASCII PSSM's refusal");
+    assert!(refusal(rounds_input(at_set_up(), &request(true, false)))
+        .unwrap()
+        .object
+        .is_some());
 }
 
 // The review of PS5b, N1 and S1: a longer `weightedResFreqsPerPos` is read as NCBI's
@@ -330,7 +348,7 @@ fn a_file_pssm_without_information_content_prints_the_short_form() {
     row[1] = 4;
     row[0] = BLAST_SCORE_MIN;
     with_computed_scores(&mut object, &[row], GAPPED, 11, 1);
-    let text = String::from_utf8(ascii_pssm(&object)).unwrap();
+    let text = String::from_utf8(ascii_pssm(&object).bytes).unwrap();
     let expected = "\nLast position-specific scoring matrix computed\n           A  R  N  D  C  Q  E  G  H  I  L  K  M  F  P  S  T  W  Y  V\n    1 M    4 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 \n\n                      K         Lambda\nPSI Ungapped         0.0000     0.0000\nPSI Gapped           0.0425     0.2670\n";
     assert_eq!(text, expected);
 }

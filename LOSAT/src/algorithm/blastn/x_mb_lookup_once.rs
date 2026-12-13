@@ -146,10 +146,8 @@
 //! , which turns this fill off anyway): the prefault round
 //! (scheduling only), the form of LOSAT_X_DISCLUTPAR's round (`x_disc_lookup_par.rs`, "The
 //! prefault round") for the one array here. Between phases A and B of the first chunk (in
-//! processing order), when that chunk has at least `PREFAULT_MIN_WORDS_PER_PAGE` positions per
-//! 1,024 cells (4 KiB) of `hashtable` (`prefault_gate`), a set of P jobs writes 0 to one element of
-//! each page of `hashtable` that
-//! holds the cell of a word of that chunk: the readers mark in phase A the page of every word's
+//! processing order), whatever its number of positions, a set of P jobs writes 0 to one element of
+//! each page of `hashtable` that holds the cell of a word of that chunk: the readers mark in phase A the page of every word's
 //! cell, in bits of their own (`PageBits`); the calling thread ORs them; toucher `j` writes 0 to
 //! the middle element of each marked page whose middle element lies in a block of owner `j` (one
 //! job per page). Phase B writes the cell of every word, so a marked page is a page the fill
@@ -173,14 +171,18 @@
 //! anyway. It does not keep to whole 2 MiB regions (LOSAT_X_DISCLUTPAR's round does, for its
 //! discontiguous tables of fixed width): the width of this table grows with the query
 //! (`choose_na_lookup_table`: 4^11 cells from 8,500 table entries, 4^12 from 300,000 for word sizes
-//! above 12), so where the round runs nearly every page is written, and three E. coli genomes
-//! complete no 2 MiB region of a 4^12 table in a first chunk of 163,840 positions (6 of 32 in one
-//! of 2^19) while they leave 9 of its 16,385 pages unwritten in 2,000,000. Under transparent huge
-//! pages (`enabled=always`) a first write can map a whole 2 MiB page where the loop's first read
-//! maps the huge zero page; such a page holds marked pages and at most the pages of the table that
-//! no word of the whole fill writes (on this WSL machine, THP `always`, megablast of 5 kb to 4.6 Mb of
-//! MG1655 against LC738868 at 8 threads kept its max RSS within 0.4 MiB of the fill without the
-//! round). Memory: with the round, the readers' marks, one bit per page per reader on whole cache
+//! above 12), so a query writes most of the pages of its table (8,500 words at random leave about
+//! 13 % of the 4,096 pages of a 4^11 table unwritten), and three E. coli genomes complete no 2 MiB
+//! region of a 4^12 table in a first chunk of 163,840 positions (6 of 32 in one of 2^19) while they
+//! leave 9 of its 16,385 pages unwritten in 2,000,000. Under transparent huge pages
+//! (`enabled=always`) a first write can map a whole 2 MiB page where the loop's first read maps the
+//! huge zero page; such a page holds marked pages and at most the pages of the table that no word
+//! of the whole fill writes, so the round can add at most those pages to max RSS (about 2 MiB of a
+//! 4^11 table's 16 MiB for a query of 8,500 words, less for longer ones; nothing under THP
+//! `madvise` or `never`, where no such huge page is mapped). On this WSL machine (THP `always`)
+//! megablast of 5 kb to 4.6 Mb of MG1655 against LC738868 at 8 threads kept its max RSS within
+//! 0.4 MiB of the fill without the round. The round runs on every first chunk, however few its
+//! positions. Memory: with the round, the readers' marks, one bit per page per reader on whole cache
 //! lines (576 bytes per reader at 4^11 cells and 2,112 at 4^12 for a table that starts 16 bytes into
 //! a page, as glibc's mapped blocks do, 512 and 2,048 for a page-aligned one: 33 KiB at P = 16, 526
 //! KiB at 255), freed at the end of the fill, and their OR (one row), freed after the round; in
@@ -197,7 +199,7 @@
 
 use super::x_disc_lookup_par::{
     middle, page_offset, pages_of, touch, PageBits, SharedBits, TouchLog, HASHTABLE,
-    PAGE_ELEMS_SHIFT, PREFAULT_MIN_WORDS_PER_PAGE,
+    PAGE_ELEMS_SHIFT,
 };
 use super::x_mb_lookup_par::{
     flush_private, lines_capacity, plan, timing_on, Copies, Line, Private, Shared, SharedTables,
@@ -639,9 +641,8 @@ impl Fill<'_, '_, '_> {
         }
     }
 
-    /// The prefault round (module documentation; between phases A and B of the first chunk only, and
-    /// only when that chunk has at least `PREFAULT_MIN_WORDS_PER_PAGE` positions per page of
-    /// `hashtable`, `fill_chunked`), toucher `j`: writes 0 to the middle element of each page in
+    /// The prefault round (module documentation; between phases A and B of the first chunk only,
+    /// `fill_chunked`), toucher `j`: writes 0 to the middle element of each page in
     /// `marked` (the OR of the readers' marks, by page of `hashtable`) whose middle element lies in
     /// a block of owner `j`, so that phase B finds the page mapped. A marked page holds the cell of a
     /// word of the first chunk, which phase B writes; no phase B has run, so the element holds the 0
@@ -1165,18 +1166,6 @@ pub(super) fn fill(
     )
 }
 
-/// No NCBI counterpart (scheduling only): whether a first chunk of `first` positions runs the prefault
-/// round (LOSAT_X_MBLUTPREFAULT) on a table of `cells` cells: at least `PREFAULT_MIN_WORDS_PER_PAGE`
-/// positions per 1,024 cells (4 KiB), counted on the table's size, not on the pages it spans, so
-/// that the allocation's offset in its first page (16 bytes for glibc's mapped blocks, 0 for a
-/// page-aligned one) does not move the boundary: 131,072 positions for 4^12 cells, the first chunk
-/// of 4 workers (`chunk_positions`). With LOSAT_X_MB24 `cells` is the words of the 3-byte cells
-/// (1,024 to a page): 98,304 positions for 4^12 cells.
-fn prefault_gate(first: usize, cells: usize) -> bool {
-    first > 0
-        && first >= PREFAULT_MIN_WORDS_PER_PAGE.saturating_mul((cells >> PAGE_ELEMS_SHIFT).max(1))
-}
-
 /// `fill` with the chunk size, LOSAT_X_MBLUTPREFAULT (`prefault`) and LOSAT_X_MBONCEBAR (`bar`)
 /// given (the tests take others).
 #[allow(clippy::too_many_arguments)]
@@ -1245,16 +1234,15 @@ fn fill_chunked(
         };
         (c * chunk, total.min((c + 1) * chunk))
     };
-    // The prefault round runs in the first chunk (of the processing order) only, and only when
-    // that chunk has at least `PREFAULT_MIN_WORDS_PER_PAGE` positions per 4 KiB of `hashtable`
-    // (`prefault_gate`); without it the readers' marks have no rows. (The words of `hashtable`:
-    // its cells, or with LOSAT_X_MB24 the words that hold them.)
+    // The prefault round runs in the first chunk (of the processing order) only, whatever its
+    // number of positions (`total > 0`, so the chunk has one); without it the readers' marks have
+    // no rows. (The pages of `hashtable`: of its cells, or with LOSAT_X_MB24 of the words that hold
+    // them.)
     let offset = page_offset(shared.hashtable.ptr);
     let pages = pages_of(offset, shared.hashtable.len);
-    let (first_start, first_end) = bounds(0);
-    let round_on = prefault && prefault_gate(first_end - first_start, shared.hashtable.len);
-    if prefault {
-        crate::utils::xreach::x_reach!("LOSAT_X_MBLUTPREFAULT", round_on);
+    let round_on = prefault;
+    if round_on {
+        crate::utils::xreach::x_reach!("LOSAT_X_MBLUTPREFAULT", true);
     }
     let mut marks = PageBits::new(if round_on { pages } else { 0 }, parts);
     let touched = Slots(

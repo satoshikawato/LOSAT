@@ -3985,8 +3985,8 @@ Scheduling (each value computed by one thread with the original function; order 
   megablast lookup table; in the strict set since 2026-10-19 (perf/mb-fill-prefault, evidence at the end of this
   entry): on unless it is `0`) a prefault
   round before the fill's first update (`blastn/x_mb_lookup_once.rs`, the form of `LOSAT_X_DISCLUTPAR`'s round below,
-  page by page): when the first chunk of the processing order has at least 8 positions per 1,024 cells of the table
-  (131,072 for 4^12 cells, the first chunk of 4 threads), its readers mark the 4 KiB page of each word's cell, and the
+  page by page): in the first chunk of the processing order, however few its positions, its readers mark the 4 KiB
+  page of each word's cell, and the
   fill's threads write 0 to the middle element of each marked page (one thread per page, the owner of that element's
   block) before any cell is updated. The update reads a cell before it writes it, so without the round a fresh page is
   first mapped to the kernel's zero page and then copied on write, which flushes its entry from the TLBs of every other
@@ -4016,7 +4016,11 @@ Scheduling (each value computed by one thread with the original function; order 
   round too (NCBI with `-subject` does not split by queries and stays at 183 MiB for E. coli and 356 for the cDNAs at
   1-16 threads), because of the slots, not of the round. On this WSL machine (THP `always`) megablast of 5 kb to 4.6
   Mb of MG1655 against LC738868 at 8 threads kept its max RSS within 0.4 MiB of the fill without the round, at 0.57-0.86
-  of the time from 150 kb on.
+  of the time from 150 kb on. Until 2026-12-13 (perf/paud-d1b-mboncebar) the round ran only where the first chunk had at
+  least 8 positions per 1,024 cells of the table; that rule was folded, and the round runs on every first chunk. Under
+  THP `always` a first write can map a whole 2 MiB page, so a sparse first chunk can add to max RSS at most the pages of
+  the table that no word of the fill writes (about 2 MiB of a 4^11 table's 16 MiB for a query of 8,500 words); under
+  THP `madvise` (the workstation) nothing.
 - `LOSAT_X_MBONCEBAR=1` (BLASTN wherever the read-once fill of `LOSAT_X_MBLUTONCE` builds the contiguous megablast
   lookup table on a pool; in the strict set since its PR (perf/paud-d1b-mboncebar): on unless it is `0`) the fill's
   phases as one `rayon::broadcast` (`blastn/x_mb_lookup_once.rs`, module documentation "One broadcast"): on a pool of
@@ -4052,8 +4056,7 @@ Scheduling (each value computed by one thread with the original function; order 
   the next cell's byte, and write a link as one 4-byte store whose fourth byte, the next element's first, is not written
   yet (the words come in increasing order of offset); the pool fills (PAIRPAR's and `LOSAT_X_MBLUTONCE`'s) read and write
   every element as exactly its 3 bytes, since the next cell or offset may be another worker's; the prefault round of
-  `LOSAT_X_MBLUTPREFAULT` marks the pages of a cell's first and last byte (12,289 pages of a 4^12 table, at least 98,304
-  positions in the first chunk). The heads are the batch loop's kept table (`LOSAT_X_MBLUTKEEP`) read as bytes: a build
+  `LOSAT_X_MBLUTPREFAULT` marks the pages of a cell's first and last byte (12,289 pages of a 4^12 table). The heads are the batch loop's kept table (`LOSAT_X_MBLUTKEEP`) read as bytes: a build
   takes its first 12,582,913 words; after a 4-byte 4^12 build in the same loop the keep holds the 64 MiB table, and the
   3-byte builds use its start. The readers (`for_each_hit`, `contains_hit`, `count_hits`) find a 3-byte table behind the
   bounds check of the head that already sends the CSR tables of `LOSAT_X_BNCSR` elsewhere, so the scans of 4-byte tables

@@ -2700,7 +2700,11 @@ pub(super) fn refuse_unreportable(
     let own_found = database
         .and(listed_titles.as_ref())
         .filter(|_| finds_queries);
-    let found_at = |query: usize, rank: usize| own_found?.found_at(query, rank);
+    let found_at = |query: usize, rank: usize| {
+        let titles = own_found?;
+        let (bioseq, own) = titles.found_at(query, rank)?;
+        Some((bioseq, own, titles.alignment_id_text(rank)))
+    };
     let found_records = |q_idx: usize| {
         HeldLetters::found_section_records(
             q_idx,

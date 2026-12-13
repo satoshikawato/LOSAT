@@ -2008,7 +2008,7 @@ fn pairwise_hits(
 fn found_query_rows(
     found: &crate::report::shown_bioseq::FoundBioseq,
     (query, query_offset): (&[u8], usize),
-    (q_start, q_end, s_start, s_end): (i32, i32, i32, i32),
+    (q_start, q_end, s_start, s_end): (i32, i32, SubjectPos, SubjectPos),
     plus: bool,
     ops: &[GapEditOp],
     display: crate::algorithm::tblastx::report::DisplayCode,

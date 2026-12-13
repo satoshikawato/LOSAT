@@ -7,7 +7,7 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:354
 
 use super::rows::PssmRows;
-use crate::algorithm::blastp::gapalign::{
+use crate::algorithm::aa::gapalign::{
     adjust_subject_range, gap_dp_reserve_band, gap_dp_reserve_initial, BlastGapDp,
 };
 use crate::common::GapEditOp;

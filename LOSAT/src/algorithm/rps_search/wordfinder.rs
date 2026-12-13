@@ -25,7 +25,7 @@ use super::scan::{
 };
 use super::score_rows::{PackedIndex, PackedScoreRows, SharedScoreRows};
 use super::RpsRows;
-use crate::algorithm::blastp::extension::BlastpUngappedData;
+use crate::algorithm::aa::extension::BlastpUngappedData;
 use crate::algorithm::common::diag_entry::{triplet_hit, DiagStruct, TwoHit};
 use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::algorithm::pssm_search::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};

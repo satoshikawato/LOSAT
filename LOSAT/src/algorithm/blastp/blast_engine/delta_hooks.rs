@@ -19,7 +19,7 @@ use super::{
 };
 use crate::algorithm::blastp::args::{BlastpArgs, DeltaOptions, ResolvedBlastpArgs};
 use crate::algorithm::blastp::hsp::BlastpHitList;
-use crate::algorithm::psiblast::pssm::{cdd_query_pssm, PssmQueryRecord, PssmRequest, QueryPssm};
+use crate::algorithm::psi_profile::pssm::{cdd_query_pssm, PssmQueryRecord, PssmRequest, QueryPssm};
 use crate::algorithm::pssm_search::in_pssm::{engine_score_block, query_ungapped_block};
 use crate::algorithm::rps_search::cdd_input::{self, open_error, Hit};
 use crate::api::local_blast::ReportOutputs;
@@ -522,7 +522,7 @@ impl DeltaRun {
                 })?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1518-1523
         if ethresh <= 0.0 {
-            return Err(crate::algorithm::psiblast::pssm::blast_options_error(
+            return Err(crate::algorithm::psi_profile::pssm::blast_options_error(
                 "expect value or cutoff score must be greater than zero",
             ));
         }
@@ -753,7 +753,7 @@ impl DeltaRun {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:895-903,2245-2248,2438-2440
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/ncbi_math.c:437-441
         validate_cd_msa(&msa).map_err(|error| {
-            engine_error(crate::algorithm::psiblast::pssm::error_code_to_string(
+            engine_error(crate::algorithm::psi_profile::pssm::error_code_to_string(
                 error,
             ))
         })?;
@@ -775,7 +775,7 @@ impl DeltaRun {
             }
         }
         let pssm = create_pssm_from_cdd(&msa, 0, &sbp).map_err(|error| {
-            engine_error(crate::algorithm::psiblast::pssm::error_code_to_string(
+            engine_error(crate::algorithm::psi_profile::pssm::error_code_to_string(
                 error,
             ))
         })?;

@@ -22,7 +22,7 @@ use super::traceback::{
 };
 use super::wordfinder::{RpsWordParams, RpsWordScratch};
 use super::{RpsPastRows, RpsRows, RPS_K_MULT};
-use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
+use crate::algorithm::aa::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::redo1::{RedoRun, SCALING_FACTOR};
 use crate::algorithm::pssm_search::rows::PssmRows;
@@ -1069,7 +1069,7 @@ pub(crate) fn batch_gapped_k(
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1763-1777
 fn finish_volume_list(
-    hit_list: &mut crate::algorithm::blastp::hsp::BlastpHitList,
+    hit_list: &mut crate::algorithm::aa::hsp::BlastpHitList,
     max_hsps: usize,
     query_cov_hsp_perc: f64,
     query: &RpsQuery<'_>,

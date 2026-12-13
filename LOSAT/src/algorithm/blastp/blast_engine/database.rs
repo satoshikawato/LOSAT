@@ -4112,7 +4112,7 @@ impl ListedTitles<'_> {
                         .iter()
                         .filter(|hsp| super::psi_round::included(hsp.e_value, inclusion_ethresh))
                         .map(|hsp| {
-                            crate::algorithm::psiblast::pssm::PssmAlignment::of_hsp(hsp, 0)
+                            crate::algorithm::psi_profile::pssm::PssmAlignment::of_hsp(hsp, 0)
                                 .subject_end()
                         })
                         .min()
@@ -5702,7 +5702,7 @@ fn x_taxids_allow_blocks(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450 (cited at
-// `algorithm::psiblast::pssm::input_msa`)
+// `algorithm::psi_profile::pssm::input_msa`)
 /// What psiblast's PSSM reads of the subjects that it includes, by rank, where that is not the
 /// subject's own letters (`ListedTitles::pssm_reads`): for one with parsed Seq-ids another
 /// sequence's letters in NCBIstdaa, or `None` for no sequence (NCBI's warning `Failed to retrieve
@@ -5766,7 +5766,7 @@ fn pssm_subject_end(hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList) -> 
     hsp_list
         .hsps
         .iter()
-        .map(|hsp| crate::algorithm::psiblast::pssm::PssmAlignment::of_hsp(hsp, 0).subject_end())
+        .map(|hsp| crate::algorithm::psi_profile::pssm::PssmAlignment::of_hsp(hsp, 0).subject_end())
         .max()
         .unwrap_or(0)
 }

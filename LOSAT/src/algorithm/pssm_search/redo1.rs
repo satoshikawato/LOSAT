@@ -21,13 +21,13 @@ use super::evalue::EvalueStats;
 use super::gapalign::{pssm_gapped_alignment_with_traceback, PssmGapScratch};
 use super::rows::QueryPssm;
 use super::traceback0::{final_hsp, TraceReads};
-use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
-use crate::algorithm::blastp::hsp::{
+use crate::algorithm::aa::gapalign::BlastpPreliminaryHsp;
+use crate::algorithm::aa::hsp::{
     fill_results_from_compo_heaps, BlastCompoHeap, BlastpHitList, BlastpHsp, BlastpHspList,
     COMPO_HEAP_EVALUE_STRETCH,
 };
-use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
-use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
+use crate::algorithm::aa::x_prelim_compact::XPrelimHsp;
+use crate::algorithm::aa::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::common::GapEditOp;
 use crate::core::composition_adjustment::adjust_scores::{

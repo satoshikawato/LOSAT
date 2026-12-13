@@ -9,10 +9,11 @@ common, psiblast, pssm_search, tblastn and tblastx at 2026-11-07). In the SWEBOK
 blastx -> tblastx, ...), so a change to any program could break any other. They are layered,
 bottom to top,
 
-    common < blastn < tblastx < blastp < tblastn < blastx
+    common < blastn < tblastx < aa < pssm_search < phi_search < rps_search
+      < psi_profile < blastp < psiblast < tblastn < blastx < rpsblast
+      < deltablast < rpstblastn
 
-and a program uses only the programs below it; `common` uses none. psiblast and pssm_search are
-not layered yet (see LAYERS).
+Each algorithm directory must have a position. The common layer uses none.
 
 An edge A -> B is a reference from a module under `algorithm::A` to one under `algorithm::B`,
 A != B. A reference is every `crate::...` path and `super::` (or `self::super::`) chain, resolved
@@ -63,11 +64,23 @@ from pathlib import Path
 from typing import Sequence
 
 # Bottom to top: a program may use only the ones before it, and `common` (the first) uses none.
-# psiblast and pssm_search are left out until their cycle with blastp (blastp -> psiblast,
-# blastp -> pssm_search and back) is cut; that step inserts them after blastp
-# (`blastp < pssm_search < psiblast`). Until then only edges between two programs listed here are
-# checked, except that nothing may leave `common`.
-LAYERS = ("common", "blastn", "tblastx", "blastp", "tblastn", "blastx")
+LAYERS = (
+    "common",
+    "blastn",
+    "tblastx",
+    "aa",
+    "pssm_search",
+    "phi_search",
+    "rps_search",
+    "psi_profile",
+    "blastp",
+    "psiblast",
+    "tblastn",
+    "blastx",
+    "rpsblast",
+    "deltablast",
+    "rpstblastn",
+)
 SRC_DIR = ("LOSAT", "src")
 ALGORITHM = "algorithm"
 EDGES_HEADER = ("src", "dst", "scope")

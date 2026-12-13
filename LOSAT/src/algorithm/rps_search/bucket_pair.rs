@@ -4,7 +4,7 @@
 
 use super::super::score_rows::{PackedIndex, PackedScoreRows};
 use super::{pssm_extend_two_hit, PssmRows, RpsRows, SharedScoreRows, RPS_WORDSIZE};
-use crate::algorithm::blastp::extension::{BlastpTwoHitUngappedResult, BlastpUngappedData};
+use crate::algorithm::aa::extension::{BlastpTwoHitUngappedResult, BlastpUngappedData};
 use crate::algorithm::common::x_key_walk::best_of;
 use crate::core::blast_util::BLASTAA_SIZE;
 

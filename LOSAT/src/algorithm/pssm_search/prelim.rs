@@ -19,13 +19,13 @@ use super::gapalign::{
 use super::rows::PssmRows;
 use super::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};
 use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp};
-use crate::algorithm::blastp::extension::BlastpUngappedData;
-use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
-use crate::algorithm::blastp::hsp::{
+use crate::algorithm::aa::extension::BlastpUngappedData;
+use crate::algorithm::aa::gapalign::BlastpPreliminaryHsp;
+use crate::algorithm::aa::hsp::{
     link_hsp_list, reap_hsplist_by_evalue, update_best_evalue, BlastpHspList,
 };
-use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
-use crate::algorithm::blastp::x_seed_fused::x_bp_hit_bf;
+use crate::algorithm::aa::x_prelim_compact::XPrelimHsp;
+use crate::algorithm::aa::x_seed_fused::x_bp_hit_bf;
 use crate::algorithm::common::diag_entry::{triplet_hit, x_test_hit, DiagStruct, TwoHit, XHitBf};
 use crate::algorithm::tblastx::blast_aascan::{
     s_blast_aa_scan_subject_one_range, BlastOffsetPair as OffsetPair,
@@ -628,7 +628,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
                     return;
                 }
             }
-            crate::algorithm::blastp::x_seed_fused::x_scan_two_hit(
+            crate::algorithm::aa::x_seed_fused::x_scan_two_hit(
                 self.lookup,
                 subject_sequence,
                 aa_len,

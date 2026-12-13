@@ -5,11 +5,14 @@
 # fails even when listed.
 # Rows: python3 LOSAT/tests/check_program_edges.py --root . --list | cut -f1-3
 src	dst	scope
+aa	common	code
+aa	tblastx	code
 blastn	common	code
+blastp	aa	code
 blastp	blastn	code
 blastp	common	code
 blastp	phi_search	code
-blastp	psiblast	code
+blastp	psi_profile	code
 blastp	pssm_search	code
 blastp	rps_search	code
 blastp	tblastx	code
@@ -21,15 +24,17 @@ deltablast	blastp	code
 deltablast	psiblast	code
 deltablast	rpsblast	code
 phi_search	pssm_search	code
+psi_profile	aa	code
+psi_profile	pssm_search	code
 psiblast	blastp	code
 psiblast	phi_search	code
-psiblast	pssm_search	code
+psiblast	psi_profile	code
+pssm_search	aa	code
 pssm_search	blastn	code
-pssm_search	blastp	code
 pssm_search	common	code
 pssm_search	tblastx	code
+rps_search	aa	code
 rps_search	blastn	code
-rps_search	blastp	code
 rps_search	common	code
 rps_search	pssm_search	code
 rpsblast	blastp	code

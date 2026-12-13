@@ -1,14 +1,12 @@
-//! The search programs (blastn, blastp, blastx, phi_search, psiblast, pssm_search, rps_search, rpsblast,
-//! rpstblastn, tblastn, tblastx) and
-//! `common`, the code they share.
-//!
-//! The programs are layered, bottom to top:
-//! `common < blastn < tblastx < blastp < tblastn < blastx`. A program uses only the programs
-//! below it, and `common` uses none; psiblast and pssm_search join the order above blastp once
-//! their cycle with blastp is cut. `LOSAT/tests/check_program_edges.py` (CI) fails on a reference
-//! up the order and on a reference between two programs that `LOSAT/tests/program_edges.tsv` does
-//! not list. Rows are added only by review, for an edge down the layering; remove a row when its
-//! edge goes (fewer edges are welcome).
+//! Search programs depend on shared kernels. The amino-acid kernels in
+//! `aa` have no dependency on the BLASTP driver or profile searches.
+//! `psi_profile` owns iteration state and PSSM I/O below the drivers.
+//! `psiblast` converts user options and starts the shared BLASTP driver.
+//! All algorithm directories are ordered by tests/check_program_edges.py.
+//! Each listed dependency must descend the order in addition to being reviewed.
+
+pub(crate) mod aa;
+pub(crate) mod psi_profile;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastp_args.cpp:71-115
 pub mod blastn;

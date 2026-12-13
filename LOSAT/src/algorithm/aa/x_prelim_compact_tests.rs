@@ -143,7 +143,7 @@ fn lists_of(oid: u32, hsps: &[XPrelimHsp]) -> (BlastpHspList, BlastpHspList<XPre
         hsps: compact
             .hsps
             .iter()
-            .map(|h| super::super::blast_engine::blastp_hsp_from_preliminary(&h.hsp, h.e_value))
+            .map(|h| blastp_hsp_from_preliminary(&h.hsp, h.e_value))
             .collect(),
         best_evalue: f64::MAX,
     };
@@ -201,7 +201,7 @@ fn a_rebased_compact_list_expands_to_the_rebased_full_list() {
 #[test]
 fn offsets_match_the_expanded_hsp() {
     let h = prelim(57, (4, 90), (10, 97), 1e-12);
-    let full = super::super::blast_engine::blastp_hsp_from_preliminary(&h.hsp, h.e_value);
+    let full = blastp_hsp_from_preliminary(&h.hsp, h.e_value);
     assert_eq!(h.offsets(), full.offsets());
     assert_eq!(h.raw_score(), full.raw_score());
     assert_eq!(h.e_value().to_bits(), full.e_value().to_bits());

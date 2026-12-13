@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use anyhow::Result;
 
 use super::rounds::SetKey;
-use crate::algorithm::blastp::args::BlastpApp;
+use crate::algorithm::aa::app::BlastpApp;
 use crate::algorithm::pssm_search::in_pssm::{score_block, NCBISTDAA_TO_AMINOACID};
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
@@ -37,16 +37,16 @@ pub struct PsiblastPssmOptions {
     pub out_pssm: Option<std::path::PathBuf>,
     pub out_ascii_pssm: Option<std::path::PathBuf>,
     pub pseudocount: i32,
-    /// `-in_pssm`: the query as a PSSM file (`algorithm::psiblast::in_pssm`).
+    /// `-in_pssm`: the query as a PSSM file (`algorithm::psi_profile::in_pssm`).
     pub in_pssm: Option<std::path::PathBuf>,
     /// `-in_msa`: the query as an alignment, made into a PSSM with the options
-    /// (`algorithm::psiblast::in_msa`).
+    /// (`algorithm::psi_profile::in_msa`).
     pub in_msa: Option<super::in_msa::MsaInput>,
     /// The run's `-save_each_pssm` numbers (`PsiblastArgs::pssm_versions`).
     pub versions: PssmVersions,
     /// The queries that the call's checks of its PSSM files cover (`PsiblastArgs::pssm_check`).
     pub check_scope: PssmCheckScope,
-    /// The rounds that the round driver runs (`algorithm::psiblast::rounds`): `-num_iterations`
+    /// The rounds that the round driver runs (`algorithm::psi_profile::rounds`): `-num_iterations`
     /// when it is not 1 (0: until convergence), or 1 with `-in_pssm` and a PSSM file (the input
     /// PSSM is written before round 1); `None` for the one search of today's call.
     pub rounds: Option<u32>,
@@ -341,7 +341,7 @@ impl<'a> PssmAlignment<'a> {
     /// The Seq-align of the BLASTP HSP `hsp` (1-based ends), whose query starts `q_shift` letters
     /// into the query's record (`-query_loc`).
     pub(crate) fn of_hsp(
-        hsp: &'a crate::algorithm::blastp::hsp::BlastpHsp,
+        hsp: &'a crate::algorithm::aa::hsp::BlastpHsp,
         q_shift: usize,
     ) -> Self {
         PssmAlignment {
@@ -540,7 +540,7 @@ pub(crate) struct QueryPssm {
     /// with each write of the file (`file_posts`).
     pub(crate) asn_posts: Vec<ReplacedChar>,
     pub(crate) ascii: Option<super::pssm_save::InsertedText>,
-    /// The engine's PSSM, which the next round searches (`algorithm::psiblast::rounds`).
+    /// The engine's PSSM, which the next round searches (`algorithm::psi_profile::rounds`).
     pub(crate) engine: PsiPssm,
 }
 
@@ -595,7 +595,7 @@ pub(crate) fn query_pssm<'s>(
     if let Some(psi_gapped) = ancillary.psi_gapped {
         sbp.set_ungapped_statistical_params(psi_gapped);
     }
-    let encoded = crate::algorithm::blastp::encoding::encode_protein_sequence(query.letters);
+    let encoded = crate::algorithm::aa::encoding::encode_protein_sequence(query.letters);
     let letters = &encoded.aa_seq[1..=encoded.aa_len];
     let msa = input_msa(
         letters,

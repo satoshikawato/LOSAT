@@ -359,8 +359,8 @@ fn hsp(
     e_value: f64,
     q_start: usize,
     q_end: usize,
-) -> crate::algorithm::blastp::hsp::BlastpHsp {
-    let mut hsp = crate::algorithm::blastp::hsp::BlastpHsp::from_hit(crate::common::Hit {
+) -> crate::algorithm::aa::hsp::BlastpHsp {
+    let mut hsp = crate::algorithm::aa::hsp::BlastpHsp::from_hit(crate::common::Hit {
         identity: 0.0,
         length: q_end - q_start + 1,
         mismatch: 0,
@@ -394,7 +394,7 @@ fn hsp(
 // gaps of the edit script (after `swap_roles`: Del steps the profile, Ins the query).
 #[test]
 fn the_reports_identities_count_the_letters_as_read() {
-    use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHspList};
+    use crate::algorithm::aa::hsp::{BlastpHitList, BlastpHspList};
     use crate::common::GapEditOp;
     // The `.psq` letters of profiles 0 and 1 (`ProfileLetters::of`).
     let enc = |text: &str| -> Vec<u8> {
@@ -489,7 +489,7 @@ fn a_coverage_filter_that_removes_a_best_hsp_reorders_and_cuts_the_volumes_list(
         }],
         batch_kbp: KarlinParams::default(),
     };
-    use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHspList};
+    use crate::algorithm::aa::hsp::{BlastpHitList, BlastpHspList};
     let list = |oid: u32, hsps: Vec<_>, best: f64| BlastpHspList {
         oid,
         query_index: 0,
@@ -881,7 +881,7 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
 #[test]
 fn only_a_query_row_gap_start_is_refused() {
     use crate::report::serial::seqalign::AlignRow;
-    let starts_with_query_gap = |hsp: &crate::algorithm::blastp::hsp::BlastpHsp| {
+    let starts_with_query_gap = |hsp: &crate::algorithm::aa::hsp::BlastpHsp| {
         super::super::redo::starts_with_row_gap(hsp, AlignRow::Query)
     };
     use crate::common::GapEditOp::{Del, Ins, Sub};

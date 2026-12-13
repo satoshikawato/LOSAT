@@ -9,9 +9,9 @@ use anyhow::{bail, Result};
 use super::wordfinder::{word_finder, RpsInitHsp, RpsWordParams, RpsWordScratch};
 use super::ProfileSlice;
 use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, TreeHsp};
-use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
-use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHspList};
-use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
+use crate::algorithm::aa::gapalign::BlastpPreliminaryHsp;
+use crate::algorithm::aa::hsp::{BlastpHitList, BlastpHspList};
+use crate::algorithm::aa::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::gapalign::{
     pssm_get_start_for_gapped_alignment, pssm_score_only_gapped_alignment, PssmGapScratch,

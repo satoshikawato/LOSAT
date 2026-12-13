@@ -625,7 +625,7 @@ fn write_xml_of<const PHI: bool>(
                 return Vec::new();
             }
             // A deltablast round searched the query of its PSSM's Bioseq (`searched_letters`).
-            let seq = crate::algorithm::psiblast::rounds::searched_letters(
+            let seq = crate::algorithm::psi_profile::rounds::searched_letters(
                 reports.psi_round,
                 record.seq(),
             );

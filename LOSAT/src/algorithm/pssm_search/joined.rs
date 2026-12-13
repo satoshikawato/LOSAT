@@ -14,7 +14,7 @@ use super::{
     JoinedPssmScratch, KarlinParams, LinkContext, PssmPrelim, PssmRows, PssmSubjectScratch,
     WindowPastPssm, XPrelimHsp, BLASTAA_SIZE,
 };
-use crate::algorithm::blastp::x_seed_fused::{x_bp_hit_bf, XHitBf};
+use crate::algorithm::aa::x_seed_fused::{x_bp_hit_bf, XHitBf};
 use crate::algorithm::pssm_search::rows::QueryPssm;
 use crate::stats::BlastGumbelBlk;
 

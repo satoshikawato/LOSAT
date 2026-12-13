@@ -7,7 +7,7 @@
 //!
 //! The driver runs `run_resolved_in_pool` once per round per query, as NCBI's `CPsiBlast` searches
 //! one query per batch and round (psiblast_app.cpp:468, `x_RunLocalPsiBlastIterations`; cited at
-//! `algorithm::psiblast::rounds`), on one search pool and the database opened once: round 1 is
+//! `algorithm::psi_profile::rounds`), on one search pool and the database opened once: round 1 is
 //! blastp's search of the FASTA query (with `-in_pssm` the PSSM search of the input PSSM), a later
 //! round the PSSM search (`algorithm::pssm_search`) of the PSSM that the engine made from the round
 //! before (`PsiSearch::from_engine`), whose query stays the round-1 query. deltablast's round 1 of
@@ -19,7 +19,7 @@
 //! loop (`start_round_documents`: no call writes a prolog); every call writes no epilog, which
 //! the driver writes after the last query (outfmt 7's count is that of the rounds). The PSSM files
 //! are written between the calls, where NCBI writes them, after the report of the round before
-//! (with `-in_pssm` the input PSSM before round 1, `algorithm::psiblast::in_pssm_files`).
+//! (with `-in_pssm` the input PSSM before round 1, `algorithm::psi_profile::in_pssm_files`).
 
 use std::borrow::Cow;
 use std::io::Write as _;
@@ -34,12 +34,12 @@ use super::{
 };
 use crate::algorithm::blastp::args::{BlastpApp, BlastpCompositionMode, ResolvedBlastpArgs};
 use crate::algorithm::blastp::hsp::BlastpHitList;
-use crate::algorithm::psiblast::pssm::{
+use crate::algorithm::psi_profile::pssm::{
     ncbistdaa_letters, query_pssm, seqalign_pssm_evalue, PssmAlignment, PssmAncillary,
     PssmQueryRecord, PssmScoring, PssmSeqAligns, QueryPssm,
 };
-use crate::algorithm::psiblast::pssm_save::AsnText;
-use crate::algorithm::psiblast::rounds::{
+use crate::algorithm::psi_profile::pssm_save::AsnText;
+use crate::algorithm::psi_profile::rounds::{
     HandleIndex, InclusionSet, IterationState, PsiRoundIo, PsiRoundPlan, RoundFiles, RoundOutcome,
     SetKey,
 };
@@ -289,7 +289,7 @@ fn start_round_documents(
     Ok(())
 }
 
-/// `SavePssmToFile` of a round's PSSM `current` (cited at `algorithm::psiblast::pssm::PssmFiles`):
+/// `SavePssmToFile` of a round's PSSM `current` (cited at `algorithm::psi_profile::pssm::PssmFiles`):
 /// NCBI's posts of the bytes that its stream replaces in the ASN.1 text come as it writes the file
 /// (`pssm::file_posts`), after what the run wrote before; then the files (`RoundFiles::write`).
 fn write_round_pssm(
@@ -317,7 +317,7 @@ fn write_file_posts(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     if !replaced.is_empty() {
-        crate::algorithm::psiblast::pssm::file_posts(args.app.ncbi_name(), replaced)
+        crate::algorithm::psi_profile::pssm::file_posts(args.app.ncbi_name(), replaced)
             .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         outputs.diagnostics.flush()?;
     }
@@ -517,7 +517,7 @@ fn pssm_round_args(
     };
     // `PsiBlastSetupScoreBlock`'s warnings look at every column of the PSSM, also
     // past a range that the search reads (`pssm_setup_messages`).
-    let setup_messages = crate::algorithm::psiblast::in_pssm::pssm_setup_messages(
+    let setup_messages = crate::algorithm::psi_profile::in_pssm::pssm_setup_messages(
         current
             .engine
             .diagnostics
@@ -1505,7 +1505,7 @@ fn search_delta_batch(
         .clone()
         .map(|query| {
             let ordinal = query_input.ordinal(query);
-            crate::algorithm::psiblast::pssm::fasta_query_id(
+            crate::algorithm::psi_profile::pssm::fasta_query_id(
                 &query_records[ordinal],
                 args.first_query_ordinal + ordinal + 1,
             )
@@ -1620,9 +1620,9 @@ fn search_delta_batch(
             current.asn_posts.clear();
         } else if let Some(object) = current.object.clone().filter(|_| current.ascii.is_some()) {
             let blocks = carried_ascii.get_or_insert_with(|| {
-                crate::algorithm::psiblast::in_pssm_files::ascii_ancillary(&object).to_vec()
+                crate::algorithm::psi_profile::in_pssm_files::ascii_ancillary(&object).to_vec()
             });
-            current.ascii = Some(crate::algorithm::psiblast::in_pssm_files::ascii_pssm_with(
+            current.ascii = Some(crate::algorithm::psi_profile::in_pssm_files::ascii_pssm_with(
                 &object, blocks,
             ));
         }
@@ -2147,7 +2147,7 @@ fn run_queries(
     // round warns no more.
     let original_mode = later_args.comp_based_stats.mode;
     let pssm_mode =
-        crate::algorithm::psiblast::in_pssm::position_based_mode(app_mode(original_mode));
+        crate::algorithm::psi_profile::in_pssm::position_based_mode(app_mode(original_mode));
     let pssm_round_mode = match pssm_mode {
         CompositionMode::NoCompositionBasedStats => BlastpCompositionMode::NoCompositionBasedStats,
         _ => BlastpCompositionMode::CompositionBasedStats,
@@ -2658,7 +2658,7 @@ fn run_queries(
             outputs.diagnostics.write_all(&warnings.bytes())?;
             let last = last?;
             if let Some(ancillary) = ancillary {
-                carried_ascii = Some(crate::algorithm::psiblast::pssm::ancillary_blocks(
+                carried_ascii = Some(crate::algorithm::psi_profile::pssm::ancillary_blocks(
                     &ancillary,
                 ));
             }
@@ -3455,7 +3455,7 @@ impl<'a> SubjectKeys<'a> {
         &self,
         program: &str,
         unread: &[u32],
-        out: &mut crate::algorithm::psiblast::pssm::PssmReadMessages,
+        out: &mut crate::algorithm::psi_profile::pssm::PssmReadMessages,
     ) {
         for &s_idx in unread {
             let id = match self.parsed.get(s_idx as usize).and_then(Option::as_deref) {
@@ -3563,7 +3563,7 @@ fn next_pssm(
     gapped: &KarlinParams,
     keys: SubjectKeys<'_>,
     ancillary: PssmAncillary,
-    warnings: &mut crate::algorithm::psiblast::pssm::PssmReadMessages,
+    warnings: &mut crate::algorithm::psi_profile::pssm::PssmReadMessages,
 ) -> Result<QueryPssm> {
     // The round's one query.
     let subject = |s_idx: u32| keys.letters(shown_subjects, 0, s_idx);
@@ -3584,7 +3584,7 @@ fn next_pssm(
     // (`encode_protein_sequence` in `query_pssm`).
     let id = match &io.query_id {
         Some(id) => id.clone(),
-        None => crate::algorithm::psiblast::pssm::fasta_query_id(
+        None => crate::algorithm::psi_profile::pssm::fasta_query_id(
             record,
             args.first_query_ordinal + ranges.x_ordinal_base + ordinal + 1,
         ),
@@ -3640,7 +3640,7 @@ pub(super) struct NextPssm {
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at
 // `report_prep::report_values`: a round's reports, then the PSSM for the next round)
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451 (cited at
-// `algorithm::psiblast::pssm::input_msa`)
+// `algorithm::psi_profile::pssm::input_msa`)
 // NCBI makes a round's PSSM after the round's reports, and its reads of the subjects' letters by
 // their Seq-align ids resolve in the scope that the reports left (`x_GetSubjectSequence`), so a
 // read can give another sequence's letters (`ListedTitles::pssm_holds`, the call's walk of the
@@ -3688,7 +3688,7 @@ impl PssmMaking<'_> {
             &dyn Fn(usize) -> Option<anyhow::Error>,
             &dyn Fn(usize) -> bool,
         ),
-        files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
+        files: &mut Option<crate::algorithm::psi_profile::pssm::PssmFiles>,
     ) -> Result<()> {
         let keys = SubjectKeys {
             listed_ordinals: self
@@ -3712,7 +3712,7 @@ impl PssmMaking<'_> {
         }
         if let (Some(next), Some(io)) = (&self.next, io) {
             let pssm_of = |ancillary: PssmAncillary| {
-                let mut warnings = crate::algorithm::psiblast::pssm::PssmReadMessages::default();
+                let mut warnings = crate::algorithm::psi_profile::pssm::PssmReadMessages::default();
                 let pssm = next_pssm(
                     args,
                     io,

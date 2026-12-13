@@ -25,9 +25,9 @@ use anyhow::Result;
 use super::profile::ProfileRead;
 use super::traceback::{sort_by_score, swap_roles, RpsTraceScratch, RpsTraceback, RpsTraced};
 use super::RPS_K_MULT;
-use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
-use crate::algorithm::blastp::hsp::{BlastCompoHeap, BlastpHitList, BlastpHspList};
-use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
+use crate::algorithm::aa::gapalign::BlastpPreliminaryHsp;
+use crate::algorithm::aa::hsp::{BlastCompoHeap, BlastpHitList, BlastpHspList};
+use crate::algorithm::aa::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::redo1::smith_waterman::SwEndless;
 use crate::algorithm::pssm_search::redo1::{RedoMatch, RedoRun, RedoSubject, SCALING_FACTOR};
@@ -305,7 +305,7 @@ impl RpsTraceback<'_> {
 /// Whether the alignment `hsp` (switched back: its query is the search's query) starts with a gap
 /// in the row `row` (`serial::seqalign::gapped_row_range`).
 pub(crate) fn starts_with_row_gap(
-    hsp: &crate::algorithm::blastp::hsp::BlastpHsp,
+    hsp: &crate::algorithm::aa::hsp::BlastpHsp,
     row: crate::report::serial::seqalign::AlignRow,
 ) -> bool {
     hsp.gap_info.as_deref().is_some_and(|ops: &[GapEditOp]| {

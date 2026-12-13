@@ -629,7 +629,7 @@ impl LinkedHspValues for BlastpHsp {
     }
 }
 
-impl LinkedHspValues for crate::algorithm::blastp::x_prelim_compact::XPrelimHsp {
+impl LinkedHspValues for crate::algorithm::aa::x_prelim_compact::XPrelimHsp {
     /// The preliminary HSP keeps no set size: every later linking starts from 1
     /// (`BLAST_LinkHsps`, link_hsps.c:1774-1776), and nothing reads it before.
     #[inline]
@@ -1772,7 +1772,7 @@ fn purge_hits_for_subject_ex_impl<const TRACK_STATS: bool>(
 pub(crate) fn collect_hits_and_methods_from_hit_lists(
     hit_lists: &[Option<BlastpHitList>],
     first_query: usize,
-    engine_counts: &super::seqalign::EngineCounts,
+    engine_counts: &super::counts::EngineCounts,
 ) -> Vec<(Hit, u8, usize, i32)> {
     let reported = |hit_list: &BlastpHitList| {
         hit_list

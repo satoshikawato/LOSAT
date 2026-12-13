@@ -1722,9 +1722,9 @@ fn test_validate_requested_blastp_support_takes_blosum62_gap_costs_of_the_table(
             args.matrix = Some(matrix.into());
             args.gap_open = gap_open;
             args.gap_extend = gap_extend;
-            args.psiblast_pssm = Some(crate::algorithm::psiblast::pssm::PsiblastPssmOptions {
+            args.psiblast_pssm = Some(crate::algorithm::psi_profile::pssm::PsiblastPssmOptions {
                 in_pssm: (!is_msa).then(|| pssm_path.clone()),
-                in_msa: is_msa.then(|| crate::algorithm::psiblast::in_msa::MsaInput {
+                in_msa: is_msa.then(|| crate::algorithm::psi_profile::in_msa::MsaInput {
                     path: msa_path.clone(),
                     master_index: None,
                     ignore_master: false,

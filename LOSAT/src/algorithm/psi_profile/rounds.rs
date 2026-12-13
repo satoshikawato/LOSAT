@@ -15,7 +15,7 @@ use anyhow::Result;
 
 use super::in_pssm_files::InPssmRounds;
 use super::pssm::{OutputFileReset, PsiblastPssmOptions, PssmFileCheck, PssmRequest};
-use crate::algorithm::blastp::args::BlastpApp;
+use crate::algorithm::aa::app::BlastpApp;
 use crate::algorithm::pssm_search::in_pssm::InPssmFile;
 
 /// The rounds of a psiblast run of FASTA queries or of a PSSM query: `-num_iterations` (0: until

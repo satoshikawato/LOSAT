@@ -770,7 +770,7 @@ fn an_o_in_the_query_prints_as_x() {
     }
     let subject = |_: u32| Ok(Some(Cow::Owned(ncbistdaa_letters(&subject_letters))));
     let alignments = [alignment(0, 1e-20, 0, 0, 40, None)];
-    let query = crate::algorithm::blastp::encoding::encode_protein_sequence(&record);
+    let query = crate::algorithm::aa::encoding::encode_protein_sequence(&record);
     let query = &query.aa_seq[1..=query.aa_len];
     assert_eq!(query[29], ncbistdaa::X);
     let msa = input_msa(
@@ -1201,7 +1201,7 @@ fn a_pssm_title_outside_the_visible_range_is_written_with_ncbis_posts() {
 /// name deltablast.
 #[test]
 fn a_receivers_unopenable_pssm_file_ends_with_ncbis_post_and_the_write_failure() {
-    use crate::algorithm::psiblast::rounds::RoundFiles;
+    use crate::algorithm::psi_profile::rounds::RoundFiles;
     use crate::report::archive::RunDiagnostics;
     use crate::report::run_files::{FileReceiver, RunFiles};
     use std::sync::Arc;
@@ -1239,7 +1239,7 @@ fn a_receivers_unopenable_pssm_file_ends_with_ncbis_post_and_the_write_failure()
         assert_eq!(caught_text(&error), (6, want.to_string()), "{name}");
     };
     let asn = || {
-        Some(crate::algorithm::psiblast::pssm_save::AsnText::of(
+        Some(crate::algorithm::psi_profile::pssm_save::AsnText::of(
             b"asn", None,
         ))
     };
@@ -1314,8 +1314,8 @@ fn a_receivers_unopenable_pssm_file_ends_with_ncbis_post_and_the_write_failure()
 /// rounds' files (`RoundFiles::end`). The null device takes the bytes.
 #[test]
 fn a_receivers_ascii_pssm_file_that_fails_ends_with_the_write_failure() {
-    use crate::algorithm::psiblast::pssm_save::InsertedText;
-    use crate::algorithm::psiblast::rounds::RoundFiles;
+    use crate::algorithm::psi_profile::pssm_save::InsertedText;
+    use crate::algorithm::psi_profile::rounds::RoundFiles;
     use crate::report::run_files::{FileReceiver, RunFiles};
     use std::sync::Arc;
 
@@ -1437,7 +1437,7 @@ fn cdd_fasta_defline_descriptor_escapes_with_printable_string() {
 
 #[test]
 fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
-    use crate::algorithm::psiblast::rounds::RoundFiles;
+    use crate::algorithm::psi_profile::rounds::RoundFiles;
     use crate::report::run_files::{FileReceiver, RunFiles};
     use std::sync::{Arc, Mutex};
 
@@ -1523,10 +1523,10 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
     };
     let mut round_files = RoundFiles::new(&each_req, "PSIBLAST");
     for (asn, ascii) in [(b"r1-asn", b"r1-asc"), (b"r2-asn", b"r2-asc")] {
-        let ascii = crate::algorithm::psiblast::pssm_save::InsertedText::whole(ascii.to_vec());
+        let ascii = crate::algorithm::psi_profile::pssm_save::InsertedText::whole(ascii.to_vec());
         round_files
             .write(
-                Some(crate::algorithm::psiblast::pssm_save::AsnText::of(
+                Some(crate::algorithm::psi_profile::pssm_save::AsnText::of(
                     asn, None,
                 )),
                 Some(&ascii),

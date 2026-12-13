@@ -38,8 +38,8 @@ use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, BlastpHitList};
 use crate::algorithm::blastp::seqalign::EngineCounts;
 use crate::algorithm::common::database::BatchPrefetch;
-use crate::algorithm::psiblast::pssm::PssmFiles;
-use crate::algorithm::psiblast::rounds::searched_letters;
+use crate::algorithm::psi_profile::pssm::PssmFiles;
+use crate::algorithm::psi_profile::rounds::searched_letters;
 use crate::api::local_blast::ReportOutputs;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::RangedBatch;
@@ -3661,7 +3661,7 @@ impl HeldLetters {
                     .max()
                     .unwrap_or(0);
                 let residues =
-                    crate::algorithm::psiblast::pssm::ncbistdaa_letters(bioseq.letters());
+                    crate::algorithm::psi_profile::pssm::ncbistdaa_letters(bioseq.letters());
                 pairs.push((
                     (query as u32, rank as u32),
                     (
@@ -4854,7 +4854,7 @@ pub(super) fn report_values<'a>(
             || args
                 .psi_rounds
                 .as_deref()
-                .and_then(crate::algorithm::psiblast::rounds::PsiRoundPlan::file_request)
+                .and_then(crate::algorithm::psi_profile::rounds::PsiRoundPlan::file_request)
                 .is_some();
         record_reads.add_pssm_reads(hit_lists, &batch_prefetch, (args.inclusion_ethresh, filed));
     }

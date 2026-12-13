@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use anyhow::{bail, Result};
 
-use crate::algorithm::blastp::hsp::BlastpHitList;
+use crate::algorithm::aa::hsp::BlastpHitList;
 use crate::seqdb::rps::{
     recorded_volume_path, RpsOpenError, RpsVolumeFault, RpsVolumeFiles, VolumeNamed,
 };
@@ -605,7 +605,7 @@ pub(crate) fn report_ordinal_ids(
     let queries = lists.len();
     let mut unlisted: Option<Unlisted> = None;
     // Whether a dropped profile's HSP has a subject row that starts with a gap.
-    let starts_with_gap = |hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList| {
+    let starts_with_gap = |hsp_list: &crate::algorithm::aa::hsp::BlastpHspList| {
         hsp_list.hsps.iter().any(|hsp| {
             super::redo::starts_with_row_gap(
                 hsp,
@@ -1301,7 +1301,7 @@ pub(crate) fn merge_volume(
         let Some(mut input) = input else {
             continue;
         };
-        crate::algorithm::blastp::hsp::hit_list_to_seqalign_order(&mut input);
+        crate::algorithm::aa::hsp::hit_list_to_seqalign_order(&mut input);
         if input.hsplist_count == 0 {
             continue;
         }
@@ -1311,7 +1311,7 @@ pub(crate) fn merge_volume(
                 *slot = Some(input);
             }
             Some(final_list) => {
-                crate::algorithm::blastp::hsp::hit_list_to_seqalign_order(final_list);
+                crate::algorithm::aa::hsp::hit_list_to_seqalign_order(final_list);
                 if final_list.hsplist_count == 0 {
                     input.hsplist_array.shrink_to_fit();
                     *slot = Some(input);

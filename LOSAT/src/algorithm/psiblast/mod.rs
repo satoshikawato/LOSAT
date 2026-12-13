@@ -9,13 +9,8 @@
 //! query (`in_pssm`).
 
 pub mod args;
-pub(crate) mod in_msa;
-pub(crate) mod in_pssm;
-pub(crate) mod in_pssm_files;
-pub mod pssm;
-pub(crate) mod pssm_save;
-pub mod rounds;
-
+pub(crate) use super::psi_profile::in_msa;
+pub use super::psi_profile::{pssm, rounds};
 pub use args::PsiblastArgs;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:233-241

@@ -1,5 +1,5 @@
 use super::*;
-use crate::algorithm::blastp::gapalign::GapAlignScratch;
+use crate::algorithm::aa::gapalign::GapAlignScratch;
 
 // No NCBI counterpart: the CPU checks of the tests' rows.
 /// Whether the CPU runs `rows` (the checks `x_rows` makes).

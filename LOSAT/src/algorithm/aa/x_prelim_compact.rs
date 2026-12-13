@@ -27,7 +27,45 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::gapalign::BlastpPreliminaryHsp;
-use super::hsp::{BlastpHitList, BlastpHspList, HitListHsp};
+use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList, HitListHsp};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:151-178
+pub(crate) fn blastp_hsp_from_preliminary(hit: &BlastpPreliminaryHsp, e_value: f64) -> BlastpHsp {
+    BlastpHsp {
+        num: 1,
+        identity: 0.0,
+        length: usize::try_from(hit.query_end - hit.query_start)
+            .expect("preliminary blastp HSP query span must be non-negative"),
+        mismatch: 0,
+        gapopen: 0,
+        q_start: usize::try_from(hit.query_start + 1)
+            .expect("preliminary blastp query start must be non-negative"),
+        q_end: usize::try_from(hit.query_end)
+            .expect("preliminary blastp query end must be non-negative"),
+        s_start: usize::try_from(hit.subject_start + 1)
+            .expect("preliminary blastp subject start must be non-negative"),
+        s_end: usize::try_from(hit.subject_end)
+            .expect("preliminary blastp subject end must be non-negative"),
+        gapped_q_start: hit.gapped_query_start,
+        gapped_s_start: hit.gapped_subject_start,
+        e_value,
+        bit_score: 0.0,
+        num_ident: 0,
+        query_context: hit.query_context,
+        query_frame: hit.query_frame,
+        subject_frame: hit.subject_frame,
+        query_length: hit.query_length,
+        q_idx: hit.q_idx,
+        s_idx: hit.s_idx,
+        raw_score: hit.raw_score,
+        gap_info: None,
+        num_positives: 0,
+        // Blast_HSPInit callocs the HSP: no composition adjustment yet.
+        comp_adjustment_method: 0,
+        seqalign_ends_from_ops: false,
+        engine_uncounted: false,
+    }
+}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:151-178
 // NCBI keeps one BlastHSP; this is the part of it the preliminary stage sets, with the E-value of
@@ -167,7 +205,7 @@ pub(crate) fn x_expand_hit_list(list: BlastpHitList<XPrelimHsp>) -> BlastpHitLis
             hsps: hsp_list
                 .hsps
                 .iter()
-                .map(|hsp| super::blast_engine::blastp_hsp_from_preliminary(&hsp.hsp, hsp.e_value))
+                .map(|hsp| blastp_hsp_from_preliminary(&hsp.hsp, hsp.e_value))
                 .collect(),
             best_evalue: hsp_list.best_evalue,
         }

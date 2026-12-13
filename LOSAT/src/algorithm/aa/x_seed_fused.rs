@@ -323,11 +323,11 @@ use std::mem::MaybeUninit;
 
 // No NCBI counterpart: how many hits ahead the fused loop reads the diagonal entries (0 = no
 // prefetch).
-pub(super) const X_PREFETCH_DISTANCE: usize = 16;
+pub(crate) const X_PREFETCH_DISTANCE: usize = 16;
 
 // No NCBI counterpart: a cache hint for one diagonal entry; it reads nothing and changes no value.
 #[inline(always)]
-pub(super) fn x_prefetch(diag_array: &[DiagStruct], index: usize) {
+pub(crate) fn x_prefetch(diag_array: &[DiagStruct], index: usize) {
     #[cfg(target_arch = "x86_64")]
     if let Some(entry) = diag_array.get(index) {
         // SAFETY: a prefetch of a valid address has no effect on program state.

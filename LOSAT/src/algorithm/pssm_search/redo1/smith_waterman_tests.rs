@@ -4,10 +4,10 @@
 
 use super::super::{FrameSubject, ProteinSubject, PssmRedo1, RedoLink, SCALING_FACTOR};
 use super::*;
-use crate::algorithm::blastp::encoding::EncodedProtein;
-use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp};
-use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
-use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
+use crate::algorithm::aa::encoding::EncodedProtein;
+use crate::algorithm::aa::hsp::{BlastpHitList, BlastpHsp};
+use crate::algorithm::aa::x_prelim_compact::XPrelimHsp;
+use crate::algorithm::aa::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::gapalign::PssmGapScratch;
 use crate::algorithm::pssm_search::rows::QueryPssm;

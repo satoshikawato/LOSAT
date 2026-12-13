@@ -23,11 +23,11 @@ use super::{
     take_preliminary_matches, window_composition, Align, FrameSubject, PssmRedo1, RedoMatch,
     RedoRun, Redone, SCALING_FACTOR,
 };
-use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
-use crate::algorithm::blastp::hsp::{
+use crate::algorithm::aa::gapalign::BlastpPreliminaryHsp;
+use crate::algorithm::aa::hsp::{
     fill_results_from_compo_heaps, BlastCompoHeap, BlastpHitList, BlastpHspList,
 };
-use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
+use crate::algorithm::aa::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::pssm_search::gapalign::pssm_sw_xdrop_traceback;
 use crate::algorithm::pssm_search::traceback0::final_hsp;
 use crate::core::composition_adjustment::adjust_scores::read_aa_composition;

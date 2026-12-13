@@ -1527,44 +1527,6 @@ pub(super) fn blastp_link_context(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:151-178
-pub(super) fn blastp_hsp_from_preliminary(hit: &BlastpPreliminaryHsp, e_value: f64) -> BlastpHsp {
-    BlastpHsp {
-        num: 1,
-        identity: 0.0,
-        length: usize::try_from(hit.query_end - hit.query_start)
-            .expect("preliminary blastp HSP query span must be non-negative"),
-        mismatch: 0,
-        gapopen: 0,
-        q_start: usize::try_from(hit.query_start + 1)
-            .expect("preliminary blastp query start must be non-negative"),
-        q_end: usize::try_from(hit.query_end)
-            .expect("preliminary blastp query end must be non-negative"),
-        s_start: usize::try_from(hit.subject_start + 1)
-            .expect("preliminary blastp subject start must be non-negative"),
-        s_end: usize::try_from(hit.subject_end)
-            .expect("preliminary blastp subject end must be non-negative"),
-        gapped_q_start: hit.gapped_query_start,
-        gapped_s_start: hit.gapped_subject_start,
-        e_value,
-        bit_score: 0.0,
-        num_ident: 0,
-        query_context: hit.query_context,
-        query_frame: hit.query_frame,
-        subject_frame: hit.subject_frame,
-        query_length: hit.query_length,
-        q_idx: hit.q_idx,
-        s_idx: hit.s_idx,
-        raw_score: hit.raw_score,
-        gap_info: None,
-        num_positives: 0,
-        // Blast_HSPInit callocs the HSP: no composition adjustment yet.
-        comp_adjustment_method: 0,
-        seqalign_ends_from_ops: false,
-        engine_uncounted: false,
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:358-372
 fn blastp_save_init_hsp(
     init_hsps: &mut Vec<InitHSP>,
@@ -2389,10 +2351,10 @@ impl BlastpReport {
     /// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
     fn psi_reads(
         args: &ResolvedBlastpArgs,
-        round: Option<&crate::algorithm::psiblast::rounds::PsiRoundIo>,
+        round: Option<&crate::algorithm::psi_profile::rounds::PsiRoundIo>,
     ) -> bool {
         args.psi_pssm.is_some()
-            || round.is_some_and(crate::algorithm::psiblast::rounds::PsiRoundIo::may_make_next)
+            || round.is_some_and(crate::algorithm::psi_profile::rounds::PsiRoundIo::may_make_next)
     }
 
     /// The call's reports `formats` as line RG item X7 sorts them
@@ -2402,7 +2364,7 @@ impl BlastpReport {
     fn found_writers(
         args: &ResolvedBlastpArgs,
         formats: &[BlastpReport],
-        round: Option<&crate::algorithm::psiblast::rounds::PsiRoundIo>,
+        round: Option<&crate::algorithm::psi_profile::rounds::PsiRoundIo>,
     ) -> crate::report::query_bioseq::FoundWriters<'static> {
         use crate::report::query_bioseq::FoundWriter;
         crate::report::query_bioseq::FoundWriters {
@@ -3359,18 +3321,18 @@ fn psiblast_pssm_aligns(
     hit_lists: &[Option<BlastpHitList>],
     ranges: &BlastpRanges<'_>,
     keys: psi_round::SubjectKeys<'_>,
-) -> Result<Vec<Option<crate::algorithm::psiblast::pssm::PssmSeqAligns>>> {
-    use crate::algorithm::psiblast::pssm::{PssmAlignment, PssmSeqAligns};
+) -> Result<Vec<Option<crate::algorithm::psi_profile::pssm::PssmSeqAligns>>> {
+    use crate::algorithm::psi_profile::pssm::{PssmAlignment, PssmSeqAligns};
     for hit_list in hit_lists.iter().flatten() {
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-        let rows: std::collections::BTreeSet<crate::algorithm::psiblast::rounds::SetKey> = hit_list
+        let rows: std::collections::BTreeSet<crate::algorithm::psi_profile::rounds::SetKey> = hit_list
             .hsplist_array[..count]
             .iter()
             .flat_map(|hsp_list| &hsp_list.hsps)
             .filter(|hsp| psi_round::included(hsp.e_value, args.inclusion_ethresh))
             .map(|hsp| keys.key(hsp.s_idx))
             .collect();
-        crate::algorithm::psiblast::rounds::SetKey::check_handles(&rows, args.app)?;
+        crate::algorithm::psi_profile::rounds::SetKey::check_handles(&rows, args.app)?;
     }
     Ok(hit_lists
         .iter()
@@ -3393,7 +3355,7 @@ fn psiblast_pssm_aligns(
 /// psiblast's PSSMs after its round (`-save_pssm_after_last_round` with `-out_pssm` and/or
 /// `-out_ascii_pssm`): one for each query whose results have alignments, in the order of the
 /// queries, from the query's whole record and its Seq-aligns before the formatter's cut
-/// (`aligns`, `psiblast_pssm_aligns`; `algorithm::psiblast::pssm`). They are made after the
+/// (`aligns`, `psiblast_pssm_aligns`; `algorithm::psi_profile::pssm`). They are made after the
 /// round's reports, with the letters that NCBI's reads by the Seq-align ids give there
 /// (`SubjectKeys::letters`), and each is saved after its query's report (`PssmFiles`: a save among
 /// the posts that follow the report), where an ASN.1 file that cannot be written ends the run as
@@ -3414,8 +3376,8 @@ fn psiblast_pssm_aligns(
 #[allow(clippy::too_many_arguments)]
 fn psiblast_pssms(
     args: &ResolvedBlastpArgs,
-    request: &crate::algorithm::psiblast::pssm::PssmRequest,
-    aligns: &[Option<crate::algorithm::psiblast::pssm::PssmSeqAligns>],
+    request: &crate::algorithm::psi_profile::pssm::PssmRequest,
+    aligns: &[Option<crate::algorithm::psi_profile::pssm::PssmSeqAligns>],
     ranges: &BlastpRanges<'_>,
     shown_subjects: ShownSubjects<'_>,
     contexts: &[QueryContext],
@@ -3425,8 +3387,8 @@ fn psiblast_pssms(
         &dyn Fn(usize) -> Option<anyhow::Error>,
         &dyn Fn(usize) -> bool,
     ),
-) -> Result<crate::algorithm::psiblast::pssm::PssmFiles> {
-    use crate::algorithm::psiblast::pssm::{
+) -> Result<crate::algorithm::psi_profile::pssm::PssmFiles> {
+    use crate::algorithm::psi_profile::pssm::{
         query_pssm, PssmAncillary, PssmFiles, PssmQueryRecord, PssmScoring, PssmStop,
     };
     use crate::core::psi::KarlinBlk;
@@ -3454,7 +3416,7 @@ fn psiblast_pssms(
         let subject = |s_idx: u32| keys.letters(shown_subjects, query, s_idx);
         let ordinal = ranges.query_input.ordinal(query);
         let record = &ranges.input_records[ordinal];
-        let id = crate::algorithm::psiblast::pssm::fasta_query_id(
+        let id = crate::algorithm::psi_profile::pssm::fasta_query_id(
             record,
             args.first_query_ordinal + ranges.x_ordinal_base + ordinal + 1,
         );
@@ -3497,7 +3459,7 @@ fn psiblast_pssms(
             false,
             args.app,
         );
-        let mut warnings = crate::algorithm::psiblast::pssm::PssmReadMessages::default();
+        let mut warnings = crate::algorithm::psi_profile::pssm::PssmReadMessages::default();
         keys.unread_warnings(args.app.ncbi_name(), &unread, &mut warnings);
         files.add_read_warnings(query, warnings);
         // NCBI's posts of the bytes replaced in the file come as it is written, after the
@@ -3511,7 +3473,7 @@ fn psiblast_pssms(
             None => made.map(|pssm| {
                 files.add_file_posts(
                     query,
-                    crate::algorithm::psiblast::pssm::file_posts(
+                    crate::algorithm::psi_profile::pssm::file_posts(
                         args.app.ncbi_name(),
                         &pssm.asn_posts,
                     ),
@@ -5832,7 +5794,13 @@ fn search_pssm_query(
     // the search's reports wait for it (`xinclude_error_comes`; NCBI 2.17.0, line RG F/d36 probe
     // ps.pssm.o14: `Please provide a file name for outfmt 14.`).
     if !xinclude_error_comes(xinclude) {
-        crate::algorithm::psiblast::in_pssm::check_in_pssm_options(&resolved, psi, &outfmts)?;
+        crate::algorithm::psi_profile::in_pssm::check_in_pssm_options(
+            resolved.strategy.is_some(),
+            resolved.db.is_some(),
+            resolved.archive.as_ref(),
+            psi,
+            &outfmts,
+        )?;
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:482-484 (the formatter's
     // `believe_query` is `-parse_deflines`, with `-in_pssm` too)
@@ -5866,12 +5834,12 @@ fn search_pssm_query(
     if let Some(request) = resolved
         .psi_rounds
         .as_deref()
-        .and_then(crate::algorithm::psiblast::rounds::PsiRoundPlan::file_request)
+        .and_then(crate::algorithm::psi_profile::rounds::PsiRoundPlan::file_request)
         .filter(|_| searches && !xinclude_error_comes(xinclude))
     {
         // The strategy's request before the PSSM file (`check_psiblast_pssm_files`).
         crate::report::archive::strategy::check_report_stream(resolved.strategy.as_ref())?;
-        crate::algorithm::psiblast::pssm::check_pssm_files(
+        crate::algorithm::psi_profile::pssm::check_pssm_files(
             request,
             records.len(),
             resolved.app.ncbi_name(),
@@ -5915,10 +5883,10 @@ fn pssm_query(args: &BlastpArgs) -> bool {
 fn check_psiblast_pssm_files(
     resolved: &ResolvedBlastpArgs,
     records: &[FastaRecord],
-    scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
+    scope: &crate::algorithm::psi_profile::pssm::PssmCheckScope,
     xinclude: Option<&crate::blastinput::app::FormatChoice>,
 ) -> Result<()> {
-    use crate::algorithm::psiblast::pssm::PssmCheckScope;
+    use crate::algorithm::psi_profile::pssm::PssmCheckScope;
     if xinclude_error_comes(xinclude) {
         return Ok(());
     }
@@ -5931,12 +5899,12 @@ fn check_psiblast_pssm_files(
         resolved
             .psi_rounds
             .as_deref()
-            .and_then(crate::algorithm::psiblast::rounds::PsiRoundPlan::file_request)
+            .and_then(crate::algorithm::psi_profile::rounds::PsiRoundPlan::file_request)
     }) {
         // NCBI writes the strategy's request (`SaveSearchStrategy`, psiblast_app.cpp:340) before
         // the PSSM file (`SavePssmToFile`, :385): LOSAT's refusal of the strategy file comes first.
         crate::report::archive::strategy::check_report_stream(resolved.strategy.as_ref())?;
-        crate::algorithm::psiblast::pssm::check_pssm_files(
+        crate::algorithm::psi_profile::pssm::check_pssm_files(
             request,
             queries,
             resolved.app.ncbi_name(),
@@ -5955,7 +5923,7 @@ fn xinclude_error_comes(xinclude: Option<&crate::blastinput::app::FormatChoice>)
 }
 
 /// The queries that the call's checks of its PSSM files cover (`PsiblastArgs::pssm_check`).
-fn pssm_check_scope(args: &BlastpArgs) -> crate::algorithm::psiblast::pssm::PssmCheckScope {
+fn pssm_check_scope(args: &BlastpArgs) -> crate::algorithm::psi_profile::pssm::PssmCheckScope {
     args.psiblast_pssm
         .as_ref()
         .map(|options| options.check_scope.clone())
@@ -7735,7 +7703,7 @@ fn search(
                                input_done: usize,
                                searched_done: usize,
                                epilog: bool,
-                               stopped: Option<crate::algorithm::psiblast::pssm::PssmFiles>,
+                               stopped: Option<crate::algorithm::psi_profile::pssm::PssmFiles>,
                                next: Option<NextRequest<'_>>|
      -> Result<()> {
         let done_input = seq_range::QueryInput {
@@ -7846,13 +7814,13 @@ fn search(
             None,
             next,
         ) {
-            Err(error) if error.is::<crate::algorithm::psiblast::pssm::PssmStop>() => {
-                let crate::algorithm::psiblast::pssm::PssmStop {
+            Err(error) if error.is::<crate::algorithm::psi_profile::pssm::PssmStop>() => {
+                let crate::algorithm::psi_profile::pssm::PssmStop {
                     query,
                     error,
                     files,
                 } = error
-                    .downcast::<crate::algorithm::psiblast::pssm::PssmStop>()
+                    .downcast::<crate::algorithm::psi_profile::pssm::PssmStop>()
                     .expect("the error was checked to be a PssmStop");
                 let after = batches
                     .starts
@@ -10448,14 +10416,14 @@ struct BlastpReports<'a> {
     last_call: bool,
     /// psiblast's round of a FASTA query (`psi_round`): the round's number and previous
     /// inclusion set for its reports, and where its outcome goes; `None` outside the rounds.
-    psi_round: Option<&'a crate::algorithm::psiblast::rounds::PsiRoundIo>,
+    psi_round: Option<&'a crate::algorithm::psi_profile::rounds::PsiRoundIo>,
     /// The PSSM files and read messages of the queries up to a psiblast PSSM's stop
     /// (`psiblast::pssm::PssmStop`), for the search again of those queries (`search`): the call
     /// takes them for its own (`psiblast_pssms` makes none), so the PSSMs' reads look their taxids
     /// up after each query's report as NCBI's did (`ListedTitles::pssm_load_texts`) and their
     /// messages come where a run that does not stop writes them. `None` (or empty) elsewhere.
     stopped_pssms:
-        Option<&'a std::sync::Mutex<Option<crate::algorithm::psiblast::pssm::PssmFiles>>>,
+        Option<&'a std::sync::Mutex<Option<crate::algorithm::psi_profile::pssm::PssmFiles>>>,
     /// Under `-parse_deflines` against a database, the scopes of the call's queries
     /// (`query_batch::QueryScopes`, numbered from the call's first), whose ids the reported
     /// subjects must not have (`ListedTitles::refuse_ids_of_queries`); `None` elsewhere.
@@ -11880,7 +11848,7 @@ struct CallPrefetch<'a> {
     held: report_prep::HeldLetters,
     psi_found_before: Option<psi_round::FoundBefore>,
     psiblast_hits_found: Option<Vec<usize>>,
-    psiblast_pssms: Option<crate::algorithm::psiblast::pssm::PssmFiles>,
+    psiblast_pssms: Option<crate::algorithm::psi_profile::pssm::PssmFiles>,
     subject_input_label: Vec<u8>,
     shown_num_sequences: i64,
     shown_total_letters: i64,

@@ -247,7 +247,7 @@ fn packed_triplets_keep_last_offset_and_fall_back_out_of_range() {
 // A deterministic mock extension makes any reordering observable in later calls.
 #[test]
 fn packed_triplets_match_generic_candidates_and_diagonal_state() {
-    use crate::algorithm::blastp::x_seed_fused::x_scan_two_hit;
+    use crate::algorithm::aa::x_seed_fused::x_scan_two_hit;
     use crate::algorithm::pssm_search::prelim::PackedTriplets;
     use crate::algorithm::tblastx::blast_extend::DiagStruct;
 
@@ -298,7 +298,7 @@ fn packed_triplets_match_generic_candidates_and_diagonal_state() {
 // generic BLASTP scan itself has branch-free diagonal updates enabled.
 #[test]
 fn packed_triplets_match_scalar_at_branch_free_range_limits() {
-    use crate::algorithm::blastp::x_seed_fused::{x_test_hit, XHitBf};
+    use crate::algorithm::aa::x_seed_fused::{x_test_hit, XHitBf};
     use crate::algorithm::pssm_search::prelim::PackedTriplets;
     use crate::algorithm::tblastx::blast_extend::DiagStruct;
 

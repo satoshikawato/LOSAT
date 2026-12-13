@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use anyhow::{bail, Result};
 
-use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::pssm_search::PsiSearch;
 use crate::blastinput::app::CompositionMode;
 
@@ -86,7 +85,9 @@ pub(crate) fn position_based_mode(mode: CompositionMode) -> CompositionMode {
 /// formats: the command line's one, or each of the records' entries (the library API), checked as
 /// the command line checks it alone.
 pub(crate) fn check_in_pssm_options(
-    args: &ResolvedBlastpArgs,
+    has_strategy: bool,
+    has_db: bool,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
     psi: &Arc<PsiSearch>,
     outfmts: &[i32],
 ) -> Result<()> {
@@ -102,7 +103,7 @@ pub(crate) fn check_in_pssm_options(
     // A run that stops before its search, or whose search strategy's request NCBI's stream throws
     // in (`PsiSearch::searches`: NCBI BLAST+ 2.17.0 probe u2.m2.s11n of line WQA D48, the error
     // archive, rc 255), writes no report and no round's archive.
-    if !psi.searches(args.strategy.is_some(), args.db.is_some()) {
+    if !psi.searches(has_strategy, has_db) {
         return Ok(());
     }
     // The archive's request holds the PSSM that the search holds (`PsiSearch::archive_pssm`):
@@ -111,14 +112,14 @@ pub(crate) fn check_in_pssm_options(
     // RG-F3 item O-2), but not where LOSAT's reader does not report that read as NCBI's
     // (`report::archive::pssm_unwritten`; the later rounds' PSSMs keep its query).
     if outfmts.contains(&crate::blastinput::app::output_format::ARCHIVE_FORMAT) {
-        if let (Some(handle), Some(pssm)) = (args.archive.as_ref(), psi.archive_pssm.as_deref()) {
+        if let (Some(handle), Some(pssm)) = (archive, psi.archive_pssm.as_deref()) {
             // NCBI's stream stops at the matrix name that a PSSM of frequency ratios only lacks,
             // in every encoding that writes (`InPssmFile::matrix_name_unwritable`, which
             // `-out_pssm` refuses too; a value of `ARCHIVE_FORMAT` that NCBI writes nothing for
             // has no stream to stop). With `-subject` NCBI's archive stops earlier, at the
             // PSSM round's empty database reference (rc 3), which LOSAT answers as it does.
             if psi.archive_matrix_name_unwritable
-                && args.db.is_some()
+                && has_db
                 && handle.encoding() != crate::report::archive::ArchiveEncoding::Nothing
             {
                 bail!(

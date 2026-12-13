@@ -3,19 +3,19 @@
 //! This module implements BLASTP (protein vs protein search) in pure Rust,
 //! using NCBI BLAST as the behavioral reference.
 
-mod alignment;
+use super::aa::alignment;
 pub(crate) mod archive;
 pub mod args;
 pub mod blast_engine;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:382-385:
 // BLASTP and TBLASTN both encode an untranslated protein query in NCBISTDAA.
-pub(crate) mod encoding;
+pub(crate) use super::aa::encoding;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:217-228
 // `s_BlastAaWordFinder_TwoHit` runs the protein two-hit word finder and extension.
 // The same protein two-hit extension primitive is used by BLASTP and TBLASTN.
-pub(crate) mod extension;
+pub(crate) use super::aa::extension;
 // The ungapped X-drop walks of aa_ungapped.c:804-883 with a byte score table, same results.
-pub(crate) mod x_ungapped_fast;
+pub(crate) use super::aa::x_ungapped_fast;
 // EXPERIMENT (LOSAT_X_BPUNGAPSENT): blastp's two-hit extension for word size 3 inlined into the
 // fused loop's candidate closure, walks stopped by the sentinels, same results.
 pub(crate) mod x_ungapped_sent;
@@ -24,13 +24,13 @@ pub(crate) mod x_ungapped_sent;
 // runs the protein gapped alignment.
 // BLASTP and TBLASTN use the same protein gapped-score path.
 mod blast_xml;
-pub(crate) mod gapalign;
+pub(crate) use super::aa::gapalign;
 // The held database reports of the runs whose reports several calls write (psiblast's and
 // deltablast's rounds, deltablast's domain sections), made from the kept results where NCBI makes
 // them.
 mod held_report;
-pub(crate) mod hsp;
-mod query_split;
+pub(crate) use super::aa::hsp;
+use super::aa::query_split;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:145-171 (`CQuerySplitter`): the protein query batch's
 // chunks, used by BLASTP, TBLASTN and PSI-BLAST (moved from `common`, SW6 item 2).
 pub mod protein_query_split;
@@ -51,11 +51,11 @@ mod x_redo_fit;
 ))]
 mod x_redo_par;
 // The redo of a `-db` search reads each match's subject from the database.
-pub(crate) mod x_redo_subjects;
+pub(crate) use super::aa::x_redo_subjects;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:102-3691
 mod kappa;
 // The subject scan and the two-hit test in one loop.
-pub(crate) mod x_seed_fused;
+pub(crate) use super::aa::x_seed_fused;
 // The same loop for the compressed lookup table of blastp-fast.
 mod x_seed_fused_compressed;
 // With LOSAT_X_BPCLUT: the same loop on the flat compressed table.
@@ -63,7 +63,7 @@ mod x_seed_fused_clut;
 // Preliminary hit lists without spare room, each freed after its query's redo.
 mod x_prelim_free;
 // Preliminary hit lists with a 64-byte element until the redo.
-pub(crate) mod x_prelim_compact;
+pub(crate) use super::aa::x_prelim_compact;
 
 /// EXPERIMENT (LOSAT_X_BPHITBF): the `[X_STATS] BPHITBF` line at exit.
 // No NCBI counterpart: it prints a counter and changes no value NCBI computes.

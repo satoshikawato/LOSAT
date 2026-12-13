@@ -6,7 +6,7 @@
 //! `subject->length`); the query length is the PSSM's (`query->length` of the one query).
 
 use super::rows::PssmRows;
-use crate::algorithm::blastp::extension::{
+use crate::algorithm::aa::extension::{
     BlastpOneHitUngappedResult, BlastpTwoHitUngappedResult, BlastpUngappedData, ChunkLetters,
 };
 

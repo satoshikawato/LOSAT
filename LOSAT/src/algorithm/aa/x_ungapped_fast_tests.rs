@@ -1,5 +1,5 @@
 use super::*;
-use crate::algorithm::blastp::extension::{extend_one_hit, extend_two_hit};
+use crate::algorithm::aa::extension::{extend_one_hit, extend_two_hit};
 use crate::config::ScoringMatrix;
 
 struct Rng(u64);

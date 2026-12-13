@@ -74,7 +74,7 @@ pub(crate) fn rounds_input(file: InPssmFile, request: &PssmRequest) -> InPssmRou
 
 /// The refusal of a PSSM whose matrix name NCBI cannot write (`InPssmFile::matrix_name_unwritable`),
 /// where `writer` names what writes it: `with -out_pssm` here, and the archive of `-outfmt 11`
-/// (`algorithm::psiblast::in_pssm::check_in_pssm_options`).
+/// (`algorithm::psi_profile::in_pssm::check_in_pssm_options`).
 pub(crate) fn matrix_name_refusal(writer: &str) -> String {
     format!(
         "a PSSM of frequency ratios only without params.rpsdbparams {writer} (NCBI BLAST+ cannot write the matrix name it lacks and stops with a C++ exception) is not supported by LOSAT's PSIBLAST"

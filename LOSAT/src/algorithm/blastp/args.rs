@@ -17,175 +17,7 @@ pub enum BlastpCompositionMode {
     ForceFullMatrixAdjust,
 }
 
-/// How a format's formatter cuts an app's traceback hit lists to the hit list size
-/// (`BlastpApp::list_cut`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListCut {
-    /// The lists as the search made them.
-    Uncut,
-    /// A copy of the lists cut after the round's PSSM and inclusion set are made from them.
-    AfterPssm,
-    /// The round's lists cut in place before its PSSM and inclusion set are made (psiblast's XML).
-    BeforePssm,
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:877-886
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:44-56
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:418-421
-// NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:117-120
-/// The NCBI application whose search the blastp engine runs: blastp, the first round of
-/// psiblast (`algorithm/psiblast`), whose program is `ePSIBlast` (`eBlastTypePsiBlast` in the
-/// core) with blastp's search until a PSSM exists except blastp's restricted gapped alignment
-/// (blast_parameters.c:852-855, `blast_engine::blastp_restricted_align_enabled`), or rpsblast
-/// (`algorithm/rpsblast`), whose search blastp's driver hands to the RPS engine
-/// (`algorithm::rps_search`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BlastpApp {
-    #[default]
-    Blastp,
-    Psiblast,
-    Rpsblast,
-    /// deltablast (`algorithm/deltablast`): psiblast's rounds (`is_psi`) whose round 1 searches
-    /// the PSSM of the conserved domains that an RPS search of the query found.
-    Deltablast,
-}
-
-impl BlastpApp {
-    /// Whether the app runs psiblast's rounds and PSSM searches: psiblast and deltablast.
-    pub fn is_psi(self) -> bool {
-        matches!(self, BlastpApp::Psiblast | BlastpApp::Deltablast)
-    }
-
-    /// The program's name in NCBI's messages (`Warning: [psiblast] ...`) and reports
-    /// (`# PSIBLAST 2.17.0+` in upper case): its application's name
-    /// (`options::RequestKind::application`, the table of the names).
-    pub fn ncbi_name(self) -> &'static str {
-        self.request_kind().application()
-    }
-
-    /// The program type of the app's Seq-aligns where BLASTP does not name it
-    /// (`RunRecord::program_type`): psiblast's (every round), deltablast's (every round), and
-    /// rpsblast's.
-    pub fn program_type(self) -> Option<crate::report::record::ProgramType> {
-        use crate::report::record::ProgramType;
-        match self {
-            BlastpApp::Blastp => None,
-            BlastpApp::Psiblast => Some(ProgramType::PsiBlast),
-            BlastpApp::Deltablast => Some(ProgramType::DeltaBlast),
-            BlastpApp::Rpsblast => Some(ProgramType::RpsBlast),
-        }
-    }
-
-    /// The app's NCBI application (`options::RequestKind`).
-    pub fn request_kind(self) -> crate::report::archive::options::RequestKind {
-        use crate::report::archive::options::RequestKind;
-        match self {
-            BlastpApp::Blastp => RequestKind::Blastp,
-            BlastpApp::Psiblast => RequestKind::Psiblast,
-            BlastpApp::Deltablast => RequestKind::Deltablast,
-            BlastpApp::Rpsblast => RequestKind::Rpsblast,
-        }
-    }
-
-    /// Whether the app's Seq-aligns come from traceback hit lists longer than `max_target_seqs`
-    /// that the formatter then cuts (`PruneSeqalign`): psiblast's larger lists, and rpsblast's
-    /// merged volumes. `# N hits found` of outfmt 7 counts before the cut.
-    pub fn prunes_after_traceback(self) -> bool {
-        matches!(
-            self,
-            BlastpApp::Psiblast | BlastpApp::Rpsblast | BlastpApp::Deltablast
-        )
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-711
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2362
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:873-901
-    /// How the formatter of the output format `outfmt` cuts the app's hit lists: the one owner of
-    /// this rule for the search (`report_prep::report_values` reads it of the first format) and
-    /// for the library's grouping of formats into searches (`api::run::search_groups`), since a
-    /// search's lists are cut once for all its reports. `WriteArchive` and the organism report
-    /// (`x_PrintTaxReport`, outfmt 18) cut nothing; psiblast's XML formatter and its XML2 and JSON
-    /// formatters (outfmt 13 to 16) cut the round's results themselves before the round's PSSM and
-    /// inclusion set are made (`TrimSeqAlign`); the other formats of psiblast and rpsblast cut a
-    /// copy after them (`PruneSeqalign`); the lists of the other apps are never longer than the
-    /// formats show.
-    pub fn list_cut(self, outfmt: i32) -> ListCut {
-        use crate::blastinput::app::output_format::{
-            ARCHIVE_FORMAT, JSON, TAX_FORMAT, XML, XML2_S,
-        };
-        match (self, outfmt) {
-            _ if !self.prunes_after_traceback() => ListCut::Uncut,
-            (_, ARCHIVE_FORMAT | TAX_FORMAT) => ListCut::Uncut,
-            (BlastpApp::Psiblast | BlastpApp::Deltablast, XML | JSON..=XML2_S) => {
-                ListCut::BeforePssm
-            }
-            _ => ListCut::AfterPssm,
-        }
-    }
-
-    /// The cut by which each format of `numbers` (a call's `-outfmt` numbers in the order of its
-    /// searches' formats) is searched with others: formats of one value share one search
-    /// (`api::run::search_groups`, the Web adapter's `search_groups`, the engine's check in
-    /// `resolve_for_formats`). It is the format's `list_cut`, except that the archive (outfmt 11)
-    /// joins the formats that cut a copy of the lists after the round's PSSM where one of them
-    /// comes before it and `joins` says so of the first of them (`BlastpArgs::archive_joins`,
-    /// LOSAT_X_PSIARCH; asked once, and only there): such a search keeps the lists before the cut
-    /// for the archive (`report_prep::report_values`). The first of them is the search's first
-    /// format, which decides its reads of the subjects and its warnings, so an archive that comes
-    /// first keeps its own search; and the archive does not join where the organism report
-    /// (outfmt 18) is asked, whose search keeps the lists as the archive's does (the two stay one
-    /// search, which keeps no copy). `joins` false gives each format's `list_cut`.
-    pub fn search_cuts(self, numbers: &[i32], joins: impl FnOnce(i32) -> bool) -> Vec<ListCut> {
-        use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TAX_FORMAT};
-        let organism_report = numbers.contains(&TAX_FORMAT);
-        let mut joins = Some(joins);
-        let mut joined: Option<bool> = None;
-        let mut first_after_pssm: Option<i32> = None;
-        numbers
-            .iter()
-            .map(|&number| {
-                let cut = self.list_cut(number);
-                if cut == ListCut::AfterPssm {
-                    first_after_pssm.get_or_insert(number);
-                }
-                match (cut, first_after_pssm) {
-                    (ListCut::Uncut, Some(first))
-                        if number == ARCHIVE_FORMAT && !organism_report =>
-                    {
-                        let joined = *joined
-                            .get_or_insert_with(|| joins.take().is_some_and(|joins| joins(first)));
-                        match joined {
-                            true => ListCut::AfterPssm,
-                            false => ListCut::Uncut,
-                        }
-                    }
-                    (cut, _) => cut,
-                }
-            })
-            .collect()
-    }
-
-    /// The name in LOSAT's rejections ("... is not supported by LOSAT's PSIBLAST").
-    pub fn name(self) -> &'static str {
-        match self {
-            BlastpApp::Blastp => "BLASTP",
-            BlastpApp::Psiblast => "PSIBLAST",
-            BlastpApp::Rpsblast => "RPSBLAST",
-            BlastpApp::Deltablast => "DELTABLAST",
-        }
-    }
-
-    /// The application's name in NCBI's posts (`[psiblast]`).
-    pub fn post_name(self) -> &'static str {
-        match self {
-            BlastpApp::Blastp => "blastp",
-            BlastpApp::Psiblast => "psiblast",
-            BlastpApp::Rpsblast => "rpsblast",
-            BlastpApp::Deltablast => "deltablast",
-        }
-    }
-}
+pub use crate::algorithm::aa::app::{BlastpApp, ListCut};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlastpCompBasedStats {
@@ -458,7 +290,7 @@ pub struct BlastpArgs {
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// psiblast's PSSM options (`-save_pssm_after_last_round`, `-save_each_pssm`,
     /// `-out_ascii_pssm`, `-pseudocount`); `None` for blastp.
-    pub psiblast_pssm: Option<crate::algorithm::psiblast::pssm::PsiblastPssmOptions>,
+    pub psiblast_pssm: Option<crate::algorithm::psi_profile::pssm::PsiblastPssmOptions>,
     /// rpsblast's options that its RPS engine applies (`algorithm::rps_search`); `None` for
     /// blastp and psiblast.
     pub rps: Option<crate::algorithm::rps_search::engine::RpsSearch>,
@@ -761,18 +593,18 @@ pub struct ResolvedBlastpArgs {
     pub first_query_ordinal: usize,
     /// `BlastpArgs::batch_scope`.
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
-    /// The ASCII PSSMs that psiblast writes after its round (`algorithm::psiblast::pssm`).
-    pub psi_pssm: Option<crate::algorithm::psiblast::pssm::PssmRequest>,
+    /// The ASCII PSSMs that psiblast writes after its round (`algorithm::psi_profile::pssm`).
+    pub psi_pssm: Option<crate::algorithm::psi_profile::pssm::PssmRequest>,
     /// psiblast `-in_pssm`: the query given as a PSSM, read with the options
-    /// (`algorithm::psiblast::in_pssm`); the search then runs the PSSM's stages
+    /// (`algorithm::psi_profile::in_pssm`); the search then runs the PSSM's stages
     /// (`algorithm::pssm_search`).
     pub psi_search: Option<std::sync::Arc<crate::algorithm::pssm_search::PsiSearch>>,
     /// rpsblast: the RPS engine's options (`BlastpArgs::rps`); the search then runs the RPS
     /// engine (`algorithm::rps_search`) in place of blastp's stages.
     pub rps_search: Option<std::sync::Arc<crate::algorithm::rps_search::engine::RpsSearch>>,
     /// psiblast `-num_iterations` other than 1 for FASTA queries: the rounds that the round
-    /// driver runs (`algorithm::psiblast::rounds`), with the PSSM files it writes.
-    pub psi_rounds: Option<std::sync::Arc<crate::algorithm::psiblast::rounds::PsiRoundPlan>>,
+    /// driver runs (`algorithm::psi_profile::rounds`), with the PSSM files it writes.
+    pub psi_rounds: Option<std::sync::Arc<crate::algorithm::psi_profile::rounds::PsiRoundPlan>>,
     /// deltablast: its options (`BlastpArgs::delta`) and, once the command line has opened them,
     /// the domain database and its files (`blast_engine::delta_hooks`); `None` for the others.
     pub(crate) delta: Option<std::sync::Arc<super::blast_engine::DeltaRun>>,
@@ -1335,7 +1167,7 @@ impl BlastpArgs {
             .and_then(|pssm| pssm.phi_pattern.as_deref());
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1338-1340
         // psiblast's `-in_pssm` is read by the same handler, after the checks of its PSSM
-        // files (`algorithm::psiblast::in_pssm`); the file as read goes to the rounds' plan
+        // files (`algorithm::psi_profile::in_pssm`); the file as read goes to the rounds' plan
         // (`in_pssm_files`), and to the search strategy's request with `-db` (`PssmReader::strategy`).
         let mut in_pssm_file = None;
         let pssm_reader = crate::algorithm::pssm_search::in_pssm::PssmReader {
@@ -1353,16 +1185,16 @@ impl BlastpArgs {
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1319-1328
         // `-in_msa`'s PSSM is made first, with the matrix and gap costs that the generic search
-        // handler has set by then (`algorithm::psiblast::in_msa`); the search of it is `-in_pssm`'s.
+        // handler has set by then (`algorithm::psi_profile::in_msa`); the search of it is `-in_pssm`'s.
         let msa_read = match self
             .psiblast_pssm
             .as_ref()
             .filter(|_| read_files)
             .and_then(|pssm| pssm.in_msa.as_ref())
         {
-            Some(input) => Some(crate::algorithm::psiblast::in_msa::read_in_msa(
+            Some(input) => Some(crate::algorithm::psi_profile::in_msa::read_in_msa(
                 input,
-                &crate::algorithm::psiblast::in_msa::MsaScoring {
+                &crate::algorithm::psi_profile::in_msa::MsaScoring {
                     matrix_name: &options.matrix_name,
                     gap_open: options.gap_open,
                     gap_extend: options.gap_extend,
@@ -1436,7 +1268,7 @@ impl BlastpArgs {
                     search.archive_matrix_name_unwritable = file.matrix_name_unwritable();
                 }
                 in_pssm_file = Some(file);
-                search.setup_messages = crate::algorithm::psiblast::in_pssm::setup_messages(
+                search.setup_messages = crate::algorithm::psi_profile::in_pssm::setup_messages(
                     &search,
                     mode,
                     &options.matrix_name,
@@ -1456,14 +1288,14 @@ impl BlastpArgs {
             None => None,
         };
         // A PSSM search runs modes 2 and 3 as 1 (`PsiBlastSetupScoreBlock`), which every later
-        // reader of the options sees (`algorithm::psiblast::in_pssm::position_based_mode`).
+        // reader of the options sees (`algorithm::psi_profile::in_pssm::position_based_mode`).
         let has_pssm_query = psi_search.is_some()
             || self
                 .psiblast_pssm
                 .as_ref()
                 .is_some_and(|pssm| pssm.in_pssm.is_some() || pssm.in_msa.is_some());
         let mode = if has_pssm_query {
-            crate::algorithm::psiblast::in_pssm::position_based_mode(mode)
+            crate::algorithm::psi_profile::in_pssm::position_based_mode(mode)
         } else {
             mode
         };
@@ -1592,10 +1424,10 @@ impl BlastpArgs {
         let psi_pssm = self
             .psiblast_pssm
             .as_ref()
-            .and_then(crate::algorithm::psiblast::pssm::PsiblastPssmOptions::request);
+            .and_then(crate::algorithm::psi_profile::pssm::PsiblastPssmOptions::request);
         let psi_rounds = match self.psiblast_pssm.as_ref() {
             Some(options) => {
-                crate::algorithm::psiblast::rounds::PsiRoundPlan::of(options, in_pssm_file)
+                crate::algorithm::psi_profile::rounds::PsiRoundPlan::of(options, in_pssm_file)
                     .map(std::sync::Arc::new)
             }
             None => None,

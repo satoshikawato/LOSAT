@@ -21,12 +21,12 @@ use super::gapalign::{
 use super::prelim::{purge_hsps_with_common_endpoints, score_compare};
 use super::rows::PssmRows;
 use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp};
-use crate::algorithm::blastp::gapalign::{adjust_subject_range, BlastpPreliminaryHsp};
-use crate::algorithm::blastp::hsp::{
+use crate::algorithm::aa::gapalign::{adjust_subject_range, BlastpPreliminaryHsp};
+use crate::algorithm::aa::hsp::{
     link_hsp_list, reap_hsplist_by_evalue, BlastpHitList, BlastpHsp, BlastpHspList,
 };
-use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
-use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
+use crate::algorithm::aa::x_prelim_compact::XPrelimHsp;
+use crate::algorithm::aa::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;

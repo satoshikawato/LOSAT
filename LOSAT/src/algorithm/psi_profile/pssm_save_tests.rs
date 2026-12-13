@@ -49,7 +49,7 @@ fn padded_char_fills_by_sputc_before_the_character() {
 fn ascii_pssm_header_is_inserted_as_ncbi_inserts_it() {
     // blastfmtutil.cpp:191-193: three `<<` of the long header; :244: a character in a field.
     let scores = vec![[0i32; crate::utils::matrix::BLASTAA_SIZE]];
-    let text = crate::algorithm::psiblast::pssm::write_ascii_pssm(&scores, &[1], None, &[]);
+    let text = crate::algorithm::psi_profile::pssm::write_ascii_pssm(&scores, &[1], None, &[]);
     let parts: Vec<(&[u8], bool)> = text.insertions().collect();
     assert_eq!(
         parts[0],
@@ -75,13 +75,13 @@ fn ascii_pssm_characters_with_no_width_are_puts() {
     // single-byte `put` (sputc).
     let scores = vec![[0i32; crate::utils::matrix::BLASTAA_SIZE]];
     let freqs = vec![[0.0f64; crate::utils::matrix::BLASTAA_SIZE]];
-    let long = crate::algorithm::psiblast::pssm::AsciiPssmDiagnostics {
+    let long = crate::algorithm::psi_profile::pssm::AsciiPssmDiagnostics {
         weighted_residue_freqs: &freqs,
         information_content: &[0.0],
         num_matching_seqs: &[1],
         gapless_column_weights: &[0.0],
     };
-    let text = crate::algorithm::psiblast::pssm::write_ascii_pssm(&scores, &[1], Some(long), &[]);
+    let text = crate::algorithm::psi_profile::pssm::write_ascii_pssm(&scores, &[1], Some(long), &[]);
     let parts: Vec<(&[u8], bool)> = text.insertions().collect();
     let threes: Vec<usize> = (0..parts.len())
         .filter(|&at| parts[at] == (&b"   "[..], false))

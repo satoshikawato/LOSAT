@@ -1,5 +1,5 @@
 use super::*;
-use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
+use crate::algorithm::aa::gapalign::BlastpPreliminaryHsp;
 
 fn prelim_list(oid: u32, score: i32, e_value: f64) -> BlastpHspList<XPrelimHsp> {
     BlastpHspList {

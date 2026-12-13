@@ -50,7 +50,7 @@ fn blosum62_rows_give_blastps_alignments() {
         38,
         &mut scratch,
     );
-    let theirs = crate::algorithm::blastp::gapalign::blastp_score_only_gapped_alignment(
+    let theirs = crate::algorithm::aa::gapalign::blastp_score_only_gapped_alignment(
         &query,
         &subject_letters,
         q_off,
@@ -59,7 +59,7 @@ fn blosum62_rows_give_blastps_alignments() {
         11,
         1,
         38,
-        crate::algorithm::blastp::gapalign::BlastpGappedAlignmentMode::Exact,
+        crate::algorithm::aa::gapalign::BlastpGappedAlignmentMode::Exact,
     );
     assert_eq!(
         (
@@ -88,7 +88,7 @@ fn blosum62_rows_give_blastps_alignments() {
         64,
         &mut scratch,
     );
-    let reference = crate::algorithm::blastp::gapalign::blast_gapped_alignment_with_traceback(
+    let reference = crate::algorithm::aa::gapalign::blast_gapped_alignment_with_traceback(
         &query,
         &subject_letters,
         q_off,
@@ -864,7 +864,7 @@ fn a_long_subject_leaves_the_dp_at_the_windows_size() {
         &mut scratch,
     );
     window(&scratch);
-    let theirs = crate::algorithm::blastp::gapalign::blastp_score_only_gapped_alignment(
+    let theirs = crate::algorithm::aa::gapalign::blastp_score_only_gapped_alignment(
         &query,
         &letters,
         q_off,
@@ -873,7 +873,7 @@ fn a_long_subject_leaves_the_dp_at_the_windows_size() {
         11,
         1,
         38,
-        crate::algorithm::blastp::gapalign::BlastpGappedAlignmentMode::Exact,
+        crate::algorithm::aa::gapalign::BlastpGappedAlignmentMode::Exact,
     );
     assert!(ours.score > 200, "{ours:?}");
     assert_eq!(
@@ -904,7 +904,7 @@ fn a_long_subject_leaves_the_dp_at_the_windows_size() {
         &mut scratch,
     );
     window(&scratch);
-    let reference = crate::algorithm::blastp::gapalign::blast_gapped_alignment_with_traceback(
+    let reference = crate::algorithm::aa::gapalign::blast_gapped_alignment_with_traceback(
         &query,
         &letters,
         q_off,

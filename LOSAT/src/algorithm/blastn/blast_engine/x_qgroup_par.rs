@@ -75,11 +75,11 @@
 //! its listed place, so the results and the first error come in the order of the ordinal ids, as
 //! with the parallel iterator that `=0` runs. It does so where the batch's gapped stages run per
 //! query (`x_qgroup_batch`), so LOSAT_X_QGROUPPAR=0 and the diagnostic paths keep the parallel
-//! iterator too: either switch `=0` runs the form without LOSAT_X_BNQGANY. Nesting cannot hang: a thread waiting in a join of a
-//! stage may take any job of the pool, but every job is finite except the look-ahead helpers
-//! (`utils/xahead.rs`), which end when their owner's loop ends, and that loop never waits on the
-//! pool (it only takes values; a per-query task runs without helpers). So no job waits for one
-//! below it on its own thread's stack.
+//! iterator too: either switch `=0` runs the form without LOSAT_X_BNQGANY. Nesting cannot hang:
+//! a thread waiting in a join of a stage may take any job of the pool, but every job is finite
+//! except the look-ahead helpers (`utils/xahead.rs`), which end when their owner's loop ends, and
+//! that loop never waits on the pool (it only takes values; a per-query task runs without
+//! helpers). So no job waits for one below it on its own thread's stack.
 //!
 //! With `LOSAT_X_STATS`, `main` prints
 //! `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries= owner=` when a stage

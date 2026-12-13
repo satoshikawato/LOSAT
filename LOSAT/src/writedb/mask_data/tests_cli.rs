@@ -35,8 +35,11 @@ use crate::utils::test_dir::TempDir;
 use crate::writedb::makeblastdb::run_with;
 use crate::writedb::tests::{
     base_in, files_named, log_with_markers, parse_makedb_words, replace_bytes, seqdb_fixtures,
-    stored_date, time_of, ClosedAfter, FAILED_WRITE, LINUX,
+    stored_date, time_of, LINUX,
 };
+// Used by the build that meets a closed pipe, which is not run on Windows.
+#[cfg(not(windows))]
+use crate::writedb::tests::{ClosedAfter, FAILED_WRITE};
 
 /// What a run of the command left on its two streams, with the directory of the input files cut
 /// off and the log's time, path and seconds masked.

@@ -39,6 +39,8 @@ export interface ThreadHostOptions {
   readonly memory: WebAssembly.Memory;
   /** The maximum of `memory` in pages (shared-memory.ts). */
   readonly maximumPages: number;
+  /** Base address of `.bss` guard cells (`__losat_wasm_guard_cells`), when exported. */
+  readonly guardCellsBase?: number;
   /**
    * The use count of the instance (instance-use.ts): each thread counts from its spawn until
    * it returns, so that the Gateway does not end the runtime at once while a thread may grow
@@ -116,6 +118,7 @@ export class ThreadHost {
       type: 'keep',
       memory: options.memory,
       maximumPages: options.maximumPages,
+      ...(options.guardCellsBase === undefined ? {} : { guardCellsBase: options.guardCellsBase }),
       signals: options.use.buffer,
       host: this.signals.nextHost(),
     };
@@ -216,7 +219,8 @@ export class ThreadHost {
         }
         try {
           // Their threads that wait wait in slices from now on, so that the browser can end them.
-          (this.options.endWaits ?? endWaits)(this.options.memory);
+          if (this.options.endWaits !== undefined) this.options.endWaits(this.options.memory);
+          else endWaits(this.options.memory, undefined, this.options.guardCellsBase);
         } catch {
           // As for the grow.
         }

@@ -754,10 +754,14 @@ fn the_shown_query_is_the_first_of_the_whole_vector_that_matches() {
 // id once (`prefetch_reads`) and keeps the held ones in one pass (`keep_held`). Against the two
 // passes it replaces (every flipped range of an unheld id first, then the held ids), over every
 // form of four Seq-aligns: the same ids, the same end at the first flipped unheld id, the same
-// first error, and `flipped` asked of the same Seq-aligns up to there.
+// first error, and `flipped` asked of the same Seq-aligns up to there. Since the merge of line
+// DBID's `-subject -parse_deflines` refusals (#1936, 2026-12-07) `unheld` may fail too
+// (`ScopeBioseqs::holds_none`): its error comes in the order of the Seq-aligns, as the first
+// pass's.
 #[test]
 fn the_held_ids_are_those_of_the_two_passes() {
-    // 0 held, 1 unheld, 2 unheld and flipped, 3 unheld whose strands do not read.
+    // 0 held, 1 unheld, 2 unheld and flipped, 3 unheld whose strands do not read, 4 one whose
+    // holding is refused.
     let flipped_of = |kind: u8| -> Result<bool> {
         match kind {
             3 => Err(anyhow::anyhow!("unread strands")),
@@ -769,15 +773,20 @@ fn the_held_ids_are_those_of_the_two_passes() {
         Ok(false) => Err("ends".to_string()),
         Err(error) => Err(error.to_string()),
     };
-    for form in 0..4u32.pow(4) {
-        let kinds: Vec<u8> = (0..4).map(|n| (form / 4u32.pow(n) % 4) as u8).collect();
+    for form in 0..5u32.pow(4) {
+        let kinds: Vec<u8> = (0..4).map(|n| (form / 5u32.pow(n) % 5) as u8).collect();
         let all: Vec<u32> = (10..14).collect();
-        let unheld = |id: u32| kinds[(id - 10) as usize] != 0;
+        let unheld = |id: u32| -> Result<bool> {
+            match kinds[(id - 10) as usize] {
+                4 => Err(anyhow::anyhow!("refused holding")),
+                kind => Ok(kind != 0),
+            }
+        };
         // The two passes.
         let mut asked_two = Vec::new();
         let two = (|| -> Result<bool> {
             for (at, &kind) in kinds.iter().enumerate() {
-                if unheld(all[at]) {
+                if unheld(all[at])? {
                     asked_two.push(at);
                     if flipped_of(kind)? {
                         return Ok(false);
@@ -786,7 +795,11 @@ fn the_held_ids_are_those_of_the_two_passes() {
             }
             Ok(true)
         })();
-        let two_ids: Vec<u32> = all.iter().copied().filter(|&id| !unheld(id)).collect();
+        let two_ids: Vec<u32> = all
+            .iter()
+            .copied()
+            .filter(|&id| matches!(unheld(id), Ok(false)))
+            .collect();
         let two = outcome(two, two_ids);
         // One pass.
         let mut ids = all.clone();
@@ -847,6 +860,168 @@ fn a_result_of_its_query_own_id_shows_what_a_copy_of_the_id_shows() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+/// Probe sv.sh of line DBID item s7wk-a11 (2026-12-05, NCBI BLAST+ 2.17.0 blast_formatter of the
+/// archives of s_v4 and n_v4, rc 0): the Seq-align of an unversioned subject record carries
+/// `gb|LOCUSV|`, which no `-subject` Bioseq holds itself; the scope takes the highest version of
+/// those it finds weakly, an equal copy of it being one Bioseq. Two trees, or two Bioseqs of one
+/// handle with other letters, stay several.
+#[test]
+fn a_subject_id_without_a_version_finds_the_highest_version() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqid::parse::seq_id_from_text;
+    let seq = |id: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ {id} }}, inst {{ repr raw, mol aa, length {}, seq-data ncbieaa \
+             \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let text_id =
+        |kind: &str, version: u32| format!("{kind} {{ accession \"LOCUSV\", version {version} }}");
+    let seqs = [
+        seq(&text_id("genbank", 1), "MKVL"),
+        seq(&text_id("genbank", 3), "MKVA"),
+        seq(&text_id("genbank", 2), "MKVC"),
+        seq(&text_id("genbank", 3), "MKVA"),
+        seq(&text_id("tpg", 4), "MKVD"),
+        seq(&text_id("embl", 2), "MKVE"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let bioseqs: Vec<Bioseq<'_>> = (0..seqs.len())
+        .map(|n| {
+            let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+            Bioseq::of(item.choice().1)
+        })
+        .collect();
+    let id = |text: &str| {
+        seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .unwrap()
+    };
+    let finds = |subjects: &[Bioseq<'_>], text: &str| {
+        let id = id(text);
+        subject_finds(
+            &scope_index(subjects),
+            subjects,
+            &OwnKeys::of(&id),
+            &id,
+            NameBlockers::Unknown,
+        )
+    };
+    // v1, v3, v2 and the copy of v3: v3.
+    assert_eq!(finds(&bioseqs[..4], "gb|LOCUSV|"), Ok(Some(Finds::One(1))));
+    assert_eq!(
+        finds(&bioseqs[..4], "gb|LOCUSV.2|"),
+        Ok(Some(Finds::One(2)))
+    );
+    // The copy of v3 is the Bioseq v3 again (`repeated_bioseq`): its own key finds v3 alone.
+    assert_eq!(
+        finds(&bioseqs[..4], "gb|LOCUSV.3|"),
+        Ok(Some(Finds::One(1)))
+    );
+    // tpg v4 is another tree: the order of the handles decides.
+    assert_eq!(finds(&bioseqs[..5], "gb|LOCUSV|"), Ok(Some(Finds::Several)));
+    // GenBank v2 and EMBL v2 with other letters: neither is the better.
+    let other = [bioseqs[0], bioseqs[2], bioseqs[5]];
+    assert_eq!(finds(&other, "gb|LOCUSV|"), Ok(Some(Finds::Several)));
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
+/// A Seq-align id that the `-subject` Bioseqs' keys find by a weak key alone finds a Bioseq only
+/// where the exact rule of the pair takes one of its ids (`subject_finds`,
+/// `seqid::relation::loaded_find`, line RG-KB item 12i-c): `pir|AB12|` finds a Bioseq that holds
+/// that name alone (`lcl|AB12 gb||AB12`) or not by the other handles of the run, which LOSAT
+/// refuses (`subject_unsure`), with one Bioseq or several that hold it; a `-subject` Bioseq
+/// `gb|AB34|NAMEX` decides it (not found, with one Bioseq of the name or several). Its own
+/// `lcl|AB12` is found. NCBI's archive carries such an id where its `-subject` run listed the
+/// Bioseq of the name in the place of the `pir|AB12` record (`report::db_subject::archive_listed`;
+/// probe `blastdb-ids-20261021/R/ad85/s7dl/m2/probe/` n_s1).
+#[test]
+fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqid::parse::seq_id_from_text;
+    let ids = [
+        "local str \"AB12\", genbank { name \"AB12\" }",
+        "local str \"AB13\", genbank { name \"AB12\" }",
+        "genbank { name \"NAMEX\", accession \"AB34\" }",
+    ];
+    let seqs: Vec<String> = ids
+        .iter()
+        .map(|id| {
+            format!(
+                "seq {{ id {{ {id} }}, inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \
+                 \"MKVL\" }} }}"
+            )
+        })
+        .collect();
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let bioseqs: Vec<Bioseq<'_>> = (0..seqs.len())
+        .map(|n| {
+            let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+            Bioseq::of(item.choice().1)
+        })
+        .collect();
+    let id = |text: &str| {
+        seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .unwrap()
+    };
+    let finds_with = |at: &[usize], text: &str, blockers: NameBlockers<'_>| {
+        let subjects: Vec<Bioseq<'_>> = at.iter().map(|&at| bioseqs[at]).collect();
+        let id = id(text);
+        subject_finds(
+            &scope_index(&subjects),
+            &subjects,
+            &OwnKeys::of(&id),
+            &id,
+            blockers,
+        )
+    };
+    let finds = |at: &[usize], text: &str| finds_with(at, text, NameBlockers::Unknown);
+    let unsure = Err(subject_unsure());
+    assert_eq!(finds(&[0], "pir|AB12|"), unsure);
+    assert_eq!(finds(&[0, 1], "pir|AB12|"), unsure);
+    assert_eq!(finds(&[0, 2], "pir|AB12|"), Ok(None));
+    assert_eq!(finds(&[2, 0, 1], "pir|AB12|"), Ok(None));
+    assert_eq!(finds(&[0], "lcl|AB12"), Ok(Some(Finds::One(0))));
+    // Where the lookup knows the handles (line RG-F3 item WKF, `ScopeBioseqs::with_blockers`),
+    // they decide: with none of the prefix in the name's tree, the Bioseq of the name is found
+    // (two that are not equal hold its one handle: several), and `gb|AB34|` there (another
+    // Bioseq's, a query's or a Seq-align's) blocks it.
+    let gb = crate::seqid::mask_handle::handle_tree(&id("gb||X"));
+    let open = UnpackedAccessions::in_trees(1 << gb, []);
+    let mut blocked = UnpackedAccessions::in_trees(1 << gb, []);
+    blocked.add_ids([&id("gb|AB34|NAMEX")]);
+    let known = |held| NameBlockers::Known(held, held.now());
+    assert_eq!(
+        finds_with(&[0], "pir|AB12|", known(&open)),
+        Ok(Some(Finds::One(0)))
+    );
+    assert_eq!(
+        finds_with(&[0, 1], "pir|AB12|", known(&open)),
+        Ok(Some(Finds::Several))
+    );
+    assert_eq!(finds_with(&[0], "pir|AB12|", known(&blocked)), Ok(None));
+    assert_eq!(finds_with(&[0, 1], "pir|AB12|", known(&blocked)), Ok(None));
+}
+
 /// Review 1 of line RG-KB item 12i-c, L2: an unresolved Seq-align id that the loads' keys find by
 /// a weak key alone finds a load only where the exact rule of the pair takes it
 /// (`QueryLookups::loaded_sequence`, `seqid::relation::loaded_find`): `gb|KCW91010.1|` does not
@@ -895,6 +1070,14 @@ fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         found(&[name_alone, &["gb|AB34|NAMEX"]], "pir|AB12|"),
         Ok(None)
     );
+    // Several loads that the keys find, none of which the exact rule takes: not found.
+    assert_eq!(
+        found(
+            &[name_alone, &["lcl|AB13", "gb||AB12"], &["gb|AB34|NAMEX"]],
+            "pir|AB12|"
+        ),
+        Ok(None)
+    );
 }
 
 /// Review 1 of line RG-KB item 12i-c, L2: a load whose Bioseq holds the load's id only by a name
@@ -926,6 +1109,7 @@ fn a_load_found_by_a_name_alone_is_refused_by_the_scope_s_find() {
             &subject.bioseq_defline().ids,
             || subject.deflines().iter().flat_map(|line| line.ids.iter()),
             asked,
+            NameBlockers::Unknown,
         )
     };
     let name_alone: &[&str] = &["lcl|AB12", "gb||AB12"];

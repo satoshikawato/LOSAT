@@ -1,0 +1,339 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 1019,
+          strand both,
+          id other {
+            accession "NM_000009",
+            version 1
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              name "LOCN",
+              accession "AB000001",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|AB000001.1|LOCN first, a name with an accession"
+                }
+              }
+            },
+            title "first, a name with an accession"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1350,
+            seq-data ncbi2na '39679BBE034E38E392DC1BCE4BA36787D6CD005E6BE419D2
+0208119DEEBDC409D6E91EAFDE049B4715B7C40485EA700EDEF78587916F6C139B35E34E47987D
+9D101246B9DB46F00183A9CD7AFE40C7183A37ABC534035E4B1021051011C419F704036745EE45
+F40DF985E340DD25A7F5B4ABAFAAD600116FC5EBDE6E7AC105BF5604048DF4E496E45EBA5AFAD2
+796E79F7D15134080580183703D3520770779CEBE184181E8276D2061AF77A1377356367DD1F79
+0201797B94A03BDAC158182F4A1C4E4914BAE41DDE83DDD1DDB00E83901E351C79EB114D83DEB9
+3817A1ADE9D180D396021E85EB19E1456391AE145106103A780EBD87101BBCEF5EE41E6F6EF452
+AC5F6048D867856DF1F404716CE46115E46BE4DF413419D202700DDD26D26F70775A13B1BC004D
+BDB7BD16704DF52E61C459E106758D8616F9E60F5184583AE41DC048EADEE91E79EAF37785EC61
+EAB0'H
+          }
+        },
+        {
+          id {
+            embl {
+              name "LOCN",
+              accession "AJ000002",
+              version 2
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb|AJ000002.2|LOCN second, the name with a
+ higher version"
+                }
+              }
+            },
+            title "second, the name with a higher version"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1020,
+            seq-data ncbi2na 'F7AE4E05E86B7A746034E58087A17AC6785158E46B851441
+840E9E03AF61C406EF3BD7B9079BDBBD14AB17D8123619E15B7C7D011C5B391845791AF937D04D
+0674809C037749B49BDC1DD6877BDE492BD6392EA76FA39EDEF14E877045F4145BC4147978E15E
+F40C7A851451DF944E8456D19EB379EB7452DFA480DD236F5B1E4DBD63AF7AFDE74ABE8E58181E
+AEB445E517A7052839DD6E8EC45380EA77855B784DF419D603716B45EAC085E44D011377E6BF7D
+E796DB6EBBE16FD3A703979EF4D85E59617ADCEC67EA0E4D3674AB9DE3675A7805F5E9C1BCE83A
+87DE85C5E9C587958E5915BAE9E7A09E137A79B7BD7BADF75AB06F6E03A114087A3715B9'H
+          }
+        },
+        {
+          id {
+            embl {
+              name "LOCN",
+              accession "AJ000002",
+              version 2
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb|AJ000002.2|LOCN second, the name with a
+ higher version"
+                }
+              }
+            },
+            title "second, the name with a higher version"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1020,
+            seq-data ncbi2na 'F7AE4E05E86B7A746034E58087A17AC6785158E46B851441
+840E9E03AF61C406EF3BD7B9079BDBBD14AB17D8123619E15B7C7D011C5B391845791AF937D04D
+0674809C037749B49BDC1DD6877BDE492BD6392EA76FA39EDEF14E877045F4145BC4147978E15E
+F40C7A851451DF944E8456D19EB379EB7452DFA480DD236F5B1E4DBD63AF7AFDE74ABE8E58181E
+AEB445E517A7052839DD6E8EC45380EA77855B784DF419D603716B45EAC085E44D011377E6BF7D
+E796DB6EBBE16FD3A703979EF4D85E59617ADCEC67EA0E4D3674AB9DE3675A7805F5E9C1BCE83A
+87DE85C5E9C587958E5915BAE9E7A09E137A79B7BD7BADF75AB06F6E03A114087A3715B9'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 3247368
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 1020
+          },
+          {
+            id str "blast_score",
+            value int 1020
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 188470293961835, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 1020
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            other {
+              accession "NM_000009",
+              version 1
+            },
+            embl {
+              name "LOCN",
+              accession "AJ000002",
+              version 2
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            1020
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 303
+          },
+          {
+            id str "blast_score",
+            value int 303
+          },
+          {
+            id str "e_value",
+            value real { 546408538283304, 10, -177 }
+          },
+          {
+            id str "bit_score",
+            value real { 560655138892093, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 303
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 302058823529412, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            other {
+              accession "NM_000009",
+              version 1
+            },
+            genbank {
+              name "LOCN"
+            }
+          },
+          starts {
+            0,
+            417
+          },
+          lens {
+            303
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 303
+          },
+          {
+            id str "blast_score",
+            value int 303
+          },
+          {
+            id str "e_value",
+            value real { 546408538283304, 10, -177 }
+          },
+          {
+            id str "bit_score",
+            value real { 560655138892093, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 303
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 302058823529412, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            other {
+              accession "NM_000009",
+              version 1
+            },
+            genbank {
+              name "LOCN",
+              accession "AB000001",
+              version 1
+            }
+          },
+          starts {
+            0,
+            867
+          },
+          lens {
+            303
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 3247368",
+      "Effective search space used: 3247368",
+      "Length adjustment: 14"
+    }
+  }
+}

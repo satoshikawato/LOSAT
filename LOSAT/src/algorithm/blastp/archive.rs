@@ -171,6 +171,9 @@ pub(crate) struct CallBatches<'a> {
     pub query_placements: &'a Placements,
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
     pub subject_records: Option<&'a [FastaRecord]>,
+    /// The record that the archive lists in each subject record's place (the run's
+    /// `db_subject::archive_listed`).
+    pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
     /// The SEG masks and, with `-lcase_masking`, the lower-case runs of each query that the
     /// results carry, in record coordinates (`blast_engine::result_query_masks`).
     pub masks: &'a [Vec<(i32, i32)>],
@@ -303,7 +306,8 @@ pub(crate) fn for_each_batch(
         call.subject_records,
         call.lcase_masking,
         psi.and_then(|psi| psi.pssm.clone()),
-    );
+    )
+    .with_listing(call.subject_listing);
     for span in spans.iter().cloned() {
         if span.is_empty() {
             continue;

@@ -1,4 +1,4 @@
-use super::{drive, search_in_order, search_in_order_bounded, WaitingBound, Window};
+use super::{drive, search_in_order, WaitingBound, Window};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn pool(threads: usize) -> rayon::ThreadPool {
@@ -6,6 +6,31 @@ fn pool(threads: usize) -> rayon::ThreadPool {
         .num_threads(threads)
         .build()
         .expect("a test pool")
+}
+
+// One pass with LOSAT_X_BNHANDANY's value `hand_any`, as `search_in_order_bounded` runs it. The
+// tests run both paths in one process (`search_in_order` reads the variable once per process), so
+// that the `=0` path (the owner and its helpers) keeps the tests it had.
+#[allow(clippy::too_many_arguments)]
+fn pass<S, R: Send>(
+    hand_any: bool,
+    n: usize,
+    window: usize,
+    assist: bool,
+    bound: Option<WaitingBound<'_>>,
+    init: &(impl Fn() -> S + Sync),
+    search: &(impl Fn(&mut S, usize) -> R + Sync),
+    hand_over: &mut (dyn FnMut(usize, R) + Send),
+) {
+    if n > 0 {
+        drive(
+            hand_any,
+            Window::new(n, window, assist, bound),
+            init,
+            search,
+            hand_over,
+        );
+    }
 }
 
 // Uneven work per item (a few slow items), so that results arrive out of order.
@@ -30,26 +55,30 @@ fn hands_over_every_item_once_in_item_order() {
         (3, 7, 100),
     ] {
         for assist in [false, true] {
-            let handed = pool(threads).install(|| {
-                let mut handed: Vec<(usize, u64)> = Vec::new();
-                search_in_order(
-                    n,
-                    window,
-                    assist,
-                    &|| 0usize,
-                    &|calls: &mut usize, i| {
-                        *calls += 1;
-                        work(i)
-                    },
-                    &mut |i, value| handed.push((i, value)),
+            for hand_any in [false, true] {
+                let handed = pool(threads).install(|| {
+                    let mut handed: Vec<(usize, u64)> = Vec::new();
+                    pass(
+                        hand_any,
+                        n,
+                        window,
+                        assist,
+                        None,
+                        &|| 0usize,
+                        &|calls: &mut usize, i| {
+                            *calls += 1;
+                            work(i)
+                        },
+                        &mut |i, value| handed.push((i, value)),
+                    );
+                    handed
+                });
+                let want: Vec<(usize, u64)> = (0..n).map(|i| (i, work(i))).collect();
+                assert_eq!(
+                    handed, want,
+                    "threads {threads} n {n} window {window} assist {assist} hand_any {hand_any}"
                 );
-                handed
-            });
-            let want: Vec<(usize, u64)> = (0..n).map(|i| (i, work(i))).collect();
-            assert_eq!(
-                handed, want,
-                "threads {threads} n {n} window {window} assist {assist}"
-            );
+            }
         }
     }
 }
@@ -68,19 +97,23 @@ fn a_nested_parallel_stage_does_not_block_the_pass() {
     };
     let want: Vec<(usize, u64)> = (0..400).map(|i| (i, nested(i))).collect();
     for assist in [false, true] {
-        let handed = pool(threads).install(|| {
-            let mut handed: Vec<(usize, u64)> = Vec::new();
-            search_in_order(
-                400,
-                8,
-                assist,
-                &|| (),
-                &|_: &mut (), i| nested(i),
-                &mut |i, value| handed.push((i, value)),
-            );
-            handed
-        });
-        assert_eq!(handed, want, "assist {assist}");
+        for hand_any in [false, true] {
+            let handed = pool(threads).install(|| {
+                let mut handed: Vec<(usize, u64)> = Vec::new();
+                pass(
+                    hand_any,
+                    400,
+                    8,
+                    assist,
+                    None,
+                    &|| (),
+                    &|_: &mut (), i| nested(i),
+                    &mut |i, value| handed.push((i, value)),
+                );
+                handed
+            });
+            assert_eq!(handed, want, "assist {assist} hand_any {hand_any}");
+        }
     }
 }
 
@@ -92,65 +125,73 @@ fn no_item_is_searched_before_every_thread_has_started_its_loop() {
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
     use std::time::Duration;
-    let pool = pool(4);
-    let busy = Arc::new(AtomicBool::new(false));
-    let release = Arc::new(AtomicBool::new(false));
-    {
-        let (busy, release) = (Arc::clone(&busy), Arc::clone(&release));
-        pool.spawn(move || {
-            busy.store(true, Ordering::SeqCst);
-            while !release.load(Ordering::SeqCst) {
-                std::hint::spin_loop();
-            }
-        });
-    }
-    while !busy.load(Ordering::SeqCst) {
-        std::thread::yield_now();
-    }
-    let releaser = {
-        let release = Arc::clone(&release);
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
-            release.store(true, Ordering::SeqCst);
-        })
-    };
-    // items searched while the busy thread had not been released
-    let early = AtomicUsize::new(0);
-    let handed = pool.install(|| {
-        let mut handed = Vec::new();
-        search_in_order(
-            32,
-            4,
-            true,
-            &|| (),
-            &|_: &mut (), i| {
-                if !release.load(Ordering::SeqCst) {
-                    early.fetch_add(1, Ordering::SeqCst);
+    for hand_any in [false, true] {
+        let pool = pool(4);
+        let busy = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
+        {
+            let (busy, release) = (Arc::clone(&busy), Arc::clone(&release));
+            pool.spawn(move || {
+                busy.store(true, Ordering::SeqCst);
+                while !release.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
                 }
-                work(i)
-            },
-            &mut |i, _| handed.push(i),
+            });
+        }
+        while !busy.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        let releaser = {
+            let release = Arc::clone(&release);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                release.store(true, Ordering::SeqCst);
+            })
+        };
+        // items searched while the busy thread had not been released
+        let early = AtomicUsize::new(0);
+        let handed = pool.install(|| {
+            let mut handed = Vec::new();
+            pass(
+                hand_any,
+                32,
+                4,
+                true,
+                None,
+                &|| (),
+                &|_: &mut (), i| {
+                    if !release.load(Ordering::SeqCst) {
+                        early.fetch_add(1, Ordering::SeqCst);
+                    }
+                    work(i)
+                },
+                &mut |i, _| handed.push(i),
+            );
+            handed
+        });
+        releaser.join().unwrap();
+        assert_eq!(handed, (0..32).collect::<Vec<_>>(), "hand_any {hand_any}");
+        assert_eq!(
+            early.load(Ordering::SeqCst),
+            0,
+            "items were searched before the busy thread started its loop (hand_any {hand_any})"
         );
-        handed
-    });
-    releaser.join().unwrap();
-    assert_eq!(handed, (0..32).collect::<Vec<_>>());
-    assert_eq!(
-        early.load(Ordering::SeqCst),
-        0,
-        "items were searched before the busy thread started its loop"
-    );
+    }
 }
 
-// With `assist`, the threads that wait for the window run the chunks that a slow item's
-// search hands out: a pass whose first item is long and parallel (the long subject of a `-db`
-// search) ends with the other threads' help, in item order.
+// The threads that wait for the window run the chunks that a slow item's search hands out (with
+// `=0` only with `assist`, with LOSAT_X_BNHANDANY whatever `assist` says): a pass whose first item
+// is long and parallel (the long subject of a `-db` search) ends with the other threads' help, in
+// item order.
 //
 // The first chunk (run inline by the thread that searches item 0, while the other chunks wait
 // in its deque) holds until another thread has run a chunk, so that the test does not depend
 // on the other threads being scheduled before item 0 ends on a loaded host (CI ran it at ~50 %
-// failures). Without the assist the other threads never take a chunk, and the deadline ends
-// the wait so that the assertion fails instead of the test hanging.
+// failures), or until a deadline. Where help must come the deadline is 30 s, so that the
+// assertion fails instead of the test hanging: an owner and helpers of `=0` that ignored
+// `assist` (the `-db` path's) would never take a chunk. The `=0` loop without `assist` (the
+// `-subject` path's) runs no pending job, so no other thread takes a chunk there before the
+// deadline of 200 ms: one that took one would have changed that loop.
 #[test]
 fn waiting_threads_run_a_long_items_nested_jobs_with_assist() {
     use rayon::prelude::*;
@@ -158,157 +199,220 @@ fn waiting_threads_run_a_long_items_nested_jobs_with_assist() {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     let threads = 4;
-    let runners: Mutex<HashSet<usize>> = Mutex::new(HashSet::new());
-    let search = |_: &mut (), i: usize| -> u64 {
-        if i == 0 {
-            (0..256usize)
-                .into_par_iter()
-                .map(|x| {
-                    runners
-                        .lock()
-                        .unwrap()
-                        .insert(rayon::current_thread_index().unwrap());
-                    if x == 0 {
-                        let deadline = Instant::now() + Duration::from_secs(30);
-                        while runners.lock().unwrap().len() < 2 && Instant::now() < deadline {
-                            std::thread::yield_now();
+    for (hand_any, assist, helped) in [
+        (false, true, true),
+        (false, false, false),
+        (true, true, true),
+        (true, false, true),
+    ] {
+        let hold = Duration::from_millis(if helped { 30_000 } else { 200 });
+        let runners: Mutex<HashSet<usize>> = Mutex::new(HashSet::new());
+        let search = |_: &mut (), i: usize| -> u64 {
+            if i == 0 {
+                (0..256usize)
+                    .into_par_iter()
+                    .map(|x| {
+                        runners
+                            .lock()
+                            .unwrap()
+                            .insert(rayon::current_thread_index().unwrap());
+                        if x == 0 {
+                            let deadline = Instant::now() + hold;
+                            while runners.lock().unwrap().len() < 2 && Instant::now() < deadline {
+                                std::thread::yield_now();
+                            }
                         }
-                    }
-                    (0..20_000u64).fold(x as u64, |a, y| a.wrapping_mul(31).wrapping_add(y))
-                })
-                .reduce(|| 0, u64::wrapping_add)
+                        (0..20_000u64).fold(x as u64, |a, y| a.wrapping_mul(31).wrapping_add(y))
+                    })
+                    .reduce(|| 0, u64::wrapping_add)
+            } else {
+                work(i)
+            }
+        };
+        let handed = pool(threads).install(|| {
+            let mut handed: Vec<usize> = Vec::new();
+            pass(
+                hand_any,
+                64,
+                8,
+                assist,
+                None,
+                &|| (),
+                &search,
+                &mut |i, _| handed.push(i),
+            );
+            handed
+        });
+        let what = format!("hand_any {hand_any} assist {assist}");
+        assert_eq!(handed, (0..64).collect::<Vec<_>>(), "{what}");
+        let ran = runners.lock().unwrap().len();
+        if helped {
+            assert!(ran > 1, "the long item ran on one thread ({what})");
         } else {
-            work(i)
+            assert_eq!(ran, 1, "a waiting thread ran a chunk ({what})");
         }
-    };
-    let handed = pool(threads).install(|| {
-        let mut handed: Vec<usize> = Vec::new();
-        search_in_order(64, 8, true, &|| (), &search, &mut |i, _| handed.push(i));
-        handed
-    });
-    assert_eq!(handed, (0..64).collect::<Vec<_>>());
-    assert!(
-        runners.lock().unwrap().len() > 1,
-        "the long item ran on one thread"
-    );
+    }
 }
 
 #[test]
 fn claims_stay_within_the_window() {
     let threads = 6;
     let window = 12;
-    let handed = AtomicUsize::new(0);
-    let worst = AtomicUsize::new(0);
-    pool(threads).install(|| {
-        search_in_order(
-            2000,
-            window,
-            false,
-            &|| (),
-            &|_: &mut (), i| {
-                let ahead = i - handed.load(Ordering::SeqCst).min(i);
-                worst.fetch_max(ahead, Ordering::SeqCst);
-                work(i)
-            },
-            &mut |i, _| handed.store(i + 1, Ordering::SeqCst),
+    for hand_any in [false, true] {
+        let handed = AtomicUsize::new(0);
+        let worst = AtomicUsize::new(0);
+        pool(threads).install(|| {
+            pass(
+                hand_any,
+                2000,
+                window,
+                false,
+                None,
+                &|| (),
+                &|_: &mut (), i| {
+                    let ahead = i - handed.load(Ordering::SeqCst).min(i);
+                    worst.fetch_max(ahead, Ordering::SeqCst);
+                    work(i)
+                },
+                &mut |i, _| handed.store(i + 1, Ordering::SeqCst),
+            );
+        });
+        // The thread that hands an item over counts it as handed over (`handed`) just before
+        // `hand_over` runs.
+        assert!(
+            worst.load(Ordering::SeqCst) <= window,
+            "hand_any {hand_any}"
         );
-    });
-    // The owner counts an item as handed over just before `hand_over` runs.
-    assert!(worst.load(Ordering::SeqCst) <= window);
+    }
 }
 
 #[test]
 fn makes_one_state_per_thread_at_most() {
     let threads = 4;
-    let states = AtomicUsize::new(0);
-    pool(threads).install(|| {
-        search_in_order(
-            300,
-            32,
-            false,
-            &|| {
-                states.fetch_add(1, Ordering::SeqCst);
-            },
-            &|_: &mut (), i| work(i),
-            &mut |_, _| {},
+    for hand_any in [false, true] {
+        let states = AtomicUsize::new(0);
+        pool(threads).install(|| {
+            pass(
+                hand_any,
+                300,
+                32,
+                false,
+                None,
+                &|| {
+                    states.fetch_add(1, Ordering::SeqCst);
+                },
+                &|_: &mut (), i| work(i),
+                &mut |_, _| {},
+            );
+        });
+        let made = states.load(Ordering::SeqCst);
+        assert!(
+            (1..=threads).contains(&made),
+            "{made} states (hand_any {hand_any})"
         );
-    });
-    let made = states.load(Ordering::SeqCst);
-    assert!((1..=threads).contains(&made), "{made} states");
+    }
 }
 
 #[test]
 fn a_failed_search_stops_the_pass() {
     for failing in [0usize, 3, 299] {
-        let outcome = std::panic::catch_unwind(|| {
-            pool(4).install(|| {
-                search_in_order(
-                    300,
-                    16,
-                    false,
-                    &|| (),
-                    &|_: &mut (), i| {
-                        assert!(i != failing, "item {i} fails");
-                        work(i)
-                    },
-                    &mut |_, _| {},
-                );
-            })
-        });
-        assert!(outcome.is_err(), "item {failing}");
+        for hand_any in [false, true] {
+            let outcome = std::panic::catch_unwind(|| {
+                pool(4).install(|| {
+                    pass(
+                        hand_any,
+                        300,
+                        16,
+                        false,
+                        None,
+                        &|| (),
+                        &|_: &mut (), i| {
+                            assert!(i != failing, "item {i} fails");
+                            work(i)
+                        },
+                        &mut |_, _| {},
+                    );
+                })
+            });
+            assert!(outcome.is_err(), "item {failing} hand_any {hand_any}");
+        }
     }
 }
 
-// While the bytes are above the bound, no item past `floor` is claimed until the owner hands
-// the first ones over; below it, the claims go on to the whole window. Item 0 holds the start
-// of the window until the other threads have gone as far as they may.
+// While the bytes are above the bound, no item past `floor` is claimed until the first ones are
+// handed over; below it, the claims go on to the whole window. Item 0 holds the start of the
+// window until the other threads have gone as far as they may.
 #[test]
 fn the_bytes_narrow_the_window_to_its_floor() {
     const N: usize = 64;
     const WINDOW: usize = 32;
     const FLOOR: usize = 8;
-    for (waiting, last_while_held) in [(1usize, FLOOR - 1), (0, WINDOW - 1)] {
-        let waiting_bytes = AtomicUsize::new(waiting);
-        let highest = AtomicUsize::new(0);
-        let mut handed = Vec::new();
-        pool(4).install(|| {
-            search_in_order_bounded(
-                N,
-                WINDOW,
-                true,
-                Some(WaitingBound {
-                    floor: FLOOR,
-                    waiting_bytes: &waiting_bytes,
-                    max_bytes: 0,
-                }),
-                &|| (),
-                &|_: &mut (), i| {
-                    highest.fetch_max(i, Ordering::SeqCst);
-                    if i == 0 {
-                        let deadline =
-                            std::time::Instant::now() + std::time::Duration::from_secs(30);
-                        while highest.load(Ordering::SeqCst) < last_while_held
-                            && std::time::Instant::now() < deadline
-                        {
-                            std::thread::yield_now();
+    for hand_any in [false, true] {
+        for (waiting, last_while_held) in [(1usize, FLOOR - 1), (0, WINDOW - 1)] {
+            let waiting_bytes = AtomicUsize::new(waiting);
+            let highest = AtomicUsize::new(0);
+            let mut handed = Vec::new();
+            pool(4).install(|| {
+                pass(
+                    hand_any,
+                    N,
+                    WINDOW,
+                    true,
+                    Some(WaitingBound {
+                        floor: FLOOR,
+                        waiting_bytes: &waiting_bytes,
+                        max_bytes: 0,
+                    }),
+                    &|| (),
+                    &|_: &mut (), i| {
+                        highest.fetch_max(i, Ordering::SeqCst);
+                        if i == 0 {
+                            let deadline =
+                                std::time::Instant::now() + std::time::Duration::from_secs(30);
+                            while highest.load(Ordering::SeqCst) < last_while_held
+                                && std::time::Instant::now() < deadline
+                            {
+                                std::thread::yield_now();
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                            assert_eq!(highest.load(Ordering::SeqCst), last_while_held);
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                        assert_eq!(highest.load(Ordering::SeqCst), last_while_held);
-                    }
-                    i
-                },
-                &mut |i, value| {
-                    assert_eq!(i, value);
-                    handed.push(i);
-                },
+                        i
+                    },
+                    &mut |i, value| {
+                        assert_eq!(i, value);
+                        handed.push(i);
+                    },
+                );
+            });
+            assert_eq!(
+                handed,
+                (0..N).collect::<Vec<_>>(),
+                "waiting {waiting} hand_any {hand_any}"
             );
-        });
-        assert_eq!(handed, (0..N).collect::<Vec<_>>(), "waiting {waiting}");
+        }
     }
 }
 
+// Outside a pool both paths search and hand over the items on this thread, and so does the
+// entry point with the switch's value from the environment.
 #[test]
 fn runs_on_one_thread_outside_a_pool() {
+    let want: Vec<(usize, usize)> = (0..20).map(|i| (i, i * 2)).collect();
+    for hand_any in [false, true] {
+        let mut handed = Vec::new();
+        pass(
+            hand_any,
+            20,
+            4,
+            false,
+            None,
+            &|| (),
+            &|_: &mut (), i| i * 2,
+            &mut |i, value| handed.push((i, value)),
+        );
+        assert_eq!(handed, want, "hand_any {hand_any}");
+    }
     let mut handed = Vec::new();
     search_in_order(
         20,
@@ -318,14 +422,15 @@ fn runs_on_one_thread_outside_a_pool() {
         &|_: &mut (), i| i * 2,
         &mut |i, value| handed.push((i, value)),
     );
-    assert_eq!(handed, (0..20).map(|i| (i, i * 2)).collect::<Vec<_>>());
+    assert_eq!(handed, want, "search_in_order");
 }
 
 // B17 probe (run by hand with `--ignored`): many passes whose first item hands out nested jobs
-// at once, on more threads than CPUs. A pool thread that steals one of those jobs before it
-// has started its loop runs the loop nested inside the stolen job's join wait (rayon-core 1.13
-// `take_local_job` pops the thread's own broadcast deque there), above unfinished work of item
-// 0. A pass that makes no progress for LOSAT_B17_STALL_S seconds ends the process (exit 3).
+// at once, on more threads than CPUs, with `=0` and then with LOSAT_X_BNHANDANY. A pool thread
+// that steals one of those jobs before it has started its loop runs the loop nested inside the
+// stolen job's join wait (rayon-core 1.13 `take_local_job` pops the thread's own broadcast deque
+// there), above unfinished work of item 0. A pass that makes no progress for LOSAT_B17_STALL_S
+// seconds ends the process (exit 3).
 #[test]
 #[ignore]
 fn probe_b17_many_passes_with_a_nested_first_item() {
@@ -342,80 +447,60 @@ fn probe_b17_many_passes_with_a_nested_first_item() {
     let stall = var("LOSAT_B17_STALL_S", 20) as u64;
     let assist = var("LOSAT_B17_ASSIST", 1) == 1;
     let chunks = var("LOSAT_B17_CHUNKS", 256);
-    let done = AtomicUsize::new(0);
-    let start = Instant::now();
     let light = |x: usize| (0..200u64).fold(x as u64, |a, y| a.wrapping_mul(31).wrapping_add(y));
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            let mut last = 0;
-            let mut since = Instant::now();
-            loop {
-                std::thread::sleep(Duration::from_millis(200));
-                let now = done.load(Ordering::Relaxed);
-                if now >= passes {
-                    return;
+    for hand_any in [false, true] {
+        let done = AtomicUsize::new(0);
+        let start = Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut last = 0;
+                let mut since = Instant::now();
+                loop {
+                    std::thread::sleep(Duration::from_millis(200));
+                    let now = done.load(Ordering::Relaxed);
+                    if now >= passes {
+                        return;
+                    }
+                    if now != last {
+                        last = now;
+                        since = Instant::now();
+                    } else if since.elapsed() > Duration::from_secs(stall) {
+                        eprintln!(
+                            "B17 HANG at pass {now} of {passes} after {:.1} s (threads {threads} assist {assist} hand_any {hand_any})",
+                            start.elapsed().as_secs_f64()
+                        );
+                        std::process::exit(3);
+                    }
                 }
-                if now != last {
-                    last = now;
-                    since = Instant::now();
-                } else if since.elapsed() > Duration::from_secs(stall) {
-                    eprintln!(
-                        "B17 HANG at pass {now} of {passes} after {:.1} s (threads {threads} assist {assist})",
-                        start.elapsed().as_secs_f64()
+            });
+            pool(threads).install(|| {
+                for p in 0..passes {
+                    pass(
+                        hand_any,
+                        16,
+                        2,
+                        assist,
+                        None,
+                        &|| (),
+                        &|_: &mut (), i: usize| -> u64 {
+                            if i == 0 {
+                                (0..chunks)
+                                    .into_par_iter()
+                                    .map(light)
+                                    .reduce(|| 0, u64::wrapping_add)
+                            } else {
+                                light(i)
+                            }
+                        },
+                        &mut |_, _| {},
                     );
-                    std::process::exit(3);
+                    done.store(p + 1, Ordering::Relaxed);
                 }
-            }
+            });
         });
-        pool(threads).install(|| {
-            for p in 0..passes {
-                search_in_order(
-                    16,
-                    2,
-                    assist,
-                    &|| (),
-                    &|_: &mut (), i: usize| -> u64 {
-                        if i == 0 {
-                            (0..chunks)
-                                .into_par_iter()
-                                .map(light)
-                                .reduce(|| 0, u64::wrapping_add)
-                        } else {
-                            light(i)
-                        }
-                    },
-                    &mut |_, _| {},
-                );
-                done.store(p + 1, Ordering::Relaxed);
-            }
-        });
-    });
-    eprintln!(
-        "B17 {passes} passes in {:.3} s (threads {threads} assist {assist})",
-        start.elapsed().as_secs_f64()
-    );
-}
-
-// LOSAT_X_BNHANDANY: one pass with the switch's value `hand_any` (the tests compare both in one
-// process), as `search_in_order_bounded` runs it.
-#[allow(clippy::too_many_arguments)]
-fn pass<S, R: Send>(
-    hand_any: bool,
-    n: usize,
-    window: usize,
-    assist: bool,
-    bound: Option<WaitingBound<'_>>,
-    init: &(impl Fn() -> S + Sync),
-    search: &(impl Fn(&mut S, usize) -> R + Sync),
-    hand_over: &mut (dyn FnMut(usize, R) + Send),
-) {
-    if n > 0 {
-        drive(
-            hand_any,
-            Window::new(n, window, assist, bound),
-            init,
-            search,
-            hand_over,
+        eprintln!(
+            "B17 {passes} passes in {:.3} s (threads {threads} assist {assist} hand_any {hand_any})",
+            start.elapsed().as_secs_f64()
         );
     }
 }

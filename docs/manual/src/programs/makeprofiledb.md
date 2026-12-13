@@ -24,7 +24,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | --- | --- | --- |
 | `-in` | none | The list of PSSM files. |
 | `-binary` | off | Read the PSSM files as ASN.1 binary (BER) instead of ASN.1 text. |
-| `-out` | the `-in` name | The name of the database. Directories in it are created. An existing database in the current directory, or in a directory given in the name, is replaced; one found only through `BLASTDB` or the `[BLAST] BLASTDB` entry of the configuration file is kept untouched (see [`makeprofiledb`: keeping a database found only in `BLASTDB`](../differences.md#makeprofiledb-keeping-a-database-found-only-in-blastdb)). |
+| `-out` | the `-in` name | The name of the database. Directories in it are created. An existing database at that path is replaced; one that only `BLASTDB` or the configuration file leads to is kept (see Differences below). |
 | `-title` | the `-in` name | The title of the database. |
 | `-threshold` | `9.82` | The word score threshold of the word table, multiplied by the scale factor. A profile's own `wordScoreThreshold` is used instead when it has one, unless `-force` is given. |
 | `-force` | off | Use `-threshold` for every profile. |
@@ -55,7 +55,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | `NAME.obsr` | (`-dbtype delta`) The run-length compressed effective observations of every profile. |
 | `NAME.pin`, `.phr`, `.psq`, ... | The protein BLAST database of the profiles' sequences (version 5: also `.pdb`, `.pos`, `.pot`, `.ptf`, `.pto`; version 4: `.psd`, `.psi`). |
 
-With several volumes the files are `NAME.00.rps`, `NAME.01.rps`, ... and `NAME.pal` lists the volumes; the standard error then shows `Created protein BLAST (alias) database NAME with N sequences`. An existing database in the current directory, or at a path with a directory (`-out dir/db`, `/abs/db`), is replaced and the standard output then shows `Deleted existing BLAST database with identical name.` A database of the same name found only through `BLASTDB` or the `[BLAST] BLASTDB` entry of the configuration file is kept untouched, with nothing printed about it (see [`makeprofiledb`: keeping a database found only in `BLASTDB`](../differences.md#makeprofiledb-keeping-a-database-found-only-in-blastdb)).
+With several volumes the files are `NAME.00.rps`, `NAME.01.rps`, ... and `NAME.pal` lists the volumes; the standard error then shows `Created protein BLAST (alias) database NAME with N sequences`. When an existing database is replaced, the standard output shows `Deleted existing BLAST database with identical name.`
 
 After an error the RPS (and for `-dbtype delta`, `.wcounts` and `.obsr`) files are removed and the sequences already added stay in the protein database files, as NCBI leaves them.
 

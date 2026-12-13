@@ -779,6 +779,36 @@ describe("DataService storage full: the run's archive goes first", () => {
       });
     });
   }
+
+  // PR-2 review round 1, A-L1: where the store could not undo the failed append (OPFS: the browser refused to truncate
+  // the file back, and the block takes no more bytes), the second append after the archive's drop fails for the block,
+  // not for the storage; the run fails as on dev, for the storage, and not with "block ... is not open".
+  it('a block that its store could not undo fails the run for the storage, as on dev', async () => {
+    const store = new MemoryBlockStore({ capacityBytes: CAPACITY });
+    const create = store.create.bind(store);
+    store.create = async (path) => {
+      const writer = await create(path);
+      let full = false;
+      return {
+        ...writer,
+        append: (bytes: Uint8Array) => {
+          if (full) throw new Error(`block ${path} is not open`);
+          try {
+            writer.append(bytes);
+          } catch (error) {
+            full = true;
+            throw error;
+          }
+        },
+      };
+    };
+    const { data, writer } = await dropped(store, drops[0]![1]);
+    writer.end();
+    const commit = data.commitRun('run-1');
+    await expect(commit).rejects.toThrow('Not enough temporary storage');
+    await expect(commit).rejects.toMatchObject({ name: 'StorageFullError' });
+    expect(store.usage()).toBe(0);
+  });
 });
 
 // WA2-SC-05: the browser removed the stored results of every run under a tab hidden for about half an hour, and

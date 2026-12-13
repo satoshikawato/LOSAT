@@ -535,23 +535,36 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe('archiveOf', () => {
   const own11 = ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '11'];
   const view = (
-    options: { argv?: readonly string[]; status?: RunView['status']; failed?: readonly FailedOutput[]; archiveLost?: ArchiveLoss; result?: false } = {},
-  ): RunView => ({
-    snapshot: snapshot('r1', options.argv),
-    status: options.status ?? 'completed',
-    record: { runtimePath: 'serial', threads: 1, messages: 'diagnostics' },
-    ...(options.result === false
-      ? {}
-      : {
-          result: {
-            runId: 'r1',
-            byteLengths: { 0: 1, 6: 1, 7: 1 },
-            hitCount: 0,
-            failed: options.failed ?? [],
-            ...(options.archiveLost === undefined ? {} : { archiveLost: options.archiveLost }),
-          },
-        }),
-  });
+    options: {
+      argv?: readonly string[];
+      status?: RunView['status'];
+      failed?: readonly FailedOutput[];
+      archiveLost?: ArchiveLoss;
+      result?: false;
+      /** The bytes of the run's archive (stream 13) or of its own -outfmt 11 (8; `null`: the run opened no stream 13). */
+      archiveBytes?: number | null;
+    } = {},
+  ): RunView => {
+    const own11Run = options.argv === own11;
+    const archiveBytes = options.archiveBytes === undefined ? 8 : options.archiveBytes;
+    return {
+      snapshot: snapshot('r1', options.argv),
+      status: options.status ?? 'completed',
+      record: { runtimePath: 'serial', threads: 1, messages: 'diagnostics' },
+      ...(options.result === false
+        ? {}
+        : {
+            result: {
+              runId: 'r1',
+              byteLengths: { 0: 1, 6: 1, 7: 1, ...(own11Run ? { [CUSTOM_OUTPUT]: archiveBytes ?? 0 } : {}) },
+              hitCount: 0,
+              failed: options.failed ?? [],
+              ...(options.archiveLost === undefined ? {} : { archiveLost: options.archiveLost }),
+              ...(own11Run || options.archiveLost !== undefined || archiveBytes === null ? {} : { archiveByteLength: archiveBytes }),
+            },
+          }),
+    };
+  };
 
   it('gives stream 13 where the run stored its archive, and why not where the result reports it lost', () => {
     expect(archiveOf(view())).toEqual({ output: ARCHIVE_STREAM });
@@ -567,6 +580,15 @@ describe('archiveOf', () => {
       lost: { reason: 'failed', error: 'diagnostics' },
     });
     expect(archiveOf(view({ argv: own11, failed: [{ output: 0, error: 'diagnostics' }] }))).toEqual({ output: CUSTOM_OUTPUT });
+  });
+
+  it('gives none for an archive of no bytes: an engine that writes none, or a run that searched nothing (D-33-1)', () => {
+    expect(archiveOf(view({ archiveBytes: 0 }))).toBeUndefined();
+    expect(archiveOf(view({ archiveBytes: null }))).toBeUndefined();
+    expect(archiveOf(view({ argv: own11, archiveBytes: 0 }))).toBeUndefined();
+    // Bytes, however few, are an archive.
+    expect(archiveOf(view({ archiveBytes: 1 }))).toEqual({ output: ARCHIVE_STREAM });
+    expect(archiveOf(view({ argv: own11, archiveBytes: 1 }))).toEqual({ output: CUSTOM_OUTPUT });
   });
 
   it('gives none for a run that is not a completed search with a result', () => {

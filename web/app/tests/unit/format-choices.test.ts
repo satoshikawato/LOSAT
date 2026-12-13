@@ -2,26 +2,34 @@
 // for a completed search, every format of its program by BLAST+'s names, the run's own value first in the Outputs and in
 // its place (or last, with words) in "Download All"; for a failed run, the outputs that it kept.
 import { describe, expect, it } from 'vitest';
-import type { ProgramId } from 'losat/domain';
+import { CUSTOM_OUTPUT, type ProgramId } from 'losat/domain';
 import type { RunView } from '../../src/application/coordinator';
 import { downloadFormats, formatChoices } from '../../src/application/format-choices';
-import { FORMATTER_FORMATS } from '../../src/domain/output-format';
+import { customOutfmt, FORMATTER_FORMATS } from '../../src/domain/output-format';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 
-function view(options: { program?: ProgramId; outfmt?: string; status?: RunView['status']; failed?: readonly FailedOutput[]; archiveLost?: ArchiveLoss } = {}): RunView {
+/**
+ * A run of `program` with `-outfmt outfmt`; its outputs have bytes, and so has its archive (stream 13, `archiveBytes`: 8)
+ * unless it is lost (`archiveLost`) or `archiveBytes` says otherwise (`null`: the run opened none).
+ */
+function view(
+  options: { program?: ProgramId; outfmt?: string; status?: RunView['status']; failed?: readonly FailedOutput[]; archiveLost?: ArchiveLoss; archiveBytes?: number | null } = {},
+): RunView {
   const input = { name: 'x.fa', bytes: new Uint8Array(), sha256: '0', revisionIds: [], records: [{ id: 'q', length: 4 }] };
   const program = options.program ?? 'blastn';
   const argv = [program, '-query', 'q.fa', '-subject', 's.fa', ...(options.outfmt === undefined ? [] : ['-outfmt', options.outfmt])];
+  const archiveBytes = options.archiveLost === undefined ? (options.archiveBytes === undefined ? 8 : options.archiveBytes) : null;
   return {
     snapshot: { runId: 'r1', number: 1, program, argv, query: input, subject: input, requestedThreads: 1, queuedAt: 0 },
     status: options.status ?? 'completed',
     record: { runtimePath: 'serial', threads: 1, messages: 'diagnostics' },
     result: {
       runId: 'r1',
-      byteLengths: { 0: 1, 6: 1, 7: 1 },
+      byteLengths: { 0: 1, 6: 1, 7: 1, ...(customOutfmt(argv) === undefined ? {} : { [CUSTOM_OUTPUT]: 1 }) },
       hitCount: 0,
       failed: options.failed ?? [],
       ...(options.archiveLost === undefined ? {} : { archiveLost: options.archiveLost }),
+      ...(archiveBytes === null ? {} : { archiveByteLength: archiveBytes }),
     },
   };
 }
@@ -58,6 +66,14 @@ describe('formatChoices', () => {
 
   it('offers the formats of a run whose archive is lost too (they say why they cannot be made)', () => {
     expect(keys(formatChoices(view({ archiveLost: { reason: 'storage-full' } })))).toEqual(keys(formatChoices(view())));
+  });
+
+  it('offers a run whose archive has no bytes only the outputs that it kept: nothing is made without an archive (D-33-1)', () => {
+    // An engine that writes no archive (stream 13 before line WUX's WUX-3 W1) leaves an archive of no bytes, or none.
+    expect(keys(formatChoices(view({ archiveBytes: 0 })))).toEqual(['0', '6', '7']);
+    expect(keys(formatChoices(view({ archiveBytes: null })))).toEqual(['0', '6', '7']);
+    expect(keys(formatChoices(view({ outfmt: '5', archiveBytes: 0 })))).toEqual(['own', '0', '6', '7']);
+    expect(keys(downloadFormats(view({ archiveBytes: 0 })))).toEqual(['0', '6', '7']);
   });
 
   it('offers a failed run the outputs that it kept, its own value first', () => {

@@ -3,6 +3,7 @@
 // a read or an export that ends after a later choice, a later export or a reset changes nothing (WA2-BR-01).
 import { describe, expect, it } from 'vitest';
 import { CUSTOM_OUTPUT, type RunOutput } from 'losat/domain';
+import { RunCancelledError } from 'losat/ports';
 import type { FormatKnown, RunView } from '../../src/application/coordinator';
 import { OutputReader, OutputSaver, saveOutput, type OutputPort } from '../../src/application/outputs';
 import { RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
@@ -399,6 +400,21 @@ describe('OutputSaver', () => {
     expect(saver.problem.get()).toBe('Not saved: the run has no such file');
     void saver.saveInput(run(1), 'subject');
     outputs.inputExports[1]!.resolve();
+    await settle();
+    expect(saver.problem.get()).toBe('');
+  });
+
+  // PR-2 F1: the user's Cancel of a format being made (FormatProgress) is no failure to tell; before, the Outputs said
+  // "Not saved: run <id> was cancelled", with the id of the making's job.
+  it('says nothing of a save whose making the user cancelled', async () => {
+    const outputs = new Outputs();
+    const saver = new OutputSaver(outputs);
+    void saver.saveFormat(run(1), '5');
+    outputs.formatExports[0]!.reject(new Error('y'));
+    await settle();
+    expect(saver.problem.get()).toBe('Not saved: y');
+    void saver.saveFormat(run(1), '5');
+    outputs.formatExports[1]!.reject(new RunCancelledError('job-5'));
     await settle();
     expect(saver.problem.get()).toBe('');
   });

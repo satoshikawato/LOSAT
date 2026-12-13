@@ -258,6 +258,18 @@ pub struct BioseqFacts {
 /// `Value::Null`), from which `CDeflineGenerator` takes its flags, its title and the name and
 /// organelle of its first source (`writedb::asn_defline::scan_descriptors_into`, the port that
 /// makeblastdb's titles of ASN.1 input use). Shared, not copied, by each title made of it.
+///
+/// The other maker of the titles of a Bioseq read from ASN.1 is
+/// `writedb::asn_source::lone_bioseq_titles`, of a Bioseq of a blast_formatter request: the same
+/// NCBI call (`GenerateDefline` of a Bioseq that its scope holds as a Seq-entry of its own, with
+/// the flags 0 and `fLeavePrefixSuffix`) of a wider input, the generic value of the whole Bioseq,
+/// from which it takes every Seq-id flag of `x_SetFlags`, the `inst` and, where they can answer
+/// the titles, makeblastdb's feature index. The PSSM reader keeps the query Bioseq typed
+/// (`report::serial::pssm::PssmQuery`), not as that value, so these titles take the Seq-id
+/// flags of `BioseqFacts` (`bioseq_facts`: no general id, no WGS or TSA master), no `inst` (a
+/// PSSM's searched query is a raw protein, NCBI's query set-up stops at any other, and no `inst`
+/// flag changes a raw protein's title) and no annotations
+/// (`pssm_search::in_pssm::defline_reads_annot`).
 #[derive(Clone, Debug)]
 pub struct Descriptors(pub std::sync::Arc<[crate::report::serial::asn_types::Value]>);
 

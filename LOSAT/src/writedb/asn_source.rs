@@ -467,7 +467,10 @@ pub(crate) enum LoneTitleEnd {
 /// table; their posts are not written, as the formatters' other titles write none. One input
 /// makes both titles without a feature index (`lone_titles_without_index`) unless the index can
 /// answer them (`LoneBioseq::index_answers`): they are made then with the index that makeblastdb
-/// builds (`lone_index_titles`).
+/// builds (`lone_index_titles`). A PSSM's query Bioseq of `-in_pssm`, which the PSSM reader keeps
+/// typed rather than as this value, is titled by the same NCBI call of a narrower input: its
+/// descriptors with the Seq-id flags of `report::defline::BioseqFacts`, without the `inst` or a
+/// feature index (`report::defline::Descriptors`).
 pub(crate) fn lone_bioseq_titles(
     bio: &Value,
     ids: &[ParsedSeqId],

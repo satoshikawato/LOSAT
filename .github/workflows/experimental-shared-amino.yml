@@ -1,114 +1,128 @@
-name: Validate acyclic amino-acid search and build the candidate
+name: Isolate profile changes and TBLASTX seed scanning
 on:
   push:
     branches: [experiment/shared-amino-20261213]
-    paths: [.github/workflows/experimental-shared-amino.yml]
+    paths:
+      - .github/workflows/experimental-shared-amino.yml
 permissions:
   contents: read
+  actions: read
 env:
-  CARGO_INCREMENTAL: "0"
-  LC_ALL: C
   BLAST_USAGE_REPORT: "false"
+  LC_ALL: C
+  TZ: UTC
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  CASES_ROOT: experiments/joined_scans_20261212
+  TRIAL_ROOT: experiments/round_tiles_20261213
 jobs:
-  graph:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Audit whole source tree including all program dependencies
-        run: |
-          set -eo pipefail
-          export PATH="$(ls -d "$RUNNER_TOOL_CACHE"/Python/3.12.*/x64/bin | sort -V | tail -1):$PATH"
-          python3 -V
-          git grep -nE 'blastp_hsp_from_preliminary|algorithm::psiblast::(pssm_save|in_pssm|in_msa)' -- LOSAT/src | head -150 || true
-          python3 LOSAT/tests/check_program_edges.py --root . --list
-          python3 - <<'PYGRAPH'
-          import sys
-          from pathlib import Path
-          sys.path.insert(0,'LOSAT/tests')
-          import check_program_edges as g
-          graph=g.scan(Path('.'))
-          for key,e in graph.edges.items():
-              if key not in g.load_listed(Path('LOSAT/tests/program_edges.tsv')) or g.is_upward(*key):
-                  for z in (e.code+e.test)[:80]: print("BROKEN",z.where(),z.reference())
-          PYGRAPH
-          failed=0
-          for test in check_program_edges check_foreign_quotes check_inline_test_modules check_pure_rust_runtime_boundary check_lint_allow_ratchet check_crate_test_files; do
-            python3 "LOSAT/tests/$test.py" --root . || failed=1
-          done
-          python3 LOSAT/tests/check_fp_contract.py source || failed=1
-          (cd LOSAT/tests && python3 -m unittest test_check_program_edges) || failed=1
-          exit "$failed"
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
-        if: always()
-        with:
-          toolchain: 1.92.0
-          components: rustfmt
-      - name: Print formatting for review
-        if: always()
-        run: |
-          cargo fmt --manifest-path LOSAT/Cargo.toml
-          git diff -- LOSAT
-          git diff --stat -- LOSAT
-  build:
+  isolate:
+    name: isolate (${{ matrix.series }}_${{ matrix.group }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    env:
+      BENCH_SERIES: ${{ matrix.series }}
+    timeout-minutes: 75
     strategy:
       fail-fast: false
+      max-parallel: 18
       matrix:
-        target: [release, units, wasi]
+        include:
+          - {series: large, group: tx}
+          - {series: large, group: psi}
+          - {series: large, group: delta}
+          - {series: fish, group: tx}
+          - {series: fish, group: psi}
+          - {series: main, group: tx}
+          - {series: main, group: psi}
+          - {series: main, group: delta}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+          sparse-checkout: |
+            experiments/joined_scans_20261212
+            experiments/round_tiles_20261213
+            experiments/shared_amino_20261213
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: matrix.series == 'fish'
         with:
-          toolchain: 1.92.0
-          components: rustfmt, clippy
-          targets: wasm32-wasip1
-      - name: Build unchanged release profile
-        if: matrix.target == 'release'
-        run: |
-          rustc -Vv
-          cargo build --release --locked --manifest-path LOSAT/Cargo.toml --bin losat
-          sha256sum LOSAT/target/release/losat
-          LOSAT/target/release/losat blastn -version
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: matrix.target == 'release'
+          name: ensembl-113
+          path: reference
+          run-id: 49073503841
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: trial-losat
-          path: LOSAT/target/release/losat
-          retention-days: 2
-      - name: Run the library tests with all features
-        if: matrix.target == 'units'
-        env:
-          LOSAT_BLASTX_WORKER_LOG: ${{ runner.temp }}/blastx-worker.log
-          CARGO_PROFILE_TEST_DEBUG: "0"
-          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+          path: bin-B
+          run-id: 49073855700
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: split-psi
+          path: bin-Q
+          run-id: 49092731675
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: split-revert
+          path: bin-R
+          run-id: 49092731675
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: trial-losat
+          path: bin-P
+          run-id: 49082757223
+          github-token: ${{ github.token }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/ncbi.tar.gz
+          key: large-search-oracle-20261212-3888112d
+      - name: Verify and record the four builds
         run: |
           set -euo pipefail
-          cd LOSAT
-          cargo test --locked --all-features --lib --quiet
-      - name: Check serial WASI and all native test targets
-        if: matrix.target == 'wasi'
+          mkdir evidence bin
+          for key in B Q R P; do cp "bin-$key/losat" "bin/$key"; done
+          chmod +x bin/*
+          echo "40ae61882123d52ebeea3dddbd2dc6b8b5b78560cd2fdbbdb8fbcdd1d0fe5fd3  bin/B" | sha256sum -c -
+          echo "5264593edc2ca355ced0361113ff2ef4aaaa92a87bf65a9d2f65f7d9035f2264  bin/Q" | sha256sum -c -
+          echo "c59e1594de052a70a4e4a8f4b5c39f88b9f9fbf32c8e8a5330654253b49cf2c9  bin/R" | sha256sum -c -
+          echo "925d1183372c4826b751177b41cfd11dab8ad2aa41f0440e4b05e28a6d1f29d6  bin/P" | sha256sum -c -
+          bash "$CASES_ROOT/oracle.sh" | tee evidence/oracle.txt
+          { sha256sum bin/*; lscpu; uname -a; python3 -V; free -h; nproc; } | tee evidence/machine.txt
+      - name: Compare four code configurations and verify all outputs
+        env:
+          GROUP: ${{ matrix.group }}
         run: |
-          set -eo pipefail
-          cd LOSAT
-          cargo check --lib --locked --target wasm32-wasip1 --no-default-features --features no-web-abi-v1
-          cargo clippy --locked --all-targets --all-features -- -D warnings
-      - name: Record formatting differences
-        if: always() && matrix.target == 'wasi'
-        run: |
-          cargo fmt --manifest-path LOSAT/Cargo.toml
-          git diff -- LOSAT > rustfmt.patch
-          cat rustfmt.patch
-          git diff --stat -- LOSAT
-          git diff --exit-code --quiet -- LOSAT
+          set -euo pipefail
+          uptime
+          if [[ "$BENCH_SERIES" = fish ]]; then
+            python3 "$TRIAL_ROOT/reference.py" "$GROUP" data
+            cases="$GROUP"
+          else
+          case "$GROUP" in
+            delta)
+              python3 "$CASES_ROOT/inputs.py" tpssm data
+              PROFILE_VOLUME=20000 PROFILE_COUNT=6400 python3 "$CASES_ROOT/profile_inputs.py" data
+              test -s data/profiledb.rps
+              cases="delta"
+              ;;
+            *) python3 "$CASES_ROOT/inputs.py" "$GROUP" data; cases="$GROUP" ;;
+          esac
+          fi
+          makeblastdb -version | tee evidence/db-builder.txt
+          python3 - <<'PY'
+          import json, pathlib
+          for f in sorted(pathlib.Path("data").glob("*.json")):
+              src = json.loads(f.read_text())
+              for name, obj in src.items():
+                  print("PREP", f.name, name, json.dumps(obj, separators=(",",":")))
+          PY
+          flock "$RUNNER_TEMP/oracle.lock" python3 -u experiments/shared_amino_20261213/isolate.py "$cases"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && matrix.target == 'wasi'
+        if: always()
         with:
-          name: formatting
-          path: rustfmt.patch
-          retention-days: 2
+          name: data-${{ matrix.series }}-${{ matrix.group }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7

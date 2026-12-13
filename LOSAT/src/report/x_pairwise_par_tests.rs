@@ -1136,6 +1136,80 @@ fn read_sorted_hits_joins_and_splits_by_each_hsp_against_the_one_before() {
     );
 }
 
+// The hits are written down only from the first HSP that regroups (review r2 L2 of WQA D63-sh1):
+// the groups before it stand as whole hits, the group's HSPs before a split stay one hit, and
+// the result is the one of a list kept from the first HSP on, wherever that HSP is.
+#[test]
+fn read_sorted_hits_gives_the_same_hits_wherever_the_first_regroup_falls() {
+    let hsps: HashMap<u32, Vec<usize>> = [
+        (1, vec![10, 11]),
+        (2, vec![20, 21]),
+        (3, vec![30, 31]),
+        (9, vec![]),
+    ]
+    .into_iter()
+    .collect();
+    let read = |order: &[u32], continues: &dyn Fn(usize, usize) -> bool| {
+        read_sorted_hits(
+            order,
+            |group| hsps[&group].len(),
+            |(before, b), (group, k)| continues(hsps[&before][b], hsps[&group][k]),
+        )
+    };
+    let in_group = |last: usize, first: usize| last / 10 == first / 10;
+    // No HSP regroups: nothing is written down (`None`).
+    assert_eq!(read(&[1, 2, 3], &in_group), None);
+    // The first group splits: no group stands before it.
+    assert_eq!(
+        read(&[1, 2, 3], &|last, first| in_group(last, first)
+            && (last, first) != (10, 11)),
+        Some(vec![
+            vec![(1, 0..1)],
+            vec![(1, 1..2)],
+            vec![(2, 0..2)],
+            vec![(3, 0..2)],
+        ])
+    );
+    // A middle group joins the one before it, or splits.
+    assert_eq!(
+        read(&[1, 2, 3], &|last, first| in_group(last, first)
+            || (last, first) == (11, 20)),
+        Some(vec![vec![(1, 0..2), (2, 0..2)], vec![(3, 0..2)]])
+    );
+    assert_eq!(
+        read(&[1, 2, 3], &|last, first| in_group(last, first)
+            && (last, first) != (20, 21)),
+        Some(vec![
+            vec![(1, 0..2)],
+            vec![(2, 0..1)],
+            vec![(2, 1..2)],
+            vec![(3, 0..2)],
+        ])
+    );
+    // The last group joins the one before it, or splits.
+    assert_eq!(
+        read(&[1, 2, 3], &|last, first| in_group(last, first)
+            || (last, first) == (21, 30)),
+        Some(vec![vec![(1, 0..2)], vec![(2, 0..2), (3, 0..2)]])
+    );
+    assert_eq!(
+        read(&[1, 2, 3], &|last, first| in_group(last, first)
+            && (last, first) != (30, 31)),
+        Some(vec![
+            vec![(1, 0..2)],
+            vec![(2, 0..2)],
+            vec![(3, 0..1)],
+            vec![(3, 1..2)],
+        ])
+    );
+    // A group without HSPs before the first regroup makes no hit, as it makes none after it.
+    assert_eq!(
+        read(&[9, 1, 2, 9, 3], &|last, first| in_group(last, first)
+            || (last, first) == (11, 20)),
+        Some(vec![vec![(1, 0..2), (2, 0..2)], vec![(3, 0..2)]])
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3064-3099
 // `blast_formatter`'s runs 0 and 2 of one subject id, which `-sorthits 1` (bit score) puts next
 // to each other, are one hit: its line and its count for `-num_alignments`, in the writer's group

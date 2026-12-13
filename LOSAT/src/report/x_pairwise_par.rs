@@ -898,7 +898,9 @@ pub(crate) type SortedHit<K> = Vec<(K, std::ops::Range<usize>)>;
 /// other are one, and a group whose HSPs the sort puts so that one's id does not `Match` the one
 /// before it is two hits (`-sorthsps`), each compared with the one before as NCBI compares each
 /// Seq-align. The joined and the split parts keep the sorted order. Returns the hits, or `None`
-/// where each is one whole group (most queries: the groups stand as they are).
+/// where each is one whole group (most queries: the groups stand as they are). Until the first
+/// HSP that regroups, every hit is one whole group, so the hits are written down (allocated) only
+/// from there: the groups before it as whole hits, then on as one list; `None` allocates nothing.
 pub(crate) fn read_sorted_hits<K: Copy>(
     order: &[K],
     len: impl Fn(K) -> usize,
@@ -907,14 +909,27 @@ pub(crate) fn read_sorted_hits<K: Copy>(
     let mut hits: Vec<SortedHit<K>> = Vec::new();
     let mut previous: Option<(K, usize)> = None;
     let mut regrouped = false;
-    for &group in order {
-        let (len, mut start) = (len(group), 0);
-        for k in 0..len {
+    for (gi, &group) in order.iter().enumerate() {
+        let (group_len, mut start) = (len(group), 0);
+        for k in 0..group_len {
             let continued = previous.is_some_and(|before| continues(before, (group, k)));
             previous = Some((group, k));
-            // A group's first HSP that continues the hit before, or a later one that does not.
-            regrouped |= continued == (k == 0);
-            if !continued {
+            // A group's first HSP that continues the hit before, or a later one that does not:
+            // the groups before stood whole, and this group's HSPs before `k` (a split) are open.
+            if !regrouped && continued == (k == 0) {
+                regrouped = true;
+                hits = order[..gi]
+                    .iter()
+                    .filter_map(|&whole| {
+                        let whole_len = len(whole);
+                        (whole_len > 0).then(|| vec![(whole, 0..whole_len)])
+                    })
+                    .collect();
+                if k > 0 {
+                    hits.push(Vec::new());
+                }
+            }
+            if regrouped && !continued {
                 if let Some(hit) = hits.last_mut().filter(|_| k > start) {
                     hit.push((group, start..k));
                 }
@@ -922,8 +937,8 @@ pub(crate) fn read_sorted_hits<K: Copy>(
                 start = k;
             }
         }
-        if let Some(hit) = hits.last_mut().filter(|_| len > start) {
-            hit.push((group, start..len));
+        if let Some(hit) = hits.last_mut().filter(|_| regrouped && group_len > start) {
+            hit.push((group, start..group_len));
         }
     }
     regrouped.then_some(hits)

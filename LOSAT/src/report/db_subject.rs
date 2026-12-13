@@ -8016,9 +8016,11 @@ pub struct PairwiseReads {
 }
 
 impl PairwiseReads {
-    /// The subjects in the order that the report reads them, each once: those of its description
-    /// lines, then those of its alignments (the texts of the reads one by one,
-    /// `common::database::subject_read_texts`). A subject of a hit that neither shows is never read.
+    /// The subjects in the order that the report reads them, each hit's once: those of its
+    /// description lines, then those of its alignments (the texts of the reads one by one,
+    /// `common::database::subject_read_texts`). A subject that a sort splits into two hits
+    /// (`blast_formatter`'s, `x_pairwise_par::read_sorted_hits`) comes once per hit; a subject of
+    /// a hit that neither shows is never read.
     pub fn subjects(&self) -> Vec<usize> {
         let mut read = vec![false; self.hits.len()];
         let mut subjects = Vec::new();

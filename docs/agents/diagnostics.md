@@ -1569,12 +1569,14 @@ Rebuilding less:
 - `LOSAT_X_BNDBSTREAM=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (perf/bn-db-stream, evidence at the end of this entry): on unless it is `0`;
   acts only where a `-db` search runs its preliminary stage on the pool: more than one thread) the parallel preliminary
-  stage of `-db` has no rounds: the threads claim the blocks once each in ordinal order, and one of them hands each
-  block's results to the hit lists in that order while the others search the next blocks, at most 2 blocks per thread
+  stage of `-db` has no rounds: the threads claim the blocks once each in ordinal order, and each block's results go to
+  the hit lists in that order while the threads search the next blocks (handed over by the thread that stores them
+  with `LOSAT_X_BNHANDANY`, see its entry; by one of the threads, the owner, with its `=0`), at most 2 blocks per thread
   past the last one handed over (16 with `LOSAT_X_BNDBWIDE`; `blastn/blast_engine/x_db_stream.rs`, exactness argument in its header; the driver is
   `x_bnstream::search_in_order`, that of the `-subject` path's `LOSAT_X_BNSTREAM`, here with its `assist`: a thread
-  that waits for room in the window, or the owner for the next block, runs the pool's pending jobs first, such as the
-  chunks of a long sequence that another thread's search hands out). The blocks are listed 65,536 at a time. Without
+  that waits for room in the window, or with `LOSAT_X_BNHANDANY=0` the owner for the next block, runs the pool's
+  pending jobs first, such as the chunks of a long sequence that another thread's search hands out). The blocks are
+  listed 65,536 at a time. Without
   it the stage searches rounds of 8 blocks per thread and merges a round's results when the whole round is searched,
   so the preliminary HSP lists of all sequences of the round are in memory together; blocks hold at most 1 MiB, so
   every database below 8 x threads MiB of sequence bytes is one round (128 MiB at 16 threads). Megablast of 100 16S queries x the 28,036 16S rRNA
@@ -1761,13 +1763,15 @@ Rebuilding less:
   RSS (164-286 MiB) in both shapes (outside this switch); megablast stays below NCBI's.
 - `LOSAT_X_BNHANDANY=1` (BLASTN, every task, `-subject` with `LOSAT_X_BNSTREAM` and `-db` with
   `LOSAT_X_BNDBSTREAM`, two or more threads; CPU time; in the strict set from the pull request that
-  added it (perf/paud-d2-handany, 2026-12-09); `=0` keeps the owner) runs the in-order driver
+  added it (perf/paud-d2-handany, evidence at the end of this entry); `=0` keeps the owner) runs the in-order driver
   (`blastn/blast_engine/x_bnstream.rs`) without an owner: the thread that stores the result at the
   start of the window hands it over, and the results after it while they are there (one thread at a
   time holds the hand-over and looks again after letting go); a thread with no item to claim runs a
   pending job of the pool (also on the `-subject` path, whose `=0` loop runs none), else sleeps until
-  an item is handed over (woken by that thread; 20 us doubling to 1 ms without a wakeup); a thread
-  with no item left leaves the pass. With `=0` one thread (the owner) hands every result over and,
+  an item is handed over (woken by that thread; 20 us doubling to 1 ms without a wakeup; the same
+  wait, `std::thread::park_timeout`, in native builds and in the threaded Wasm module, where std
+  waits on a futex with a timeout and not through WASI's `poll_oneoff`); a thread with no item left
+  leaves the pass. With `=0` one thread (the owner) hands every result over and,
   while the next one is not there, spins and then yields without end: on the workstation's 16 cores
   (dev 08fa5dac79), pyani's `-word_size 7` row against a database of two sequences kept 2.0 cores
   busy for 1,235 s, one searching and the owner waiting (1.56 cores of user time and 0.45 of system
@@ -1777,8 +1781,11 @@ Rebuilding less:
   first (the hand-over closures hold no state of a thread: they add to hit lists and writers). It
   gains nothing at one thread (no driver) and little where the threads are busy to the end (many
   subjects or blocks of even size). `x_reach!` marks the driver at 2 or more threads (its side) and
-  the one-thread paths of both callers (the reference). Evidence: unit tests against the owner's
-  loop in one process (`x_bnstream_tests.rs`, `hand_any_*`: order and values under random delays,
+  the paths of both callers that run no driver (the reference: one thread, one subject or a database
+  of one sequence, and `LOSAT_X_BNFEWSUBJ`'s serial subjects). Evidence of the gain: the pull
+  request's A/B against dev (pending). Evidence that the reports do not change: unit tests that run
+  both paths in one process (`x_bnstream_tests.rs`: every test of the driver with and without the
+  switch, and the `hand_any_*` tests against the owner's loop: order and values under random delays,
   the first error, the window and its bytes, panics, nested parallel calls, a thread with no item
   left helping the slow item's chunks) and the reports of the default and `=0` at 1, 2 and 4
   threads (`tests/blastn_db_stream.rs`, `tests/blastn_subject_stream.rs`).
@@ -3612,8 +3619,9 @@ Rebuilding less:
   2026-12-05); the sign of the max RSS difference flips with the length of the `-out` path.
 - `LOSAT_X_BNSTREAM=1` (BLASTN, all tasks, `-subject` with two or more threads, memory; in the strict set
   since 2026-10-16, on by default) the threads claim the subjects
-  of a query batch one at a time in OID order and one of them (the owner) hands the results to the hit lists in
-  OID order while the others go on with the next subjects; a thread claims a subject only while it is fewer
+  of a query batch one at a time in OID order and the results go to the hit lists in OID order while the threads
+  go on with the next subjects (handed over by the thread that stores them with `LOSAT_X_BNHANDANY`, see its
+  entry; by one of the threads, the owner, with its `=0`); a thread claims a subject only while it is fewer
   than `threads x 64` subjects past the last one handed over, so at most that many subjects' results wait
   (`x_bnstream::search_in_order`, called from `SubjectPasses::search_subjects` in `blastn/blast_engine/subject_passes.rs`; each
   thread runs its loop as one `rayon::broadcast` job, so that a thread waiting inside a nested parallel stage

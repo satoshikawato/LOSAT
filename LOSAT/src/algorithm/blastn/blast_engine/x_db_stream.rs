@@ -1,13 +1,15 @@
 //! EXPERIMENT (LOSAT_X_BNDBSTREAM): the parallel preliminary stage of
 //! a `-db` search without rounds. The pool threads claim the blocks once each in ordinal order,
-//! and one of them (the owner) hands each block's results to the hit lists in that order while
-//! the others go on with the next blocks (`x_bnstream::search_in_order`, the driver of the
-//! `-subject` path's LOSAT_X_BNSTREAM). A thread claims a block only while it is fewer than
-//! `X_BNDBSTREAM_BLOCKS_PER_THREAD` x threads blocks past the last one handed over, so that at
-//! most that many blocks' results wait for the owner. A thread that waits (for room in the window,
-//! or the owner for the next block) runs the pool's pending jobs first (`search_in_order`'s
-//! `assist`): the chunks of a long sequence that a search hands out (a nested parallel stage) are
-//! searched by the waiting threads too, as the idle workers of the rounds' `par_iter` search them.
+//! and each block's results go to the hit lists in that order while the threads go on with the
+//! next blocks (`x_bnstream::search_in_order`, the driver of the `-subject` path's
+//! LOSAT_X_BNSTREAM; with `LOSAT_X_BNHANDANY=0` one of the threads, the owner, hands them over,
+//! and by default the thread that stores them, below). A thread claims a block only while it is
+//! fewer than `X_BNDBSTREAM_BLOCKS_PER_THREAD` x threads blocks past the last one handed over, so
+//! that at most that many blocks' results wait to be handed over. A thread that waits (for room
+//! in the window, or with `=0` the owner for the next block) runs the pool's pending jobs first
+//! (`search_in_order`'s `assist`): the chunks of a long sequence that a search hands out (a nested
+//! parallel stage) are searched by the waiting threads too, as the idle workers of the rounds'
+//! `par_iter` search them.
 //! With LOSAT_X_BNHANDANY (`x_bnstream.rs`, on unless it is `0`) no thread is the owner: the
 //! thread that stores the results of the block at the start of the window hands them over, and
 //! those of the blocks after it that are there, in the same order; a thread with no block left
@@ -16,7 +18,7 @@
 //! EXPERIMENT (LOSAT_X_BNDBWIDE, a switch of the strict set: on unless it is `0`): the window is
 //! `X_BNDBWIDE_BLOCKS_PER_THREAD` x threads blocks, and it narrows to
 //! `X_BNDBSTREAM_BLOCKS_PER_THREAD` x threads while more than
-//! `X_BNDBWIDE_WAITING_BYTES_PER_THREAD` x threads bytes of results wait for the owner
+//! `X_BNDBWIDE_WAITING_BYTES_PER_THREAD` x threads bytes of results wait to be handed over
 //! (`WaitingBound`). A window of 2 blocks per thread was shorter than the blocks themselves: on
 //! core_nt at 16 threads its 32 blocks were about 24 ms of the wall clock, against 54 ms for a block
 //! at p99, or for the owner's own search of one. The threads waited for room 3,344 s of 10,860 s,
@@ -107,7 +109,7 @@ fn x_bn_db_wide() -> bool {
 
 // No NCBI counterpart (scheduling only): the window; it changes no value NCBI computes.
 /// Blocks per thread of the window that bytes of waiting results cannot narrow: a thread finds a
-/// block to claim while the owner waits for the oldest one.
+/// block to claim while the oldest one is still searched.
 const X_BNDBSTREAM_BLOCKS_PER_THREAD: usize = 2;
 
 // No NCBI counterpart (scheduling only): as the window.

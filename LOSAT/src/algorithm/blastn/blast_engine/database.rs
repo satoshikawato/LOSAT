@@ -93,7 +93,7 @@ mod x_db_cut;
 mod x_db_stream;
 
 /// No NCBI counterpart (scheduling only): the heap bytes of a result of the preliminary stage
-/// while it waits for the owner of `x_db_stream.rs`'s window.
+/// while it waits to be handed over in `x_db_stream.rs`'s window.
 #[cfg_attr(
     not(all(
         feature = "parallel",
@@ -1548,7 +1548,8 @@ where
     ))]
     if x_db_stream::x_bn_db_stream() {
         crate::utils::xreach::x_reach!("LOSAT_X_BNDBSTREAM", false);
-        // One thread hands each block over itself: no owner, no other thread.
+        // No driver (one thread, or a database of one sequence): this thread hands each block
+        // over itself, with no owner and no other thread.
         if super::x_bnstream::x_bn_hand_any() {
             crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", false);
         }

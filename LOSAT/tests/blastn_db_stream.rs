@@ -400,8 +400,9 @@ fn a_database_of_volumes_reports_with_the_window_are_the_reports_with_rounds() {
 // `LOSAT_X_BNHANDANY` (no owner: the thread that stores the results of the block at the start of
 // the window hands them over, and a thread with no block left leaves) changes no report: the
 // default and `=0` at 1, 2 and 4 threads give one thread's report and the same standard error, on
-// a database of two sequences (one block for each thread at most) and on one of 928. Its own side
-// runs at 2 threads and more; at one thread no window runs (its reference side).
+// a database of two sequences (two blocks at most, so that the hand-over runs between two threads)
+// and on one of 928. Its own side runs at 2 threads and more; at one thread no window runs (its
+// reference side).
 #[test]
 fn reports_without_an_owner_are_the_reports_with_one() {
     const HAND_ANY_OFF: (&str, &str) = ("LOSAT_X_BNHANDANY", "0");

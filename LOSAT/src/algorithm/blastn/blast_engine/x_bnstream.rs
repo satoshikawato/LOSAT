@@ -1,9 +1,10 @@
 //! EXPERIMENT (LOSAT_X_BNSTREAM): the subjects of a subject set searched by the threads of
-//! the search pool, each subject claimed once in OID order, and the results handed over by
-//! the owner thread in OID order while the threads go on with the next subjects. A thread
-//! claims a subject only while it is fewer than `window` subjects past the last one handed
-//! over, so that at most `window` subjects' results wait for the owner (no block ends at
-//! which the threads wait for the slowest subject of the block).
+//! the search pool, each subject claimed once in OID order, and the results handed over in OID
+//! order while the threads go on with the next subjects (by the owner thread with
+//! `LOSAT_X_BNHANDANY=0`; by default by the thread that stores the result at the start of the
+//! window, below). A thread claims a subject only while it is fewer than `window` subjects past
+//! the last one handed over, so that at most `window` subjects' results wait to be handed over
+//! (no block ends at which the threads wait for the slowest subject of the block).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427
 //! The hand-over keeps the order of NCBI's one-thread loop, so the hit lists are the same.
@@ -27,8 +28,9 @@
 //! thread that found it held is not left behind). Every thread runs the loop of the helpers
 //! (`Window::participant`): a thread with no item to claim runs a pending job of the pool whatever
 //! `assist` says, else sleeps until the window moves (`Window::sleep`: the thread that hands an
-//! item over wakes it, and the sleep ends after 20 us, doubling up to 1 ms, without a wakeup), and
-//! a thread that finds no item left leaves the pass (a free worker of the pool). The items, the
+//! item over wakes it, and the sleep ends after 20 us, doubling up to 1 ms, without a wakeup; the
+//! same wait in native builds and in the threaded Wasm module, `nap`), and a thread that finds no
+//! item left leaves the pass (a free worker of the pool). The items, the
 //! window, the order of the hand-over and the values handed over are those of the owner's loop;
 //! only the thread that calls `hand_over` changes, which was already whichever thread started its
 //! broadcast job first. With `=0` the owner hands over and waits for the next result by spinning
@@ -477,15 +479,16 @@ fn pause(micros: u64) {
 }
 
 /// No NCBI counterpart (LOSAT_X_BNHANDANY): a sleep of `Window::sleep`, which `Thread::unpark`
-/// ends. A wasm thread yields instead (`pause`).
+/// ends; the same wait in native builds and in the threaded Wasm module. There std's parker waits
+/// on a futex, `memory.atomic.wait32` with the timeout (std 1.92
+/// `sys/sync/thread_parking/futex.rs`, `sys/pal/wasm/atomics/futex.rs`), as std's `Mutex` and
+/// `Condvar` and rayon's sleeping threads already wait in this module, and does not call WASI's
+/// `poll_oneoff`, which makes `std::thread::sleep` panic under the browser's shim (`pause`). The
+/// threads of a pass are the pool's: in the Web app the Engine worker, which calls the module's
+/// exports (slot 0), and the workers of `wasi.thread-spawn`, where a wait is allowed; the hosts'
+/// wait helper ends a wait with a timeout when it is due (`LOSAT/tests/wasi_shared_memory.js`).
 fn nap(micros: u64) {
-    #[cfg(not(target_arch = "wasm32"))]
     std::thread::park_timeout(std::time::Duration::from_micros(micros));
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = micros;
-        std::thread::yield_now();
-    }
 }
 
 /// No NCBI counterpart (scheduling only): runs `search` for items `0..n` on every thread of

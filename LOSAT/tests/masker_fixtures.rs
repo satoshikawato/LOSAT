@@ -843,7 +843,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 174] = [
+const REFUSED_ROWS: [RefusedRow; 195] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1404,6 +1404,183 @@ const REFUSED_ROWS: [RefusedRow; 174] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    // Under -sorthits at -outfmt 1 to 4, a -subject Bioseq whose two hits apart in the archive the
+    // sort puts next to each other, which NCBI joins in one hit (rows NCBI writes, which LOSAT
+    // matched before the merge of #1936): the query-anchored per-Bioseq refusal (line DBID #1936
+    // fix 16) holds, as it reads the runs before the sort; line DBID's bfmix item (1) lifts it
+    // (line WQA D63-sh1, WQA DECISIONS 215 P1).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa1_l2_s3split_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa2_l2_s3split_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa3_l2_s3split_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa4_l2_s3split_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa1_l2_s3split_sh2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa3_l2_s3split_sh1_na2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa1_sh1_s3drop_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa2_sh1_s3drop_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa3_sh1_s3drop_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa4_sh1_s3drop_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa1_sh1_s3drop_sh2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa3_sh1_s3drop_sh1_na2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa1_sh1_mix_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa2_sh1_mix_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa3_sh1_mix_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa4_sh1_mix_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa1_sh1_mix_sh2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa3_sh1_mix_sh1_na2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "qa1_rv_v1x_sh2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    // Under -sorthsps 2, a hit whose first HSP after the sort is that of a -subject Bioseq shown in
+    // the hit of another whose ids match (gb||LOCUSZ one in the hit of emb||LOCUSZ two): NCBI titles
+    // the hit with that Bioseq's title, LOSAT's writer with the run's (line WQA D63-sh1, WQA
+    // DECISIONS 215 P2; line DBID's bfmix item (2) lifts it).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "lk_s7own_sp2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "whose title NCBI BLAST+ shows for the hit",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "lk_nb_aba_jh2_sp2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "whose title NCBI BLAST+ shows for the hit",
     },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).

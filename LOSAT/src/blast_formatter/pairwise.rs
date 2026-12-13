@@ -1372,6 +1372,10 @@ pub(super) fn print_object(
             catch_up_tables!(runs.len());
             refusal?;
         }
+        if let Err(error) = refuse_sorted_joined_first(sort_inputs, &joined, shown_hits) {
+            catch_up_tables!(runs.len());
+            return Err(error);
+        }
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
         let hits_by_runs = held_in_hits || !joined_aligns.is_empty();
         planned.push(PlannedQuery {
@@ -2745,7 +2749,8 @@ fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
 /// other, which the writer does by their ids (`x_pairwise_par::hit_continues`; NCBI BLAST+ 2.17.0
 /// on an archive of the ids `gb||LOCN`, `sp|P99999.1|OTHER` and `gb|XY000002.2|LOCN` with
 /// `-sorthits 4`, review 3 S1 of line DBID s7wk-a11, and on the runs of one id that `-sorthits 1`
-/// puts next to each other, line WQA D63-sh1).
+/// puts next to each other, line WQA D63-sh1), but a hit that the sort starts with a Seq-align of
+/// a `-subject` Bioseq shown in it (`refuse_sorted_joined_first`).
 fn refuse_bioseq_in_hits(apart_in_rows: bool) -> Result<()> {
     if apart_in_rows {
         return Err(refused(
@@ -5803,6 +5808,44 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
         tblastx,
     )?;
     read.is_none().then_some(groups)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1972-1975
+/// Refuses, under `-sorthits` or `-sorthsps`, a query one of whose first `shown` hits in the order
+/// of the sort (`sorted_order` of `inputs`, the hits that the report shows) starts with a
+/// Seq-align of a `-subject` Bioseq shown in the hit of another whose ids match
+/// (`JoinedBioseqs::aligns`): NCBI's description line and alignment heading of a hit are those of
+/// the Bioseq of its first Seq-align after the sort, where LOSAT's writer titles the hit by its
+/// run's (the Bioseq of the run's first Seq-align in the archive,
+/// `x_pairwise_par::QueryGroup::regroup`). NCBI BLAST+ 2.17.0 titles the hit of `emb||LOCUSZ two`
+/// and `gb||LOCUSZ one` with Bioseq one's title under `-sorthsps 2`, whose first HSP is one's
+/// (line WQA D63-sh1). Where the sort does not reach its end, the report ends there, before any
+/// hit.
+fn refuse_sorted_joined_first(
+    inputs: SortInputs<'_, '_>,
+    joined: &JoinedBioseqs<'_>,
+    shown: usize,
+) -> Result<()> {
+    if !inputs.sort.sorts() || joined.aligns.is_empty() {
+        return Ok(());
+    }
+    let Some(groups) = sorted_order(inputs) else {
+        return Ok(());
+    };
+    let joined_first = groups.iter().take(shown).any(|hit| {
+        hit.first()
+            .is_some_and(|&first| joined.aligns.iter().any(|&(align, _)| align == first))
+    });
+    if joined_first {
+        return Err(refused(
+            "a query with a hit whose first Seq-align after the sort of -sorthits or -sorthsps \
+             (1 to 4) is of another -subject Bioseq than the hit's first Seq-align in the archive, \
+             whose title NCBI BLAST+ shows for the hit",
+        ));
+    }
+    Ok(())
 }
 
 /// The hits of one query that NCBI's pairwise report reads (its description table, then its

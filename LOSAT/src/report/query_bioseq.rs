@@ -993,12 +993,16 @@ pub(crate) enum WrittenFinds {
 impl WrittenFinds {
     /// Whether psiblast's and deltablast's PSSM reads of a reported sequence that the scope of
     /// the reading query finds as a query take the letters of the found query's Bioseq that
-    /// LOSAT holds (`FoundBioseq::letters`, by `blastp::blast_engine::database::ListedTitles::
-    /// pssm_holds`), as NCBI's read takes them by the Seq-align id: every program's rule but
-    /// [`WrittenFinds::Refused`], whose found Bioseq's letters NCBI holds otherwise than LOSAT's
-    /// found query (a PSSM query in lower case, decision XT-115-6). The one owner for those reads
-    /// and for `check`, which gives no refusal of the PSSM ([`AfterRoundReport`]) where they take
-    /// them.
+    /// LOSAT holds (`FoundBioseq::letters`), as NCBI's read takes them by the Seq-align id: every
+    /// program's rule but [`WrittenFinds::Refused`], whose found Bioseq's letters NCBI holds
+    /// otherwise than LOSAT's found query (a PSSM query in lower case, decision XT-115-6). Its one
+    /// reader is `check`, which gives no refusal of the PSSM ([`AfterRoundReport`]) where the rule
+    /// holds and `seen` keeps the found Bioseq, and refuses the PSSM after the round's report
+    /// where it does not and the PSSM's letters differ. The read itself
+    /// (`blastp::blast_engine::database::ListedTitles::pssm_holds`) takes the letters of every
+    /// find that `seen` keeps (`FoundShown::of`) without asking the rule: where the rule does not
+    /// hold, `check` refuses the run after the round's report wherever the PSSM's letters would
+    /// differ, so a PSSM that is written reads the same letters either way.
     pub(crate) fn pssm_reads_found(self) -> bool {
         !matches!(self, WrittenFinds::Refused)
     }

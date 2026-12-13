@@ -6130,8 +6130,13 @@ Scheduling (each value computed by one thread with the original function; order 
   the 32 x 32 BLOSUM62 table, the bounds from the slice lengths as the reference computes them, so a chunk that
   ends inside a frame stops the walks where it stops the reference's) instead of the matrix-generic
   `extend_two_hit`; an extension with an X-drop outside 1..=127 runs the reference (`tblastn/search_init.rs`,
-  `x_tbn_ungap`). Conditional: BLOSUM62 (tblastn's default) takes the walks, another `-matrix` (BLOSUM45) keeps
-  the reference (`x_reach!` where the word finder is made). Found by the gate-gap audit (2026-10-19,
+  `x_tbn_ungap`). Every word finder of a matrix takes the walks: BLOSUM62 (tblastn's default) its own table,
+  another `-matrix` the walks with that matrix's table (`x_ungapped_fast::matrix_table`, `two_hit_of`; since
+  #823, 2026-11-05; before it another `-matrix` kept the reference). Until 2026-12-13 the switch was
+  conditional, with an `x_reach!` where the word finder is made for a matrix without a byte table; no matrix
+  of `ScoringMatrix::ALL` is one (unit test `every_matrix_takes_the_byte_table_walks`; a `-matrix` that NCBI
+  reads from a file is refused before the search), so the mark went and the class is `always` (line SPD-TBN,
+  the fold of the conditional switches, release DECISIONS 131). Found by the gate-gap audit (2026-10-19,
   `blastx_shared.md`: tblastn had no counterpart of BPUNGAP); ungapped extension was 13 % of the cycles of a
   short `-subject` search (50 AP027133 proteins x MG1655, local perf). Measured on the workstation (node 0 CPUs
   20-23, HT siblings idle, cores warmed 3 s, one warm-up round + 3 rounds, arm order rotating, medians of the

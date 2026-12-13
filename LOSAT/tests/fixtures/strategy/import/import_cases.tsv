@@ -845,8 +845,8 @@ D58.d58t__title	blastp	-import_search_strategy {ss}/d58.d58t__title.ss	0	b03af15
 D58.x__inner_source_first	blastp	-import_search_strategy {ss}/d58.x__inner_source_first.ss	0	346efff6cc328cc8	1fc42b53917c7075
 D58.x__own_autodef	blastp	-import_search_strategy {ss}/d58.x__own_autodef.ss	0	346efff6cc328cc8	1fc42b53917c7075
 D58.x__own_comment	blastp	-import_search_strategy {ss}/d58.x__own_comment.ss	0	b672f9247f70cc10	1fc42b53917c7075
-D58.x__own_embl_tpa	blastp	-import_search_strategy {ss}/d58.x__own_embl_tpa.ss	0	2e2cfd11fd347d1f	1fc42b53917c7075
-D58.x__own_gb_tpa	blastp	-import_search_strategy {ss}/d58.x__own_gb_tpa.ss	0	975d0e814be80d93	1fc42b53917c7075
+D58.x__own_embl_kw	blastp	-import_search_strategy {ss}/d58.x__own_embl_kw.ss	0	2e2cfd11fd347d1f	1fc42b53917c7075
+D58.x__own_genbank_kw	blastp	-import_search_strategy {ss}/d58.x__own_genbank_kw.ss	0	975d0e814be80d93	1fc42b53917c7075
 D58.x__own_other	blastp	-import_search_strategy {ss}/d58.x__own_other.ss	0	b03af155688350e0	1fc42b53917c7075
 D58.x__own_pdb	blastp	-import_search_strategy {ss}/d58.x__own_pdb.ss	0	2d3d137199a371c8	1fc42b53917c7075
 D58.x__own_source	blastp	-import_search_strategy {ss}/d58.x__own_source.ss	0	346efff6cc328cc8	1fc42b53917c7075
@@ -859,6 +859,13 @@ D58.x__set_unverified	blastp	-import_search_strategy {ss}/d58.x__set_unverified.
 D58.x__sibling_after_set	blastp	-import_search_strategy {ss}/d58.x__sibling_after_set.ss	0	a9423c869da4d4ad	1fc42b53917c7075
 D58.x__two_entries	blastp	-import_search_strategy {ss}/d58.x__two_entries.ss	0	6b112034afea72ad	1fc42b53917c7075
 D58.x__two_levels	blastp	-import_search_strategy {ss}/d58.x__two_levels.ss	0	40d64ab2053df53e	1fc42b53917c7075
+# D58 rows (probe of 2026-12-13, NCBI BLAST+ 2.17.0): a mitochondrion with a plasmid name (the FASTA form of the title),
+# a query of mol other or not-set with an AutodefOptions user object (no CAutoDef), TPA keywords on a third-party id.
+D58.n__set_mito_plasmid	blastn	-import_search_strategy {ss}/d58.n__set_mito_plasmid.ss	0	1f33f50569385c04	c7d9e175b47ef7bc
+D58.n__mol_other_autodef	blastn	-import_search_strategy {ss}/d58.n__mol_other_autodef.ss	0	88afd9d528bb594d	c7d9e175b47ef7bc
+D58.n__mol_notset_autodef	blastn	-import_search_strategy {ss}/d58.n__mol_notset_autodef.ss	0	88afd9d528bb594d	c7d9e175b47ef7bc
+D58.x__own_gb_tpa_tpg	blastp	-import_search_strategy {ss}/d58.x__own_gb_tpa_tpg.ss	0	77e8874221f300c4	1fc42b53917c7075
+D58.x__own_embl_tpa_tpe	blastp	-import_search_strategy {ss}/d58.x__own_embl_tpa_tpe.ss	0	472d2957fbc9ff80	1fc42b53917c7075
 # QT rows (probe of 2026-12-09, NCBI BLAST+ 2.17.0): query titles of the import that need the entry's index: delta
 # queries whose suffix counts the pieces of their map (HTGS-1, HTGS-2, the UNORDERED keyword), and `ref` queries
 # whose reference finds a Bioseq of their entry (its descriptors and its sets', without its source; no later title).

@@ -463,3 +463,275 @@ fn sentinel_extension_of_other_matrices_equals_the_reference() {
     }
     assert!(compared >= 7 * 80 * 160);
 }
+
+// ---- PROBE (LOSAT_SPDBP1): a cell's candidates in two passes against the closure ----
+
+/// The saves of the init HSPs: q_start, s_start, q_off, s_off, length, score.
+type Saved = Vec<(i32, i32, i32, i32, i32, i32)>;
+
+/// The context of `q` among the contexts that start at `starts`.
+fn ctx_of(starts: &[i32], q: i32) -> usize {
+    starts.iter().rposition(|&st| st <= q).unwrap_or(0)
+}
+
+/// The inputs of one closure: the query block and its sentinel copy, the contexts' starts,
+/// X-drops and cutoffs.
+struct CandCase {
+    query: XSentQuery,
+    starts: Vec<i32>,
+    x_drops: Vec<i32>,
+    cutoffs: Vec<i32>,
+    qlen: usize,
+}
+
+/// A query block of `contexts` contexts (each its residues and a trailing sentinel), X-drops
+/// with 1 and 127 among them, and cutoffs.
+fn cand_case(rng: &mut Rng, contexts: usize, len: usize) -> (CandCase, Vec<u8>) {
+    let mut block = Vec::new();
+    let mut starts = Vec::new();
+    for _ in 0..contexts {
+        starts.push(block.len() as i32);
+        let n = 1 + rng.below(len as u64) as usize;
+        let seq = random_seq(rng, n, 1, 28);
+        block.extend_from_slice(&seq[1..]);
+    }
+    let x_drops: Vec<i32> = (0..contexts)
+        .map(|_| match rng.below(4) {
+            0 => 1,
+            1 => 127,
+            _ => 1 + rng.below(127) as i32,
+        })
+        .collect();
+    let cutoffs: Vec<i32> = (0..contexts).map(|_| 3 + rng.below(30) as i32).collect();
+    let query = query_of(ScoringMatrix::Blosum62, &block, &x_drops).expect("block on the path");
+    let qlen = block.len();
+    (
+        CandCase {
+            query,
+            starts,
+            x_drops,
+            cutoffs,
+            qlen,
+        },
+        block,
+    )
+}
+
+/// The closure `x_candidate_sent!` (blastp's `prelim_kernel.rs`) for one candidate, written out
+/// on [`two_hit`] (word size 3).
+#[allow(clippy::too_many_arguments)]
+fn closure_ref(
+    case: &CandCase,
+    subject: XSentSubject<'_>,
+    sdo: i32,
+    q: i32,
+    s: i32,
+    last_hit: i32,
+    diff: i32,
+    entry: &mut DiagStruct,
+    saved: &mut Saved,
+) {
+    let ctx_idx = ctx_of(&case.starts, q);
+    let frame_base = case.starts[ctx_idx];
+    if (q.wrapping_sub(diff) as u32) < frame_base as u32 {
+        entry.set_last_hit(s + sdo);
+        return;
+    }
+    let x_drop = case.x_drops[ctx_idx];
+    let cutoff = case.cutoffs[ctx_idx];
+    // SAFETY: the X-drops were checked (`query_of`).
+    let extended = unsafe {
+        two_hit(
+            &case.query,
+            subject,
+            last_hit + 3,
+            s as usize,
+            q as usize,
+            x_drop,
+        )
+    };
+    let Some(h) = extended else {
+        return;
+    };
+    if h.ungapped_data.score >= cutoff {
+        saved.push((
+            h.ungapped_data.q_start,
+            h.ungapped_data.s_start,
+            q,
+            s,
+            h.ungapped_data.length,
+            h.ungapped_data.score,
+        ));
+    }
+    if h.right_extend {
+        entry.set_flag(1);
+        entry.set_last_hit(h.s_last_off - 2 + sdo);
+    } else {
+        entry.set_last_hit(s + sdo);
+    }
+}
+
+/// The cells of a scan: increasing subject offsets (the ends among them), each with distinct
+/// query offsets (the ends among them; one, a few, or more than a chunk of records), and the
+/// table: each candidate's entry holds a `last_hit` some distance back (a few far enough back
+/// for the frame test to fail), the other entries random.
+fn cand_cells(
+    rng: &mut Rng,
+    qlen: usize,
+    slen: usize,
+    size: usize,
+    sdo: i32,
+) -> (Vec<(i32, Vec<i32>)>, Vec<DiagStruct>) {
+    let mask = size as i32 - 1;
+    let mut entries: Vec<DiagStruct> = (0..size)
+        .map(|_| {
+            let mut e = DiagStruct::default();
+            e.set_raw_bits(rng.next() as u32);
+            e
+        })
+        .collect();
+    let mut cells = Vec::new();
+    let mut s = rng.below(3) as i32;
+    while (s as usize) < slen {
+        let n = match rng.below(10) {
+            0..=2 => 1,
+            3..=7 => 2 + rng.below(7) as usize,
+            _ => 9 + rng.below(200) as usize,
+        }
+        .min(qlen);
+        let mut qs: Vec<i32> = Vec::with_capacity(n);
+        while qs.len() < n {
+            let q = match rng.below(12) {
+                0 => rng.below(4) as i32,
+                1 => (qlen - 1 - rng.below(4.min(qlen as u64)) as usize) as i32,
+                // on the subject's diagonal: long walks where the subject copies the query
+                2 | 3 => (s as usize % qlen) as i32,
+                _ => rng.below(qlen as u64) as i32,
+            };
+            if !qs.contains(&q) {
+                qs.push(q);
+            }
+        }
+        for &q in &qs {
+            let diff = match rng.below(10) {
+                0 => 40 + rng.below(3000) as i32,
+                _ => 3 + rng.below(37) as i32,
+            };
+            let entry = &mut entries[(q.wrapping_sub(s) & mask) as usize];
+            entry.set_raw_bits(0);
+            entry.set_last_hit(s - diff + sdo);
+        }
+        cells.push((s, qs));
+        s += 1 + match rng.below(4) {
+            0 => 0,
+            _ => rng.below(9) as i32,
+        };
+        if rng.below(50) == 0 && (s as usize) + 4 < slen {
+            // the last offsets of the subject
+            s = (slen - 1 - rng.below(4) as usize) as i32;
+        }
+    }
+    (cells, entries)
+}
+
+/// Arms 1 to 5 of [`XCands::cell`] (and [`XCands::one`]) against the closure on every init HSP
+/// saved and every entry written, on random candidates and their edges: walks shorter than the
+/// keys read ahead, sentinels at both ends, frame tests that fail, X-drops 1 and 127, cells of
+/// one candidate and of more than a chunk of records.
+#[test]
+fn x_cands_two_pass_equals_the_closure_on_random_candidates() {
+    let mut rng = Rng(0x5DEE_CE66_D1CE_4E5B);
+    let mut candidates = 0usize;
+    let mut saves = 0usize;
+    let mut recs: Box<XCandRecs> = Box::new([XCandRec::default(); X_CAND_CHUNK]);
+    for round in 0..400 {
+        let contexts = 1 + rng.below(4) as usize;
+        let len = [5, 40, 300][round % 3];
+        let (case, block) = cand_case(&mut rng, contexts, len);
+        // A subject that copies the query in part (long walks) and has random letters elsewhere.
+        let mut subject = vec![0u8];
+        let rate = 4 + rng.below(12);
+        let copy = mutate(&mut rng, &block, rate);
+        for &c in &copy {
+            subject.push(if c == 0 { 1 + rng.below(24) as u8 } else { c });
+        }
+        let extra = rng.below(60) as usize;
+        subject.extend_from_slice(&random_seq(&mut rng, extra, 1, 28)[1..=extra]);
+        subject.push(0);
+        let slen = subject.len() - 2;
+        let sent_subject = XSentSubject::new(&subject).expect("subject on the path");
+        let size = (case.qlen + 1).next_power_of_two();
+        let mask = size as i32 - 1;
+        let sdo = [40, 1_000, (1 << 30) + 77][round % 3];
+        let (cells, entries) = cand_cells(&mut rng, case.qlen, slen, size, sdo);
+        // The closure, one candidate after the other.
+        let mut want_table = entries.clone();
+        let mut want = Saved::new();
+        for (s, qs) in &cells {
+            for &q in qs {
+                let entry = &mut want_table[(q.wrapping_sub(*s) & mask) as usize];
+                let last_hit = entry.last_hit().wrapping_sub(sdo);
+                let diff = s.wrapping_sub(last_hit);
+                closure_ref(&case, sent_subject, sdo, q, *s, last_hit, diff, entry, &mut want);
+            }
+            candidates += qs.len();
+        }
+        saves += want.len();
+        macro_rules! cands {
+            ($saved:expr) => {
+                XSentCands {
+                    query: &case.query,
+                    subject: sent_subject,
+                    ctx: |q: i32| {
+                        let i = ctx_of(&case.starts, q);
+                        (i, case.starts[i])
+                    },
+                    x_drops: &case.x_drops,
+                    cutoffs: &case.cutoffs,
+                    save: |a, b, c, d, e, f| $saved.push((a, b, c, d, e, f)),
+                    subject_diag_offset: sdo,
+                    word_size: 3,
+                }
+            };
+        }
+        // `XCands::one`, the closure as a value.
+        {
+            let mut got_table = entries.clone();
+            let mut got = Saved::new();
+            let mut cands = cands!(got);
+            for (s, qs) in &cells {
+                for &q in qs {
+                    let entry = &mut got_table[(q.wrapping_sub(*s) & mask) as usize];
+                    let last_hit = entry.last_hit().wrapping_sub(sdo);
+                    let diff = s.wrapping_sub(last_hit);
+                    cands.one(q, *s, last_hit, diff, entry);
+                }
+            }
+            drop(cands);
+            assert_eq!(got, want, "round {round}: one: saves");
+            assert!(got_table == want_table, "round {round}: one: entries");
+        }
+        macro_rules! arm {
+            ($arm:literal) => {{
+                let mut got_table = entries.clone();
+                let mut got = Saved::new();
+                let mut cands = cands!(got);
+                for (s, qs) in &cells {
+                    let mut diag = XCandDiag::new(&mut got_table, mask, sdo);
+                    cands.cell::<$arm>(qs, *s, &mut diag, &mut recs);
+                }
+                drop(cands);
+                assert_eq!(got, want, "round {round}: arm {}: saves", $arm);
+                let at = got_table.iter().zip(&want_table).position(|(a, b)| a != b);
+                assert!(at.is_none(), "round {round}: arm {}: entry {at:?}", $arm);
+            }};
+        }
+        arm!(1);
+        arm!(2);
+        arm!(3);
+        arm!(4);
+        arm!(5);
+    }
+    assert!(candidates >= 100_000, "candidates {candidates}");
+    assert!(saves > 1_000, "saves {saves}");
+}

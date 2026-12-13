@@ -533,6 +533,43 @@ impl BlastpPrelimKernel<'_> {
                 }
             };
         }
+        // PROBE (not for merge; LOSAT_SPDBP1): the closure of `x_candidate_sent!` as a value whose
+        // `cell` takes a cell's candidates in two passes (`x_ungapped_sent::XSentCands`).
+        macro_rules! x_sent_cands {
+            ($sent_query:expr, $sent_subject:expr) => {
+                blastp::x_ungapped_sent::XSentCands {
+                    query: $sent_query,
+                    subject: $sent_subject,
+                    ctx: |query_offset: i32| {
+                        x_context_table
+                            .get_with_start(query_offset)
+                            .unwrap_or_else(|| {
+                                let idx = blastp_context_idx_for_query_offset_with_bounds(
+                                    contexts.as_slice(),
+                                    context_lookup_bounds,
+                                    query_offset,
+                                );
+                                (idx, contexts[idx].frame_base)
+                            })
+                    },
+                    x_drops: x_dropoff_per_context.as_slice(),
+                    cutoffs: word_cutoff_scores,
+                    save: |q_start, s_start, q_off, s_off, length, score| {
+                        blastp_save_init_hsp(
+                            &mut init_hsps,
+                            q_start,
+                            s_start,
+                            q_off,
+                            s_off,
+                            length,
+                            score,
+                        )
+                    },
+                    subject_diag_offset,
+                    word_size,
+                }
+            };
+        }
         // Another matrix than BLOSUM62 (items SC2b, SC2c): the same two-hit tests on the same
         // scans, with the extension of the matrix's byte-table walks (the sentinel walks of
         // `x_candidate_sent!` where the block and the subject pass their checks, else
@@ -743,29 +780,63 @@ impl BlastpPrelimKernel<'_> {
                     x_candidate,
                 );
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
-                blastp::x_seed_fused::x_scan_two_hit(
-                    aa_lookup,
-                    subject_sequence,
-                    subject.aa_len,
-                    &mut scratch.diag_array,
-                    diag_mask,
-                    subject_diag_offset,
-                    window,
-                    word_size,
-                    x_candidate_sent!(sent_query, sent_subject),
-                );
+                // PROBE (LOSAT_SPDBP1): arms 1 to 5 give a cell's candidates at once.
+                let arm = blastp::x_seed_fused::x_spdbp1();
+                if arm != 0 {
+                    blastp::x_seed_fused::x_scan_two_hit_cands(
+                        arm,
+                        aa_lookup,
+                        subject_sequence,
+                        subject.aa_len,
+                        &mut scratch.diag_array,
+                        diag_mask,
+                        subject_diag_offset,
+                        window,
+                        word_size,
+                        &mut x_sent_cands!(sent_query, sent_subject),
+                    );
+                } else {
+                    blastp::x_seed_fused::x_scan_two_hit(
+                        aa_lookup,
+                        subject_sequence,
+                        subject.aa_len,
+                        &mut scratch.diag_array,
+                        diag_mask,
+                        subject_diag_offset,
+                        window,
+                        word_size,
+                        x_candidate_sent!(sent_query, sent_subject),
+                    );
+                }
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent {
-                blastp::x_seed_fused::x_scan_two_hit(
-                    aa_lookup,
-                    subject_sequence,
-                    subject.aa_len,
-                    &mut scratch.diag_array,
-                    diag_mask,
-                    subject_diag_offset,
-                    window,
-                    word_size,
-                    x_candidate_sent!(sent_query, sent_subject),
-                );
+                // PROBE (LOSAT_SPDBP1): arms 1 to 5 give a cell's candidates at once.
+                let arm = blastp::x_seed_fused::x_spdbp1();
+                if arm != 0 {
+                    blastp::x_seed_fused::x_scan_two_hit_cands(
+                        arm,
+                        aa_lookup,
+                        subject_sequence,
+                        subject.aa_len,
+                        &mut scratch.diag_array,
+                        diag_mask,
+                        subject_diag_offset,
+                        window,
+                        word_size,
+                        &mut x_sent_cands!(sent_query, sent_subject),
+                    );
+                } else {
+                    blastp::x_seed_fused::x_scan_two_hit(
+                        aa_lookup,
+                        subject_sequence,
+                        subject.aa_len,
+                        &mut scratch.diag_array,
+                        diag_mask,
+                        subject_diag_offset,
+                        window,
+                        word_size,
+                        x_candidate_sent!(sent_query, sent_subject),
+                    );
+                }
             } else {
                 match &lookup {
                     BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(

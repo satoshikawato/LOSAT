@@ -1681,6 +1681,10 @@ unsafe fn x_scan_cells_avx2<const BRANCH_FREE: bool, K: XCell, F>(
 thread_local! {
     /// EXPERIMENT (LOSAT_X_BPDEFER): the candidate buffer of a thread's scans, kept between them.
     static X_DEFER_BUFFER: std::cell::Cell<Vec<i32>> = const { std::cell::Cell::new(Vec::new()) };
+    /// PROBE (LOSAT_SPDBP1): the records of a thread's two-pass cells (64 of 64 bytes), kept
+    /// between its scans.
+    static X_CAND_RECS: std::cell::Cell<Option<Box<XCandRecs>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// [`x_scan_cells_avx2`] with [`x_cell_avx2_defer`] (LOSAT_X_BPDEFER).
@@ -4418,6 +4422,365 @@ where
         candidates += x_test_batch_scalar(rest, s, table, test, candidate);
     }
     candidates
+}
+
+// PROBE (not for merge; LOSAT_SPDBP1, line SPD-BP, DESIGN_BP1 §3 P1 and P2): a cell's candidates
+// given to the closure at once ([`XCands::cell`]), where the AVX2 deferred cell tests run.
+
+pub(crate) use super::x_ungapped_sent::{XCandRec, XCandRecs};
+
+// No NCBI counterpart: reads the probe's arm once; it does not change any value NCBI computes.
+/// PROBE (LOSAT_SPDBP1): the arm, read once: 0 (also unset or unreadable) today's code; 1 two
+/// passes per cell; 2 = 1 with the first four keys of both walks read in pass A; 3 = 2 with pass
+/// A of the next candidate before pass B of this one; 4 = 2 with two keys; 5 = 2 with the one
+/// form of the cell test ([`x_cell_avx2_cands`] `FORM` 2).
+pub(crate) fn x_spdbp1() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("LOSAT_SPDBP1")
+            .ok()
+            .and_then(|v| v.parse::<u8>().ok())
+            .filter(|&v| v <= 5)
+            .unwrap_or(0)
+    })
+}
+
+/// PROBE (LOSAT_SPDBP1): the candidates of one chunk of records.
+pub(crate) const X_CAND_CHUNK: usize = 64;
+
+/// PROBE (LOSAT_SPDBP1): the diagonal entries a cell's candidates read and write.
+pub(crate) struct XCandDiag<'t> {
+    entries: &'t mut [DiagStruct],
+    mask: i32,
+    /// The subject's diagonal offset ([`XDiagTest`]'s).
+    pub(crate) diag_offset: i32,
+}
+
+impl<'t> XCandDiag<'t> {
+    /// The entries `entries` with the mask `mask` (every `(q - s) & mask` names an entry).
+    pub(crate) fn new(entries: &'t mut [DiagStruct], mask: i32, diag_offset: i32) -> Self {
+        assert!(mask >= 0 && entries.len() > mask as usize);
+        Self {
+            entries,
+            mask,
+            diag_offset,
+        }
+    }
+
+    /// The entries of `table` (whose `new` checked the mask).
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    fn of(table: &'t mut XDiagTable<'_>, diag_offset: i32) -> Self {
+        Self {
+            entries: &mut *table.entries,
+            mask: table.mask,
+            diag_offset,
+        }
+    }
+
+    /// The entry index of the hit `(q, s)`.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516
+    #[inline(always)]
+    pub(crate) fn coord(&self, q: i32, s: i32) -> usize {
+        (q.wrapping_sub(s) & self.mask) as usize
+    }
+
+    /// The entry at `coord`.
+    ///
+    /// # Safety
+    /// `coord` is at most the mask (a value of [`XCandDiag::coord`]).
+    #[inline(always)]
+    pub(crate) unsafe fn at(&mut self, coord: usize) -> &mut DiagStruct {
+        // SAFETY: coord <= mask < entries.len() (`new`).
+        unsafe { self.entries.get_unchecked_mut(coord) }
+    }
+
+    /// The entry at `coord`, read.
+    ///
+    /// # Safety
+    /// As [`XCandDiag::at`].
+    #[inline(always)]
+    pub(crate) unsafe fn get(&self, coord: usize) -> DiagStruct {
+        // SAFETY: coord <= mask < entries.len() (`new`).
+        unsafe { *self.entries.get_unchecked(coord) }
+    }
+}
+
+/// PROBE (LOSAT_SPDBP1): the closure of the fused loop with a call for a cell's candidates.
+pub(crate) trait XCands {
+    /// One candidate, as the closures of [`x_scan_two_hit`] take it.
+    fn one(&mut self, q: i32, s: i32, last_hit: i32, diff: i32, entry: &mut DiagStruct);
+
+    /// The candidates `qs` of the cell at subject offset `s`, in order, whose entries hold the
+    /// value the cell test read: [`XCands::one`] for each in that order, with `last_hit` and
+    /// `diff` from its entry (as [`x_call_candidates`]), for the arm `ARM` (1 to 5).
+    fn cell<const ARM: u8>(
+        &mut self,
+        qs: &[i32],
+        s: i32,
+        diag: &mut XCandDiag<'_>,
+        recs: &mut XCandRecs,
+    );
+}
+
+/// PROBE (LOSAT_SPDBP1): [`x_scan_two_hit`] for the arm `arm` (1 to 5) with `cands`: where the
+/// cell test is LOSAT_X_BPDEFER's or LOSAT_X_BPMASKED's AVX2 batch, each cell's candidates go to
+/// [`XCands::cell`] at once ([`x_scan_cells_avx2_cands`]); elsewhere to [`XCands::one`] one after
+/// the other, in [`x_scan_two_hit`].
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-512
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn x_scan_two_hit_cands<K: XCell, C: XCands>(
+    arm: u8,
+    lookup: &BlastAaLookupTable<K>,
+    subject: &[u8],
+    subject_length: usize,
+    diag_array: &mut [DiagStruct],
+    diag_mask: i32,
+    diag_offset: i32,
+    window: i32,
+    word_size: i32,
+    cands: &mut C,
+) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mode = x_bp_table_mode(x_diag_mode(), lookup);
+        if matches!(mode, XDiagMode::Avx2Defer | XDiagMode::Avx2DeferMasked) {
+            assert!(x_avx2_available(), "the deferred AVX2 batch needs AVX2");
+            let test = XDiagTest {
+                diag_offset,
+                window,
+                word_size,
+                prefetch: X_PREFETCH_DISTANCE,
+            };
+            let table = &mut XDiagTable::new(diag_array, diag_mask);
+            let mut counts = XDiagCounts::default();
+            let masked = mode == XDiagMode::Avx2DeferMasked;
+            macro_rules! go {
+                ($form:literal, $arm:literal) => {
+                    // SAFETY: the CPU has AVX2 (asserted above).
+                    unsafe {
+                        x_scan_cells_avx2_cands::<$form, $arm, K, C>(
+                            lookup,
+                            subject,
+                            subject_length,
+                            table,
+                            test,
+                            cands,
+                            &mut counts,
+                        )
+                    }
+                };
+            }
+            match (arm, masked) {
+                (1, true) => go!(0, 1),
+                (1, false) => go!(1, 1),
+                (2, true) => go!(0, 2),
+                (2, false) => go!(1, 2),
+                (3, true) => go!(0, 3),
+                (3, false) => go!(1, 3),
+                (4, true) => go!(0, 4),
+                (4, false) => go!(1, 4),
+                (5, _) => go!(2, 5),
+                _ => unreachable!("LOSAT_SPDBP1 arm {arm}"),
+            }
+            counts.add_to_totals();
+            return;
+        }
+    }
+    let _ = arm;
+    x_scan_two_hit(
+        lookup,
+        subject,
+        subject_length,
+        diag_array,
+        diag_mask,
+        diag_offset,
+        window,
+        word_size,
+        |q, s, last_hit, diff, entry: &mut DiagStruct| cands.one(q, s, last_hit, diff, entry),
+    );
+}
+
+/// PROBE (LOSAT_SPDBP1): [`x_scan_cells_avx2_defer_masked`] with [`x_cell_avx2_cands`].
+///
+/// # Safety
+/// The CPU must have AVX2.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline(never)]
+unsafe fn x_scan_cells_avx2_cands<const FORM: u8, const ARM: u8, K: XCell, C: XCands>(
+    lookup: &BlastAaLookupTable<K>,
+    subject: &[u8],
+    subject_length: usize,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    cands: &mut C,
+    counts: &mut XDiagCounts,
+) {
+    let mut buffer = X_DEFER_BUFFER.take();
+    let mut recs = X_CAND_RECS
+        .take()
+        .unwrap_or_else(|| Box::new([XCandRec::default(); X_CAND_CHUNK]));
+    x_scan_cells_with::<true, _, _>(lookup, subject, subject_length, |s, hits| {
+        // SAFETY: the CPU has AVX2 (this function's contract).
+        let candidates = unsafe {
+            x_cell_avx2_cands::<FORM, ARM, _, _>(hits, s, table, test, cands, &mut buffer, &mut recs)
+        };
+        counts.add_cell(hits.len(), candidates);
+    });
+    X_DEFER_BUFFER.set(buffer);
+    X_CAND_RECS.set(Some(recs));
+}
+
+/// PROBE (LOSAT_SPDBP1): the test of the hits of a cell left after its batches of eight,
+/// without a branch on an entry: [`x_test_batch_scalar`]'s lanes, each candidate's query offset
+/// stored at `out` in order (every hit stores; the count moves on for a candidate). Returns the
+/// count.
+///
+/// # Safety
+/// `out` has room for `rest.len()` values.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn x_tail_scalar_into<H: XHit>(
+    rest: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    out: *mut i32,
+) -> usize {
+    let subject_plus_offset = s.wrapping_add(test.diag_offset);
+    let written = (subject_plus_offset as u32) & X_LAST_HIT_MASK;
+    let mut n = 0usize;
+    for &hit in rest {
+        let q = hit.q();
+        let entry = table.entry(q, s);
+        let old = entry.raw_bits();
+        let flag = old >> 31 != 0;
+        let last = entry.last_hit();
+        let diff = s.wrapping_sub(last.wrapping_sub(test.diag_offset));
+        let write = if flag {
+            subject_plus_offset >= last
+        } else {
+            diff >= test.window
+        };
+        entry.set_raw_bits(if write { written } else { old });
+        let is_candidate = !flag & (diff >= test.word_size) & (diff < test.window);
+        // SAFETY: n <= the hits before this one < rest.len() (the caller's room).
+        unsafe { *out.add(n) = q };
+        n += usize::from(is_candidate);
+    }
+    n
+}
+
+/// PROBE (LOSAT_SPDBP1): a cell's test with its candidates given to [`XCands::cell`]. `FORM` 0:
+/// [`x_cell_avx2_defer_masked`]'s batches (the masked last batch), then one call; 1:
+/// [`x_cell_avx2_defer`]'s batches, a call for their candidates, then the hits left by
+/// [`x_tail_scalar_into`] and a call for theirs; 2 (arm 5, DESIGN_BP1 §3 P2): the batches of
+/// eight of `FORM` 0, the hits left by [`x_tail_scalar_into`] into the same buffer, then one call.
+/// The calls are those of the per-candidate loops in the same order (the entries of a cell's hits
+/// are distinct, so a candidate's call changes no entry another hit of the cell reads). Returns
+/// the number of candidates.
+///
+/// # Safety
+/// The CPU must have AVX2.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`): a hit
+// that passes the test reaches the context check with `last_hit` and `diff`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn x_cell_avx2_cands<const FORM: u8, const ARM: u8, H: XHit, C: XCands>(
+    hits: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    cands: &mut C,
+    buffer: &mut Vec<i32>,
+    recs: &mut XCandRecs,
+) -> u32 {
+    use std::arch::x86_64::*;
+    let mut eights = hits.chunks_exact(X_DIAG_LANES);
+    // Room for a full register past the last candidate (each batch stores eight lanes).
+    buffer.clear();
+    buffer.reserve(hits.len() + X_DIAG_LANES);
+    let out = buffer.as_mut_ptr();
+    let mut packed = 0usize;
+    let mask = table.mask;
+    for batch in &mut eights {
+        let (query, lanes) = if FORM == 1 {
+            x_batch_avx2(batch, s, table, test)
+        } else {
+            let p = batch.as_ptr();
+            // SAFETY: the batch has eight hits.
+            let query = H::x_load8(p);
+            // i < X_DIAG_LANES = batch.len() (x_cell_avx2_defer_masked's volatile reads)
+            let lane_coords: [u32; X_DIAG_LANES] = std::array::from_fn(|i| {
+                (H::x_read_volatile(p.add(i)).wrapping_sub(s) & mask) as u32
+            });
+            debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
+            (query, x_batch_avx2_at(lane_coords, s, table, test))
+        };
+        let order = _mm256_cvtepu8_epi32(_mm_loadl_epi64(
+            X_PACK_LANES[lanes as usize].as_ptr().cast(),
+        ));
+        // packed <= the hits of the batches before this one, so the eight stores stay inside
+        // the reserved capacity.
+        _mm256_storeu_si256(
+            out.add(packed).cast(),
+            _mm256_permutevar8x32_epi32(query, order),
+        );
+        packed += lanes.count_ones() as usize;
+    }
+    let rest = eights.remainder();
+    let diag_offset = test.diag_offset;
+    if FORM == 1 {
+        let mut diag = XCandDiag::of(table, diag_offset);
+        cands.cell::<ARM>(std::slice::from_raw_parts(out, packed), s, &mut diag, recs);
+        if rest.is_empty() {
+            return packed as u32;
+        }
+        // The buffer's values were read above; the hits left reuse its start.
+        let n = x_tail_scalar_into(rest, s, table, test, out);
+        let mut diag = XCandDiag::of(table, diag_offset);
+        cands.cell::<ARM>(std::slice::from_raw_parts(out, n), s, &mut diag, recs);
+        return (packed + n) as u32;
+    }
+    if !rest.is_empty() {
+        if FORM == 2 {
+            // packed + rest.len() <= hits.len(): inside the reserved capacity.
+            packed += x_tail_scalar_into(rest, s, table, test, out.add(packed));
+        } else {
+            // x_cell_avx2_defer_masked's last batch.
+            let n = rest.len();
+            let in_rest = _mm256_cmpgt_epi32(
+                _mm256_set1_epi32(n as i32),
+                _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7),
+            );
+            // SAFETY (`x_load_tail`): as in x_cell_avx2_defer_masked.
+            let query = _mm256_blendv_epi8(
+                _mm256_set1_epi32(rest[0].q()),
+                H::x_load_tail(rest.as_ptr(), in_rest),
+                in_rest,
+            );
+            let mut lane_hits = [0i32; X_DIAG_LANES];
+            _mm256_storeu_si256(lane_hits.as_mut_ptr().cast(), query);
+            let lane_coords: [u32; X_DIAG_LANES] =
+                std::array::from_fn(|i| (lane_hits[i].wrapping_sub(s) & mask) as u32);
+            let lanes = x_batch_avx2_at(lane_coords, s, table, test) & ((1u32 << n) - 1);
+            let order = _mm256_cvtepu8_epi32(_mm_loadl_epi64(
+                X_PACK_LANES[lanes as usize].as_ptr().cast(),
+            ));
+            // packed <= hits.len() - n, so the eight stores end inside the reserved capacity.
+            _mm256_storeu_si256(
+                out.add(packed).cast(),
+                _mm256_permutevar8x32_epi32(query, order),
+            );
+            packed += lanes.count_ones() as usize;
+        }
+    }
+    let mut diag = XCandDiag::of(table, diag_offset);
+    cands.cell::<ARM>(std::slice::from_raw_parts(out, packed), s, &mut diag, recs);
+    packed as u32
 }
 
 // The context table (`XContextTable`) is in algorithm/common (`x_context_table.rs`), where TBLASTX,

@@ -2230,3 +2230,117 @@ fn the_query_offset_is_recovered_from_the_coordinate() {
         }
     }
 }
+
+// ---- PROBE (LOSAT_SPDBP1): the cell tests that give a cell's candidates at once ----
+
+/// The candidate closure of the tests as an `XCands`: records each call and writes the entry as
+/// [`extend`] does; its cell is the calls one after the other.
+#[cfg(target_arch = "x86_64")]
+struct CandsRec {
+    calls: Vec<Call>,
+    diag_offset: i32,
+}
+
+#[cfg(target_arch = "x86_64")]
+impl XCands for CandsRec {
+    fn one(&mut self, q: i32, s: i32, last_hit: i32, diff: i32, entry: &mut DiagStruct) {
+        self.calls.push((q, s, last_hit, diff, entry.raw_bits()));
+        extend(q, s, entry, self.diag_offset);
+    }
+
+    fn cell<const ARM: u8>(
+        &mut self,
+        qs: &[i32],
+        s: i32,
+        diag: &mut XCandDiag<'_>,
+        _recs: &mut XCandRecs,
+    ) {
+        let offset = diag.diag_offset;
+        for &q in qs {
+            let coord = diag.coord(q, s);
+            // SAFETY: a value of `coord`.
+            let entry = unsafe { diag.at(coord) };
+            let last_hit = entry.last_hit().wrapping_sub(offset);
+            let diff = s.wrapping_sub(last_hit);
+            self.one(q, s, last_hit, diff, entry);
+        }
+    }
+}
+
+/// The cell tests of LOSAT_SPDBP1 (`x_cell_avx2_cands` forms 0, 1 and 2) against the deferred
+/// calls: the same calls in the same order with the same arguments, and the same table bits.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn x_cands_two_pass_cell_forms_equal_the_deferred_calls() {
+    if !x_avx2_available() {
+        return;
+    }
+    let deferred = XCellTest::Diag(XDiagMode::Avx2Defer);
+    let mut seed = 0x5bd1_e995_u64;
+    let size = 2048usize;
+    let mask = (size - 1) as i32;
+    let mut recs: Box<XCandRecs> = Box::new([XCandRec::default(); X_CAND_CHUNK]);
+    let mut calls = 0;
+    for (window, word_size) in [(40, 3), (4, 3), (2, 2)] {
+        for diag_offset in DIAG_OFFSETS {
+            for n in HIT_COUNTS {
+                let test = XDiagTest {
+                    diag_offset,
+                    window,
+                    word_size,
+                    prefetch: 0,
+                };
+                let s0 = (next(&mut seed) % 4000) as i32;
+                let entries: Vec<DiagStruct> = (0..size)
+                    .map(|j| {
+                        let r = next(&mut seed);
+                        if r & 3 == 0 {
+                            entry_of(next(&mut seed))
+                        } else {
+                            entry_of(adversarial_entry(j + r as usize, s0, test))
+                        }
+                    })
+                    .collect();
+                let cells: Vec<(i32, Vec<i32>)> = [0, 1, 2, window]
+                    .iter()
+                    .map(|&step| (s0 + step, distinct_offsets(&mut seed, size, n, 0)))
+                    .collect();
+                let mut want_table = entries.clone();
+                let want = run_cells(deferred, 0, &mut want_table, mask, test, &cells);
+                for form in 0..3u8 {
+                    let mut got_table = entries.clone();
+                    let mut cands = CandsRec {
+                        calls: Vec::new(),
+                        diag_offset,
+                    };
+                    let mut buffer = Vec::new();
+                    let mut counted = 0u32;
+                    {
+                        let mut table = XDiagTable::new(&mut got_table, mask);
+                        for (s, hits) in &cells {
+                            let (t, c, b, r) = (&mut table, &mut cands, &mut buffer, &mut *recs);
+                            // SAFETY: the CPU has AVX2 (checked above).
+                            counted += unsafe {
+                                match form {
+                                    0 => x_cell_avx2_cands::<0, 2, i32, _>(hits, *s, t, test, c, b, r),
+                                    1 => x_cell_avx2_cands::<1, 2, i32, _>(hits, *s, t, test, c, b, r),
+                                    _ => x_cell_avx2_cands::<2, 5, i32, _>(hits, *s, t, test, c, b, r),
+                                }
+                            };
+                        }
+                    }
+                    assert_eq!(counted as usize, cands.calls.len(), "form {form}: count");
+                    assert_eq!(cands.calls, want, "form {form} {n} hits {test:?}: calls");
+                    let at = got_table
+                        .iter()
+                        .zip(&want_table)
+                        .position(|(a, b)| a.raw_bits() != b.raw_bits());
+                    assert!(at.is_none(), "form {form} {n} hits {test:?}: entry {at:?}");
+                }
+                calls += want.len();
+            }
+        }
+    }
+    assert!(calls > 1000, "the tables must give candidates: {calls}");
+}

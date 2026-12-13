@@ -416,6 +416,426 @@ pub(crate) unsafe fn two_hit_in<const TAIL: usize, Q: XQueryCode, const W: usize
     })
 }
 
+// PROBE (not for merge; LOSAT_SPDBP1, line SPD-BP, DESIGN_BP1 §3 P1): a cell's candidates in two
+// passes. Pass A, for each candidate of a chunk of `X_CAND_CHUNK`: the entry's `last_hit` and
+// `diff`, the context, the frame test, the bound test of `two_hit_in`, its word loop and, with
+// `K`, the first `K` keys of both walks, into a record. Pass B, in the candidates' order: the
+// walks, the cutoff, `save` and the entry's update, as `x_candidate_sent!` (blastp's
+// `prelim_kernel.rs`) does them for one candidate. Why the outcome is the closure's: pass A reads
+// the entry the closure would read (the candidates of a cell have distinct entries, and a
+// candidate's pass B writes only its own); the word loop, the context and the keys read buffers
+// and tables nothing writes; a key read ahead at a position clamped at the sentinel is never added
+// (a walk stops at its first sentinel step, before which the clamped and the real positions are
+// the same); the adds and compares are the same integer operations in the same order; and pass B
+// saves and writes in the candidates' order.
+
+use super::x_seed_fused::{XCandDiag, XCands, X_CAND_CHUNK};
+use crate::algorithm::tblastx::blast_extend::DiagStruct;
+
+/// PROBE (LOSAT_SPDBP1): a record of a candidate that pass B extends with the left walk.
+const REC_LEFT: u32 = 0;
+/// PROBE (LOSAT_SPDBP1): a record extended without a left walk (an offset at 0).
+const REC_NO_LEFT: u32 = 1;
+/// PROBE (LOSAT_SPDBP1): a record whose context's frame test failed (the entry's `last_hit` is
+/// set in pass B).
+const REC_FRAME: u32 = 2;
+/// PROBE (LOSAT_SPDBP1): a record whose word does not fit (`two_hit_in`'s early return).
+const REC_NONE: u32 = 3;
+/// PROBE (LOSAT_SPDBP1): the most keys of a walk a record holds.
+const REC_KEYS: usize = 4;
+
+/// PROBE (LOSAT_SPDBP1): a candidate's record between the passes (64 bytes).
+#[derive(Clone, Copy, Default)]
+#[repr(C, align(64))]
+pub(crate) struct XCandRec {
+    /// The query offset.
+    q: i32,
+    /// The entry's index.
+    coord: u32,
+    /// `REC_*`.
+    kind: u32,
+    s_left_off: i32,
+    dropoff: i32,
+    cutoff: i32,
+    /// After the word loop.
+    q_right_off: i32,
+    s_right_off: i32,
+    /// The high halves of the keys of the first steps of the left walk (positions clamped at the
+    /// sentinel before offset 0).
+    left: [i32; REC_KEYS],
+    /// The same for the right walk (clamped at the sentinel after the last offset).
+    right: [i32; REC_KEYS],
+}
+
+const _: () = assert!(std::mem::size_of::<XCandRec>() == 64);
+
+/// PROBE (LOSAT_SPDBP1): a chunk of records.
+pub(crate) type XCandRecs = [XCandRec; X_CAND_CHUNK];
+
+// No NCBI counterpart: the key of the module comment from its high half.
+/// PROBE (LOSAT_SPDBP1): the key whose high half is `hi` (every key's low half is all ones: a
+/// key is `(t << 32) - 1`).
+#[inline(always)]
+fn key_of(hi: i32) -> i64 {
+    (i64::from(hi) << 32) | 0xffff_ffff
+}
+
+/// PROBE (LOSAT_SPDBP1): [`walk`] with the keys of its first `K` steps given (`pre`), read in
+/// pass A: the same steps, compares and stop, so the same result.
+///
+/// SAFETY: as [`walk`]; `pre[i]` is the key of step `i` wherever the walk takes that step.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-883 and 886-921 (as `walk`).
+#[inline(always)]
+unsafe fn walk_pre<const RIGHT: bool, const K: usize>(
+    pre: &[i64; K],
+    keys: *const i64,
+    qp: *const u16,
+    sp: *const u8,
+    dropoff: i32,
+    maxscore: i32,
+) -> (i32, u32, usize) {
+    let mut key = (maxscore as i64) << 32;
+    let mut best = key;
+    let drop = (dropoff as i64) << 32;
+    let mut off: isize = 0;
+    let dir: isize = if RIGHT { 1 } else { -1 };
+    'w: {
+        for &k in pre {
+            key += k;
+            if key > best {
+                best = key;
+            }
+            let stop = if RIGHT {
+                key <= 0 || key + drop <= best
+            } else {
+                key + drop <= best
+            };
+            if stop {
+                break 'w;
+            }
+            off += dir;
+        }
+        macro_rules! step {
+            ($l:lifetime) => {{
+                let row = (*qp.offset(off)).row();
+                let sc = *sp.offset(off) as usize;
+                key += *keys.add(row | sc);
+                if key > best {
+                    best = key;
+                }
+                let stop = if RIGHT {
+                    key <= 0 || key + drop <= best
+                } else {
+                    key + drop <= best
+                };
+                if stop {
+                    break $l;
+                }
+                off += dir;
+            }};
+        }
+        loop {
+            step!('w);
+            step!('w);
+        }
+    }
+    let (best, len) = best_of(best);
+    (best, len, off.unsigned_abs())
+}
+
+/// PROBE (LOSAT_SPDBP1): the closure `x_candidate_sent!` (blastp's `prelim_kernel.rs`) as a
+/// value: `ctx` the context of a query offset and its frame base, `save` the init HSP's save
+/// (`blastp_save_init_hsp` with q_start, s_start, q_off, s_off, length, score). `x_drops` must be
+/// the X-drops `query` was checked with ([`XSentQuery::new`]).
+pub(crate) struct XSentCands<'a, Ctx, Save> {
+    pub(crate) query: &'a XSentQuery,
+    pub(crate) subject: XSentSubject<'a>,
+    pub(crate) ctx: Ctx,
+    pub(crate) x_drops: &'a [i32],
+    pub(crate) cutoffs: &'a [i32],
+    pub(crate) save: Save,
+    pub(crate) subject_diag_offset: i32,
+    pub(crate) word_size: i32,
+}
+
+impl<Ctx, Save> XSentCands<'_, Ctx, Save>
+where
+    Ctx: Fn(i32) -> (usize, i32),
+    Save: FnMut(i32, i32, i32, i32, i32, i32),
+{
+    /// Pass A of the candidate `q` (module comment above).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560,566-573 and 1089-1112
+    // (the closure's context test and `two_hit_in` up to its walks)
+    #[inline(always)]
+    fn pass_a<const K: usize>(&self, q: i32, s: i32, diag: &XCandDiag<'_>, rec: &mut XCandRec) {
+        let coord = diag.coord(q, s);
+        // SAFETY: a value of `coord`.
+        let entry = unsafe { diag.get(coord) };
+        let last_hit = entry.last_hit().wrapping_sub(diag.diag_offset);
+        let diff = s.wrapping_sub(last_hit);
+        rec.q = q;
+        rec.coord = coord as u32;
+        let (ctx_idx, frame_base) = (self.ctx)(q);
+        if (q.wrapping_sub(diff) as u32) < frame_base as u32 {
+            rec.kind = REC_FRAME;
+            return;
+        }
+        let x_drop = self.x_drops[ctx_idx];
+        let cutoff = self.cutoffs[ctx_idx];
+        let s_left_off = last_hit + self.word_size;
+        let s_right_off = usize::try_from(s)
+            .expect("NCBI BLAST two-hit subject offset must be non-negative");
+        let q_right_off =
+            usize::try_from(q).expect("NCBI BLAST two-hit query offset must be non-negative");
+        debug_assert!((1..=MAX_DROPOFF).contains(&x_drop));
+        let query = &self.query.padded;
+        let subject = self.subject.aa_seq;
+        let qlen = query.len() - 2;
+        let slen = subject.len() - 2;
+        if q_right_off + WORD_SIZE > qlen || s_right_off + WORD_SIZE > slen {
+            rec.kind = REC_NONE;
+            return;
+        }
+        let tab = self.query.keys.as_ptr();
+        // SAFETY: as in `two_hit_in`: the word is inside both sequences (checked above), each
+        // buffer has a sentinel before offset 0 and at offset qlen / slen, and the keys read
+        // ahead are at positions clamped to those sentinels.
+        unsafe {
+            let qb = query.as_ptr().add(1);
+            let sb = subject.as_ptr().add(1);
+            let qw = qb.add(q_right_off);
+            let sw = sb.add(s_right_off);
+            let mut key = 0i64;
+            let mut best = 0i64;
+            for i in 0..WORD_SIZE {
+                key += *tab.add((*qw.add(i)).row() | *sw.add(i) as usize);
+                if key > best {
+                    best = key;
+                }
+            }
+            let right_d = best_of(best).1 as i32;
+            let qr = q_right_off as i32 + right_d;
+            let sr = s_right_off as i32 + right_d;
+            rec.kind = if qr == 0 || sr == 0 {
+                REC_NO_LEFT
+            } else {
+                REC_LEFT
+            };
+            rec.s_left_off = s_left_off;
+            rec.dropoff = x_drop;
+            rec.cutoff = cutoff;
+            rec.q_right_off = qr;
+            rec.s_right_off = sr;
+            for i in 0..K {
+                let ql = (qr - 1 - i as i32).max(-1) as isize;
+                let sl = (sr - 1 - i as i32).max(-1) as isize;
+                rec.left[i] =
+                    (*tab.add((*qb.offset(ql)).row() | *sb.offset(sl) as usize) >> 32) as i32;
+                let qh = (qr + i as i32).min(qlen as i32) as usize;
+                let sh = (sr + i as i32).min(slen as i32) as usize;
+                rec.right[i] = (*tab.add((*qb.add(qh)).row() | *sb.add(sh) as usize) >> 32) as i32;
+            }
+        }
+    }
+
+    /// Pass B of the record `rec` (module comment above); with `REG` the first two keys of the
+    /// right walk are loaded before the left walk.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1113-1155 and 588-606
+    // (`two_hit_in`'s walks and the closure's save and entry update)
+    #[inline(always)]
+    fn pass_b<const K: usize, const REG: bool>(
+        &mut self,
+        s: i32,
+        diag: &mut XCandDiag<'_>,
+        rec: &XCandRec,
+    ) {
+        match rec.kind {
+            REC_FRAME => {
+                // SAFETY: a value of `coord`.
+                unsafe { diag.at(rec.coord as usize) }
+                    .set_last_hit(s + self.subject_diag_offset);
+                return;
+            }
+            REC_NONE => return,
+            _ => {}
+        }
+        let tab = self.query.keys.as_ptr();
+        let qr = rec.q_right_off;
+        let sr = rec.s_right_off;
+        let dropoff = rec.dropoff;
+        let reg = if REG { K.min(2) } else { 0 };
+        let mut right_pre = [0i64; K];
+        for (i, k) in right_pre.iter_mut().enumerate().take(reg) {
+            // SAFETY: a field of a record.
+            *k = key_of(unsafe { std::ptr::read_volatile(&rec.right[i]) });
+        }
+        // SAFETY: `two_hit_in`'s (pass A checked the word's bounds; `XSentQuery::new` the
+        // X-drops; the buffers end in sentinels).
+        unsafe {
+            let qb = self.query.padded.as_ptr().add(1);
+            let sb = self.subject.aa_seq.as_ptr().add(1);
+            let (left_score, left_d) = if rec.kind == REC_NO_LEFT {
+                (0, 0)
+            } else {
+                let mut left_pre = [0i64; K];
+                for (k, &hi) in left_pre.iter_mut().zip(&rec.left) {
+                    *k = key_of(hi);
+                }
+                let (best, len, _) = walk_pre::<false, K>(
+                    &left_pre,
+                    tab,
+                    qb.offset(qr as isize - 1),
+                    sb.offset(sr as isize - 1),
+                    dropoff,
+                    0,
+                );
+                (best, len as i32)
+            };
+            let mut right_extend = false;
+            let mut s_last_off = sr;
+            let mut right_score = 0i32;
+            let mut right_d = 0i32;
+            if left_d >= (sr - rec.s_left_off) {
+                right_extend = true;
+                for (k, &hi) in right_pre.iter_mut().zip(&rec.right).skip(reg) {
+                    *k = key_of(hi);
+                }
+                let (best, len, end) = walk_pre::<true, K>(
+                    &right_pre,
+                    tab,
+                    qb.add(qr as usize),
+                    sb.add(sr as usize),
+                    dropoff,
+                    left_score,
+                );
+                (right_score, right_d, s_last_off) = (best, len as i32, sr + end as i32);
+            }
+            let score = left_score.max(right_score);
+            if score >= rec.cutoff {
+                (self.save)(qr - left_d, sr - left_d, rec.q, s, left_d + right_d, score);
+            }
+            let entry = diag.at(rec.coord as usize);
+            if right_extend {
+                entry.set_flag(1);
+                entry.set_last_hit(s_last_off - (self.word_size - 1) + self.subject_diag_offset);
+            } else {
+                entry.set_last_hit(s + self.subject_diag_offset);
+            }
+        }
+    }
+
+    /// The candidates `qs` in chunks of records: pass A for a chunk, then pass B for it; with
+    /// `PIPE` pass A of the next candidate before pass B of each.
+    #[inline(always)]
+    fn cell_in<const K: usize, const REG: bool, const PIPE: bool>(
+        &mut self,
+        qs: &[i32],
+        s: i32,
+        diag: &mut XCandDiag<'_>,
+        recs: &mut XCandRecs,
+    ) {
+        for chunk in qs.chunks(X_CAND_CHUNK) {
+            let recs = &mut recs[..chunk.len()];
+            if PIPE {
+                self.pass_a::<K>(chunk[0], s, diag, &mut recs[0]);
+                for k in 0..chunk.len() {
+                    if k + 1 < chunk.len() {
+                        self.pass_a::<K>(chunk[k + 1], s, diag, &mut recs[k + 1]);
+                    }
+                    self.pass_b::<K, REG>(s, diag, &recs[k]);
+                }
+            } else {
+                for (&q, rec) in chunk.iter().zip(recs.iter_mut()) {
+                    self.pass_a::<K>(q, s, diag, rec);
+                }
+                for rec in recs.iter() {
+                    self.pass_b::<K, REG>(s, diag, rec);
+                }
+            }
+        }
+    }
+}
+
+impl<Ctx, Save> XCands for XSentCands<'_, Ctx, Save>
+where
+    Ctx: Fn(i32) -> (usize, i32),
+    Save: FnMut(i32, i32, i32, i32, i32, i32),
+{
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560,566-573,588-591,596-606 (as `x_candidate_sent!`)
+    #[inline(always)]
+    fn one(
+        &mut self,
+        query_offset: i32,
+        subject_offset: i32,
+        last_hit: i32,
+        diff: i32,
+        diag_entry: &mut DiagStruct,
+    ) {
+        let (ctx_idx, frame_base) = (self.ctx)(query_offset);
+        if (query_offset.wrapping_sub(diff) as u32) < frame_base as u32 {
+            diag_entry.set_last_hit(subject_offset + self.subject_diag_offset);
+            return;
+        }
+        let x_drop = self.x_drops[ctx_idx];
+        let cutoff = self.cutoffs[ctx_idx];
+        let s_left_off = last_hit + self.word_size;
+        let s_right_off = usize::try_from(subject_offset)
+            .expect("NCBI BLAST two-hit subject offset must be non-negative");
+        let q_right_off = usize::try_from(query_offset)
+            .expect("NCBI BLAST two-hit query offset must be non-negative");
+        // SAFETY: x_drop is a context's X-drop, which `XSentQuery::new` checked.
+        let extended = unsafe {
+            two_hit(
+                self.query,
+                self.subject,
+                s_left_off,
+                s_right_off,
+                q_right_off,
+                x_drop,
+            )
+        };
+        let Some(ungapped_hit) = extended else {
+            return;
+        };
+        if ungapped_hit.ungapped_data.score >= cutoff {
+            (self.save)(
+                ungapped_hit.ungapped_data.q_start,
+                ungapped_hit.ungapped_data.s_start,
+                query_offset,
+                subject_offset,
+                ungapped_hit.ungapped_data.length,
+                ungapped_hit.ungapped_data.score,
+            );
+        }
+        if ungapped_hit.right_extend {
+            diag_entry.set_flag(1);
+            diag_entry.set_last_hit(
+                ungapped_hit.s_last_off - (self.word_size - 1) + self.subject_diag_offset,
+            );
+        } else {
+            diag_entry.set_last_hit(subject_offset + self.subject_diag_offset);
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560,566-573,588-606,1089-1155 (the closure per candidate, in two passes)
+    #[inline(always)]
+    fn cell<const ARM: u8>(
+        &mut self,
+        qs: &[i32],
+        s: i32,
+        diag: &mut XCandDiag<'_>,
+        recs: &mut XCandRecs,
+    ) {
+        match ARM {
+            1 => self.cell_in::<0, false, false>(qs, s, diag, recs),
+            2 | 5 => self.cell_in::<4, true, false>(qs, s, diag, recs),
+            3 => self.cell_in::<4, true, true>(qs, s, diag, recs),
+            4 => self.cell_in::<2, true, false>(qs, s, diag, recs),
+            _ => unreachable!("LOSAT_SPDBP1 arm {ARM}"),
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "x_ungapped_sent_tests.rs"]
 mod tests;

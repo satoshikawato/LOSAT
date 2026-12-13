@@ -443,15 +443,32 @@ pub(crate) fn delete_blast_db(
     is_protein: bool,
     search: &dyn Fn() -> SearchPath,
 ) -> Result<bool, WriteDbError> {
-    let letter = if is_protein { 'p' } else { 'n' };
-    let seqtype = if is_protein {
-        SeqType::Protein
+    let files = blast_db_files(dbpath, is_protein, search)?;
+    Ok(remove_blast_db(
+        dbpath,
+        is_protein,
+        files.as_deref().unwrap_or_default(),
+    ))
+}
+
+/// The files of the database `dbpath` found along the search path that `search` makes that
+/// `DeleteBlastDb` removes after the LMDB files of the name: each volume's files
+/// (`VOLUME_EXTENSIONS`, in NCBI's order), then the alias files. `None` where the path does
+/// not hold the name; no file where the name does not resolve (NCBI's ignored exception).
+pub(crate) fn blast_db_files(
+    dbpath: &[u8],
+    is_protein: bool,
+    search: &dyn Fn() -> SearchPath,
+) -> Result<Option<Vec<Vec<u8>>>, WriteDbError> {
+    let (letter, seqtype) = if is_protein {
+        ('p', SeqType::Protein)
     } else {
-        SeqType::Nucleotide
+        ('n', SeqType::Nucleotide)
     };
     let (db_files, alias_files) =
         match crate::seqdb::alias::find_volume_paths(dbpath, seqtype, search) {
-            Ok(found) => found.unwrap_or_default(),
+            Ok(Some(found)) => found,
+            Ok(None) => return Ok(None),
             Err(SeqDbError::Unsupported { path, message }) => {
                 return Err(WriteDbError::Other(format!(
                     "an existing database is in the way and LOSAT cannot list its files ({}: \
@@ -462,7 +479,23 @@ pub(crate) fn delete_blast_db(
             }
             Err(_) => (Vec::new(), Vec::new()),
         };
+    let mut files =
+        Vec::with_capacity(db_files.len() * VOLUME_EXTENSIONS.len() + alias_files.len());
+    for file in &db_files {
+        for extension in VOLUME_EXTENSIONS {
+            let mut name = file.clone();
+            name.extend_from_slice(format!(".{letter}{extension}").as_bytes());
+            files.push(name);
+        }
+    }
+    files.extend(alias_files);
+    Ok(Some(files))
+}
 
+/// The removals of `DeleteBlastDb` of the database `dbpath`: the LMDB files of the name, then
+/// `files` ([`blast_db_files`]); `true` when one was removed.
+pub(crate) fn remove_blast_db(dbpath: &[u8], is_protein: bool, files: &[Vec<u8>]) -> bool {
+    let letter = if is_protein { 'p' } else { 'n' };
     // `Remove` of a `CFile` is `CDirEntry::Remove` with `eRecursive` (`super::dir_entry`): a
     // directory of the name is removed with its contents, a symbolic link is removed and its
     // target kept.
@@ -486,17 +519,10 @@ pub(crate) fn delete_blast_db(
             }
         }
     }
-    for file in &db_files {
-        for extension in VOLUME_EXTENSIONS {
-            let mut name = file.clone();
-            name.extend_from_slice(format!(".{letter}{extension}").as_bytes());
-            remove(&name);
-        }
-    }
-    for file in &alias_files {
+    for file in files {
         remove(file);
     }
-    Ok(num_files_removed != 0)
+    num_files_removed != 0
 }
 
 /// The stream output of a `double` with the default format (six significant digits,

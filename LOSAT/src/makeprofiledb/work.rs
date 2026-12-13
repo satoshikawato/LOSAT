@@ -11,11 +11,14 @@ use crate::ncbi_app::files::{self, Cin, OutputDevice};
 use crate::ncbi_app::Diag;
 use crate::report::serial::asn_types::{Post, ReadError};
 use crate::report::serial::pssm::{PssmWithParameters, SeqData, SeqEntry};
+use crate::seqdb::SearchPath;
 use crate::seqid::{BlastDefline, DeflineSet};
 use crate::utils::os_bytes::{path_from_bytes, path_of_bytes};
 use crate::writedb::alias_file::{self, AliasError, FilterType, CLOCK_ERROR};
 use crate::writedb::bioseq::{self, Bioseq, ParsedIds};
-use crate::writedb::build_db::{create_directories, delete_blast_db};
+use crate::writedb::build_db::{
+    blast_db_files, create_directories, delete_blast_db, remove_blast_db,
+};
 use crate::writedb::convert::{iupacna_high_byte, short_nucleotide_data, ShortNucleotideData};
 use crate::writedb::cout::{cout, Cout};
 use crate::writedb::deflines::{bioseq_deflines, first_org_taxid, BioseqDeflinesError};
@@ -624,15 +627,27 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-713
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+// NCBI's `DeleteBlastDb` looks for the name along the whole search path, whose first directory is
+// the working directory (when `GetCwd` reads it). LOSAT looks in the same directories in the same
+// order, the working directory first and then those beyond it, and for a relative name removes only
+// what the working directory holds: a database found beyond it (`BLASTDB`, the registry's entry,
+// or every directory in a working directory that `GetCwd` does not read) is kept, and the files that
+// NCBI's removal takes of it are absent to the run's later look-ups of the name, as they are to
+// NCBI's run (`create_alias_file`'s open: in a working directory of 4095 bytes or more NCBI's run
+// then fails, "BLASTDB alias file creation failed").
 /// `s_DeleteMakeprofileDb`: the RPS files of a database of the name (each extension of the
 /// single volume, else of the volumes `.00`, `.01`, ... while they are removed), then the
-/// database itself (`DeleteBlastDb`: `delete_blast_db`); whether the database was removed. A
-/// relative name is looked for in the working directory only, a rooted one along the search
-/// path of `settings`' registry entry `[BLAST] BLASTDB` (`SearchPath::profile_db_removal`,
-/// PD-LOSAT-NCBI-DEFECTS exception #2082): a database of the name that only `BLASTDB` or the
-/// registry finds is kept, where NCBI removes it.
-fn delete_makeprofile_db(name: &[u8], settings: &ApplicationSettings) -> Result<bool, RunError> {
+/// database itself (`DeleteBlastDb`: `delete_blast_db`, along the search path of `settings`'
+/// registry entry `[BLAST] BLASTDB`), whose relative name LOSAT removes only where the working
+/// directory holds it ([`SearchPath::profile_removal_takes_whole_path`]). Whether the database
+/// was removed, and the search path of the run's later look-ups of the name: NCBI's, without the
+/// files of the database kept ([`SearchPath::without_files`]).
+fn delete_makeprofile_db(
+    name: &[u8],
+    settings: &ApplicationSettings,
+) -> Result<(bool, SearchPath), RunError> {
     let named = |suffix: String| path_of_bytes(&[name, suffix.as_bytes()].concat()).into_owned();
     for extension in [
         ".rps", ".loo", ".aux", ".freq", ".blocks", ".wcounts", ".obsr",
@@ -648,8 +663,21 @@ fn delete_makeprofile_db(name: &[u8], settings: &ApplicationSettings) -> Result<
             }
         }
     }
-    let search = || crate::seqdb::SearchPath::profile_db_removal(name, settings.blastdb.as_deref());
-    Ok(delete_blast_db(name, true, &search)?)
+    let registry = settings.blastdb.as_deref();
+    let whole_path = || SearchPath::from_environment(registry);
+    if SearchPath::profile_removal_takes_whole_path(name) {
+        return Ok((delete_blast_db(name, true, &whole_path)?, whole_path()));
+    }
+    let in_cwd = blast_db_files(name, true, &SearchPath::current_dir)?;
+    let kept = match in_cwd {
+        Some(_) => Vec::new(),
+        None => blast_db_files(name, true, &|| {
+            SearchPath::beyond_working_directory(registry)
+        })?
+        .unwrap_or_default(),
+    };
+    let removed = remove_blast_db(name, true, in_cwd.as_deref().unwrap_or_default());
+    Ok((removed, whole_path().without_files(&kept)))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:585-600
@@ -728,7 +756,8 @@ fn x_run(
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1331-1333
     // `m_LogFile` writes the line with `endl`: a closed pipe ends NCBI's process by SIGPIPE after
     // deleting the existing database and before creating any new volume.
-    if delete_makeprofile_db(&params.out_db_name, settings)? {
+    let (deleted, later_path) = delete_makeprofile_db(&params.out_db_name, settings)?;
+    if deleted {
         params.log_line_flush(b"Deleted existing BLAST database with identical name.")?;
     }
     let list = std::mem::take(&mut params.in_list);
@@ -778,7 +807,7 @@ fn x_run(
         }
     }
     if usize::try_from(num_of_vols).is_ok_and(|vols| vols == built.vol_names.len()) {
-        create_alias_file(params, built, settings, diag)?;
+        create_alias_file(params, built, &later_path, diag)?;
         built.done = true;
     }
     Ok(())
@@ -790,11 +819,12 @@ fn x_run(
 // current directory, `BLASTDB`, the registry's `[BLAST] BLASTDB`). The names and the title are
 // their bytes.
 /// `x_CreateAliasFile`: the alias file of the volumes, its totals, and the log line
-/// (`writedb::alias_file::create_alias_file`).
+/// (`writedb::alias_file::create_alias_file`), opened along `path` (the search path that
+/// [`delete_makeprofile_db`] leaves).
 fn create_alias_file(
     params: &mut Params<'_>,
     built: &Built,
-    settings: &ApplicationSettings,
+    path: &SearchPath,
     diag: &mut Diag,
 ) -> Result<(), RunError> {
     let names: Vec<&[u8]> = built
@@ -802,7 +832,6 @@ fn create_alias_file(
         .iter()
         .map(|name| crate::seqdb::alias::base_name(name))
         .collect();
-    let path = crate::seqdb::SearchPath::from_environment(settings.blastdb.as_deref());
     // The new volumes carry no alias file id list: the open writes no line (`cerr`).
     let mut cerr = Vec::new();
     let created = alias_file::create_alias_file(
@@ -812,7 +841,7 @@ fn create_alias_file(
         b"",
         &params.title,
         FilterType::None,
-        &path,
+        path,
         &mut cerr,
         &params.files,
     );

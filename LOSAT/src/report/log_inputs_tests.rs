@@ -1909,15 +1909,15 @@ fn makeprofiledb_output_name_is_resolved_like_a_database_name() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10, 「Q-D41-OA=A」)
-// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-713,1331-1333
-// makeprofiledb's removal looks for a relative `-out` in the working directory only
-// (`SearchPath::profile_db_removal`), so a `-logfile` at a file of the database of that name in the
-// folder of the registry's `[BLAST] BLASTDB` is no file the run reads (NCBI 2.17.0 looks for the
-// name there and removes that database); the working directory's files of the name are still
-// looked for, and a name from the root is looked for along the whole search path, as NCBI does.
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
+// makeprofiledb's removal looks for a relative `-out` along the whole search path, as NCBI 2.17.0
+// does, and keeps a database of the name that it finds beyond the working directory (in the
+// folder of the registry's `[BLAST] BLASTDB` here, where NCBI removes its volume files): the run
+// still reads the files of that database to find it, so a `-logfile` at one of them is refused, as
+// are the working directory's files of the name and a name from the root.
 #[test]
-fn makeprofiledb_relative_output_is_not_looked_for_in_the_registry_folder() {
+fn makeprofiledb_relative_output_is_looked_for_in_the_registry_folder() {
     let dir = fresh_dir("output-db-profile-registry");
     let cwd = std::env::current_dir().unwrap();
     assert!(!cwd.join("d41oa-kept.pin").exists());
@@ -1945,7 +1945,7 @@ fn makeprofiledb_relative_output_is_not_looked_for_in_the_registry_folder() {
     let relative = words(std::path::Path::new("d41oa-kept"));
     for name in ["d41oa-kept.pin", "d41oa-kept.pal"] {
         assert!(
-            !refused("makeprofiledb", &relative, &dir.join(name)),
+            refused("makeprofiledb", &relative, &dir.join(name)),
             "{name}"
         );
     }

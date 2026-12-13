@@ -2990,6 +2990,15 @@ lines, rewrites, keys and taxids) whose first record holds `of1/selfseg3.fa`'s l
 query `pdb|1ab6|A` of those letters: with `-parse_deflines -seg yes` the found record is both a query and a subject, and
 NCBI aborts in outfmt 1 to 4 (exit 134; outfmt 0 exit 0), PD-LOSAT-NCBI-DEFECTS 1.23. Both are written by
 `make_pdbchain.py` (`pdbnself` with the database name as its argument).
+`pdbchain/pdbnnorm` and `pdbchain/pdbnnself` (line DBID-HLB hlb-pb2, review rv2 P-B2 of PR #1992; rows
+`db.pdbchain.qb.n.*`, the prolog `db.pro.bn.pdbchain_nnself.1`) are BLASTN's twins: version 4 nucleotide databases
+(`-parse_seqids`) of `pdbnorm`'s records back-translated, with `pdbnorm`'s definition lines, rewrites and keys (no
+taxids), `pdbnnself`'s first record holding `of1/bself81.fa`'s letters. `pdbchain/q_pdb1ab6.fna` is the query
+`pdb|1ab6|A` of `pdbnnorm`'s first record's letters: with `-parse_deflines` NCBI's scope finds the query for `1ab6`, and
+BLASTN's outfmt 1 to 4 write its rows as the query's Bioseq. `pdbchain/q_pdb1ab6s.fna` is the query `pdb|1ab6|A` of
+`of1/bself81_q.fa`'s letters: with `-task blastn -parse_deflines` the found record is both a query and a subject and
+NCBI aborts in outfmt 1 to 4 (exit 134; outfmt 0 exit 0), PD-LOSAT-NCBI-DEFECTS 1.23. All four are written by
+`make_pdbchain.py` (`pdbnnorm pdbnnself` as its arguments).
 `pdbchain/pdbtwo` (line RG-KB item 12, review 2; rows `db.pdbchain.two.*`) holds two records of two definition lines
 each: the first `pdb 1AB1` or `1AB2` chain 321 without a chain-id (the Seq-align id; untitled for `1AB1`, `t0` for
 `1AB2`), the second `pdb|1AB<n>|A` titled `t1`, which holds the Seq-id of the handle (taxids 100001 and 100002; the
@@ -3514,7 +3523,7 @@ query's title on its line; the heading `>`, `Length=` and the rows stay the sequ
 
 ## `kb12c/qpp_sev*`, `qnn_sev*`: a query file that repeats a Seq-id (line RG-KB item b5-2, PR 2011, 2026-12-09)
 
-Rows `db.x73.bp.sev.*`, `db.x73.bp.sevd.*` (`../db_search_manifest/blastp.x73.tsv`, 28 rows) and `db.x73.bn.sev.f0`,
+Rows `db.x73.bp.sev.*`, `db.x73.bp.sevd.*` (`../db_search_manifest/blastp.x73.tsv`, 31 rows) and `db.x73.bn.sev.f0`,
 `db.x73.bn.sevd.f0` (`blastn.x73.tsv`), frozen from NCBI BLAST+ 2.17.0 with `-evalue 1e-10 -parse_deflines`. Each query
 file holds two records with one Seq-id, so NCBI's scope has two Bioseqs for the id of a database sequence that is found
 as a query; it keeps the record that was added first, and the `sev` reports write that record's title, length and
@@ -3549,7 +3558,7 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
 (`ScopeIndex::finds_added`) and refuses where no match is better than every other.
 
 - `qpp_wsev_v12.faa` and `v21` (`gb|KCW91004.1|` and `gb|KCW91004.2|`, in either order, against the unversioned
-  `gb|KCW91004|` of `kcp`): the `.2` record. `v12` has the formats of `sev`; `v21` and the cells below have `0`, `5`
+  `gb|KCW91004|` of `kcp`): the `.2` record. `v12` has the 19 formats of `sev` and `f6t`; `v21` and the cells below have `0`, `5`
   and `6 qseqid sseqid stitle slen sseq` (`f6t`).
 - `qpp_wsev_u1.faa` and `1u` (`gb|KCW91004|` and `gb|KCW91004.1|`, in either order): the `gb|KCW91004|` record, the
   id's own handle. `qpp_wsev_nm.faa` (`gb|KCW91006.1|KCNAMEF` then `gb|KCW91006.2|KCNAMEF` against `gb||KCNAMEF`): the

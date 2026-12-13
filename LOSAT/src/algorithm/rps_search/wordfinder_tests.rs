@@ -570,7 +570,10 @@ fn shared_score_rows_preserve_raw_hsps_with_and_without_diagonal_collisions() {
             // NCBI's full colliding table and then returning to the ring.
             c.prepare_for(count, count as i32, window, len);
             d.prepare_for(count, count as i32, window, len);
-            assert_eq!(c.diag.array.len(), if len == 9_000 { 16_384 } else { 4_096 });
+            assert_eq!(
+                c.diag.array.len(),
+                if len == 9_000 { 16_384 } else { 4_096 }
+            );
             let mut frame = vec![20; len];
             frame[..36].fill(1);
             frame[len - 45..].fill(1);

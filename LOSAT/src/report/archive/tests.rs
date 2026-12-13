@@ -618,6 +618,7 @@ fn an_archive_of_a_dbsize_of_minus_two_to_the_63_writes_its_digits() {
             request: writer::RequestInputs {
                 queries: writer::RequestQueries::Bioseqs(&[]),
                 subjects: &[],
+                listed_subjects: crate::report::db_subject::ArchiveListing::own(),
                 required: None,
                 lcase_masks: &[],
             },
@@ -755,6 +756,7 @@ fn the_posts_of_an_archive_s_replaced_bytes_are_dropped_after_it_or_kept_where_i
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&queries),
             subjects: &[],
+            listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             required: None,
             lcase_masks: &[],
         },
@@ -867,6 +869,7 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&queries),
             subjects: &[],
+            listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             required: None,
             lcase_masks: &[],
         },
@@ -1000,6 +1003,7 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&queries),
             subjects: &[],
+            listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             required: None,
             lcase_masks: &[],
         },
@@ -1122,6 +1126,7 @@ fn a_psiblast_round_writes_its_step_and_composition_mode() {
             request: writer::RequestInputs {
                 queries: writer::RequestQueries::Bioseqs(&[]),
                 subjects: &[],
+                listed_subjects: crate::report::db_subject::ArchiveListing::own(),
                 required: None,
                 lcase_masks: &[],
             },
@@ -1195,6 +1200,7 @@ fn a_later_deltablast_round_leaves_the_messages_for_the_error_archive() {
             request: writer::RequestInputs {
                 queries: writer::RequestQueries::Bioseqs(&[]),
                 subjects: &[],
+                listed_subjects: crate::report::db_subject::ArchiveListing::own(),
                 required: None,
                 lcase_masks: &[],
             },
@@ -1541,6 +1547,7 @@ fn a_failed_write_of_a_round_s_archive_passes_its_bytes_in_small_steps() {
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&[]),
             subjects: &[],
+            listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             required: None,
             lcase_masks: &[],
         },

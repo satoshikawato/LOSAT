@@ -28,6 +28,7 @@ G13	-gi_file_in in/gi_dup.txt -gi_file_out d.bgl
 G14	-gi_file_in in/gi_ok.txt -dbtype nucl
 G15	-gi_file_in in/gi_ok.txt -gi_file_out in/gi_ok.txt
 G16	-gi_file_in in/gi_ok.bgl -gi_file_out b.bgl
+G17	-gi_file_in in/gi_lf.txt -gi_file_out c.bgl
 A01	-db in/p4 -gilist in/gi_ok.txt -out ga
 A02	-db in/p5 -gilist in/gi_ok.txt -out ga5
 A03	-db in/p4 -gilist in/gi_ok.bgl -out gb

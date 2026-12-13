@@ -28,6 +28,22 @@ if SPEC is None or SPEC.loader is None:
 platform_cert = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = platform_cert
 SPEC.loader.exec_module(platform_cert)
+losat_wording = platform_cert.losat_wording
+
+# NCBI BLAST+ `-outfmt 7`'s program line (the pinned NCBI release), which LOSAT v0.1.x also wrote and the
+# canonical Gate A hashes hold; LOSAT writes its own name and version there since 2026-11-21 (AGENTS.md rule 8).
+NCBI_PROGRAM_LINE = b"# BLASTN " + losat_wording.NCBI_VERSION
+LOSAT_PROGRAM_LINE = b"# BLASTN " + losat_wording.REPORT_VERSION
+# One BLASTN row of the aggregate fixture is an `-outfmt 7` output: LOSAT's program line in LOSAT's file, NCBI's
+# in the canonical (v0.1.x) bytes that Gate A compares it with (`gate_a_observed_sha256`).
+WORDED_FIXTURE_CASE = ("blastn", "PesePMNV.MjPMNV.task_blastn")
+
+
+def fixture_matrix_output(program: str, case_id: str, ncbi_words: bool = False) -> bytes:
+    body = f"matrix:{program}:{case_id}\n".encode()
+    if (program, case_id) != WORDED_FIXTURE_CASE:
+        return body
+    return (NCBI_PROGRAM_LINE if ncbi_words else LOSAT_PROGRAM_LINE) + b"\n" + body
 
 
 SAKAI = ("blastn", "Sakai.MG1655.megablast")
@@ -179,7 +195,7 @@ class PlatformCertificationTests(unittest.TestCase):
         allowed_cases = [] if allowlist is None else self.fixture_allowed_cases()
         canonical_rows = copy.deepcopy(self.catalog.canonical_rows)
         for row in canonical_rows:
-            payload = f"matrix:{row['program']}:{row['case_id']}\n".encode()
+            payload = fixture_matrix_output(row["program"], row["case_id"], True)
             row["losat_sha256"] = hashlib.sha256(payload).hexdigest()
         canonical = {(row["program"], row["case_id"]): row for row in canonical_rows}
         catalog = replace(
@@ -382,9 +398,9 @@ class PlatformCertificationTests(unittest.TestCase):
                         },
                     }
                 else:
-                    payload = (
-                        f"matrix:{expected['program']}:{expected['case_id']}\n"
-                    ).encode()
+                    payload = fixture_matrix_output(
+                        expected["program"], expected["case_id"]
+                    )
                     verification = {
                         "gate": (
                             "LOSAT_CANONICAL"
@@ -1751,12 +1767,15 @@ class PlatformCertificationTests(unittest.TestCase):
         self.assertIn("did not preserve", evidence["error"])
 
     def test_matrix_hashing_preserves_raw_output_without_rewriting(self) -> None:
-        payload = (
-            b"# BLASTN 2.17.0+\r\n"
+        body = (
+            b"\r\n"
             b"# Database: /tmp/losat-pr5-runtime-cert-5845d22/LOSAT/tests/fasta/s.fa\r\n"
             b"q\ts\t100.000\r\n"
         )
+        payload = LOSAT_PROGRAM_LINE + body
         raw_hash = hashlib.sha256(payload).hexdigest()
+        # The canonical hash is of the v0.1.x output, in NCBI's words (`gate_a_observed_sha256`).
+        canonical_hash = hashlib.sha256(NCBI_PROGRAM_LINE + body).hexdigest()
         self.assertNotEqual(
             raw_hash,
             hashlib.sha256(platform_cert.canonical_newlines(payload)).hexdigest(),
@@ -1782,7 +1801,7 @@ class PlatformCertificationTests(unittest.TestCase):
                 environment=(),
                 output_rel=output_rel,
                 final_output_rel=output_rel.removesuffix(".partial"),
-                expected_losat_sha256=raw_hash,
+                expected_losat_sha256=canonical_hash,
             )
             identity = {
                 "source_sha": "a" * 40,
@@ -1796,6 +1815,9 @@ class PlatformCertificationTests(unittest.TestCase):
             self.assertEqual(final_output.read_bytes(), payload)
             self.assertIn(b"# Database:", final_output.read_bytes())
             self.assertEqual(record["output_sha256"], raw_hash)
+            self.assertEqual(
+                record["verification"]["canonical_sha256"], canonical_hash
+            )
             self.assertEqual(
                 record["verification"]["classification"],
                 "CANONICAL_RAW_BYTES",
@@ -1954,6 +1976,74 @@ class PlatformCertificationTests(unittest.TestCase):
                 "NATIVE_NCBI_AUTHORITY_MISS",
             ):
                 platform_cert.verify_archive(spec, archive, checksum)
+
+    # AGENTS.md rule 8: Gate A reads LOSAT's output back in NCBI's words before comparing it with the
+    # canonical hash frozen from LOSAT v0.1.x (`gate_a_observed_sha256`); the frozen hash is never rewritten.
+    def test_gate_a_reads_losat_words_back_to_the_v010_canonical_hash(self) -> None:
+        rows = b"# Query: q\n# 1 hits found\nq\ts\t100.000\t4\t0\t0\t1\t4\t1\t4\t1e-05\t20.0\n"
+        canonical = hashlib.sha256(NCBI_PROGRAM_LINE + b"\n" + rows).hexdigest()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            losat = root / "losat.out"
+            losat.write_bytes(LOSAT_PROGRAM_LINE + b"\n" + rows)
+            self.assertEqual(platform_cert.gate_a_observed_sha256(losat), canonical)
+            self.assertEqual(
+                platform_cert.gate_a_verification(
+                    "matrix", "blastn", "fixture", canonical,
+                    platform_cert.gate_a_observed_sha256(losat), None,
+                ),
+                {
+                    "gate": "LOSAT_CANONICAL",
+                    "classification": "CANONICAL_RAW_BYTES",
+                    "canonical_sha256": canonical,
+                },
+            )
+            # LOSAT's file stays as it was written.
+            self.assertEqual(losat.read_bytes(), LOSAT_PROGRAM_LINE + b"\n" + rows)
+
+    def test_gate_a_fails_an_output_that_still_writes_ncbi_words(self) -> None:
+        output = NCBI_PROGRAM_LINE + b"\nq\ts\t100.000\n"
+        canonical = hashlib.sha256(output).hexdigest()
+        with tempfile.TemporaryDirectory() as temporary:
+            losat = Path(temporary) / "losat.out"
+            losat.write_bytes(output)
+            observed = platform_cert.gate_a_observed_sha256(losat)
+            self.assertEqual(
+                observed, "ncbi-words:" + losat_wording.NCBI_VERSION.decode()
+            )
+            with self.assertRaisesRegex(
+                platform_cert.CertificationFailure, "CROSS_PLATFORM_LOSAT_DIVERGENCE"
+            ):
+                platform_cert.gate_a_verification(
+                    "matrix", "blastn", "fixture", canonical, observed, None
+                )
+
+    def test_gate_a_fails_a_row_difference_in_losat_words(self) -> None:
+        row = b"q\ts\t100.000\t4\t0\t0\t1\t4\t1\t4\t1e-05\t20.0\n"
+        canonical = hashlib.sha256(NCBI_PROGRAM_LINE + b"\n" + row).hexdigest()
+        with tempfile.TemporaryDirectory() as temporary:
+            losat = Path(temporary) / "losat.out"
+            losat.write_bytes(LOSAT_PROGRAM_LINE + b"\n" + row.replace(b"20.0", b"20.1"))
+            with self.assertRaisesRegex(
+                platform_cert.CertificationFailure, "CROSS_PLATFORM_LOSAT_DIVERGENCE"
+            ):
+                platform_cert.gate_a_verification(
+                    "repeatability", "blastn", "fixture", canonical,
+                    platform_cert.gate_a_observed_sha256(losat), None,
+                )
+
+    def test_line_ending_diagnostic_reads_ncbi_output_in_losat_words(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            ncbi = root / "ncbi.out"
+            losat = root / "losat.out"
+            ncbi.write_bytes(NCBI_PROGRAM_LINE + b"\r\nq\ts\r\n")
+            losat.write_bytes(LOSAT_PROGRAM_LINE + b"\nq\ts\n")
+            self.assertTrue(platform_cert.line_endings_only(ncbi, losat))
+            losat.write_bytes(LOSAT_PROGRAM_LINE + b"\nq\tt\n")
+            self.assertFalse(platform_cert.line_endings_only(ncbi, losat))
+            # NCBI's file stays as NCBI wrote it.
+            self.assertEqual(ncbi.read_bytes(), NCBI_PROGRAM_LINE + b"\r\nq\ts\r\n")
 
     def test_line_ending_diagnostic_is_narrow(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -2205,8 +2295,10 @@ class PlatformCertificationTests(unittest.TestCase):
         )
 
     def test_resume_import_revalidates_verified_output_hash(self) -> None:
-        payload = b"canonical output\n"
+        payload = LOSAT_PROGRAM_LINE + b"\ncanonical output\n"
         output_hash = hashlib.sha256(payload).hexdigest()
+        # Gate A's canonical hash is of the output in NCBI's words (`gate_a_observed_sha256`).
+        canonical_hash = hashlib.sha256(NCBI_PROGRAM_LINE + b"\ncanonical output\n").hexdigest()
         identity = {
             "evidence_schema": 1,
             "authority_version": self.authority.authority_version,
@@ -2242,7 +2334,7 @@ class PlatformCertificationTests(unittest.TestCase):
             environment=(),
             output_rel="matrix/blastn/fixture/losat.out.partial",
             final_output_rel="matrix/blastn/fixture/losat.out",
-            expected_losat_sha256=output_hash,
+            expected_losat_sha256=canonical_hash,
         )
         record = {
             "status": "VERIFIED",
@@ -2252,7 +2344,7 @@ class PlatformCertificationTests(unittest.TestCase):
             "program": "blastn",
             "case_id": "fixture",
             "run_index": 1,
-            "expected_losat_sha256": output_hash,
+            "expected_losat_sha256": canonical_hash,
             "source_sha": identity["source_sha"],
             "platform_id": identity["platform_id"],
             "losat_binary_sha256": identity["losat"]["sha256"],
@@ -2263,7 +2355,7 @@ class PlatformCertificationTests(unittest.TestCase):
             "verification": {
                 "gate": "LOSAT_CANONICAL",
                 "classification": "CANONICAL_RAW_BYTES",
-                "canonical_sha256": output_hash,
+                "canonical_sha256": canonical_hash,
             },
         }
         with tempfile.TemporaryDirectory() as temporary:
@@ -2290,6 +2382,29 @@ class PlatformCertificationTests(unittest.TestCase):
             )
             self.assertEqual(set(imported), {step.step_id})
             self.assertEqual((current / step.final_output_rel).read_bytes(), payload)
+
+            # An output in NCBI's words, even one recorded with its own hash, matches nothing.
+            ncbi_words = NCBI_PROGRAM_LINE + b"\ncanonical output\n"
+            prior_output.write_bytes(ncbi_words)
+            completion.write_text(
+                json.dumps({**record, "output_sha256": hashlib.sha256(ncbi_words).hexdigest()}),
+                encoding="utf-8",
+            )
+            words = root / "words"
+            words.mkdir()
+            with self.assertRaisesRegex(
+                platform_cert.CertificationFailure, "resume LOSAT output changed"
+            ):
+                platform_cert.import_resume(
+                    prior,
+                    words,
+                    self.repo_root,
+                    identity,
+                    [step],
+                    self.catalog,
+                    self.authority,
+                )
+            completion.write_text(json.dumps(record), encoding="utf-8")
 
             prior_output.write_bytes(b"corrupt\n")
             second = root / "second"
@@ -2992,7 +3107,7 @@ class PlatformCertificationTests(unittest.TestCase):
             "authority_file_sha256": self.authority.file_sha256,
         }
 
-        def completions(steps, allowed_keys):
+        def completions(steps, allowed_keys, losat_words=False):
             completed = {}
             for step in steps:
                 if step.kind == "oracle":
@@ -3013,13 +3128,22 @@ class PlatformCertificationTests(unittest.TestCase):
                     output_sha256 = (
                         allowed_sha256 if allowed else step.expected_losat_sha256
                     )
+                    if losat_words and not allowed:
+                        # LOSAT's raw bytes in its own words (AGENTS.md rule 8), which
+                        # Gate A read back to the v0.1.x canonical hash.
+                        output_sha256 = hashlib.sha256(
+                            b"LOSAT words " + step.expected_losat_sha256.encode()
+                        ).hexdigest()
                     verification = {
                         "classification": (
                             "ALLOWED_KNOWN_MISMATCH"
                             if allowed
                             else "CANONICAL_RAW_BYTES"
-                        )
+                        ),
+                        "canonical_sha256": step.expected_losat_sha256,
                     }
+                    if allowed:
+                        verification["allowed_actual_sha256"] = allowed_sha256
                 completed[step.step_id] = {
                     "kind": step.kind,
                     "output_sha256": output_sha256,
@@ -3095,6 +3219,22 @@ class PlatformCertificationTests(unittest.TestCase):
                 exact_summary["cross_platform_losat"],
                 {"total": 43, "all_exact_bytes": True, "allowed_known_mismatches": 0},
             )
+            # `observed_sha256` is the hash Gate A compared (`gate_a_observed_sha256`), not the
+            # hash of LOSAT's raw bytes, which differ from the v0.1.x canonical hash since
+            # 2026-11-21 (AGENTS.md rule 8).
+            words = root / "losat-words"
+            platform_cert.finalize_evidence(
+                words, identity, steps, completions(steps, set(), losat_words=True), 61
+            )
+            lines = (words / "cross_platform_equalities.tsv").read_text(
+                encoding="utf-8"
+            ).splitlines()
+            header = lines[0].split("\t")
+            rows = [dict(zip(header, line.split("\t"))) for line in lines[1:]]
+            self.assertEqual(len(rows), 43)
+            for row in rows:
+                self.assertEqual(row["observed_sha256"], row["expected_sha256"])
+                self.assertEqual(row["status"], "EXACT_BYTES")
             for label, allowed_keys, cases in (
                 ("allowed step outside the allowlist", {SAKAI}, []),
                 ("listed case recorded as exact", set(), allowed_cases),

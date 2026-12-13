@@ -1444,3 +1444,51 @@ test("the table of files opens names in the run directory of a reactor and leave
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+// Real rustc wasm32-wasip1-threads check on LOSAT/src/lib.rs's `wasm_guard_cells` module and
+// LOSAT/.cargo/config.toml's target rustflags: ensures the cfg gate actually compiles the .bss
+// static on stable Rust with `feature = "wasm-threads"` and places `cells_base >= 1 MiB` when
+// passed through `guardSharedMemoryCached` (both miss and hit) and `runThreaded`.
+test("LOSAT's wasm_guard_cells places WASI threaded command guard cells at or above 1 MiB", (t) => {
+  const probe = spawnSync("rustc", ["--print", "target-libdir", "--target", "wasm32-wasip1-threads"], { encoding: "utf8" });
+  if (probe.status !== 0 || !fs.existsSync(probe.stdout.trim())) {
+    t.skip("wasm32-wasip1-threads sysroot is not installed");
+    return;
+  }
+  const { guardSharedMemoryCached } = require("./wasi_thread_host");
+  const crateRoot = path.resolve(__dirname, "..");
+  const libSource = fs.readFileSync(path.join(crateRoot, "src", "lib.rs"), "utf8");
+  const blockMatch = libSource.match(/#\[cfg\([^\n]*\)\]\s*mod wasm_guard_cells\s*\{[\s\S]*?\n\}/);
+  assert.ok(blockMatch, "mod wasm_guard_cells block not found in LOSAT/src/lib.rs");
+  const cargoConfig = fs.readFileSync(path.join(crateRoot, ".cargo", "config.toml"), "utf8");
+  const sectionMatch = cargoConfig.match(/\[target\.wasm32-wasip1-threads\][\s\S]*?rustflags\s*=\s*\[([\s\S]*?)\]/);
+  assert.ok(sectionMatch, "wasm32-wasip1-threads rustflags not found in LOSAT/.cargo/config.toml");
+  const rustflags = [...sectionMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "losat-wasi-real-bss-"));
+  const saved = process.env.LOSAT_WASI_GUARD_CACHE;
+  try {
+    const srcFile = path.join(directory, "main.rs");
+    const wasmFile = path.join(directory, "losat_probe.wasm");
+    fs.writeFileSync(
+      srcFile,
+      `${blockMatch[0]}\nfn main() {\n  std::thread::spawn(|| {\n    let cell = core::sync::atomic::AtomicU32::new(0);\n    cell.fetch_add(1, core::sync::atomic::Ordering::SeqCst);\n  }).join().unwrap();\n}\n`,
+    );
+    const rustcArgs = ["--edition", "2021", "-O", "--target", "wasm32-wasip1-threads", "--cfg", 'feature="wasm-threads"', ...rustflags, "-o", wasmFile, srcFile];
+    const built = spawnSync("rustc", rustcArgs, { encoding: "utf8" });
+    assert.equal(built.status, 0, built.stderr);
+    const raw = fs.readFileSync(wasmFile);
+    process.env.LOSAT_WASI_GUARD_CACHE = path.join(directory, "cache");
+    const miss = guardSharedMemoryCached(raw);
+    assert.equal(miss.cache, "miss");
+    assert.ok(miss.record && miss.record.cells_base >= 1_048_576, `expected cells_base >= 1048576, got ${JSON.stringify(miss.record)}`);
+    const hit = guardSharedMemoryCached(raw);
+    assert.equal(hit.cache, "hit");
+    assert.equal(hit.record?.cells_base, miss.record.cells_base);
+    const run = runThreaded(raw, []);
+    assert.equal(run.status, 0, run.stderr);
+  } finally {
+    if (saved === undefined) delete process.env.LOSAT_WASI_GUARD_CACHE;
+    else process.env.LOSAT_WASI_GUARD_CACHE = saved;
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

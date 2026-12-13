@@ -8078,9 +8078,11 @@ Scheduling (each value computed by one thread with the original function; order 
   the capacity of `x_floored_capacity` (1 MiB below 1 MiB, above glibc's largest mmap threshold from there, so that
   their free leaves glibc's mmap threshold as it is). A lent `targets` buffer that may grow past its room is first
   forgotten by its pool (`XPool::x_disown`) and then grows as a `Vec` does. With the switch, the full table of
-  BLASTX, BLASTP, TBLASTN and TBLASTX's reference frame loop has its backbone (14 MiB) and overflow (from 64 KiB) at
-  the capacity glibc maps whatever its size (32 MiB or more), so that their free leaves glibc's mmap threshold as it
-  is: mapped at its own size, the first backbone's free raised the threshold to 14 MiB, the later ones came from the
+  BLASTX, BLASTP, TBLASTN and TBLASTX's reference frame loop has its backbone (14 MiB) and overflow (from 1 MiB) as
+  vectors (heap `XStore`s, `utils/x_regions.rs`) at the capacity glibc maps (`x_mapped_capacity`, 32 MiB or more; an
+  overflow under 1 MiB its own size, as without the switch), so that their free leaves glibc's mmap threshold as it
+  is (TBLASTX's group tables carve theirs from their batch's regions, `XRegions`, with the switch or without it):
+  mapped at its own size, the first backbone's free raised the threshold to 14 MiB, the later ones came from the
   arenas of the threads that built them, and with the lists, cells and counts no longer freed there, glibc did not
   trim the arenas and the freed backbones stayed resident (BLASTX `-word_size 4`, a MAKER H. sapiens contig x TE
   proteins at 16 threads, +75 MB; ws node 0, 2026-12-06). A dropped BLASTX or BLASTP full table gives that backbone
@@ -8092,7 +8094,7 @@ Scheduling (each value computed by one thread with the original function; order 
   dev's on all eleven rows measured; ws node 1, 2026-12-07). Address space: a build on T threads holds at most T
   `targets` buffers at a time, about T x 32 MiB (~0.5 GiB at 16 threads, ~4 GiB at 128), its 4T ranges' cells (1 MiB
   each or more), one buffer of counts (32 MiB or more) and the full table's backbone and overflow (32 MiB or more
-  each, the overflow from 64 KiB), all but the table freed by the build's end; only the touched pages are resident.
+  each, the overflow from 1 MiB), all but the table freed by the build's end; only the touched pages are resident.
   glibc's arenas, which `=0` uses, reserve 64 MiB of address space each, up to 8 per core. Under a limit on address
   space (`ulimit -v`, a grid engine's `h_vmem`, strict overcommit) that this reservation passes, run with
   `LOSAT_X_WIDEPOOL=0`: the builds then take `Vec`s of their own and the full table its own size, as before the

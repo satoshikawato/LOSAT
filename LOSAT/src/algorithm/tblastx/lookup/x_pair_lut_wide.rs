@@ -78,14 +78,20 @@
 //! threads and go back to it at the range's end, for the next range of the build's step 2; the
 //! pool frees them when step 2 is done (`X_WIDE_LISTS`; `LOSAT_X_WIDEPOOL`), off the build's thread
 //! (`x_wide_free`). The lists' cells by stripe and the counts of step 3 are the build's own, freed
-//! when its tables are written (with the pool, as soon as they are used, off the build's thread). A
-//! dropped full table of BLASTX or BLASTP gives its mapped backbone and overflow to the next build
+//! when its tables are written (with the pool, as soon as they are used, off the build's thread).
+//! The group tables' backbones and overflow arrays are carved from the batch's regions
+//! (`utils/x_regions.rs`); a full table's are, with the pool, vectors mapped from `X_MAPPED_FROM`
+//! bytes, and a dropped full table of BLASTX or BLASTP gives them to the next build
 //! (`X_WIDE_BLOCKS`).
 
 use super::*;
 use crate::utils::x_mapped::{
-    x_floored_capacity, x_pool_idle_bytes, x_unthresholded_capacity, XPool, X_MAPPED_BYTES,
+    x_floored_capacity, x_is_mapped, x_mapped_capacity, x_pool_idle_bytes,
+    x_unthresholded_capacity, XPool, X_MAPPED_BYTES,
 };
+use crate::utils::x_regions::{XRegions, XStore};
+use std::mem::MaybeUninit;
+use std::sync::Arc;
 
 /// No NCBI counterpart: the letter width of the lookup alphabet (`charsize`, ilog2(28) + 1), as a
 /// constant.
@@ -771,9 +777,10 @@ fn x_wide_blocks(
 static X_WIDE_LISTS: XPool<u32> = XPool::new(x_pool_idle_bytes);
 
 /// No NCBI counterpart (placement only; NCBI frees a table with its search): the mapped backbone
-/// and overflow of a dropped full table (`x_wide_give_back`), kept for the next build's step 3b,
-/// which takes them (`XWideBlocks::x_backbone`, `x_overflow`; every full table of a search has a
-/// backbone of the same size), so that a build neither maps a new backbone nor faults its pages
+/// and overflow of a dropped full table (`x_wide_give_back`), the vectors of its `XStore`s
+/// (`utils/x_regions.rs`, which owns where a table's arrays lie), kept for the next build's step
+/// 3b, which takes them (`XWideBlocks::x_backbone`, `x_overflow`; every full table of a search has
+/// a backbone of the same size), so that a build neither maps a new backbone nor faults its pages
 /// again, nor unmaps one when its table is dropped. Mapped anew each build, the backbone (913k
 /// cells, 14,272 KiB) cost 3,568 faults a build and one `munmap` at each drop, on the thread that
 /// dropped it (BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds: +0.23 M faults
@@ -795,12 +802,12 @@ fn x_wide_one_overflow() -> usize {
     128 << 20
 }
 
-/// No NCBI counterpart (placement only): the pools of full tables' mapped backbones and overflows
-/// (`X_WIDE_BLOCKS` in a search; the unit tests give their own), and whether a build has asked
-/// them for a block (`takes`). Only then does `x_give_back` keep a dropped table's blocks, so that
-/// a process whose builds never take them (`LOSAT_X_WIDEPOOL=0`; the tables of other builders,
-/// such as BLASTX's word-size-3 table at one thread or the reference builder) frees them with the
-/// table, as before the pools.
+/// No NCBI counterpart (placement only): the pools of full tables' mapped backbones and overflows,
+/// as vectors (`X_WIDE_BLOCKS` in a search; the unit tests give their own), and whether a build
+/// has asked them for a block (`takes`). Only then does `x_give_back` keep a dropped table's
+/// blocks, so that a process whose builds never take them (`LOSAT_X_WIDEPOOL=0`; the tables of
+/// other builders, such as BLASTX's word-size-3 table at one thread or the reference builder)
+/// frees them with the table, as before the pools.
 pub(crate) struct XWideBlocks {
     backbones: XPool<BackboneCell>,
     overflows: XPool<i32>,
@@ -818,65 +825,87 @@ impl XWideBlocks {
         }
     }
 
-    // Whether step 3b's block of `len` `T`s is mapped by itself (`x_group_capacity`), so that it
-    // is taken from the pools; asking for one marks them (`takes`).
-    fn x_mapped_block<T>(&self, len: usize, mapped: bool) -> bool {
-        let block = mapped && len.saturating_mul(std::mem::size_of::<T>()) >= X_GROUP_MAPPED_FROM;
+    // Whether step 3b's block of `len` `T`s is mapped (`x_is_mapped`: its capacity is then
+    // `x_mapped_capacity`'s, above glibc's ceiling), so that it is taken from the pools; asking
+    // for one marks them (`takes`).
+    fn x_mapped_block<T>(&self, len: usize) -> bool {
+        let block = x_is_mapped(len.saturating_mul(std::mem::size_of::<T>()));
         if block {
             self.takes.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         block
     }
 
-    /// A dropped full table's mapped backbone and overflow (each one whose capacity is at least
-    /// glibc's ceiling, `X_MAPPED_BYTES`, as step 3b makes them; the table is left with empty
-    /// vectors there) go to the pools, where a build has taken from them (`takes`) and no panic
-    /// unwinds. Returns the blocks the pools kept (a pool frees at once a block over its bound,
-    /// and keeps none elsewhere than glibc), which the `kept=` of `[X_STATS] WIDEPOOL` counts.
+    /// A dropped full table's mapped backbone and overflow (each one a vector whose capacity is at
+    /// least glibc's ceiling, `X_MAPPED_BYTES`, as step 3b makes them; never a block of regions,
+    /// `XStore::x_into_heap_vec`; the table is left with empty vectors there) go to the pools,
+    /// where a build has taken from them (`takes`) and no panic unwinds. Returns the blocks the
+    /// pools kept (a pool frees at once a block over its bound, and keeps none elsewhere than
+    /// glibc), which the `kept=` of `[X_STATS] WIDEPOOL` counts.
     fn x_give_back(&self, table: &mut BlastAaLookupTable) -> usize {
         if std::thread::panicking() || !self.takes.load(std::sync::atomic::Ordering::Relaxed) {
             return 0;
         }
-        let mut kept = 0;
-        if table.backbone.capacity() >= X_MAPPED_BYTES.div_ceil(std::mem::size_of::<BackboneCell>())
-            && self.backbones.give(&mut table.backbone)
-        {
-            kept += 1;
-        }
-        if table.overflow.capacity() >= X_MAPPED_BYTES.div_ceil(std::mem::size_of::<i32>())
-            && self.overflows.give(&mut table.overflow)
-        {
-            kept += 1;
-        }
+        let kept = usize::from(x_wide_give(&self.backbones, &mut table.backbone))
+            + usize::from(x_wide_give(&self.overflows, &mut table.overflow));
         for _ in 0..kept {
             x_count_wide_pool(3);
         }
         kept
     }
 
-    // Step 3b's backbone: a kept one where it is a mapped block, else a new one.
-    fn x_backbone(&self, len: usize, mapped: bool) -> Vec<BackboneCell> {
-        if self.x_mapped_block::<BackboneCell>(len, mapped) {
-            if let Some(v) = self.backbones.take(len) {
-                x_count_wide_pool(4);
-                return v;
-            }
+    // Step 3b's backbone of `len` cells: a kept one where it is a mapped block, else a new one at
+    // `x_mapped_capacity`.
+    fn x_backbone(&self, len: usize) -> XStore<MaybeUninit<BackboneCell>> {
+        let kept = if self.x_mapped_block::<BackboneCell>(len) {
+            self.backbones.take(len)
+        } else {
+            None
+        };
+        if kept.is_some() {
+            x_count_wide_pool(4);
         }
-        Vec::with_capacity(x_group_capacity::<BackboneCell>(len, mapped))
+        let v = kept.unwrap_or_else(|| {
+            Vec::with_capacity(x_mapped_capacity(len, std::mem::size_of::<BackboneCell>()))
+        });
+        XStore::x_in_spare(v, len)
     }
 
-    // Step 3b's overflow: the largest kept one where it is a mapped block, grown or shrunk in
-    // place to the capacity a new one would have (never below it; `XPool::x_take_largest`, which
-    // records the pages it keeps resident), else a new one.
-    fn x_overflow(&self, len: usize, mapped: bool) -> Vec<i32> {
-        let cap = x_group_capacity::<i32>(len, mapped);
-        if self.x_mapped_block::<i32>(len, mapped) {
-            if let Some(v) = self.overflows.x_take_largest(cap) {
-                x_count_wide_pool(4);
-                return v;
-            }
+    // Step 3b's overflow of `len` entries: the largest kept one where it is a mapped block, grown
+    // or shrunk in place to the capacity a new one would have (never below it;
+    // `XPool::x_take_largest`, which records the pages it keeps resident), else a new one at
+    // `x_mapped_capacity`.
+    fn x_overflow(&self, len: usize) -> XStore<MaybeUninit<i32>> {
+        let cap = x_mapped_capacity(len, std::mem::size_of::<i32>());
+        let kept = if self.x_mapped_block::<i32>(len) {
+            self.overflows.x_take_largest(cap)
+        } else {
+            None
+        };
+        if kept.is_some() {
+            x_count_wide_pool(4);
         }
-        Vec::with_capacity(cap)
+        XStore::x_in_spare(kept.unwrap_or_else(|| Vec::with_capacity(cap)), len)
+    }
+}
+
+// `store`, a vector of glibc's ceiling or more, to `pool` (`XPool::give`; the store is left with
+// what `give` leaves: an empty vector where the pool took it, else the vector as it was); a block
+// of regions stays as it is. Whether the pool kept it.
+fn x_wide_give<T: Copy>(pool: &XPool<T>, store: &mut XStore<T>) -> bool {
+    if store.capacity() < X_MAPPED_BYTES.div_ceil(std::mem::size_of::<T>().max(1)) {
+        return false;
+    }
+    match std::mem::take(store).x_into_heap_vec() {
+        Ok(mut v) => {
+            let kept = pool.give(&mut v);
+            *store = XStore::from(v);
+            kept
+        }
+        Err(block) => {
+            *store = block;
+            false
+        }
     }
 }
 
@@ -1212,14 +1241,13 @@ struct XWideStripe {
     used: usize,
 }
 
-/// No NCBI counterpart: a table being built (step 3 (b)): its vectors, the lengths they take, and
+/// No NCBI counterpart: a table being built (step 3 (b)): its backbone and overflow array to be
+/// written (`XStore::x_uninit`, or a full table's blocks, `XWideBlocks`), its presence vector, and
 /// its totals.
 struct XWideTable {
-    backbone: Vec<BackboneCell>,
-    overflow: Vec<i32>,
+    backbone: XStore<MaybeUninit<BackboneCell>>,
+    overflow: XStore<MaybeUninit<i32>>,
     pv: Vec<u32>,
-    backbone_len: usize,
-    overflow_size: usize,
     longest: u32,
     compact: bool,
 }
@@ -1239,18 +1267,19 @@ impl XPairLutQuery {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:446-469 and 283-358 (cited
     // at `x_build_group`): the exact backbone, the appends of s_AddWordHits for s ascending, then
     // BlastAaLookupFinalize's layout, for the locations of each table.
-    /// The tables that `x_build_group` builds from `tables[t]` and `mapped`, for every t (module comment), built
-    /// together with 32-bit indices on `pool` (on this thread when it has one thread).
+    /// The tables that `x_build_group` builds from `tables[t]` and `regions`, for every t (module
+    /// comment), built together with 32-bit indices on `pool` (on this thread when it has one
+    /// thread).
     pub(crate) fn x_build_tables_wide(
         &self,
         tables: &[Vec<(i32, i32)>],
         pool: &crate::utils::threading::SearchPool<'_>,
-        mapped: bool,
+        regions: &Arc<XRegions>,
     ) -> Vec<XPairLutGroup> {
         self.x_build_tables_wide_with(
             tables,
             XWideOn::Pool(pool),
-            mapped,
+            Some(regions),
             None,
             true,
             x_wide_buffers(),
@@ -1281,8 +1310,9 @@ impl XPairLutQuery {
     // to build it as without the switch).
     /// The body of [`Self::x_build_full_wide`] and [`Self::x_build_full_wide_on`]. With the pool
     /// (`buffers`, `LOSAT_X_WIDEPOOL` on), the table's backbone (14 MiB at 4 letters) and overflow
-    /// take the capacity that glibc maps whatever its size (`mapped`, `x_group_capacity`), so that
-    /// their free unmaps them and leaves glibc's mmap threshold as it is. Mapped at its own size,
+    /// are vectors kept from a dropped table or new, from `X_MAPPED_FROM` bytes at the capacity
+    /// that glibc maps whatever its size (`XWideBlocks::x_backbone`, `x_overflow`), so that their
+    /// free unmaps them and leaves glibc's mmap threshold as it is. Mapped at its own size,
     /// the first backbone's free raised the threshold to 14 MiB, and every later backbone then came
     /// from the arena of the thread that built it. Without the pool, the lists, cells and counts
     /// of the builds came from those arenas too, and their frees let glibc trim them; with the
@@ -1296,8 +1326,7 @@ impl XPairLutQuery {
         buffers: Option<XWideBuffers<'_>>,
     ) -> BlastAaLookupTable {
         let tables = [self.prepared.lookup_locations.clone()];
-        let mut built =
-            self.x_build_tables_wide_with(&tables, on, buffers.is_some(), None, false, buffers);
+        let mut built = self.x_build_tables_wide_with(&tables, on, None, None, false, buffers);
         debug_assert!(built.len() == 1 && built[0].rank.is_empty());
         built.pop().expect("one table").table
     }
@@ -1306,14 +1335,16 @@ impl XPairLutQuery {
     // size and the buffers as arguments (the unit tests take stripes of 32 cells: as many stripes
     // as the backbone holds, and a pool of their own).
     /// `x_build_tables_wide` with stripes of `2^stripe_bits` cells where given, the tasks on `on`,
-    /// tables compacted only where `compactable`, and the lists in buffers of `buffers` where given
+    /// tables compacted only where `compactable`, the lists in buffers of `buffers` where given
     /// (`x_wide_buffers`; the cells and counts then at `x_floored_capacity`), else in `Vec`s of
-    /// their own.
+    /// their own, and the backbones and overflow arrays carved from `regions` where given
+    /// (`utils/x_regions.rs`), else, with `buffers`, the full table's from its blocks
+    /// (`XWideBlocks`), else vectors of their own size.
     fn x_build_tables_wide_with(
         &self,
         tables: &[Vec<(i32, i32)>],
         on: XWideOn<'_, '_>,
-        mapped: bool,
+        regions: Option<&Arc<XRegions>>,
         stripe_bits: Option<u32>,
         compactable: bool,
         buffers: Option<XWideBuffers<'_>>,
@@ -1457,6 +1488,10 @@ impl XPairLutQuery {
         // the branch-free scan takes the table: `x_scan_bf_takes`, as `x_build_group` decides),
         // and its parts of the stripes, cells ascending.
         let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
+        // Where the backbones and overflow arrays lie (`utils/x_regions.rs` module doc): a batch's
+        // group tables in its regions; a full table, with the pool, in its blocks (kept from a
+        // dropped table or new, `XWideBlocks`); else vectors of their own size.
+        let full_blocks = buffers.filter(|_| regions.is_none()).map(|b| b.blocks);
         let mut built: Vec<XWideTable> = (0..groups)
             .map(|t| {
                 let (mut overflow_size, mut used, mut longest) = (0usize, 0usize, 0u32);
@@ -1477,20 +1512,15 @@ impl XPairLutQuery {
                     && crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
                 let backbone_len = if compact { used } else { backbone_size };
                 XWideTable {
-                    backbone: match buffers {
-                        Some(b) => b.blocks.x_backbone(backbone_len, mapped),
-                        None => Vec::with_capacity(x_group_capacity::<BackboneCell>(
-                            backbone_len,
-                            mapped,
-                        )),
+                    backbone: match full_blocks {
+                        Some(blocks) => blocks.x_backbone(backbone_len),
+                        None => XStore::x_uninit(regions, backbone_len),
                     },
-                    overflow: match buffers {
-                        Some(b) => b.blocks.x_overflow(overflow_size, mapped),
-                        None => Vec::with_capacity(x_group_capacity::<i32>(overflow_size, mapped)),
+                    overflow: match full_blocks {
+                        Some(blocks) => blocks.x_overflow(overflow_size),
+                        None => XStore::x_uninit(regions, overflow_size),
                     },
                     pv: vec![0u32; pv_size],
-                    backbone_len,
-                    overflow_size,
                     longest,
                     compact,
                 }
@@ -1500,8 +1530,8 @@ impl XPairLutQuery {
             .map(|_| Vec::with_capacity(groups))
             .collect();
         for (t, table) in built.iter_mut().enumerate() {
-            let mut cells_left = &mut table.backbone.spare_capacity_mut()[..table.backbone_len];
-            let mut overflow_left = &mut table.overflow.spare_capacity_mut()[..table.overflow_size];
+            let mut cells_left = &mut table.backbone[..];
+            let mut overflow_left = &mut table.overflow[..];
             let mut pv_left = &mut table.pv[..];
             let mut cursor_base = 0usize;
             for (j, (stripe, place)) in totals.iter().zip(places.iter_mut()).enumerate() {
@@ -1675,15 +1705,17 @@ impl XPairLutQuery {
         built
             .into_iter()
             .zip(q_bounds)
-            .map(|(mut table, (q_min, q_max))| {
+            .map(|(table, (q_min, q_max))| {
                 // SAFETY: 3 (c) wrote every cell of the backbone (each stripe its part: all its
                 // cells, or, compacted, its cells with entries, which the totals counted) and
                 // every entry of the overflow (each stripe's part, as it asserted after its
                 // appends; the parts cover the overflow).
-                unsafe {
-                    table.backbone.set_len(table.backbone_len);
-                    table.overflow.set_len(table.overflow_size);
-                }
+                let (backbone, overflow) = unsafe {
+                    (
+                        table.backbone.x_assume_init(),
+                        table.overflow.x_assume_init(),
+                    )
+                };
                 let longest_chain = i32::try_from(table.longest)
                     .expect("NCBI BLAST lookup chain hit count must fit Int4");
                 let rank = if table.compact {
@@ -1696,8 +1728,8 @@ impl XPairLutQuery {
                     q_max,
                     rank,
                     table: BlastAaLookupTable {
-                        backbone: table.backbone,
-                        overflow: table.overflow,
+                        backbone,
+                        overflow,
                         pv: table.pv,
                         frame_bases: self.prepared.frame_bases.clone(),
                         num_contexts: self.prepared.contexts.len(),

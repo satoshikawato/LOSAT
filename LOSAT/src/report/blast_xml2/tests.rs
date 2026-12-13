@@ -3504,7 +3504,12 @@ impl SideFiles for PieceFiles {
             std::fs::File::create(self.files.path(n))?
         };
         Ok(framing::SideFileParts::File(
-            crate::report::ostream::SideFileWriter::new(file, true, self.program),
+            crate::report::ostream::SideFileWriter::new(
+                file,
+                crate::cli::NcbiStdio::File,
+                true,
+                self.program,
+            ),
         ))
     }
 }
@@ -3625,7 +3630,12 @@ impl SideFiles for RecordedFiles {
         self.received.lock().unwrap().push(received);
         let file = std::fs::File::from(std::os::fd::OwnedFd::from(device));
         Ok(framing::SideFileParts::File(
-            crate::report::ostream::SideFileWriter::new(file, true, Some("BLASTP")),
+            crate::report::ostream::SideFileWriter::new(
+                file,
+                crate::cli::NcbiStdio::File,
+                true,
+                Some("BLASTP"),
+            ),
         ))
     }
 }
@@ -3692,8 +3702,12 @@ fn a_side_file_written_in_parts_makes_the_device_writes_of_its_report_made_whole
                     json_pieces(&report)
                 };
                 let device = WriteSizes::default();
-                let mut writer =
-                    crate::report::ostream::SideFileWriter::new(device.clone(), true, None);
+                let mut writer = crate::report::ostream::SideFileWriter::new(
+                    device.clone(),
+                    crate::cli::NcbiStdio::File,
+                    true,
+                    None,
+                );
                 writer.part(&report, &pieces).unwrap();
                 assert!(writer.finish().unwrap().is_none());
                 assert_eq!(sizes, *device.0.borrow(), "{kind:?} {case} {drain}");

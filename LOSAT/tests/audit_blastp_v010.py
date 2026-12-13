@@ -14,6 +14,9 @@ import subprocess
 import sys
 from typing import Iterable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import losat_wording  # noqa: E402  (LOSAT's words in NCBI's output, AGENTS.md rule 8)
+
 
 DEFAULT_ORACLE = Path(
     "/home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blastp"
@@ -168,9 +171,12 @@ def run_command(command: list[str], log_path: Path) -> CommandResult:
 
 
 # NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-45
-def parse_outfmt6(path: Path) -> list[tuple[str, ...]]:
+def parse_outfmt6(path: Path, data: bytes | None = None) -> list[tuple[str, ...]]:
+    """The rows of the `-outfmt 6` output `path`; `data`, when given, is read in place of the file's
+    bytes (LOSAT's text of NCBI's output, `losat_wording.losat_output_bytes`)."""
     rows: list[tuple[str, ...]] = []
-    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    text = path.read_text(encoding="utf-8") if data is None else data.decode("utf-8")
+    for line_number, line in enumerate(text.splitlines(), start=1):
         columns = tuple(line.split("\t"))
         if len(columns) != len(STANDARD_FIELDS):
             raise ValueError(
@@ -189,7 +195,10 @@ def classify_outputs(ncbi_path: Path, losat_path: Path) -> tuple[str, dict[str, 
         return "EXECUTION_ERROR", {"detail": "one or both output files are absent"}
     ncbi_bytes = ncbi_path.read_bytes()
     losat_bytes = losat_path.read_bytes()
-    ncbi_rows = parse_outfmt6(ncbi_path)
+    # LOSAT's output against LOSAT's text of NCBI's (AGENTS.md rule 8, `losat_wording`); NCBI's file
+    # stays as written and ncbi_sha256 is the hash of NCBI's bytes.
+    expected = losat_wording.losat_output_bytes(ncbi_bytes)
+    ncbi_rows = parse_outfmt6(ncbi_path, expected)
     losat_rows = parse_outfmt6(losat_path)
     metrics: dict[str, object] = {
         "ncbi_rows": len(ncbi_rows),
@@ -199,7 +208,7 @@ def classify_outputs(ncbi_path: Path, losat_path: Path) -> tuple[str, dict[str, 
         "ncbi_hsp_keys": len(Counter(map(hsp_key, ncbi_rows))),
         "losat_hsp_keys": len(Counter(map(hsp_key, losat_rows))),
     }
-    if ncbi_bytes == losat_bytes:
+    if expected == losat_bytes:
         return "EXACT_TEXT", metrics
     if ncbi_rows == losat_rows:
         return "EXACT_DATA", metrics

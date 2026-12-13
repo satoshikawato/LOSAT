@@ -11,8 +11,8 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
     let lo = bounds[g];
     let hi = bounds.get(g + 1).copied().unwrap_or(i32::MAX);
     let mut table = BlastAaLookupTable {
-        backbone: vec![BackboneCell::default(); full.backbone.len()],
-        overflow: Vec::new(),
+        backbone: vec![BackboneCell::default(); full.backbone.len()].into(),
+        overflow: Vec::new().into(),
         pv: vec![0u32; full.pv.len()],
         frame_bases: full.frame_bases.clone(),
         num_contexts: full.num_contexts,
@@ -25,6 +25,7 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
         threshold: full.threshold,
         row_max: full.row_max.clone(),
     };
+    let mut overflow: Vec<i32> = Vec::new();
     let (mut q_min, mut q_max) = (u32::MAX, 0u32);
     for idx in 0..full.backbone.len() {
         let chain: Vec<i32> = full
@@ -41,8 +42,8 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
         if chain.len() <= AA_HITS_PER_CELL {
             table.backbone[idx].entries[..chain.len()].copy_from_slice(&chain);
         } else {
-            table.backbone[idx].set_cursor(table.overflow.len());
-            table.overflow.extend_from_slice(&chain);
+            table.backbone[idx].set_cursor(overflow.len());
+            overflow.extend_from_slice(&chain);
         }
         table.longest_chain = table.longest_chain.max(chain.len() as i32);
         for &q in &chain {
@@ -50,6 +51,7 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
             q_max = q_max.max(q as u32);
         }
     }
+    table.overflow = overflow.into();
     XPairLutGroup {
         q_min: if table.longest_chain > 0 { q_min } else { 0 },
         q_max,
@@ -119,7 +121,7 @@ fn check(
     let locations = q
         .x_group_locations(&starts)
         .expect("every location inside one group");
-    let wide = q.x_build_tables_wide(&locations, pool, true);
+    let wide = q.x_build_tables_wide(&locations, pool, &XRegions::new());
     assert_eq!(wide.len(), starts.len());
     // Stripes of 32 cells (as many as the backbone holds) and of 2^16 cells (one for words of up
     // to 3 letters, 14 for 4), in `Vec`s of their own (`LOSAT_X_WIDEPOOL=0`; `wide` takes the
@@ -129,7 +131,7 @@ fn check(
         let striped = q.x_build_tables_wide_with(
             &locations,
             XWideOn::Pool(pool),
-            true,
+            Some(&XRegions::new()),
             Some(bits),
             true,
             None,
@@ -155,7 +157,7 @@ fn check(
     for (g, table) in wide.iter().enumerate() {
         assert_same(g, table, filtered(&full, &bounds, g));
         if x_direct_covers(word) {
-            let direct = q.x_build_group(&locations[g], true);
+            let direct = q.x_build_group(&locations[g], &XRegions::new());
             assert_eq!(
                 direct.rank, table.rank,
                 "table {g}: rank differs from x_build_group"
@@ -483,7 +485,7 @@ fn blastx_s_full_table_of_four_letters_is_the_reference_table() {
                             q.x_build_tables_wide_with(
                                 &tables,
                                 XWideOn::Here(parts),
-                                false,
+                                None,
                                 Some(bits),
                                 false,
                                 None,
@@ -506,11 +508,12 @@ fn blastx_s_full_table_of_four_letters_is_the_reference_table() {
 
 // No NCBI counterpart (placement only): the full table of 4-letter words (BLASTX, BLASTP's
 // `x_build_full_wide_on`, TBLASTN, TBLASTX's reference frame loop), built in 1 and 4 parts and on
-// the pool, on pools of 1, 4 and 8 threads, has its backbone (above `X_GROUP_MAPPED_FROM`) at the
-// capacity that glibc maps whatever its size (`x_build_full_wide_with`, `mapped`) with the lists'
-// pool (`LOSAT_X_WIDEPOOL` on, as in the tests), so that its free leaves glibc's mmap threshold as
-// it is; built without the pool (`LOSAT_X_WIDEPOOL=0`), its backbone and overflow have their own
-// size, as before the switch. Each is the reference builder's table.
+// the pool, on pools of 1, 4 and 8 threads, has its backbone and overflow at `x_mapped_capacity`
+// (`XWideBlocks::x_backbone`, `x_overflow`; the backbone, 14 MiB, at the capacity that glibc maps
+// whatever its size) with the lists' pool (`LOSAT_X_WIDEPOOL` on, as in the tests), so that its
+// free leaves glibc's mmap threshold as it is; built without the pool (`LOSAT_X_WIDEPOOL=0`), its
+// backbone and overflow have their own size, as before the switch. Each is the reference
+// builder's table.
 #[test]
 fn the_full_table_s_backbone_is_mapped_with_the_pool_only() {
     let mut seed = 0x3b17_5eed_0000_000du64;
@@ -549,11 +552,24 @@ fn the_full_table_s_backbone_is_mapped_with_the_pool_only() {
                     (table.backbone.len(), table.overflow.len()),
                     "{at}: the backbone and overflow at their own size"
                 );
-            } else if X_MAPPED_ALLOCATOR {
-                assert!(
-                    bytes >= X_MAPPED_BYTES,
-                    "{at}: a backbone of {bytes} bytes of capacity"
+            } else {
+                assert_eq!(
+                    (table.backbone.capacity(), table.overflow.capacity()),
+                    (
+                        x_mapped_capacity(
+                            table.backbone.len(),
+                            std::mem::size_of::<BackboneCell>()
+                        ),
+                        x_mapped_capacity(table.overflow.len(), std::mem::size_of::<i32>())
+                    ),
+                    "{at}: the backbone and overflow at the capacity of their pools"
                 );
+                if X_MAPPED_ALLOCATOR {
+                    assert!(
+                        bytes >= X_MAPPED_BYTES,
+                        "{at}: a backbone of {bytes} bytes of capacity"
+                    );
+                }
             }
         }
     });
@@ -656,7 +672,13 @@ fn pooled_buffers_give_the_tables_of_vectors_of_their_own() {
                 let per_context = q
                     .x_group_locations(&starts)
                     .expect("every location inside one group");
-                for (tables, compactable) in [(&all[..], false), (&per_context[..], true)] {
+                // The full table's blocks with the pool are `X_TEST_BLOCKS`'s (no regions); the
+                // group tables' are carved from regions, as a TBLASTX batch's.
+                let regions = XRegions::new();
+                for (tables, compactable, regions) in [
+                    (&all[..], false, None),
+                    (&per_context[..], true, Some(&regions)),
+                ] {
                     for parts in [1usize, 4, 16] {
                         for bits in [None, Some(5)] {
                             let build = |buffers: Option<XWideBuffers<'_>>| {
@@ -664,7 +686,7 @@ fn pooled_buffers_give_the_tables_of_vectors_of_their_own() {
                                     q.x_build_tables_wide_with(
                                         tables,
                                         XWideOn::Here(parts),
-                                        false,
+                                        regions,
                                         bits,
                                         compactable,
                                         buffers,
@@ -719,7 +741,7 @@ fn a_range_past_its_lent_room_gives_the_same_table() {
     let serial = crate::utils::threading::SearchPool::x_serial();
     let build = |buffers: Option<XWideBuffers<'_>>| {
         serial.install(|| {
-            q.x_build_tables_wide_with(&tables, XWideOn::Here(1), false, None, false, buffers)
+            q.x_build_tables_wide_with(&tables, XWideOn::Here(1), None, None, false, buffers)
         })
     };
     let own = build(None);
@@ -757,7 +779,7 @@ fn a_build_leaves_no_buffer_to_the_next() {
     let serial = crate::utils::threading::SearchPool::x_serial();
     let build = |buffers: Option<XWideBuffers<'_>>| {
         serial.install(|| {
-            q.x_build_tables_wide_with(&tables, XWideOn::Here(1), false, None, false, buffers)
+            q.x_build_tables_wide_with(&tables, XWideOn::Here(1), None, None, false, buffers)
         })
     };
     let own = build(None);
@@ -803,7 +825,7 @@ fn a_dropped_table_s_blocks_go_to_the_next_build() {
         matrix,
         4,
     );
-    assert!(full.overflow.len() * std::mem::size_of::<i32>() >= X_GROUP_MAPPED_FROM);
+    assert!(full.overflow.len() * std::mem::size_of::<i32>() >= X_MAPPED_FROM);
     let prepared = XPairLutQuery::x_prepare_for(&query, i32::MIN, true, matrix, 4)
         .expect("the joint builder covers 4 letters")
         .prepared;
@@ -879,23 +901,72 @@ fn a_dropped_table_s_blocks_go_to_the_next_build() {
     let floor = X_MAPPED_BYTES.div_ceil(std::mem::size_of::<i32>());
     // The taken overflow is dropped, not given back: its pool forgets it.
     BLOCKS.overflows.x_disown(&second.overflow);
-    second.overflow = Vec::with_capacity(2 * floor);
-    second.overflow.resize(2 * floor, 7);
+    let mut larger = Vec::with_capacity(2 * floor);
+    larger.resize(2 * floor, 7);
+    second.overflow = XStore::from(larger);
     assert_eq!(BLOCKS.x_give_back(&mut second), 2);
-    let shrunk = BLOCKS.x_overflow(1 << 16, true);
-    assert_eq!((shrunk.len(), shrunk.capacity()), (0, floor));
+    // An overflow of 1 MiB, the least that is mapped.
+    let small = X_MAPPED_FROM / std::mem::size_of::<i32>();
+    let mut shrunk = BLOCKS.x_overflow(small);
+    assert_eq!((shrunk.len(), shrunk.capacity()), (small, floor));
     let shrunk_addr = shrunk.as_ptr() as usize;
-    second.overflow = shrunk;
+    shrunk.fill(std::mem::MaybeUninit::new(0));
+    // SAFETY: every element was written above.
+    second.overflow = unsafe { shrunk.x_assume_init() };
     assert_eq!(BLOCKS.x_give_back(&mut second), 1);
     assert_eq!(
         BLOCKS.overflows.x_idle(),
         [(shrunk_addr, floor, floor * std::mem::size_of::<i32>())]
     );
-    let grown = BLOCKS.x_overflow(3 * floor, true);
-    assert_eq!(grown.len(), 0);
+    let grown = BLOCKS.x_overflow(3 * floor);
+    assert_eq!(grown.len(), 3 * floor);
     assert!(grown.capacity() >= 3 * floor);
     assert!(BLOCKS.overflows.x_idle().is_empty());
     assert_eq!(BLOCKS.overflows.x_lent_count(), 1);
+}
+
+// A table whose backbone and overflow are blocks of regions (as TBLASTX's group tables are) gives
+// none of them to the pools, also at glibc's ceiling or more, where pools that a build asked keep
+// a vector: the blocks stay with the table, to be freed with their regions
+// (`XStore::x_into_heap_vec`), and the pools stay empty.
+#[test]
+fn blocks_of_regions_are_never_kept() {
+    static BLOCKS: XWideBlocks = XWideBlocks::new(x_test_idle, x_test_idle);
+    BLOCKS
+        .takes
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut seed = 0x3b17_5eed_0000_000fu64;
+    let query = vec![frames(&mut seed, 6, 30)];
+    let matrix = ScoringMatrix::Blosum62;
+    let params = crate::stats::lookup_protein_params_ungapped(matrix);
+    let (mut table, _) = crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile(
+        &query, 11, &params, true, matrix, 4,
+    );
+    let regions = XRegions::new();
+    table.backbone = XStore::x_zeroed(
+        &regions,
+        X_MAPPED_BYTES.div_ceil(std::mem::size_of::<BackboneCell>()),
+    );
+    table.overflow = XStore::x_zeroed(
+        &regions,
+        X_MAPPED_BYTES.div_ceil(std::mem::size_of::<i32>()),
+    );
+    let blocks = (table.backbone.as_ptr(), table.overflow.as_ptr());
+    let lens = (table.backbone.len(), table.overflow.len());
+    assert_eq!(BLOCKS.x_give_back(&mut table), 0);
+    assert_eq!(
+        (table.backbone.as_ptr(), table.overflow.as_ptr()),
+        blocks,
+        "the blocks stay with the table"
+    );
+    assert_eq!((table.backbone.len(), table.overflow.len()), lens);
+    assert_eq!(
+        (
+            BLOCKS.backbones.x_idle_count(),
+            BLOCKS.overflows.x_idle_count()
+        ),
+        (0, 0)
+    );
 }
 
 // `x_wide_free`'s channel holds one at most: a second send while the first waits is given back,

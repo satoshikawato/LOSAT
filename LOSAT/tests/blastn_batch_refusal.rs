@@ -107,6 +107,12 @@ fn fasta(dir: &Path, name: &str, records: &[(&str, &str)]) -> PathBuf {
 /// the `blastx-worker-probe` feature needs that file name once a search has more than one thread;
 /// it selects nothing), and the variables `env`.
 fn losat(dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
+    losat_logging_in(dir, dir, env, args)
+}
+
+/// [`losat`] run in `dir` with its worker log `worker.log` in `log_dir`, a directory the test owns
+/// (`dir` is the package directory when the arguments name fixtures by their paths in it).
+fn losat_logging_in(dir: &Path, log_dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -122,7 +128,7 @@ fn losat(dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
     }
     command
         .current_dir(dir)
-        .env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"))
+        .env("LOSAT_BLASTX_WORKER_LOG", log_dir.join("worker.log"))
         .envs(env.iter().copied())
         .args(args)
         .output()
@@ -425,6 +431,8 @@ fn a_header_the_fetch_cannot_read_fails_the_batch_after_the_batches_before() {
 #[test]
 fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The searches run in the package directory, the worker log in a directory of the test's own.
+    let log_dir = TempDir::new("prefetch");
     let fixtures = manifest_dir.join("tests/fixtures/db_search");
     let taxdb = "tests/seqdb/taxdb/offset_last_past_end";
     for (row, db, query) in [
@@ -447,8 +455,9 @@ fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
             for path in PATHS {
                 let mut env = path.to_vec();
                 env.extend([("BATCH_SIZE", "1"), ("BLASTDB", taxdb)]);
-                let out = losat(
+                let out = losat_logging_in(
                     manifest_dir,
+                    &log_dir.0,
                     &env,
                     &[
                         "blastn",
@@ -482,8 +491,9 @@ fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
         for path in PATHS {
             let mut env = vec![("BATCH_SIZE", "1"), ("BLASTDB", taxdb)];
             env.extend_from_slice(path);
-            let out = losat(
+            let out = losat_logging_in(
                 manifest_dir,
+                &log_dir.0,
                 &env,
                 &[
                     "blastn",

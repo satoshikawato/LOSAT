@@ -16,14 +16,20 @@
 //! the ones NCBI's stream has written (`OffsetFile`'s `Drop`), so a run that ends leaves NCBI's
 //! bytes without NCBI's two seeks and its write of an offset for each profile. The table of words
 //! is the thin backbone of every profile of the volume, finalized and repacked at the close
-//! (`x_RPS_DbClose`).
+//! (`x_RPS_DbClose`). `.aux` is opened without `ios::binary` (makeprofiledb.cpp:743), in the
+//! text mode of the platform (`crate::writedb::ofstream::TextOfStream`): on Windows each newline
+//! of its text is `\r\n` in the file; the other three files are binary.
 
 use crate::algorithm::pssm_search::lookup::ThinBackbone;
 use crate::algorithm::pssm_search::rows::QueryPssm;
 use crate::core::blast_util::BLASTAA_SIZE;
+use crate::ncbi_app::files::LineEnds;
 use crate::seqdb::rps::{RPS_BACKBONE_SIZE, RPS_HITS_PER_CELL, RPS_MAGIC_NUM_28, RPS_WORDSIZE};
+use crate::utils::decimal::push_decimal;
 use crate::utils::os_bytes::path_of_bytes;
-use crate::writedb::ofstream::{ended_at_closed_pipe, OfStream};
+use crate::writedb::ofstream::{
+    ended_at_closed_pipe, BasicStream, FileStreamBuf, OfStream, StreamBuf, TextOfStream,
+};
 
 /// `RPS_DATABASE_VERSION` of makeprofiledb 2.17.0, which writes the 28-letter alphabet.
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:117-122
@@ -89,8 +95,9 @@ pub(super) struct RpsVolume {
     pssm: OffsetFile,
     /// `lookup_file`: the table of words (`.loo`), written at the close.
     lookup_file: OfStream,
-    /// `aux_file`: the text of the parameters and of each profile's length and kappa (`.aux`).
-    aux: OfStream,
+    /// `aux_file`: the text of the parameters and of each profile's length and kappa (`.aux`),
+    /// in text mode.
+    aux: TextOfStream,
     /// `freq_file`: the frequency ratios (`.freq`).
     freq: OffsetFile,
     /// `curr_seq_offset`: the rows of the profiles added, one more for each.
@@ -180,24 +187,42 @@ impl Drop for OffsetFile {
 /// does not open stops the volume, the files opened before it stay) and writes the magic
 /// number, the number of profiles and the place of their offsets (0 to `num_seqs`, which each
 /// profile and the close replace), each integer to both files in turn; the parameters start as
-/// the command line's.
+/// the command line's. `.aux` gets the line ends of the text mode of `line_ends` (the platform's:
+/// `crate::writedb::Platform::text_line_ends`).
 pub(super) fn open_volume(
     name: &[u8],
     num_seqs: usize,
     params: VolumeParams,
+    line_ends: LineEnds,
 ) -> Result<RpsVolume, RpsError> {
-    let open = |extension: &str, message: &'static str| {
-        let stream = OfStream::create(&path_of_bytes(&[name, b".", extension.as_bytes()].concat()));
+    /// `stream`, or the error `message` where it did not open.
+    fn opened<B: StreamBuf>(
+        stream: BasicStream<B>,
+        message: &'static str,
+    ) -> Result<BasicStream<B>, RpsError> {
         if stream.fail() {
             Err(RpsError::SeqDb(message))
         } else {
             Ok(stream)
         }
-    };
-    let pssm = open("rps", "Failed to open output .rps file ")?;
-    let lookup_file = open("loo", "Failed to open output .loo file")?;
-    let aux = open("aux", "Failed to open output .aux file")?;
-    let freq = open("freq", "Failed to open output .freq file")?;
+    }
+    let file = |extension: &str| [name, b".", extension.as_bytes()].concat();
+    let pssm = opened(
+        OfStream::create(&path_of_bytes(&file("rps"))),
+        "Failed to open output .rps file ",
+    )?;
+    let lookup_file = opened(
+        OfStream::create(&path_of_bytes(&file("loo"))),
+        "Failed to open output .loo file",
+    )?;
+    let aux = opened(
+        TextOfStream::create_text(&path_of_bytes(&file("aux")), line_ends),
+        "Failed to open output .aux file",
+    )?;
+    let freq = opened(
+        OfStream::create(&path_of_bytes(&file("freq"))),
+        "Failed to open output .freq file",
+    )?;
     let count = i32::try_from(num_seqs)
         .ok()
         .filter(|&count| count < i32::MAX)
@@ -267,6 +292,12 @@ pub(super) fn c_scientific(value: f64) -> String {
     format!("{mantissa}e{sign}{:02}", exponent.unsigned_abs())
 }
 
+/// A line of `.aux` as NCBI inserts it: the value, then a newline, each a write of its own.
+fn aux_line(aux: &mut TextOfStream, value: &[u8]) {
+    aux.write(value);
+    aux.write(b"\n");
+}
+
 impl RpsVolume {
     /// Whether the first profile has made the table (`lookup` is not null).
     pub(super) fn has_lookup(&self) -> bool {
@@ -291,38 +322,39 @@ impl RpsVolume {
         }
         self.threshold = word_threshold(option)?;
         self.lookup = Some(ThinBackbone::new(RPS_WORDSIZE));
-        let lines = [
-            self.params.matrix.clone(),
-            self.params.gap_open.to_string().into_bytes(),
-            self.params.gap_extend.to_string().into_bytes(),
-            c_scientific(0.0).into_bytes(),
-            c_scientific(0.0).into_bytes(),
-            b"0".to_vec(),
-            b"0".to_vec(),
-            format!("{:.6}", f64::from(self.params.scale_factor)).into_bytes(),
+        let zero = c_scientific(0.0);
+        let mut gaps = Vec::new();
+        push_decimal(&mut gaps, self.params.gap_open.into());
+        let gap_open_end = gaps.len();
+        push_decimal(&mut gaps, self.params.gap_extend.into());
+        let (gap_open, gap_extend) = gaps.split_at(gap_open_end);
+        let scale = format!("{:.6}", f64::from(self.params.scale_factor));
+        let lines: [&[u8]; 8] = [
+            &self.params.matrix,
+            gap_open,
+            gap_extend,
+            zero.as_bytes(),
+            zero.as_bytes(),
+            b"0",
+            b"0",
+            scale.as_bytes(),
         ];
-        for line in &lines {
-            self.aux_line(line);
+        for line in lines {
+            aux_line(&mut self.aux, line);
         }
         self.check()
-    }
-
-    /// A line of `.aux` as NCBI inserts it: the value, then a newline, each a write of its own.
-    fn aux_line(&mut self, value: &[u8]) {
-        self.aux.write(value);
-        self.aux.write(b"\n");
     }
 
     /// `Err(RpsError::Io)` naming the first file whose stream failed (a write, a seek or the
     /// close that its system call refused), which NCBI does not test.
     fn check(&self) -> Result<(), RpsError> {
         let files = [
-            (&self.pssm.stream, "rps"),
-            (&self.lookup_file, "loo"),
-            (&self.aux, "aux"),
-            (&self.freq.stream, "freq"),
+            (self.pssm.stream.fail(), "rps"),
+            (self.lookup_file.fail(), "loo"),
+            (self.aux.fail(), "aux"),
+            (self.freq.stream.fail(), "freq"),
         ];
-        match files.iter().find(|(stream, _)| stream.fail()) {
+        match files.iter().find(|(failed, _)| *failed) {
             Some((_, extension)) => Err(RpsError::Io(std::io::Error::other(format!(
                 "{}.{extension}",
                 String::from_utf8_lossy(&self.name)
@@ -392,8 +424,10 @@ impl RpsVolume {
         bytes.clear();
         freq_rows(profile, &mut bytes)?;
         self.freq.add(&bytes, self.curr_seq_offset);
-        self.aux_line(seq_size.to_string().as_bytes());
-        self.aux_line(c_scientific(profile.kappa).as_bytes());
+        bytes.clear();
+        push_decimal(&mut bytes, seq_size as i64);
+        aux_line(&mut self.aux, &bytes);
+        aux_line(&mut self.aux, c_scientific(profile.kappa).as_bytes());
         self.curr_seq_offset = next_offset;
         self.check()
     }
@@ -465,15 +499,15 @@ impl RpsVolume {
         }
         drop(backbone);
         write_int4s(&mut self.lookup_file, overflow[..cursor].iter().copied());
-        for stream in [
-            &mut self.lookup_file,
-            &mut self.pssm.stream,
-            &mut self.aux,
-            &mut self.freq.stream,
-        ] {
+        /// The file's end: its stream flushed, then closed.
+        fn end<B: FileStreamBuf>(stream: &mut BasicStream<B>) {
             stream.flush();
             stream.close();
         }
+        end(&mut self.lookup_file);
+        end(&mut self.pssm.stream);
+        end(&mut self.aux);
+        end(&mut self.freq.stream);
         self.check()
     }
 }

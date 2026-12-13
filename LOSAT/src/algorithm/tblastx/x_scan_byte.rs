@@ -110,6 +110,25 @@
 //! standard table (word size 3, 5-bit letters: every one `fits`) with `x_scan_one_range_byte` too,
 //! under its own switch of the same values and CPU policy (`x_mode`). Its presence bytes are built
 //! once per table and kept with it (`x_table_presence`; blastx's `Lookup`).
+//!
+//! PROBE (LOSAT_TBNPROBE_BUILD, read when the crate is compiled; scratch branch
+//! exp/spd-tbn-probe1, not a switch): two forms of the AVX2 stages, built as arms of one probe.
+//! Bit 0, form C: a block's candidate list holds the words' subject offsets (`u32`) instead of
+//! their positions in the block, so the copy of a cell of up to `AA_HITS_PER_CELL` hits takes the
+//! offset for its pairs with one broadcast load from the list, reads the word's index through an
+//! index pointer moved back by the block's first offset, and writes the cell at a pointer of its
+//! own moved on through `opaque_entry` (`copy_block_c`), where the copy before adds the block's
+//! first offset, moves it to a vector register and broadcasts it, and stores at the array plus the
+//! total. Bit 1, form K: a step of eight words makes the eight-bit mask of their presence bytes,
+//! reads the positions of its set bits from a table indexed by the mask (`X_MASK_POS`), writes the
+//! step's entries with one store and moves the entry pointer on by the mask's population count
+//! (`list_mask`), where `list_steps` stores each word and moves the pointer once per word. The
+//! candidates, their order, the pairs and `s_range` are those of the code before (unit tests
+//! `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
+//! `the_copy_stage_equals_ncbis_statements_at_every_exit`,
+//! `list_forms_equal_the_presence_bytes_at_every_density`). Unset or `0` builds the code before
+//! the probe; the tests run every form in one build. The plain loops (WebAssembly, x86-64 without
+//! AVX2) keep their code, on the list entry of the build.
 
 use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
 use crate::algorithm::tblastx::lookup::{
@@ -145,6 +164,248 @@ const X_SPARSE_TENTHS: usize = 3;
 /// Whether CPUs without AVX2 take the plain loops for sparse tables by default: on the targets they
 /// were timed on (x86-64 without AVX2, WebAssembly); elsewhere (aarch64) only with `=3`.
 const X_SPARSE_DEFAULT: bool = cfg!(any(target_arch = "x86_64", target_arch = "wasm32"));
+
+/// PROBE (LOSAT_TBNPROBE_BUILD): the forms of this build (module text): bit 0 = form C, bit 1 =
+/// form K; unset or `0` = the code before the probe. Read when the crate is compiled, not at run
+/// time: a run-time switch changed the code of both arms (line FX DECISIONS 4).
+const X_PROBE: u32 = probe_bits(option_env!("LOSAT_TBNPROBE_BUILD"));
+/// PROBE: whether this build lists subject offsets and copies with form C.
+const X_PROBE_C: bool = X_PROBE & 1 != 0;
+/// PROBE: whether this build lists with form K.
+const X_PROBE_K: bool = X_PROBE & 2 != 0;
+
+// No NCBI counterpart: reads the probe's build-time setting; it changes no value NCBI computes.
+/// The bits of `LOSAT_TBNPROBE_BUILD`: `0`-`3`, unset or empty = 0; another value stops the build.
+const fn probe_bits(value: Option<&str>) -> u32 {
+    match value {
+        None => 0,
+        Some(text) => match text.as_bytes() {
+            [] => 0,
+            [digit @ b'0'..=b'3'] => (*digit - b'0') as u32,
+            _ => panic!("LOSAT_TBNPROBE_BUILD must be 0, 1, 2 or 3"),
+        },
+    }
+}
+
+// No NCBI counterpart: the type of a list entry; the candidates and their order are NCBI's.
+/// PROBE: the list entry type of a build, by form C (`XCandPick`).
+pub(crate) struct XCandOf<const WIDE: bool>;
+
+/// PROBE: the list entry type of `XCandOf`: `u16` before the probe, `u32` with form C.
+pub(crate) trait XCandPick {
+    type T;
+}
+
+impl XCandPick for XCandOf<false> {
+    type T = u16;
+}
+
+impl XCandPick for XCandOf<true> {
+    type T = u32;
+}
+
+// No NCBI counterpart: the type of a list entry; the candidates and their order are NCBI's.
+/// PROBE: an entry of a block's candidate list: the word's position in its block (`u16`, the code
+/// before the probe) or its subject offset (`u32`, form C).
+trait XCand: Copy {
+    /// Form K: the entries of a step's eight words, in one vector.
+    #[cfg(target_arch = "x86_64")]
+    type Lanes: Copy;
+    /// The entry of word `k` of the block that starts at `block_first`.
+    fn of(k: usize, block_first: usize) -> Self;
+    /// The entry of the word `j` words after this one.
+    fn plus(self, j: usize) -> Self;
+    /// The word's position in the block that starts at `block_first`.
+    fn word(self, block_first: usize) -> usize;
+    /// The word's subject offset (its block starts at `block_first`).
+    fn s_off(self, block_first: usize) -> u32;
+    /// Form K: the lanes of a step whose first word has the entry `first`.
+    ///
+    /// # Safety
+    /// AVX2 must be there.
+    #[cfg(target_arch = "x86_64")]
+    unsafe fn lanes(first: Self) -> Self::Lanes;
+    /// Form K: the lanes of the next step.
+    ///
+    /// # Safety
+    /// AVX2 must be there.
+    #[cfg(target_arch = "x86_64")]
+    unsafe fn lanes_on(lanes: Self::Lanes) -> Self::Lanes;
+    /// Form K: writes at `out` the entries of the step's words at the eight positions `at` (the
+    /// lanes plus each position), in one store.
+    ///
+    /// # Safety
+    /// `out` has room for eight entries; AVX2 must be there.
+    #[cfg(target_arch = "x86_64")]
+    unsafe fn put_lanes(out: *mut Self, lanes: Self::Lanes, at: *const [u8; 8]);
+    /// The AVX2 copy stage of this entry (`copy_avx2`, `copy_avx2_run` when `RUN`; form C's
+    /// `copy_c_avx2`, `copy_c_avx2_run` for `u32`).
+    ///
+    /// # Safety
+    /// As `copy_block`; AVX2 must be there.
+    #[cfg(target_arch = "x86_64")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn copy_avx2_of<const RUN: bool>(
+        table: &Table,
+        dest: *mut BlastOffsetPair,
+        index: &[u16; X_BLOCK],
+        cand: &[MaybeUninit<Self>; X_BLOCK],
+        n: usize,
+        first: usize,
+        block_first: usize,
+        totalhits: i32,
+        array_size: i32,
+    ) -> (i32, Option<u32>);
+}
+
+impl XCand for u16 {
+    #[cfg(target_arch = "x86_64")]
+    type Lanes = std::arch::x86_64::__m128i;
+    #[inline(always)]
+    fn of(k: usize, _block_first: usize) -> u16 {
+        k as u16
+    }
+    #[inline(always)]
+    fn plus(self, j: usize) -> u16 {
+        self + j as u16
+    }
+    #[inline(always)]
+    fn word(self, _block_first: usize) -> usize {
+        self as usize
+    }
+    #[inline(always)]
+    fn s_off(self, block_first: usize) -> u32 {
+        (block_first + self as usize) as u32
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    unsafe fn lanes(first: u16) -> Self::Lanes {
+        std::arch::x86_64::_mm_set1_epi16(first as i16)
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    unsafe fn lanes_on(lanes: Self::Lanes) -> Self::Lanes {
+        use std::arch::x86_64::*;
+        _mm_add_epi16(lanes, _mm_set1_epi16(X_LIST_STEP as i16))
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    unsafe fn put_lanes(out: *mut u16, lanes: Self::Lanes, at: *const [u8; 8]) {
+        put_lanes16(out, lanes, at)
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    unsafe fn copy_avx2_of<const RUN: bool>(
+        table: &Table,
+        dest: *mut BlastOffsetPair,
+        index: &[u16; X_BLOCK],
+        cand: &[MaybeUninit<u16>; X_BLOCK],
+        n: usize,
+        first: usize,
+        block_first: usize,
+        totalhits: i32,
+        array_size: i32,
+    ) -> (i32, Option<u32>) {
+        if RUN {
+            return copy_avx2_run(
+                table,
+                dest,
+                index,
+                cand,
+                n,
+                first,
+                block_first,
+                totalhits,
+                array_size,
+            );
+        }
+        copy_avx2(
+            table,
+            dest,
+            index,
+            cand,
+            n,
+            first,
+            block_first,
+            totalhits,
+            array_size,
+        )
+    }
+}
+
+impl XCand for u32 {
+    #[cfg(target_arch = "x86_64")]
+    type Lanes = std::arch::x86_64::__m256i;
+    #[inline(always)]
+    fn of(k: usize, block_first: usize) -> u32 {
+        (block_first + k) as u32
+    }
+    #[inline(always)]
+    fn plus(self, j: usize) -> u32 {
+        self + j as u32
+    }
+    #[inline(always)]
+    fn word(self, block_first: usize) -> usize {
+        self as usize - block_first
+    }
+    #[inline(always)]
+    fn s_off(self, _block_first: usize) -> u32 {
+        self
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    unsafe fn lanes(first: u32) -> Self::Lanes {
+        lanes32(first)
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    unsafe fn lanes_on(lanes: Self::Lanes) -> Self::Lanes {
+        lanes32_on(lanes)
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    unsafe fn put_lanes(out: *mut u32, lanes: Self::Lanes, at: *const [u8; 8]) {
+        put_lanes32(out, lanes, at)
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    unsafe fn copy_avx2_of<const RUN: bool>(
+        table: &Table,
+        dest: *mut BlastOffsetPair,
+        index: &[u16; X_BLOCK],
+        cand: &[MaybeUninit<u32>; X_BLOCK],
+        n: usize,
+        first: usize,
+        block_first: usize,
+        totalhits: i32,
+        array_size: i32,
+    ) -> (i32, Option<u32>) {
+        if RUN {
+            return copy_c_avx2_run(
+                table,
+                dest,
+                index,
+                cand,
+                n,
+                first,
+                block_first,
+                totalhits,
+                array_size,
+            );
+        }
+        copy_c_avx2(
+            table,
+            dest,
+            index,
+            cand,
+            n,
+            first,
+            block_first,
+            totalhits,
+            array_size,
+        )
+    }
+}
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): how the unit path scans a table that `fits`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,7 +458,9 @@ pub(crate) fn x_mode(name: &str) -> XScanByte {
 fn avx2_detected() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
+        // PROBE form K counts a mask's bits with POPCNT (`candidates_avx2_k`).
         std::is_x86_feature_detected!("avx2")
+            && (!X_PROBE_K || std::is_x86_feature_detected!("popcnt"))
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -493,7 +756,7 @@ pub(crate) fn x_scan_one_range_held(
     held: &mut XScanHeld,
 ) -> i32 {
     match mode {
-        XScanByte::On { .. } | XScanByte::Sparse => scan(
+        XScanByte::On { .. } | XScanByte::Sparse => scan::<_, { X_PROBE_K }>(
             mode == XScanByte::On { avx2: true },
             x_chain_run(),
             x_list_step(),
@@ -511,10 +774,10 @@ pub(crate) fn x_scan_one_range_held(
 
 /// EXPERIMENT (LOSAT_X_TBNSCANRESUME): the block of the scan call that stopped on a full offset
 /// array, for its resumption (`x_scan_one_range_held`): the indexes and candidates of the block,
-/// the first candidate not copied, and the call that resumes it.
-pub(crate) struct XScanHeld {
+/// the first candidate not copied, and the call that resumes it. `T` is the list entry (`XCand`).
+pub(crate) struct XScanHeldOf<T> {
     index: [u16; X_BLOCK],
-    cand: [MaybeUninit<u16>; X_BLOCK],
+    cand: [MaybeUninit<T>; X_BLOCK],
     /// The block's candidates (`cand[..n]`); a block is held while `next < n`.
     n: usize,
     /// The first candidate not copied.
@@ -525,12 +788,15 @@ pub(crate) struct XScanHeld {
     at: (usize, usize, i32, i32),
 }
 
-impl XScanHeld {
+/// The held block of this build's list entry (PROBE form C: `u32`, else `u16`).
+pub(crate) type XScanHeld = XScanHeldOf<<XCandOf<{ X_PROBE_C }> as XCandPick>::T>;
+
+impl<T> XScanHeldOf<T> {
     /// One that holds nothing.
     pub(crate) fn new() -> Self {
-        XScanHeld {
+        XScanHeldOf {
             index: [0; X_BLOCK],
-            cand: [MaybeUninit::uninit(); X_BLOCK],
+            cand: [const { MaybeUninit::uninit() }; X_BLOCK],
             n: 0,
             next: 0,
             block_first: 0,
@@ -567,9 +833,10 @@ fn x_list_step() -> bool {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83-127
 /// The scan of one call (module text), with the AVX2 forms when `avx2` (and their chain runs when
 /// `run`, LOSAT_X_CHAINRUN; their list in steps when `step`, LOSAT_X_LISTSTEP); the block where it
-/// stops is kept in `held`, and copied on from there when this call resumes it.
+/// stops is kept in `held`, and copied on from there when this call resumes it. `T` is the list
+/// entry (PROBE form C: `u32`), `K` the list by masks (PROBE form K, with `step`).
 #[allow(clippy::too_many_arguments)]
-fn scan(
+fn scan<T: XCand, const K: bool>(
     avx2: bool,
     run: bool,
     step: bool,
@@ -579,7 +846,7 @@ fn scan(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
-    held: &mut XScanHeld,
+    held: &mut XScanHeldOf<T>,
 ) -> i32 {
     if s_range[1] > s_range[2] {
         return 0;
@@ -626,13 +893,14 @@ fn scan(
         let block_last = s_last.min(block_first + X_BLOCK - 1);
         if first == 0 {
             let letters = &subject[block_first..block_last + 3];
-            held.n = candidates_any(
+            held.n = candidates_any::<T, K>(
                 avx2,
                 step,
                 letters,
                 presence,
                 &mut held.index,
                 &mut held.cand,
+                block_first,
             );
         }
         // SAFETY: `presence` has an entry for every 15-bit index and is 1 only at indexes of the
@@ -656,9 +924,9 @@ fn scan(
             s_range[1] = s_off as i32;
             // The word's place among the block's candidates (which ascend), for the next call.
             // SAFETY: `cand[..n]` was written by the candidate stage.
-            let cand =
-                unsafe { &*(&held.cand[..held.n] as *const [MaybeUninit<u16>] as *const [u16]) };
-            held.next = cand.partition_point(|&k| (k as usize) < s_off as usize - block_first);
+            let cand = unsafe { &*(&held.cand[..held.n] as *const [MaybeUninit<T>] as *const [T]) };
+            held.next =
+                cand.partition_point(|&c| c.word(block_first) < s_off as usize - block_first);
             held.block_first = block_first;
             held.at = (subject_at.0, subject_at.1, s_range[1], s_range[2]);
             return total;
@@ -676,23 +944,30 @@ fn scan(
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107,121-127,55-57
 // (cited at `candidates`).
 /// The candidate stage of a block (`candidates`, or `candidates_avx2` when `avx2`, listing in
-/// steps when `step` too).
+/// steps when `step` too; PROBE form K `candidates_avx2_k` when `K` and `step`), for the block
+/// that starts at `block_first`.
 #[inline(always)]
-fn candidates_any(
+fn candidates_any<T: XCand, const K: bool>(
     avx2: bool,
     step: bool,
     letters: &[u8],
     presence: &[u8; X_MASK + 1],
     index: &mut [u16; X_BLOCK],
-    cand: &mut [MaybeUninit<u16>; X_BLOCK],
+    cand: &mut [MaybeUninit<T>; X_BLOCK],
+    block_first: usize,
 ) -> usize {
     #[cfg(target_arch = "x86_64")]
     if avx2 {
+        if K && step {
+            // SAFETY: AVX2 only when the caller detected it, and with it POPCNT where form K is
+            // built (`avx2_detected`; the tests check it before they run form K).
+            return unsafe { candidates_avx2_k(letters, presence, index, cand, block_first) };
+        }
         // SAFETY: AVX2 only when the caller detected it.
-        return unsafe { candidates_avx2(letters, presence, index, cand, step) };
+        return unsafe { candidates_avx2(letters, presence, index, cand, step, block_first) };
     }
     let _ = (avx2, step);
-    candidates(letters, presence, index, cand)
+    candidates(letters, presence, index, cand, block_first)
 }
 
 /// The copy stage of `held`'s block from its candidate `first` (`copy`, or `copy_avx2` when
@@ -702,20 +977,22 @@ fn candidates_any(
 /// As `copy_block`; AVX2 must be there when `avx2`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-unsafe fn copy_any(
+unsafe fn copy_any<T: XCand>(
     avx2: bool,
     run: bool,
     table: &Table,
     dest: *mut BlastOffsetPair,
-    held: &XScanHeld,
+    held: &XScanHeldOf<T>,
     first: usize,
     block_first: usize,
     totalhits: i32,
     array_size: i32,
 ) -> (i32, Option<u32>) {
+    // The AVX2 copy of the list entry: the code before the probe for `u16`, PROBE form C's for
+    // `u32` (`XCand::copy_avx2_of`).
     #[cfg(target_arch = "x86_64")]
     if avx2 && run {
-        return copy_avx2_run(
+        return T::copy_avx2_of::<true>(
             table,
             dest,
             &held.index,
@@ -729,7 +1006,7 @@ unsafe fn copy_any(
     }
     #[cfg(target_arch = "x86_64")]
     if avx2 {
-        return copy_avx2(
+        return T::copy_avx2_of::<false>(
             table,
             dest,
             &held.index,
@@ -765,14 +1042,15 @@ struct Table {
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107,121-127,55-57
 /// The plain-loop candidate stage: writes the index of every word of the block (word `k` has the
 /// letters `letters[k..k + 3]`; `letters` holds the block's words and two letters more) to `index`
-/// and lists the positions (from the block's first word) of the words whose presence byte is 1;
-/// returns how many.
+/// and lists the entries (`XCand::of`; the positions from the block's first word, or with PROBE
+/// form C the subject offsets) of the words whose presence byte is 1; returns how many.
 #[inline(never)]
-fn candidates(
+fn candidates<T: XCand>(
     letters: &[u8],
     presence: &[u8; X_MASK + 1],
     index: &mut [u16; X_BLOCK],
-    cand: &mut [MaybeUninit<u16>; X_BLOCK],
+    cand: &mut [MaybeUninit<T>; X_BLOCK],
+    block_first: usize,
 ) -> usize {
     let words = letters.len() - 2;
     let index = &mut index[..words];
@@ -790,7 +1068,7 @@ fn candidates(
         index[k] = ((a[k] as u16) << 10 | (b[k] as u16) << 5 | c[k] as u16) & mask;
     }
     // SAFETY: every index was masked with `mask`, which is `X_MASK`.
-    unsafe { list(index, presence, cand) }
+    unsafe { list(index, presence, cand, block_first) }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83,90
@@ -803,12 +1081,13 @@ fn candidates(
 /// # Safety
 /// Every index of `index` is at most `X_MASK` (both candidate stages write them masked).
 #[inline(always)]
-unsafe fn list(
+unsafe fn list<T: XCand>(
     index: &[u16],
     presence: &[u8; X_MASK + 1],
-    cand: &mut [MaybeUninit<u16>; X_BLOCK],
+    cand: &mut [MaybeUninit<T>; X_BLOCK],
+    block_first: usize,
 ) -> usize {
-    let start = cand.as_mut_ptr().cast::<u16>();
+    let start = cand.as_mut_ptr().cast::<T>();
     let mut out = start;
     for (k, &ix) in index.iter().enumerate() {
         debug_assert!(ix as usize <= X_MASK);
@@ -819,7 +1098,7 @@ unsafe fn list(
         // `out` is `start + n` with `n <= k < index.len() <= X_BLOCK` (`n` = the candidates
         // before word `k`), inside `cand`.
         unsafe {
-            out.write(k as u16);
+            out.write(T::of(k, block_first));
             out = out.add(bit);
         }
     }
@@ -834,12 +1113,13 @@ unsafe fn list(
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline(never)]
-unsafe fn candidates_avx2(
+unsafe fn candidates_avx2<T: XCand>(
     letters: &[u8],
     presence: &[u8; X_MASK + 1],
     index: &mut [u16; X_BLOCK],
-    cand: &mut [MaybeUninit<u16>; X_BLOCK],
+    cand: &mut [MaybeUninit<T>; X_BLOCK],
     step: bool,
+    block_first: usize,
 ) -> usize {
     use std::arch::x86_64::*;
     let words = letters.len() - 2;
@@ -866,9 +1146,54 @@ unsafe fn candidates_avx2(
     }
     // SAFETY: every index was masked with `X_MASK` (the vector loop's `mask`, the tail's `&`).
     if step {
-        return list_steps(&index[..words], presence, cand);
+        return list_steps(&index[..words], presence, cand, block_first);
     }
-    list(&index[..words], presence, cand)
+    list(&index[..words], presence, cand, block_first)
+}
+
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107,121-127,55-57
+// (cited at `candidates`)
+/// PROBE form K (LOSAT_TBNPROBE_BUILD bit 1): `candidates_avx2` listing in steps by masks
+/// (`list_mask`); the same values. Its own function for POPCNT: the stage before the probe keeps
+/// its code (the index loop below is `candidates_avx2`'s).
+///
+/// # Safety
+/// AVX2 and POPCNT must be there.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,popcnt")]
+#[inline(never)]
+unsafe fn candidates_avx2_k<T: XCand>(
+    letters: &[u8],
+    presence: &[u8; X_MASK + 1],
+    index: &mut [u16; X_BLOCK],
+    cand: &mut [MaybeUninit<T>; X_BLOCK],
+    block_first: usize,
+) -> usize {
+    use std::arch::x86_64::*;
+    let words = letters.len() - 2;
+    let l = letters.as_ptr();
+    let ixp = index.as_mut_ptr();
+    let mask = _mm256_set1_epi16(X_MASK as i16);
+    let mut k = 0usize;
+    // Words k .. k + 16 read the letters k .. k + 18 (the last load ends at k + 18).
+    while k + 16 <= words {
+        let a = _mm256_cvtepu8_epi16(_mm_loadu_si128(l.add(k) as *const __m128i));
+        let b = _mm256_cvtepu8_epi16(_mm_loadu_si128(l.add(k + 1) as *const __m128i));
+        let c = _mm256_cvtepu8_epi16(_mm_loadu_si128(l.add(k + 2) as *const __m128i));
+        let v = _mm256_or_si256(
+            _mm256_or_si256(_mm256_slli_epi16::<10>(a), _mm256_slli_epi16::<5>(b)),
+            c,
+        );
+        _mm256_storeu_si256(ixp.add(k) as *mut __m256i, _mm256_and_si256(v, mask));
+        k += 16;
+    }
+    while k < words {
+        let v = (*l.add(k) as u16) << 10 | (*l.add(k + 1) as u16) << 5 | *l.add(k + 2) as u16;
+        *ixp.add(k) = v & X_MASK as u16;
+        k += 1;
+    }
+    // SAFETY: every index was masked with `X_MASK` (the vector loop's `mask`, the tail's `&`).
+    list_mask(&index[..words], presence, cand, block_first)
 }
 
 // No NCBI counterpart: how many words `list_steps` takes at a time; NCBI tests one word at a time.
@@ -883,7 +1208,7 @@ const X_LIST_STEP: usize = 8;
 #[inline(always)]
 // The block reads and writes no memory: the pointer only passes through a register (`nomem` holds).
 #[allow(clippy::pointers_in_nomem_asm_block)]
-fn opaque_entry(mut entry: *mut u16) -> *mut u16 {
+fn opaque_entry<T>(mut entry: *mut T) -> *mut T {
     // SAFETY: no instruction (an assembler comment that names the register): the register keeps
     // the pointer; no memory, stack or flags are touched.
     unsafe {
@@ -906,16 +1231,17 @@ fn opaque_entry(mut entry: *mut u16) -> *mut u16 {
 /// As `list`.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
-unsafe fn list_steps(
+unsafe fn list_steps<T: XCand>(
     index: &[u16],
     presence: &[u8; X_MASK + 1],
-    cand: &mut [MaybeUninit<u16>; X_BLOCK],
+    cand: &mut [MaybeUninit<T>; X_BLOCK],
+    block_first: usize,
 ) -> usize {
-    let start = cand.as_mut_ptr().cast::<u16>();
+    let start = cand.as_mut_ptr().cast::<T>();
     let mut out = start;
     let p = presence.as_ptr();
     let (steps, rest) = index.as_chunks::<X_LIST_STEP>();
-    let mut k = 0u16;
+    let mut k = T::of(0, block_first);
     for w in steps {
         debug_assert!(w.iter().all(|&ix| ix as usize <= X_MASK));
         // SAFETY: (caller) every index is at most `X_MASK`, the last index of `presence` (its type
@@ -924,11 +1250,11 @@ unsafe fn list_steps(
         unsafe {
             let bits = w.map(|ix| *p.add(ix as usize) as usize);
             for (j, &bit) in bits.iter().enumerate() {
-                out.write(k + j as u16);
+                out.write(k.plus(j));
                 out = opaque_entry(out.add(bit));
             }
         }
-        k += X_LIST_STEP as u16;
+        k = k.plus(X_LIST_STEP);
     }
     for &ix in rest {
         debug_assert!(ix as usize <= X_MASK);
@@ -938,10 +1264,182 @@ unsafe fn list_steps(
             out.write(k);
             out = out.add(bit);
         }
-        k += 1;
+        k = k.plus(1);
     }
     // SAFETY: `out` was moved on from `start` inside `cand`, never back.
     unsafe { out.offset_from_unsigned(start) }
+}
+
+// No NCBI counterpart: a code-generation hint (no instruction); it changes no value.
+/// `bits`, with how it was computed hidden from the compiler (an empty `asm!`, as
+/// `opaque_entry`), so that PROBE form K's mask is made as two sums of four bytes (three `lea`
+/// each) and one shift and add, not regrouped into eight shifted terms.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn opaque_bits(mut bits: usize) -> usize {
+    // SAFETY: no instruction (an assembler comment that names the register); no memory, stack or
+    // flags are touched.
+    unsafe {
+        std::arch::asm!(
+            "/* {bits} */",
+            bits = inout(reg) bits,
+            options(pure, nomem, nostack, preserves_flags),
+        );
+    }
+    bits
+}
+
+// No NCBI counterpart: a table of bit positions; the candidates and their order are NCBI's.
+/// PROBE form K: for each mask of a step's presence bytes (bit `j` = word `j` of the step), the
+/// positions of its set bits in ascending order, then zeros; 2 KiB, on cache-line boundaries.
+#[cfg(target_arch = "x86_64")]
+#[repr(C, align(64))]
+struct MaskPositions([[u8; X_LIST_STEP]; 1 << X_LIST_STEP]);
+
+/// PROBE form K: `MaskPositions` (`list_mask`).
+#[cfg(target_arch = "x86_64")]
+static X_MASK_POS: MaskPositions = MaskPositions(mask_positions());
+
+// No NCBI counterpart: builds `X_MASK_POS` when the crate is compiled.
+/// The positions of the set bits of each eight-bit mask, ascending, then zeros.
+#[cfg(target_arch = "x86_64")]
+const fn mask_positions() -> [[u8; X_LIST_STEP]; 1 << X_LIST_STEP] {
+    let mut table = [[0u8; X_LIST_STEP]; 1 << X_LIST_STEP];
+    let mut mask = 0;
+    while mask < 1 << X_LIST_STEP {
+        let mut set = 0;
+        let mut j = 0;
+        while j < X_LIST_STEP {
+            if (mask >> j) & 1 == 1 {
+                table[mask][set] = j as u8;
+                set += 1;
+            }
+            j += 1;
+        }
+        mask += 1;
+    }
+    table
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83,90 (cited at `list`)
+/// PROBE form K (LOSAT_TBNPROBE_BUILD bit 1): `list` with `X_LIST_STEP` words a step, made with
+/// no store or pointer move per word: the step's presence bytes read first and summed into the
+/// mask of the step (bit `j` = word `j`), the positions of its set bits read from `X_MASK_POS`,
+/// the entries of those words written in one store at the entry pointer (the lanes past the set
+/// bits are written too, at entries that a later step or the next candidates overwrite or that
+/// are past the list), and the pointer moved on by the mask's population count through
+/// `opaque_entry`; the words after the last whole step one by one, as `list_steps`. The same
+/// candidates in the same order.
+///
+/// # Safety
+/// As `list`; AVX2 and POPCNT must be there.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn list_mask<T: XCand>(
+    index: &[u16],
+    presence: &[u8; X_MASK + 1],
+    cand: &mut [MaybeUninit<T>; X_BLOCK],
+    block_first: usize,
+) -> usize {
+    const _: () = assert!(X_LIST_STEP == 8);
+    let start = cand.as_mut_ptr().cast::<T>();
+    let mut out = start;
+    let p = presence.as_ptr();
+    let at = X_MASK_POS.0.as_ptr();
+    let (steps, rest) = index.as_chunks::<X_LIST_STEP>();
+    // SAFETY: AVX2 (caller).
+    let mut lanes = unsafe { T::lanes(T::of(0, block_first)) };
+    for w in steps {
+        debug_assert!(w.iter().all(|&ix| ix as usize <= X_MASK));
+        // SAFETY: (caller) every index is at most `X_MASK`, the last index of `presence`; every
+        // presence byte is 0 or 1 (`XPresence`), so the mask is below 256 (an entry of
+        // `X_MASK_POS`) and `out` stays `start + n` with `n` at most the words before the step: the
+        // step's eight entries end at most at the block's words, inside `cand`.
+        unsafe {
+            let b = w.map(|ix| *p.add(ix as usize) as usize);
+            let low = b[0] + 2 * b[1] + 4 * b[2] + 8 * b[3];
+            let high = opaque_bits(b[4] + 2 * b[5] + 4 * b[6] + 8 * b[7]);
+            let mask = low + 16 * high;
+            debug_assert!(mask < 1 << X_LIST_STEP);
+            T::put_lanes(out, lanes, at.add(mask));
+            out = opaque_entry(out.add(mask.count_ones() as usize));
+            lanes = T::lanes_on(lanes);
+        }
+    }
+    let mut k = T::of(steps.len() * X_LIST_STEP, block_first);
+    for &ix in rest {
+        debug_assert!(ix as usize <= X_MASK);
+        // SAFETY: as `list_steps`.
+        unsafe {
+            let bit = *p.add(ix as usize) as usize;
+            out.write(k);
+            out = out.add(bit);
+        }
+        k = k.plus(1);
+    }
+    // SAFETY: `out` was moved on from `start` inside `cand`, never back.
+    unsafe { out.offset_from_unsigned(start) }
+}
+
+// No NCBI counterpart: writes list entries; the candidates and their order are NCBI's.
+/// PROBE form K: `XCand::put_lanes` of `u16` (`[lanes + at[j]]` widened, one 16-byte store).
+///
+/// # Safety
+/// As `XCand::put_lanes`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn put_lanes16(
+    out: *mut u16,
+    lanes: std::arch::x86_64::__m128i,
+    at: *const [u8; X_LIST_STEP],
+) {
+    use std::arch::x86_64::*;
+    let positions = _mm_cvtepu8_epi16(_mm_loadl_epi64(at as *const __m128i));
+    _mm_storeu_si128(out as *mut __m128i, _mm_add_epi16(lanes, positions));
+}
+
+// No NCBI counterpart: list entries of a step; the candidates and their order are NCBI's.
+/// PROBE form K: `XCand::lanes` of `u32`.
+///
+/// # Safety
+/// AVX2 must be there.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn lanes32(first: u32) -> std::arch::x86_64::__m256i {
+    std::arch::x86_64::_mm256_set1_epi32(first as i32)
+}
+
+// No NCBI counterpart: list entries of a step; the candidates and their order are NCBI's.
+/// PROBE form K: `XCand::lanes_on` of `u32`.
+///
+/// # Safety
+/// AVX2 must be there.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn lanes32_on(lanes: std::arch::x86_64::__m256i) -> std::arch::x86_64::__m256i {
+    use std::arch::x86_64::*;
+    _mm256_add_epi32(lanes, _mm256_set1_epi32(X_LIST_STEP as i32))
+}
+
+// No NCBI counterpart: writes list entries; the candidates and their order are NCBI's.
+/// PROBE form K: `XCand::put_lanes` of `u32` (`[lanes + at[j]]` widened, one 32-byte store).
+///
+/// # Safety
+/// As `XCand::put_lanes`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn put_lanes32(
+    out: *mut u32,
+    lanes: std::arch::x86_64::__m256i,
+    at: *const [u8; X_LIST_STEP],
+) {
+    use std::arch::x86_64::*;
+    let positions = _mm256_cvtepu8_epi32(_mm_loadl_epi64(at as *const __m128i));
+    _mm256_storeu_si256(out as *mut __m256i, _mm256_add_epi32(lanes, positions));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,100
@@ -964,18 +1462,18 @@ fn room_for_rest(totalhits: i32, left: usize, array_size: i32) -> bool {
 /// As `copy_block`.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-unsafe fn copy(
+unsafe fn copy<T: XCand>(
     table: &Table,
     dest: *mut BlastOffsetPair,
     index: &[u16; X_BLOCK],
-    cand: &[MaybeUninit<u16>; X_BLOCK],
+    cand: &[MaybeUninit<T>; X_BLOCK],
     n: usize,
     first: usize,
     block_first: usize,
     totalhits: i32,
     array_size: i32,
 ) -> (i32, Option<u32>) {
-    copy_block::<false, false>(
+    copy_block::<T, false, false>(
         table,
         dest,
         index,
@@ -1007,7 +1505,7 @@ unsafe fn copy_avx2(
     totalhits: i32,
     array_size: i32,
 ) -> (i32, Option<u32>) {
-    copy_block::<true, false>(
+    copy_block::<u16, true, false>(
         table,
         dest,
         index,
@@ -1040,7 +1538,7 @@ unsafe fn copy_avx2_run(
     totalhits: i32,
     array_size: i32,
 ) -> (i32, Option<u32>) {
-    copy_block::<true, true>(
+    copy_block::<u16, true, true>(
         table,
         dest,
         index,
@@ -1060,25 +1558,25 @@ unsafe fn copy_avx2_run(
 /// left fit, a cell of up to `AA_HITS_PER_CELL` hits is written without NCBI's test (after it they
 /// still fit); a larger cell takes the test, and the room is computed again after it. A candidate
 /// met without that room takes the test whatever its size. `AVX2` = the AVX2 writes (`write`),
-/// `RUN` their chain runs (LOSAT_X_CHAINRUN).
+/// `RUN` their chain runs (LOSAT_X_CHAINRUN); `T` the list entry (`XCand`).
 ///
 /// # Safety
 /// The candidates' indexes are those of backbone cells of `table`; `dest` has `array_size +
 /// X_SCAN_BYTE_SLACK` entries; AVX2 must be there when `AVX2`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-unsafe fn copy_block<const AVX2: bool, const RUN: bool>(
+unsafe fn copy_block<T: XCand, const AVX2: bool, const RUN: bool>(
     table: &Table,
     dest: *mut BlastOffsetPair,
     index: &[u16; X_BLOCK],
-    cand: &[MaybeUninit<u16>; X_BLOCK],
+    cand: &[MaybeUninit<T>; X_BLOCK],
     n: usize,
     first: usize,
     block_first: usize,
     mut totalhits: i32,
     array_size: i32,
 ) -> (i32, Option<u32>) {
-    let cand = cand.as_ptr().cast::<u16>();
+    let cand = cand.as_ptr().cast::<T>();
     let index = index.as_ptr();
     let mut i = first;
     'block: while i < n {
@@ -1089,21 +1587,21 @@ unsafe fn copy_block<const AVX2: bool, const RUN: bool>(
             // size) are not kept through the loop (the Wasm build kept them in stack slots and
             // reloaded the subject offset from one for every candidate), and its copy does not
             // test the hit count again.
-            let (k, cell, numhits) = loop {
-                let k = *cand.add(i) as usize;
-                let cell = table.backbone.add(*index.add(k) as usize);
+            let (c, cell, numhits) = loop {
+                let c = *cand.add(i);
+                let cell = table.backbone.add(*index.add(c.word(block_first)) as usize);
                 let numhits = (*cell).num_used;
                 if numhits as usize > AA_HITS_PER_CELL {
-                    break (k, cell, numhits);
+                    break (c, cell, numhits);
                 }
-                write_cell::<AVX2>(dest.add(totalhits as usize), cell, (block_first + k) as u32);
+                write_cell::<AVX2>(dest.add(totalhits as usize), cell, c.s_off(block_first));
                 totalhits += numhits;
                 i += 1;
                 if i == n {
                     break 'block;
                 }
             };
-            let s_off = (block_first + k) as u32;
+            let s_off = c.s_off(block_first);
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,118-123
             if numhits > array_size - totalhits {
                 return (totalhits, Some(s_off));
@@ -1112,10 +1610,10 @@ unsafe fn copy_block<const AVX2: bool, const RUN: bool>(
             write_chain::<AVX2, RUN>(table, d, cell, numhits as usize, s_off);
             totalhits += numhits;
         } else {
-            let k = *cand.add(i) as usize;
-            let cell = table.backbone.add(*index.add(k) as usize);
+            let c = *cand.add(i);
+            let cell = table.backbone.add(*index.add(c.word(block_first)) as usize);
             let numhits = (*cell).num_used;
-            let s_off = (block_first + k) as u32;
+            let s_off = c.s_off(block_first);
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,118-123
             // (cited above)
             if numhits > array_size - totalhits {
@@ -1123,6 +1621,154 @@ unsafe fn copy_block<const AVX2: bool, const RUN: bool>(
             }
             let d = dest.add(totalhits as usize);
             write::<AVX2, RUN>(table, d, cell, numhits as usize, s_off);
+            totalhits += numhits;
+        }
+        i += 1;
+    }
+    (totalhits, None)
+}
+
+/// PROBE form C (LOSAT_TBNPROBE_BUILD bit 0): the AVX2 copy stage of a list of subject offsets
+/// (`copy_block_c`).
+///
+/// # Safety
+/// As `copy`; AVX2 must be there.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn copy_c_avx2(
+    table: &Table,
+    dest: *mut BlastOffsetPair,
+    index: &[u16; X_BLOCK],
+    cand: &[MaybeUninit<u32>; X_BLOCK],
+    n: usize,
+    first: usize,
+    block_first: usize,
+    totalhits: i32,
+    array_size: i32,
+) -> (i32, Option<u32>) {
+    copy_block_c::<false>(
+        table,
+        dest,
+        index,
+        cand,
+        n,
+        first,
+        block_first,
+        totalhits,
+        array_size,
+    )
+}
+
+/// PROBE form C: `copy_c_avx2` with the chain runs (LOSAT_X_CHAINRUN).
+///
+/// # Safety
+/// As `copy`; AVX2 must be there.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn copy_c_avx2_run(
+    table: &Table,
+    dest: *mut BlastOffsetPair,
+    index: &[u16; X_BLOCK],
+    cand: &[MaybeUninit<u32>; X_BLOCK],
+    n: usize,
+    first: usize,
+    block_first: usize,
+    totalhits: i32,
+    array_size: i32,
+) -> (i32, Option<u32>) {
+    copy_block_c::<true>(
+        table,
+        dest,
+        index,
+        cand,
+        n,
+        first,
+        block_first,
+        totalhits,
+        array_size,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:91-123 (cited at
+// `copy_block`)
+/// PROBE form C (LOSAT_TBNPROBE_BUILD bit 0): `copy_block` with the AVX2 writes for a list of
+/// subject offsets (`cand[first..n]`, of the block that starts at `block_first`), in NCBI's order
+/// with the same tests, total and stopping word. In the loop of the cells of up to
+/// `AA_HITS_PER_CELL` hits a candidate is read through a pointer into the list: its offset gives
+/// its index through `at_s` (the index array moved back by `block_first`, hidden from the compiler
+/// so that the move stays out of the loop) and is broadcast for the pairs from the list itself
+/// (`write_cell_c`); the cell is written at `d`, a pointer moved on by the cell's hits through
+/// `opaque_entry` (the store keeps the pointer alone as its address), and the total is made from
+/// `d` when the loop ends.
+///
+/// # Safety
+/// As `copy_block` with `AVX2`.
+#[cfg(target_arch = "x86_64")]
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+unsafe fn copy_block_c<const RUN: bool>(
+    table: &Table,
+    dest: *mut BlastOffsetPair,
+    index: &[u16; X_BLOCK],
+    cand: &[MaybeUninit<u32>; X_BLOCK],
+    n: usize,
+    first: usize,
+    block_first: usize,
+    mut totalhits: i32,
+    array_size: i32,
+) -> (i32, Option<u32>) {
+    let cand = cand.as_ptr().cast::<u32>();
+    // `at_s.wrapping_add(s)` is the index of the word at subject offset `s` of the block (`index`
+    // moved back and then on: the same array).
+    let at_s = opaque_entry(index.as_ptr().wrapping_sub(block_first).cast_mut()).cast_const();
+    let mut i = first;
+    'block: while i < n {
+        if room_for_rest(totalhits, n - i, array_size) {
+            // As `copy_block`: the cells of up to `AA_HITS_PER_CELL` hits, up to the next larger
+            // cell (`i < n` here), which leaves the loop with its entry, cell and hit count.
+            let end = cand.add(n);
+            let mut c = cand.add(i);
+            let mut d = dest.add(totalhits as usize);
+            let (cell, numhits) = loop {
+                let cell = table.backbone.add(*at_s.wrapping_add(*c as usize) as usize);
+                let numhits = (*cell).num_used;
+                if numhits as usize > AA_HITS_PER_CELL {
+                    break (cell, numhits);
+                }
+                write_cell_c(d, cell, c);
+                d = opaque_entry(d.add(numhits as usize));
+                c = c.add(1);
+                if c == end {
+                    totalhits = d.offset_from_unsigned(dest) as i32;
+                    break 'block;
+                }
+            };
+            totalhits = d.offset_from_unsigned(dest) as i32;
+            i = c.offset_from_unsigned(cand);
+            let s_off = *c;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,118-123
+            if numhits > array_size - totalhits {
+                return (totalhits, Some(s_off));
+            }
+            write_chain::<true, RUN>(table, d, cell, numhits as usize, s_off);
+            totalhits += numhits;
+        } else {
+            let s_off = *cand.add(i);
+            let cell = table
+                .backbone
+                .add(*at_s.wrapping_add(s_off as usize) as usize);
+            let numhits = (*cell).num_used;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,118-123
+            // (cited above)
+            if numhits > array_size - totalhits {
+                return (totalhits, Some(s_off));
+            }
+            let d = dest.add(totalhits as usize);
+            write::<true, RUN>(table, d, cell, numhits as usize, s_off);
             totalhits += numhits;
         }
         i += 1;
@@ -1270,6 +1916,34 @@ unsafe fn write_cell_avx2(d: *mut BlastOffsetPair, cell: *const BackboneCell, s_
     let order = _mm256_setr_epi32(1, 0, 2, 0, 3, 0, 3, 0);
     let c = _mm256_broadcastsi128_si256(_mm_loadu_si128(cell as *const __m128i));
     let s = _mm256_set1_epi32(s_off as i32);
+    let v = _mm256_blend_epi32::<0xAA>(_mm256_permutevar8x32_epi32(c, order), s);
+    _mm256_storeu_si256(d as *mut __m256i, v);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:100-102,110-114 (cited at
+// `write_cell`)
+/// PROBE form C: `write_cell_avx2` with the subject offset broadcast from its list entry `at`
+/// (one `vpbroadcastd` from memory: no move from a general register and no shuffle; an `asm!`
+/// line, because the compiler takes the offset loaded for the index and broadcasts the register).
+///
+/// # Safety
+/// As `write_cell`; `at` points at the word's list entry.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn write_cell_c(d: *mut BlastOffsetPair, cell: *const BackboneCell, at: *const u32) {
+    use std::arch::x86_64::*;
+    let order = _mm256_setr_epi32(1, 0, 2, 0, 3, 0, 3, 0);
+    let c = _mm256_broadcastsi128_si256(_mm_loadu_si128(cell as *const __m128i));
+    let s: __m256i;
+    // SAFETY: (caller) `at` is the address of an initialized entry; the instruction reads its
+    // four bytes and nothing else, and touches no stack or flags.
+    std::arch::asm!(
+        "vpbroadcastd {s}, dword ptr [{at}]",
+        s = out(ymm_reg) s,
+        at = in(reg) at,
+        options(pure, readonly, nostack, preserves_flags),
+    );
     let v = _mm256_blend_epi32::<0xAA>(_mm256_permutevar8x32_epi32(c, order), s);
     _mm256_storeu_si256(d as *mut __m256i, v);
 }

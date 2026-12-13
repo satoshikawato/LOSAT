@@ -219,7 +219,11 @@ fn command(binary: &Path, program: &str, case: &Case) -> Command {
             || text.starts_with("BLAST")
             || matches!(
                 text.as_ref(),
-                "ARCHIVE_FORMAT" | "PRE_FETCH_SEQS_LIMIT" | "BL2SEQ_LEGACY"
+                "ARCHIVE_FORMAT"
+                    | "PRE_FETCH_SEQS_LIMIT"
+                    | "BL2SEQ_LEGACY"
+                    | "SEQ_ID_PREFER_ACCESSION_OVER_GI"
+                    | "SEQ_ID_AVOID_GI"
             )
         {
             command.env_remove(&name);

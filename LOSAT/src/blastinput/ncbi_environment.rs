@@ -14,6 +14,7 @@ use super::ncbi_registry::{
     RegistryEntry, RegistryRead,
 };
 use crate::report::diag_log::{Posts, CRITICAL, ERROR, WARNING};
+use crate::seqid::rank::GiRank;
 
 /// Registry entries (section, name; case-insensitive) that change no output of a search with
 /// `-subject`: the database and data-loader settings, the data directory, the directory of
@@ -1109,10 +1110,14 @@ pub struct ApplicationSettings {
     /// entry, else the bytes of the value NCBI's registry gives (a `std::string`, UTF-8 or
     /// not: `utils::os_bytes`).
     pub blastdb: Option<Vec<u8>>,
-    /// The first of `SEQ_ID_RANK_VARIABLES` that is set (with any value). NCBI's choice of the
-    /// Seq-ids of a database with parsed Seq-ids depends on it; only a program that opens such
-    /// a database has to refuse to run then (`algorithm::common::database::
-    /// check_seqids`), since the ids of the other searches are local or ordinal.
+    /// Where NCBI ranks a `gi` among the Seq-ids (`seqid::rank::GiRank`), of the variables
+    /// `SEQ_ID_RANK_VARIABLES` (`gi_rank_of`). The application start of the process installs it
+    /// for the process's ranks (`ApplicationStart::of_process`, `seqid::rank::install`).
+    pub gi_rank: GiRank,
+    /// The one of `SEQ_ID_RANK_VARIABLES` whose value moved the GIs last (`gi_rank` is
+    /// `GiRank::Last`), `None` with NCBI's default. A program that LOSAT does not run with that
+    /// rank refuses to run then: a search of a database with parsed Seq-ids
+    /// (`algorithm::common::database::check_seqids`) and rpsbproc.
     pub seq_id_rank_variable: Option<&'static str>,
     /// The value of the registry entry `[BLAST] MAX_SEQID_LENGTH` in the first layer that has
     /// the entry (the environment, then the program's `.ini` file, then `.ncbirc`), an empty
@@ -1133,15 +1138,69 @@ pub struct ApplicationSettings {
     pub window_masker_registry: Result<WindowMaskerRegistry, String>,
 }
 
-/// The parameters that move the GIs to the end of NCBI's rank of Seq-ids (the Seq-align id of a
-/// database sequence and every choice by `Score`): `SEQ_ID_PREFER_ACCESSION_OVER_GI` and
-/// `SEQ_ID_AVOID_GI` (PLAN of line DBID §9.2, DECISIONS 3 Q8: LOSAT follows their defaults).
+/// The variables of the parameters that move the GIs to the end of NCBI's ranks of Seq-ids (the
+/// Seq-align id of a database sequence and every choice by `Score`), in the order NCBI reads them:
+/// `SEQ_ID_PREFER_ACCESSION_OVER_GI` (`PreferAccessionOverGi`) and `SEQ_ID_AVOID_GI` (`AvoidGi`),
+/// with the names of the parameters (`gi_rank_of`). Line DBID's item seqrank-env (2026-12-14)
+/// reads them as NCBI does, in place of DECISIONS 3 Q8's defaults.
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3393-3413
 /// (The registry entries `[SeqId] PreferAccessionOverGi` and `AvoidGi` and the variables
 /// `NCBI_CONFIG__SEQID__...` set the same parameters; LOSAT rejects both as entries it does not
 /// read.)
-pub const SEQ_ID_RANK_VARIABLES: [&str; 2] = ["SEQ_ID_PREFER_ACCESSION_OVER_GI", "SEQ_ID_AVOID_GI"];
+pub const SEQ_ID_RANK_VARIABLES: [(&str, &str); 2] = [
+    ("SEQ_ID_PREFER_ACCESSION_OVER_GI", "PreferAccessionOverGi"),
+    ("SEQ_ID_AVOID_GI", "AvoidGi"),
+];
+
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:280-293
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+/// The value of a `bool` parameter of NCBI's from the text `value` of its variable: `None` for an
+/// empty text (the parameter keeps its default, false), `NStr::StringToBool`'s value, else whether
+/// `NStr::StringToInt` gives a number other than 0 (`2` and `-1` are true, `00` false); `Err` with
+/// the exception of `StringToInt` (`junk`, `99999999999`), on which NCBI posts `Error reading
+/// CParam value <section>/<name>` and throws it.
+fn bool_param_of(value: &[u8]) -> Result<Option<bool>, crate::ncbi_exception::NcbiException> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    // A text that is not UTF-8 is none of `StringToBool`'s words.
+    match std::str::from_utf8(value)
+        .ok()
+        .and_then(crate::ncbi_str::string_to_bool)
+    {
+        Some(value) => Ok(Some(value)),
+        None => crate::ncbi_str::string_to_int(value, 0).map(|number| Some(number != 0)),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3393-3413
+/// Where NCBI ranks a `gi` (`GiRank`) under the variables of `env` (`SEQ_ID_RANK_VARIABLES`), and
+/// the variable that made it last: NCBI asks `PreferAccessionOverGi` first and `AvoidGi` only when
+/// it is false, so `SEQ_ID_AVOID_GI` is not read when `SEQ_ID_PREFER_ACCESSION_OVER_GI` is true. `Err` with LOSAT's refusal of a value
+/// that NCBI cannot convert (`bool_param_of`): NCBI ends the program at its first rank of a
+/// Seq-id with the post and the exception's report (exit status 255).
+fn gi_rank_of(
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<(GiRank, Option<&'static str>), String> {
+    for (name, param) in SEQ_ID_RANK_VARIABLES {
+        let Some(value) = env(name) else {
+            continue;
+        };
+        let value = crate::utils::os_bytes::os_str_bytes(&value);
+        match bool_param_of(&value) {
+            Ok(Some(true)) => return Ok((GiRank::Last, Some(name))),
+            Ok(_) => {}
+            Err(_) => {
+                return Err(format!(
+                    "the value '{}' of the environment variable {name}, which NCBI BLAST+ cannot read as the boolean SeqId/{param} and on which it ends the program (exit status 255), is not supported by LOSAT",
+                    String::from_utf8_lossy(&value)
+                ))
+            }
+        }
+    }
+    Ok((GiRank::Default, None))
+}
 
 /// What a program's reader of a database takes of its application settings
 /// (`ApplicationSettings::database`): the search path's registry entry.
@@ -1169,6 +1228,7 @@ impl Default for ApplicationSettings {
         Self {
             data_loaders: true,
             blastdb: None,
+            gi_rank: GiRank::Default,
             seq_id_rank_variable: None,
             max_seqid_length: Ok(None),
             matrix_search: MatrixSearch::default(),
@@ -2212,16 +2272,23 @@ impl ApplicationStart {
     ///
     /// `words` are the arguments after the program's name: the file of their last `-conffile`
     /// (`preparse`) is loaded in place of `<program>.ini`.
+    ///
+    /// The rank of a `gi` of its settings becomes the process's (`seqid::rank::install`): NCBI
+    /// reads its parameters once per process, and the first start's rank holds.
     pub fn of_process<S: AsRef<OsStr> + Clone>(program: &str, words: &[S]) -> ApplicationStart {
         let (conffile, is_version) = preparse_start(words);
-        application_start(
+        let start = application_start(
             program,
             conffile.as_deref(),
             is_version,
             std::env::vars_os(),
             &|name: &str| std::env::var_os(name),
             &ProcessFacts::of_this_process(),
-        )
+        );
+        if let Ok(settings) = &start.settings {
+            crate::seqid::rank::install(settings.gi_rank);
+        }
+        start
     }
 
     /// The application start of `program` in an environment of its own: the variables
@@ -2721,6 +2788,7 @@ fn settings_of(
         env("WINDOW_MASKER_PATH").map(|value| bytes(&value)),
         ncbirc_window_masker,
     );
+    let (gi_rank, seq_id_rank_variable) = gi_rank_of(env)?;
     Ok(ApplicationSettings {
         data_loaders: data_loaders_of(
             env_data_loaders.as_deref().map(OsStr::as_encoded_bytes),
@@ -2729,9 +2797,8 @@ fn settings_of(
             }),
         ),
         blastdb,
-        seq_id_rank_variable: SEQ_ID_RANK_VARIABLES
-            .into_iter()
-            .find(|name| env(name).is_some()),
+        gi_rank,
+        seq_id_rank_variable,
         max_seqid_length: max_seqid_length.transpose(),
         matrix_search: MatrixSearch {
             data_path: env("NCBI_DATA_PATH"),

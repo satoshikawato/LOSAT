@@ -331,7 +331,8 @@ PROGRAMS = ("blastp", "blastn", "tblastn", "blastx", "tblastx", "psiblast", "del
 # The caller's variables that `clean_env` drops besides NCBI*, BLAST* and LOSAT_* (each changes NCBI's result).
 NCBI_ENV = ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "OLD_FSC", "BL2SEQ_LEGACY", "ARCHIVE_FORMAT",
             "PRE_FETCH_SEQS_LIMIT", "ADAPTIVE_CBS", "CTOOLKIT_COMPATIBLE", "FMTCFG", "GETURL_DEBUG",
-            "SERIAL_VERIFY_DATA_READ", "SERIAL_VERIFY_DATA_GET", "SERIAL_VERIFY_DATA_WRITE")
+            "SERIAL_VERIFY_DATA_READ", "SERIAL_VERIFY_DATA_GET", "SERIAL_VERIFY_DATA_WRITE",
+            "SEQ_ID_PREFER_ACCESSION_OVER_GI", "SEQ_ID_AVOID_GI")
 TIMEOUT = 600
 # The `NAME=VALUE` tokens of `extra_args` that are environment variables of both programs: BLASTDB
 # (the directory of a `taxdb.bti`), the three that cut a query file into batches and chunks, and
@@ -339,7 +340,8 @@ TIMEOUT = 600
 # (the number of Seq-aligns above which NCBI's formatter reads the reported sequences one by one), and
 # BL2SEQ_LEGACY (read for -subject only; a -db search ignores it), OLD_FSC (no Gumbel block, any value),
 # ADAPTIVE_CBS (the larger preliminary hit list and its trim with composition-based statistics, any value),
-# and those of `PROCESS_SETTINGS`.
+# SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI (a true value puts the GIs last in NCBI's ranks of
+# Seq-ids: LOSAT/src/seqid/rank.rs), and those of `PROCESS_SETTINGS`.
 # The variables of the `-html` formatter's configuration and of NCBI's registry files: FMTCFG (the name of the
 # formatter's configuration file in the run directory, default `.ncbirc`), NCBI (the directory of `$NCBI/<name>`
 # when the run directory has no such file, and of `$NCBI/.ncbirc`) and NCBI_DONT_USE_NCBIRC (no `.ncbirc` in
@@ -349,7 +351,8 @@ TIMEOUT = 600
 # PD-LOSAT-CLI-NONSEARCH-DIFFERENCES approved exception 15.)
 PROCESS_SETTINGS = ("FMTCFG", "NCBI", "NCBI_DONT_USE_NCBIRC")
 ENV_NAMES = ("BLASTDB", "BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "ARCHIVE_FORMAT", "PRE_FETCH_SEQS_LIMIT",
-             "BL2SEQ_LEGACY", "OLD_FSC", "ADAPTIVE_CBS", *PROCESS_SETTINGS)
+             "BL2SEQ_LEGACY", "OLD_FSC", "ADAPTIVE_CBS", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "SEQ_ID_AVOID_GI",
+             *PROCESS_SETTINGS)
 # The tokens whose value is a path relative to LOSAT/, given to the programs relative to the run directory of a
 # `cwd=` row (`rebased`). FMTCFG's value is a name in the run directory, as NCBI reads it, and stays as it is.
 PATH_ENV_NAMES = ("BLASTDB", "NCBI")

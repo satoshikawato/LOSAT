@@ -2346,3 +2346,86 @@ fn serial_verify_data_variables_are_ignored() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:280-293
+/// A `bool` parameter's text as NCBI reads it: `StringToBool`'s words in any case, else
+/// `StringToInt`'s number other than 0; an empty text keeps the default; a text that neither
+/// converts is `StringToInt`'s exception (NCBI BLAST+ 2.17.0 with `junk`: `Cannot convert string
+/// 'junk' to Int8 (m_Pos = 0)`, with `99999999999`: `to int, overflow`; line DBID seqrank-env's
+/// probe R/ad111/sre/p1).
+#[test]
+fn bool_params_read_as_ncbi_reads_them() {
+    for (text, value) in [
+        ("1", Some(true)),
+        ("true", Some(true)),
+        ("ON", Some(true)),
+        ("yes", Some(true)),
+        ("Y", Some(true)),
+        ("t", Some(true)),
+        ("2", Some(true)),
+        ("-1", Some(true)),
+        ("0", Some(false)),
+        ("false", Some(false)),
+        ("Off", Some(false)),
+        ("n", Some(false)),
+        ("00", Some(false)),
+        ("", None),
+    ] {
+        assert_eq!(bool_param_of(text.as_bytes()).ok(), Some(value), "{text:?}");
+    }
+    for text in ["junk", "99999999999", " 1", "1 ", "+", "0x1"] {
+        assert!(bool_param_of(text.as_bytes()).is_err(), "{text:?}");
+    }
+    let junk = bool_param_of(b"junk").unwrap_err();
+    assert_eq!(junk.get_msg(), b"Cannot convert string 'junk' to Int8");
+    assert_eq!(junk.site().line, 861);
+    let big = bool_param_of(b"99999999999").unwrap_err();
+    assert_eq!(
+        big.get_msg(),
+        b"Cannot convert string '99999999999' to int, overflow"
+    );
+    assert_eq!(big.site().line, 640);
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3393-3413
+/// `PreferAccessionOverGi`, then `AvoidGi` when it is false: the first true variable puts the GIs
+/// last and is the one named; `SEQ_ID_AVOID_GI` is not read after a true `SEQ_ID_PREFER_ACCESSION_OVER_GI`
+/// (NCBI BLAST+ 2.17.0 runs with `SEQ_ID_AVOID_GI=junk` then), and a value that NCBI cannot
+/// convert is LOSAT's refusal of the start.
+#[test]
+fn the_gi_rank_follows_ncbis_two_parameters() {
+    let rank = |vars: &[(&str, &str)]| {
+        let vars: Vec<(String, String)> = vars
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        gi_rank_of(&|name: &str| {
+            vars.iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| OsString::from(value))
+        })
+    };
+    const P: &str = "SEQ_ID_PREFER_ACCESSION_OVER_GI";
+    const A: &str = "SEQ_ID_AVOID_GI";
+    assert_eq!(rank(&[]), Ok((GiRank::Default, None)));
+    assert_eq!(rank(&[(P, "0"), (A, "")]), Ok((GiRank::Default, None)));
+    assert_eq!(rank(&[(P, "1")]), Ok((GiRank::Last, Some(P))));
+    assert_eq!(rank(&[(A, "yes")]), Ok((GiRank::Last, Some(A))));
+    assert_eq!(rank(&[(P, "0"), (A, "1")]), Ok((GiRank::Last, Some(A))));
+    assert_eq!(
+        rank(&[(P, "true"), (A, "junk")]),
+        Ok((GiRank::Last, Some(P)))
+    );
+    let refused: [&[(&str, &str)]; 3] = [
+        &[(P, "junk"), (A, "1")],
+        &[(P, "0"), (A, "junk")],
+        &[(P, "99999999999")],
+    ];
+    for vars in refused {
+        let refusal = rank(vars).unwrap_err();
+        assert!(refusal.ends_with("is not supported by LOSAT"), "{refusal}");
+    }
+    assert!(rank(&[(P, "0"), (A, "junk")])
+        .unwrap_err()
+        .starts_with("the value 'junk' of the environment variable SEQ_ID_AVOID_GI, "));
+}

@@ -85,7 +85,7 @@ These refusals apply to `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`.
 | `-db` with a reported sequence with parsed ids whose stored Seq-id holds a byte outside `' '` to `'~'` | Refused. NCBI shows it as `#` and writes an error message each time it reads the definition line. |
 | `-db` with a sequence with a tax id when the taxonomy database's `taxdb.btd` is empty | Refused at the query batch where NCBI first looks the tax id up: its preload of the reported sequences, or its report reading one, also to make an empty title from the name of the tax id. NCBI maps the file as a null pointer and crashes there. LOSAT writes the results of the query batches before (with `-outfmt` 13 and 14, their files; where the first query batch fails, the report's opening lines that NCBI writes before it) and then stops with the error of that lookup, in every output format. `psiblast`, `rpsblast` and `rpstblastn` do the same, and `deltablast -show_domain_hits` where NCBI loads a reported sequence from the domain database (`-rpsdb`) and looks its tax id up. |
 | An alias file with `MEMB_BIT` above 32 on a sequence with membership bits | Refused. See Alias files below. |
-| `SEQ_ID_PREFER_ACCESSION_OVER_GI` or `SEQ_ID_AVOID_GI` with a database that has parsed ids | Refused. |
+| `SEQ_ID_PREFER_ACCESSION_OVER_GI` or `SEQ_ID_AVOID_GI` with a true value and a database that has parsed ids | Refused. With `-subject` and in `blast_formatter` they work as in NCBI BLAST+ (see [Environment variables](environment.md)). |
 | `-xmlhelp`, `-version`, `-version-full`, `-version-full-xml`, `-version-full-json` in the library API and pylosat | Refused. They work on the command line and in LOSAT Web, which prints the command line's text. |
 | `-dryrun` | Reads and checks the arguments, then stops. It refuses what a normal run refuses. |
 | `-logfile` with `tblastx`, `rpsblast` or `rpstblastn` in the WASI command-line build | Refused. That build cannot send its standard error to a file. |
@@ -355,7 +355,7 @@ NCBI's errors for a missing `.aux`, `.loo` or `.rps` file and for an empty `.aux
 | A `[datafiles]` entry of a registry file (`rpsbproc.ini` or the file of `-conffile`) | Refused. |
 | A `.ncbirc` with a syntax error | Refused. NCBI reports it with the name of a source file of its own build. |
 | The environment variable `OBJECTS_SEQ_DESCR_ALLOW_EMPTY` | Refused. |
-| `SEQ_ID_PREFER_ACCESSION_OVER_GI` or `SEQ_ID_AVOID_GI` with a query that has a gi | Refused. |
+| `SEQ_ID_PREFER_ACCESSION_OVER_GI` or `SEQ_ID_AVOID_GI` with a true value and a query that has a gi | Refused. |
 | An archive with parts LOSAT does not read | Refused. See [Rare and pathological inputs](refusals-edge-cases.md). |
 
 For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, or reads uninitialised memory), see [Rare and pathological inputs](refusals-edge-cases.md#rpsbproc).

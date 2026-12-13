@@ -3786,3 +3786,12 @@ writes the line's sequence; LOSAT refuses both (DECISIONS KB-12ic-1).
 The outfmt 0 rows `db.kb12ic.blastp.al4.f0` and `db.kb12ic.deltablast.g2.f0` refuse where LOSAT reads the
 reported subjects before the reports, after the search, so they first write the prolog that NCBI writes before the first
 batch: their stdout cells are the first bytes of NCBI's run of the row's own command (`ncbi-first: N bytes`).
+
+## `sre/`: the rank of a `gi` under `SEQ_ID_PREFER_ACCESSION_OVER_GI` and `SEQ_ID_AVOID_GI` (line DBID item seqrank-env)
+
+`sp_mix.fa`: 19 protein subjects with every kind of id that a `-parse_deflines` line can hold, a `gi` first, last
+or alone among them (`gi|111|emb|CAA00001.1|`, `tpg|DAA00001.1|gi|888|`, `gnl|mydb|xyz|gi|777`, ...; line RG-F3's
+`remaining-gaps-20261112/F/f3/tmp/rxs1/stage/fa/sp_mix.fa`), and `qg.fa`, a query whose ids are
+`gi|9|emb|CAA09999.1|`. The rows `db.sre.bp.*` (`../../db_search_manifest/blastp.sre.tsv`) search them with
+`-subject` and `-parse_deflines` with each variable true, false or empty: a true value moves a `gi` after every other id
+of NCBI's ranks (Seq-align ids in outfmt 11, 15 and 16), and these bytes are NCBI BLAST+ 2.17.0's.

@@ -408,7 +408,7 @@ fn a_run_that_skips_no_record_bounds_no_searched_query_of_a_span() {
         (believed("lcl|kcd7"), &b"q batch one"[..], 120),
         (believed("lcl|kcd8"), &b"q batch two"[..], 160),
     ];
-    fn title(record: &(BelievedIds, &'static [u8], usize)) -> QueryRecordRef<'_> {
+    fn title<'a>(record: &'a (BelievedIds, &'static [u8], usize)) -> QueryRecordRef<'a> {
         QueryRecordRef {
             believed: Some(&record.0),
             local_id: "",

@@ -285,6 +285,9 @@ impl SubjectPasses<'_> {
             };
             let scan = scan.map(|scan| ScanBatch {
                 batch: &prelim_batch,
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:900-925
+                // The subject's own thresholds replace the batch's.
+                direct_thresholds: None,
                 cutoff_scores: &cutoffs.0,
                 x_dropoff_scores: &cutoffs.2,
                 reduced_cutoff_scores: &cutoffs.3,

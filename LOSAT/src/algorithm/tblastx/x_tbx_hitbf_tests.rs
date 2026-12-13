@@ -657,3 +657,61 @@ fn fits_at_its_boundaries_and_units_outside_run_the_reference() {
         assert!(!unit_bf(on, 100, 3, 3));
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-606
+// Compare every cell and the order/arguments of extension calls, including
+// same-offset pairs, odd tails and masked cells at their reset boundary.
+#[test]
+fn paired_flat_words_keep_all_transitions_and_extension_order() {
+    let mut rng = Rng(0x92a4_6b30_d0f1_81c7);
+    for window in [4u32, 40, 255, 32760] {
+        let mut expected = [0u16; 64];
+        let mut actual = expected;
+        let mut expected_calls = Vec::new();
+        let mut actual_calls = Vec::new();
+        for s in 0..(32767 - window).min(600) {
+            let mut offsets = Vec::new();
+            for _ in 0..rng.below(64) {
+                let offset = rng.below(64) as u16;
+                offsets.push(offset);
+                if rng.below(3) == 0 {
+                    offsets.push(offset);
+                }
+            }
+            let resolve = |cell: &mut u16, offset: u16, calls: &mut Vec<(u16, u16)>| {
+                let old = *cell;
+                if old & SHORT_FLAG != 0 {
+                    if s >= u32::from(old & (SHORT_FLAG - 1)) {
+                        *cell = (s + window) as u16;
+                    }
+                } else if s >= u32::from(old) {
+                    *cell = (s + window) as u16;
+                } else if s + window - u32::from(old) >= 3 {
+                    calls.push((offset, old));
+                    *cell = match calls.len() % 3 {
+                        0 => SHORT_FLAG | (s + 4) as u16,
+                        1 => (s + window) as u16,
+                        _ => SHORT_FLAG | s as u16,
+                    };
+                }
+            };
+            for &offset in &offsets {
+                resolve(
+                    &mut expected[usize::from(offset)],
+                    offset,
+                    &mut expected_calls,
+                );
+            }
+            // SAFETY: all offsets are in 0..64, the full range of actual.
+            unsafe {
+                flat_word(&offsets, &mut actual, s, window, |cell, offset| {
+                    resolve(cell, offset, &mut actual_calls);
+                });
+            }
+            assert_eq!(expected, actual);
+            assert_eq!(expected_calls, actual_calls);
+            expected_calls.clear();
+            actual_calls.clear();
+        }
+    }
+}

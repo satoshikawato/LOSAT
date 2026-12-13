@@ -280,12 +280,21 @@ fn full_words<const TWO: bool, N>(
             continue;
         }
 
-        let context = scan.query_context_index.context_for_offset(q);
-        let ctx = &scan.query_contexts[context];
-        debug_assert!(
-            q >= ctx.query_offset as usize && q + k <= ctx.query_offset as usize + ctx.len
-        );
-        let drop = scan.x_dropoff_scores[context];
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:900-934
+        // A uniform batch has already verified these three values for
+        // every context. Resolve its context only when saving the hit.
+        let (drop, cutoff, reduced, known) = match scan.direct_thresholds {
+            Some((drop, cutoff, reduced)) => (drop, cutoff, reduced, None),
+            None => {
+                let idx = scan.query_context_index.context_for_offset(q);
+                (
+                    scan.x_dropoff_scores[idx],
+                    scan.cutoff_scores[idx],
+                    scan.reduced_cutoff_scores[idx],
+                    Some(idx),
+                )
+            }
+        };
         let hit = if scan.exact_ungapped {
             extend_counted_from_word(query, packed, q, s, x.s_len, drop, matrix, word)
         } else {
@@ -298,12 +307,17 @@ fn full_words<const TWO: bool, N>(
                 x.s_len,
                 drop,
                 scan.nucl_score_table,
-                scan.reduced_cutoff_scores[context],
+                reduced,
                 matrix,
                 word,
             )
         };
-        if hit.score >= scan.cutoff_scores[context] {
+        if hit.score >= cutoff {
+            let context = known.unwrap_or_else(|| scan.query_context_index.context_for_offset(q));
+            let ctx = &scan.query_contexts[context];
+            debug_assert!(
+                q >= ctx.query_offset as usize && q + k <= ctx.query_offset as usize + ctx.len
+            );
             x_push_ungapped(
                 state.ungapped_hits,
                 UngappedHit::saved(context as u32, ctx, q, s, &hit),

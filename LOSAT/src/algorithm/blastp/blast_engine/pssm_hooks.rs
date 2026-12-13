@@ -532,12 +532,12 @@ pub(super) fn pssm_prelim(
         }
     };
     let new_scratch = || {
-        BlastpSubjectScratch::new(
-            run.offset_array_size,
-            run.diag_array_size,
-            window,
-            run.total_query_span,
-        )
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552,681-802
+        // Both two-hit scanners deliver pairs directly, including the generic
+        // path for padded short subjects. Only the one-hit scanner buffers them.
+        let size = run.offset_array_size;
+        let pairs = if window == 0 { size } else { 0 };
+        BlastpSubjectScratch::new(pairs, run.diag_array_size, window, run.total_query_span)
     };
     let searched = match (database, prelim_filter) {
         // The preliminary stage of a database: blocks of sequences in the order of their ordinal

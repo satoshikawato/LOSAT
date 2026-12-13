@@ -1927,3 +1927,31 @@ fn flat_two_hit_stream_matches_buffered_units_and_state() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:554-574
+#[test]
+fn word_context_matches_the_search_at_every_query_position() {
+    fn check(offsets: &[i32], len: usize) {
+        let blocks = context_blocks(offsets, len);
+        assert!(blocks.len() <= 16 * offsets.len());
+        for q in 0..len as i32 {
+            let expected = offsets.partition_point(|&start| start <= q) - 1;
+            assert_eq!(word_context(offsets, &blocks, q), expected);
+        }
+    }
+
+    check(&[0], 9000);
+    check(&[0, 1, 2, 64, 65, 127, 191, 192, 255, 256], 512);
+    check(&[0, 6500], 8000);
+    assert_eq!(context_blocks(&[0, 63, 64], 128), [62, 191]);
+    assert_eq!(context_blocks(&[0, 1, 2], 64), [u16::MAX]);
+    let mut starts = vec![0];
+    let mut seed = 0x4229_9921_u32;
+    for i in 1..=1024 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        starts.push(starts[i - 1] + 1 + (seed >> 24) as i32);
+        if matches!(i, 1 | 27 | 83 | 1023 | 1024) {
+            check(&starts, starts[i] as usize + 200);
+        }
+    }
+}

@@ -170,11 +170,26 @@ fn search(database: &database::BlastpDatabase, jobs: &[Request]) -> Option<Vec<H
         results: (0..jobs.len()).map(|_| None).collect(),
     };
     let failed = AtomicBool::new(false);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1413,1553-1554
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
+    // As in the ordinary search, aim at four blocks per worker. Each
+    // contiguous block keeps its serial diagonal offset and position in
+    // the OID merge. Any read failure abandons this group and is retried
+    // through the ordinary driver, including its error-order handling.
+    let threads = rayon::current_num_threads();
+    let bytes = database
+        .included_letters()
+        .ok()?
+        .saturating_add(u64::from(database.num_sequences()))
+        .saturating_add(1);
+    let block_bytes = bytes
+        .div_ceil(4 * threads as u64)
+        .clamp(4096, database::BLOCK_BYTES);
     database::parallel_blocks(
         database,
         window,
-        database::BLOCK_BYTES,
-        2 * rayon::current_num_threads(),
+        block_bytes,
+        2 * threads,
         &|| joined.scratch(),
         &|scratch, first| joined.reset_for_block(scratch, first),
         &|scratch, oid, subject, out| {

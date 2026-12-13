@@ -41,6 +41,24 @@ mod joined;
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 pub(crate) use joined::{JoinedPssm, OwnedPssmPrelim};
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
+// Called only where XHitBf::fits bounds here to [0, 2^30). With a signed
+// 31-bit last hit, the difference fits i32, even for a cleared entry.
+// A flagged cell restarts at distance zero, an ordinary cell at the
+// window. A distance of at least three that did not restart can therefore
+// only be an unflagged, non-overlapping pair. Return that pair directly,
+// without loading or testing its diagonal a second time.
+#[inline(always)]
+fn triplet_hit(entry: &mut DiagStruct, s: i32, offset: i32, window: i32) -> Option<(i32, i32)> {
+    let here = s + offset;
+    let diff = here - entry.last_hit();
+    let limit = if entry.flag() == 0 { window } else { 0 };
+    let restart = diff >= limit;
+    let raw = entry.raw_bits();
+    entry.set_raw_bits(if restart { here as u32 } else { raw });
+    ((diff >= 3) & !restart).then_some((s - diff, diff))
+}
+
 /// Index a three-letter PSSM word with the same 15 bits as the ordinary amino-acid
 /// backbone. Each entry packs up to four 10-bit query offsets in 16-bit lanes. The
 /// six free bits of each lane hold a subject position in a block of 64 words. Before
@@ -157,28 +175,22 @@ impl<'a> PackedTriplets<'a> {
         window: i32,
         mut candidate: impl FnMut(i32, i32, i32, i32, &mut DiagStruct),
     ) {
-        let mut test = |q, s, entry: &mut DiagStruct| {
-            if let Some((last, diff)) = x_test_hit(entry, s, diag_offset, window, 3) {
-                candidate(q, s, last, diff, entry);
-            }
-        };
-        // Check the signed 31-bit range once per subject. In range, blastp's
-        // branch-free test completes the overlap and too-far cases. It leaves
-        // candidates and flagged entries unchanged for the ordinary test.
         if x_bp_hit_bf() && XHitBf::fits(diag_offset, subject.len(), window, 3) {
-            let fast = XHitBf::in_range(diag_offset, window, 3);
             self.scan(subject, |q, s| {
                 let coord = (q.wrapping_sub(s) & diag_mask) as usize;
                 let entry = &mut diag_array[coord];
-                if !fast.test(entry, fast.here(s)) {
-                    test(q, s, entry);
+                if let Some((last, diff)) = triplet_hit(entry, s, diag_offset, window) {
+                    candidate(q, s, last, diff, entry);
                 }
             });
             return;
         }
         self.scan(subject, |q, s| {
             let coord = (q.wrapping_sub(s) & diag_mask) as usize;
-            test(q, s, &mut diag_array[coord]);
+            let entry = &mut diag_array[coord];
+            if let Some((last, diff)) = x_test_hit(entry, s, diag_offset, window, 3) {
+                candidate(q, s, last, diff, entry);
+            }
         });
     }
 }
@@ -734,3 +746,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "prelim_tests.rs"]
+mod tests;

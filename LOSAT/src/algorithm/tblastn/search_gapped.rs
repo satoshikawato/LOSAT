@@ -1,7 +1,7 @@
 //! Internal TBLASTN protein gapped stage of the preliminary search: the gapped score of each
 //! (frame, chunk) unit, the endpoint purge, the merge and the append, and the traceback helpers.
 
-use super::search_init::InitHsp;
+use super::search_init::{context_blocks, InitHsp};
 use super::search_seed::encode_tblastn_lookup_query;
 #[cfg(test)]
 use super::search_seed::Seed;
@@ -837,6 +837,7 @@ struct XQueryFrames {
     total_query_length: i32,
     query_sequence: Vec<u8>,
     init_context_offsets: Vec<i32>,
+    context_blocks: Vec<u16>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1241-1256
@@ -883,7 +884,11 @@ fn x_query_frames_of(query_frames: Vec<QueryFrame>, queries: &[&[u8]]) -> Result
         init_context_offsets.push(i32::try_from(query_sequence.len())?);
         query_sequence.extend_from_slice(&frame.aa_seq[1..]);
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:554-574
+    // Index the actual WordFinder sequence, including its context separators.
+    let context_blocks = context_blocks(&init_context_offsets, query_sequence.len());
     Ok(XQueryFrames {
+        context_blocks,
         query_frames,
         context_offsets,
         total_query_length,
@@ -1224,7 +1229,7 @@ fn x_preliminary_protein_hsps_by_unit<
             Some(kept) => (Some(kept.diagonals), kept.pairs, kept.hits, kept.scratch),
             None => (None, Vec::new(), Vec::new(), GapAlignScratch::new()),
         };
-        let two_hit = if x_in_order {
+        let mut two_hit = if x_in_order {
             XTwoHit::x_with_layout(
                 false,
                 None,
@@ -1248,6 +1253,8 @@ fn x_preliminary_protein_hsps_by_unit<
                 profile.word_size,
             )
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:554-574
+        two_hit.context_blocks = &x_frames.context_blocks;
         UnitState {
             two_hit: S::x_two_hit(two_hit),
             pairs,

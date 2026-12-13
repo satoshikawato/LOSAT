@@ -496,3 +496,41 @@ fn two_letter_walks_match_the_reference_at_query_and_subject_edges() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921,1089-1158
+#[test]
+fn two_letter_prefix_resume_matches_all_first_scores_and_tie_boundaries() {
+    for matrix in [ScoringMatrix::Pam30, ScoringMatrix::Blosum62] {
+        for a in 1u8..=27 {
+            for b in 1u8..=27 {
+                // Positive, negative, tied and sentinel second steps. Position zero
+                // tests resuming on the leading sentinel. Other origins leave room
+                // for a new left best or a drop before reaching the previous word.
+                for (c, d) in [(1, 1), (1, 18), (1, 7), (0, 1)] {
+                    let block = [1, 1, 3, 1, a, c, 1, 4, 1];
+                    let subject = [0, 1, 1, 3, 8, b, d, 1, 4, 1, 0];
+                    for start in [0, 4] {
+                        let block = &block[4 - start..];
+                        let subject = &subject[4 - start..];
+                        let mut padded = subject.to_vec();
+                        padded[0] = 0;
+                        let raw = &padded[1..padded.len() - 1];
+                        let s = XSentSubject::new(&padded).unwrap();
+                        let mut q = query_of(matrix, block, &[1, 9, 127]).unwrap();
+                        q.word_size = 2;
+                        for dropoff in [1, 9, 127] {
+                            for sl in [0, start as i32] {
+                                let expected = extend_two_hit(
+                                    matrix, block, raw, sl, start, start, dropoff, 2,
+                                );
+                                // SAFETY: query_of checked all three dropoffs.
+                                let got = unsafe { two_hit(&q, s, sl, start, start, dropoff) };
+                                assert_eq!(got, expected, "{matrix:?} {a}/{b} {c}/{d} {start}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

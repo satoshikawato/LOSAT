@@ -260,6 +260,9 @@ pub(super) struct ScanBatch<'a> {
     /// whether its aligned one-byte form applies, and the level bound's constants of the seeds
     /// (LOSAT_X_DIAGLV, `x_diag_lv.rs`).
     pub(super) safe_k: usize,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:900-925
+    // Shared X, cutoff and reduced cutoff only when identical in every context.
+    pub(super) direct_thresholds: Option<(i32, i32, i32)>,
     pub(super) word_length: usize,
     pub(super) lut_word_length: usize,
     pub(super) scan_step: usize,
@@ -334,6 +337,8 @@ impl<'a> ScanBatch<'a> {
         let two_hits = window_size > 0;
         let debug_enabled = batch.debug_mode || batch.blastn_debug;
         let exact_ungapped = batch.matrix_only || word_length < 11;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:828-841,900-925
+        let full_word_hash = !use_array_indexing && !two_hits && word_length == lut_word_length;
         ScanBatch {
             batch,
             two_stage_lookup_ref,
@@ -351,6 +356,19 @@ impl<'a> ScanBatch<'a> {
             nucl_score_table: batch.nucl_score_table,
             exact_ungapped,
             safe_k,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:900-925
+            direct_thresholds: if full_word_hash {
+                let uniform = |values: &[i32]| {
+                    let &first = values.first()?;
+                    values.iter().all(|&v| v == first).then_some(first)
+                };
+                uniform(batch.x_dropoff_scores)
+                    .zip(uniform(batch.cutoff_scores))
+                    .zip(uniform(batch.reduced_cutoff_scores))
+                    .map(|((drop, cutoff), reduced)| (drop, cutoff, reduced))
+            } else {
+                None
+            },
             word_length,
             lut_word_length,
             scan_step: batch.scan_step,

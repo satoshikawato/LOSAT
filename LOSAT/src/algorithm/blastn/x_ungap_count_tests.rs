@@ -293,3 +293,34 @@ fn full_width_words_match_all_ungapped_results_at_every_alignment() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+#[test]
+fn shared_flanks_match_the_walk_for_all_eight_base_masks() {
+    let matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(1, -3);
+    let word = DirectWord::new(7, &matrix);
+    let packed = [0x1b; 8];
+    for s in 8..12 {
+        let q = 9;
+        let flanks = word.flanks(&packed, s, 32, 9, 10).unwrap();
+        for mask in 0..=255u8 {
+            let mut query = [0u8; 25];
+            for (i, letter) in query.iter_mut().enumerate() {
+                *letter = ((s + i + 4 - q) % 4) as u8;
+            }
+            for i in 0..8 {
+                query[q - 1 - i] ^= (mask >> i) & 1;
+                query[q + 7 + i] ^= (mask >> i) & 1;
+            }
+            assert_eq!(mismatches::<true>(&query, q - 8, flanks.left), mask);
+            assert_eq!(mismatches::<false>(&query, q + 7, flanks.right), mask);
+            for x in 0..24 {
+                let exact = extend_hit_ungapped_exact_ported(&query, &packed, q, s, 32, x, &matrix);
+                assert!(!flanks.rejects(&query, q, x, exact.score));
+                if flanks.rejects(&query, q, x, 10) {
+                    assert!(exact.score < 10);
+                }
+            }
+        }
+    }
+}

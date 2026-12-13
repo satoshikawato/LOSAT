@@ -1,6 +1,6 @@
 //! The word finders of RPS-BLAST (`s_BlastRPSWordFinder_TwoHit`, `s_BlastRPSWordFinder_OneHit`):
 //! the scan's hits, bucket by bucket, on NCBI's diagonal table of the concatenation, extended
-//! with PS4a's PSSM ungapped kernels on the whole concatenation.
+//! with PSSM ungapped extensions on the whole concatenation.
 //!
 //! The diagonal table has `L` entries, `L` the smallest power of two at least the concatenated
 //! length `Lc` plus the window (`s_BlastDiagTableNew` of `concat_db.length`,
@@ -15,6 +15,10 @@
 //! does. A worker's table here follows the same rule for the queries it searches, so every query
 //! gets NCBI's hits whatever queries came before it.
 
+#[path = "bucket_pair.rs"]
+mod bucket_pair;
+
+use self::bucket_pair::BucketRows;
 use super::scan::{
     q_place, s_place, scan_group0, scan_subject, RpsBlockPool, RpsBuckets, RpsHits, RpsReadCursor,
     RpsTable, MAX_SCAN_HITS,
@@ -371,10 +375,11 @@ fn advance_bucket_cold(table: &mut [u32], mask: usize, prev: &mut usize, bucket:
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
 /// Processes one block of hits for `two_hit` (both full-table and bucket-sliding modes).
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn two_hit_block<R: PssmRows>(
+fn two_hit_block<R: BucketRows>(
     params: &RpsWordParams<'_>,
     rows: &R,
     subject: &[u8],
@@ -426,14 +431,13 @@ fn two_hit_block<R: PssmRows>(
             }
             let query_offset = q_base + q;
             let subject_offset = s_base + s;
-            let hit = pssm_extend_two_hit(
-                rows,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157
+            let hit = rows.extend_pair(
                 subject,
                 s_base + last_hit + wordsize,
                 subject_offset,
                 query_offset,
                 params.dropoff,
-                wordsize,
             );
             if hit.ungapped_data.score >= params.cutoff {
                 init_hsps.push(RpsInitHsp {
@@ -521,7 +525,7 @@ fn one_hit_block<R: PssmRows, const Q_MINUS_S: bool>(
 /// single-pass `fill_group`) on the `ring_len` diagonal ring. If total hits exceed
 /// `MAX_SCAN_HITS`, delegates to the cold multi-pass group handler.
 #[inline(always)]
-fn run_sliding_fast<R: PssmRows, const TWO_HIT: bool>(
+fn run_sliding_fast<R: BucketRows, const TWO_HIT: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     scratch: &mut RpsWordScratch,
@@ -585,7 +589,7 @@ fn run_sliding_fast<R: PssmRows, const TWO_HIT: bool>(
 #[inline(never)]
 fn run_sliding_multipass<const TWO_HIT: bool>(
     params: &RpsWordParams<'_>,
-    rows: &impl PssmRows,
+    rows: &impl BucketRows,
     scratch: &mut RpsWordScratch,
     subject: &[u8],
     ring_len: usize,
@@ -688,7 +692,7 @@ fn run_sliding_multipass<const TWO_HIT: bool>(
 
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn drain_sliding_group<R: PssmRows, const TWO_HIT: bool>(
+fn drain_sliding_group<R: BucketRows, const TWO_HIT: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     subject: &[u8],
@@ -738,7 +742,7 @@ fn drain_sliding_group<R: PssmRows, const TWO_HIT: bool>(
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn finish_multipass_group<R: PssmRows, const TWO_HIT: bool>(
+fn finish_multipass_group<R: BucketRows, const TWO_HIT: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     subject: &[u8],
@@ -823,7 +827,7 @@ fn finish_multipass_group<R: PssmRows, const TWO_HIT: bool>(
 }
 
 #[inline(never)]
-fn two_hit_sliding<R: PssmRows>(
+fn two_hit_sliding<R: BucketRows>(
     params: &RpsWordParams<'_>,
     rows: &R,
     scratch: &mut RpsWordScratch,
@@ -835,7 +839,7 @@ fn two_hit_sliding<R: PssmRows>(
 }
 
 #[inline(never)]
-fn one_hit_sliding<R: PssmRows>(
+fn one_hit_sliding<R: BucketRows>(
     params: &RpsWordParams<'_>,
     rows: &R,
     scratch: &mut RpsWordScratch,
@@ -851,7 +855,7 @@ fn one_hit_sliding<R: PssmRows>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
 #[cold]
 #[inline(never)]
-fn two_hit<R: PssmRows>(
+fn two_hit<R: BucketRows>(
     params: &RpsWordParams<'_>,
     rows: &R,
     scratch: &mut RpsWordScratch,

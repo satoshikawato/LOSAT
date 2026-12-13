@@ -2555,18 +2555,24 @@ unsafe fn x_batch_avx2_at(
             .raw_bits() as i32
     };
     let old = _mm256_setr_epi32(e(0), e(1), e(2), e(3), e(4), e(5), e(6), e(7));
-    // From here to the stores: x_batch_avx2's test.
-    let flag = _mm256_srai_epi32::<31>(old);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
+    // The flag already occupies the sign bit consulted by both blendv_ps and
+    // movemask_ps. Use it in place, without spreading it across the lane. These
+    // are bit selects and casts only, with no floating-point arithmetic. Form
+    // the common origin once; subtraction still wraps modulo 2^32.
+    let here = _mm256_set1_epi32(subject_plus_offset);
     let last = _mm256_srai_epi32::<1>(_mm256_slli_epi32::<1>(old));
-    let diff = _mm256_sub_epi32(
-        _mm256_set1_epi32(s),
-        _mm256_sub_epi32(last, _mm256_set1_epi32(test.diag_offset)),
-    );
-    let sum_below_last = _mm256_cmpgt_epi32(last, _mm256_set1_epi32(subject_plus_offset));
+    let diff = _mm256_sub_epi32(here, last);
+    let sum_below_last = _mm256_cmpgt_epi32(last, here);
     let in_window = _mm256_cmpgt_epi32(_mm256_set1_epi32(test.window), diff);
-    let keep = _mm256_blendv_epi8(in_window, sum_below_last, flag);
+    let keep = _mm256_castps_si256(_mm256_blendv_ps(
+        _mm256_castsi256_ps(in_window),
+        _mm256_castsi256_ps(sum_below_last),
+        _mm256_castsi256_ps(old),
+    ));
     let below_word = _mm256_cmpgt_epi32(_mm256_set1_epi32(test.word_size), diff);
-    let candidates = _mm256_andnot_si256(_mm256_or_si256(flag, below_word), in_window);
+    // Only the high bit of each candidate lane is consumed below.
+    let candidates = _mm256_andnot_si256(_mm256_or_si256(old, below_word), in_window);
     let new = _mm256_blendv_epi8(_mm256_set1_epi32(written as i32), old, keep);
     let mut lane_new = [0u32; X_DIAG_LANES];
     _mm256_storeu_si256(lane_new.as_mut_ptr().cast(), new);

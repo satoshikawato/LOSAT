@@ -367,22 +367,36 @@ pub(crate) unsafe fn two_hit_in<const TAIL: usize, Q: XQueryCode, const W: usize
 
     // the word loop of `W` letters (inside both sequences: checked above), on keys from 0: its
     // best is `left_score` and the best's length `right_d` (module comment)
-    let mut key = 0i64;
-    let mut best = 0i64;
     let qw = qb.add(q_right_off as usize);
     let sw = sb.add(s_right_off as usize);
-    for i in 0..W {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1134
+    // SAFETY: W >= 1, and the word is inside both buffers (checked above).
+    let first = *tab.add((*qw).row() | *sw as usize);
+    let mut key = first;
+    let mut best = first.max(0);
+    for i in 1..W {
         key += *tab.add((*qw.add(i)).row() | *sw.add(i) as usize);
         if key > best {
             best = key;
         }
     }
-    let right_d = best_of(best).1 as i32;
+    let (word_score, word_len) = best_of(best);
+    let right_d = word_len as i32;
     q_right_off += right_d;
     s_right_off += right_d;
 
-    // left: from (q_right_off - 1, s_right_off - 1) down; no step when either is -1
-    let (left_score, left_d) = if q_right_off == 0 || s_right_off == 0 {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921,1113-1138
+    // In a two-letter word with positive first score the best prefix is the first
+    // letter alone or both letters, the latter only for a positive second score.
+    // Walking that prefix backwards improves the best at every step. Resume the
+    // left walk before the word with that best, avoiding two dependent table reads
+    // for a positive pair. A zero first score must keep the earlier tie on the
+    // reverse walk, so it follows the original path, as do negative first scores.
+    let (left_score, left_d) = if TAIL == 2 && W == 2 && first > 0 {
+        // SAFETY: even at offset zero the preceding position is a readable sentinel.
+        let (score, len, _) = walk::<false, Q>(tab, qw.sub(1), sw.sub(1), dropoff, word_score);
+        (score, right_d + len as i32)
+    } else if q_right_off == 0 || s_right_off == 0 {
         (0, 0)
     } else {
         // SAFETY: the query block and the subject have a sentinel before offset 0.

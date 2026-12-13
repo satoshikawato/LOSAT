@@ -559,3 +559,86 @@ fn shared_score_rows_preserve_raw_hsps_with_and_without_diagonal_collisions() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:938-1017
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157
+// Include all four prefix lengths, equal maxima, a drop inside the word,
+// and right extensions stopping on a score, a drop or a sequence boundary.
+#[test]
+fn cached_triplet_matches_the_general_extension_at_every_turn() {
+    let subject = [1u8; 12];
+    let mut rows = [[2i32; 28]; 12];
+    rows[1][1] = -32_767;
+    rows[3][1] = -4;
+    rows[8][1] = -3;
+    rows[10][1] = -9;
+    let scores = [-7, -2, 0, 2, 3, 7];
+    for a in scores {
+        for b in scores {
+            for c in scores {
+                rows[4][1] = a;
+                rows[5][1] = b;
+                rows[6][1] = c;
+                let view = RpsRows {
+                    rows: &rows,
+                    length: rows.len(),
+                    past: None,
+                };
+                let whole = view.whole().unwrap();
+                for first in 0..=4 {
+                    for x in [-1, 0, 1, 2, 4, 7, 9, 30] {
+                        let expected = pssm_extend_two_hit(&view, &subject, first, 4, 4, x, 3);
+                        let got = whole.extend_pair(&subject, first, 4, 4, x);
+                        assert_eq!(got, expected, "{a} {b} {c} first={first} x={x}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157
+// Full and shared score rows give the same complete initial HSP and
+// diagonal write-back coordinates as the general two-hit extension.
+#[test]
+fn cached_triplet_preserves_both_offsets_for_shared_and_direct_rows() {
+    let mut state = 0xa075_4d31u32;
+    let mut draw = |span: usize| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 8) as usize % span
+    };
+    let mut pattern = [[0i32; 28]; 257];
+    for row in &mut pattern {
+        for score in row {
+            *score = draw(27) as i32 - 15;
+        }
+    }
+    pattern[256] = [-32_767; 28];
+    let rows = pattern.repeat(16);
+    let view = RpsRows {
+        rows: &rows,
+        length: rows.len(),
+        past: None,
+    };
+    let whole = view.whole().unwrap();
+    let shared = SharedScoreRows::for_volume(&rows, 4096).unwrap();
+    for trial in 0..20_000 {
+        let mut letters = [0u8; 131];
+        for code in &mut letters {
+            *code = draw(28) as u8;
+        }
+        let subject = &letters[..3 + draw(129)];
+        let s = draw(subject.len() - 2) as i32;
+        let q = match trial % 4 {
+            0 => 0,
+            1 => (rows.len() - 3) as i32,
+            _ => draw(rows.len() - 2) as i32,
+        };
+        let first = draw(s as usize + 1) as i32;
+        let x = draw(50) as i32;
+        let expected = pssm_extend_two_hit(&view, subject, first, s, q, x, 3);
+        assert_eq!(whole.extend_pair(subject, first, s, q, x), expected);
+        assert_eq!(shared.extend_pair(subject, first, s, q, x), expected);
+    }
+}

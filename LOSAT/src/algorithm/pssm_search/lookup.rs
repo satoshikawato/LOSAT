@@ -20,8 +20,10 @@ const PV_ARRAY_MASK: usize = 31;
 /// makeprofiledb indexes every profile of a volume into one backbone, each at its offset in the
 /// concatenated profiles (`query_bias`) and with its own threshold
 /// (`makeprofiledb::rps_files`).
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
 pub(crate) struct ThinBackbone {
-    chains: Vec<Vec<i32>>,
+    cells: Vec<BackboneCell>,
+    spills: Vec<Vec<i32>>,
     word_length: usize,
 }
 
@@ -43,7 +45,10 @@ impl ThinBackbone {
             // Built through an iterator of this module rather than `vec![...; n]`, so that the PSSM
             // table shares no `SpecFromElem` instance with blastp's and tblastx's builders (design
             // §4.3: no generic helper shared with the default path).
-            chains: (0..backbone_size).map(|_| Vec::new()).collect(),
+            cells: (0..backbone_size)
+                .map(|_| BackboneCell::default())
+                .collect(),
+            spills: Vec::new(),
             word_length,
         }
     }
@@ -256,7 +261,10 @@ fn add_pssm_word_hits_core<R: PssmRows>(
 /// `BlastLookupAddWordHit`: the offset appended to the chain of the word's index.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:33-77
-/// NCBI's chain header (its allocated size and count) is the `Vec`'s; the offsets are the same.
+/// Begin in the final cell. Only the fourth hit allocates a chain, at which
+/// point the cursor denotes that chain's index until finalization. Leave the count
+/// at four as a marker and keep the full length in the vector, even for very
+/// large collections of profiles.
 fn blast_lookup_add_word_hit(
     thin: &mut ThinBackbone,
     wordsize: usize,
@@ -268,7 +276,22 @@ fn blast_lookup_add_word_hit(
     for &residue in &seq[..wordsize] {
         index = (index << charsize) | residue as usize;
     }
-    thin.chains[index].push(query_offset);
+    let cell = &mut thin.cells[index];
+    let used = cell.num_used as usize;
+    if used < AA_HITS_PER_CELL {
+        cell.entries[used] = query_offset;
+        cell.num_used += 1;
+    } else if used == AA_HITS_PER_CELL {
+        let mut chain = Vec::with_capacity(AA_HITS_PER_CELL + 1);
+        chain.extend_from_slice(&cell.entries);
+        chain.push(query_offset);
+        cell.entries.fill(0);
+        cell.set_cursor(thin.spills.len());
+        cell.num_used += 1;
+        thin.spills.push(chain);
+    } else {
+        thin.spills[cell.cursor()].push(query_offset);
+    }
 }
 
 /// `BlastAaLookupFinalize` with the large backbone (`Int4` cells): the presence vector, the cells
@@ -283,35 +306,28 @@ fn finalize(
     mask: usize,
     threshold: i32,
 ) -> BlastAaLookupTable<BackboneCell> {
-    let backbone_size = thin.chains.len();
-    let mut overflow_cells_needed = 0usize;
+    let mut backbone = thin.cells;
+    let mut spills = thin.spills;
+    let overflow_cells_needed = spills.iter().map(Vec::len).sum();
+    let mut overflow = Vec::with_capacity(overflow_cells_needed);
+    let mut pv = vec![0u32; (backbone.len() >> PV_ARRAY_BTS) + 1];
     let mut longest_chain = 0usize;
-    for chain in &thin.chains {
-        if chain.len() > AA_HITS_PER_CELL {
-            overflow_cells_needed += chain.len();
-        }
-        longest_chain = longest_chain.max(chain.len());
-    }
-    // Built through an iterator of this module (see `ThinBackbone`'s chains).
-    let mut backbone: Vec<BackboneCell> = (0..backbone_size)
-        .map(|_| BackboneCell::default())
-        .collect();
-    let mut pv = vec![0u32; (backbone_size >> PV_ARRAY_BTS) + 1];
-    let mut overflow = vec![0i32; overflow_cells_needed];
-    let mut overflow_cursor = 0usize;
-    for (i, chain) in thin.chains.into_iter().enumerate() {
-        if chain.is_empty() {
+    for (i, cell) in backbone.iter_mut().enumerate() {
+        if cell.num_used == 0 {
             continue;
         }
         pv[i >> PV_ARRAY_BTS] |= 1u32 << (i & PV_ARRAY_MASK);
-        backbone[i].num_used = chain.len() as i32;
-        if chain.len() <= AA_HITS_PER_CELL {
-            backbone[i].entries[..chain.len()].copy_from_slice(&chain);
-        } else {
-            backbone[i].set_cursor(overflow_cursor);
-            overflow[overflow_cursor..overflow_cursor + chain.len()].copy_from_slice(&chain);
-            overflow_cursor += chain.len();
+        let mut count = cell.num_used as usize;
+        if count > AA_HITS_PER_CELL {
+            // Spill creation order need not be key order. Drain by backbone
+            // index and release each chain once its final range is in place.
+            let chain = std::mem::take(&mut spills[cell.cursor()]);
+            count = chain.len();
+            cell.num_used = count as i32;
+            cell.set_cursor(overflow.len());
+            overflow.extend_from_slice(&chain);
         }
+        longest_chain = longest_chain.max(count);
     }
     BlastAaLookupTable {
         backbone: backbone.into(),

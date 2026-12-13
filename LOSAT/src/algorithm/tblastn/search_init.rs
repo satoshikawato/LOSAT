@@ -273,6 +273,47 @@ impl crate::algorithm::common::diag_entry::DiagTable for TbnPairRing<'_> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:554-574
+// The extension selects the context whose start is the last one at or before q.
+// For each block of 64 query positions, pack the context at the block start and
+// its last inclusive position within the block. A block with two or more inner
+// boundaries keeps the original binary search. One table per batch, at most
+// 32 bytes per query, including when a single sequence is extremely long.
+pub(super) fn context_blocks(offsets: &[i32], len: usize) -> Vec<u16> {
+    if !(2..=1024).contains(&offsets.len()) || offsets[0] != 0 {
+        return Vec::new();
+    }
+    let count = len.div_ceil(64).min(16 * offsets.len());
+    let mut blocks = Vec::with_capacity(count);
+    let mut index = 0;
+    for block in 0..count {
+        let start = (block * 64) as i32;
+        while offsets.get(index + 1).is_some_and(|&x| x <= start) {
+            index += 1;
+        }
+        let end = start + 64;
+        if offsets.get(index + 2).is_some_and(|&x| x < end) {
+            blocks.push(u16::MAX);
+        } else {
+            let next = offsets.get(index + 1).copied().unwrap_or(end).min(end);
+            blocks.push(((index as u16) << 6) | (next - start - 1) as u16);
+        }
+    }
+    blocks
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:554-574
+// A packed value equal to the escape marker also goes through the exact search.
+#[inline(always)]
+fn word_context(offsets: &[i32], blocks: &[u16], q: i32) -> usize {
+    match blocks.get((q as usize) >> 6) {
+        Some(&cell) if cell != u16::MAX => {
+            (cell >> 6) as usize + usize::from((q as u16 & 63) > (cell & 63))
+        }
+        _ => offsets.partition_point(|&offset| offset <= q) - 1,
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-547
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
 // XTwoHit is the two-hit pass of NCBI's word finder with its own diagonal array per (frame, chunk)
@@ -290,6 +331,7 @@ pub(super) struct XTwoHit<'a> {
     diagonals: Diagonals,
     pub query_sequence: &'a [u8],
     pub context_offsets: &'a [i32],
+    pub context_blocks: &'a [u16],
     pub x_dropoffs: &'a [i32],
     pub cutoff_scores: &'a [i32],
     pub matrix: ScoringMatrix,
@@ -507,6 +549,7 @@ impl<'a> XTwoHit<'a> {
             diagonals,
             query_sequence,
             context_offsets,
+            context_blocks: &[],
             x_dropoffs,
             cutoff_scores,
             matrix,
@@ -787,7 +830,7 @@ impl<'a> XTwoHit<'a> {
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-579:
             // Unsigned comparison matches NCBI's Uint4 query offset check when diff exceeds q.
-            let context = self.context_offsets.partition_point(|&offset| offset <= q) - 1;
+            let context = word_context(self.context_offsets, self.context_blocks, q);
             if (q.wrapping_sub(diff) as u32) < self.context_offsets[context] as u32 {
                 cell.set_last_hit(s.wrapping_add(diagonals.offset));
                 continue;

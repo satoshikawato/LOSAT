@@ -141,7 +141,8 @@ impl DirectWord {
     }
 }
 
-// The maximum and negative minimum of all prefix sums over eight
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+// The maximum prefix sum and maximum loss from a prior peak over eight
 // positions. A set bit means a canonical mismatch or a sentinel (-3 at
 // most). Everything else, even an ambiguous query letter, gets +1.
 const PREFIX: [(i32, i32); 256] = {
@@ -154,8 +155,9 @@ const PREFIX: [(i32, i32); 256] = {
             if score > table[mask].0 {
                 table[mask].0 = score;
             }
-            if -score > table[mask].1 {
-                table[mask].1 = -score;
+            let loss = table[mask].0 - score;
+            if loss > table[mask].1 {
+                table[mask].1 = loss;
             }
             j += 1;
         }
@@ -175,32 +177,90 @@ const UNPACK: [u32; 256] = {
     table
 };
 
-// Eight query letters and at least nine subject bases. BLASTNA codes
-// fit in four bits. Within each byte the additions set bit 4 for
-// (q != s), (q >= 4), and (q == 15), respectively, with no carries
-// between bytes. Gather one bit per byte in increasing position order.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+// Unpack the subject once per scanned word, independently of how many
+// query positions share that key. The third byte requires a ninth base.
 #[inline(always)]
-fn mismatches(query: &[u8], packed: &[u8], q: usize, s: usize) -> u8 {
-    const ONES: u64 = 0x0101_0101_0101_0101;
+fn bases_at(packed: &[u8], s: usize) -> u64 {
     let i = s / 4;
     let three = u32::from_be_bytes([0, packed[i], packed[i + 1], packed[i + 2]]);
     let pair = (three >> (8 - 2 * (s % 4))) as u16;
-    let bases =
-        u64::from(UNPACK[(pair >> 8) as usize]) | (u64::from(UNPACK[(pair & 255) as usize]) << 32);
+    u64::from(UNPACK[(pair >> 8) as usize]) | (u64::from(UNPACK[(pair & 255) as usize]) << 32)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+// The query has eight BLASTNA codes. The additions set bit 4 for
+// (q != s), (q >= 4), and (q == 15), with no carries between bytes.
+// Gather one bit per byte, in the order of the extension direction.
+#[inline(always)]
+fn mismatches<const LEFT: bool>(query: &[u8], q: usize, bases: u64) -> u8 {
+    const ONES: u64 = 0x0101_0101_0101_0101;
     let letters = u64::from_le_bytes(query[q..q + 8].try_into().unwrap());
     let bits =
         ((letters ^ bases) + 15 * ONES) & (!(letters + 12 * ONES) | (letters + ONES)) & (16 * ONES);
-    ((bits >> 4).wrapping_mul(0x0102_0408_1020_4080) >> 56) as u8
+    let gather = if LEFT {
+        0x8040_2010_0804_0201
+    } else {
+        0x0102_0408_1020_4080
+    };
+    ((bits >> 4).wrapping_mul(gather) >> 56) as u8
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+#[derive(Clone, Copy)]
+pub(crate) struct Flanks {
+    left: u64,
+    right: u64,
+    width: usize,
+}
+
+impl Flanks {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+    // The running sum after a reset is min(0, sum + cell), monotone
+    // in each cell. Its negative is the loss from the best prefix so
+    // far. If even the optimistic walk loses more than X, the real
+    // walk must stop there or sooner. X_current on the right can only
+    // tighten the test. The maximum prefix gains bound both scores.
+    // In the checked matrix range no live sum can overflow on a step.
+    #[inline(always)]
+    pub(crate) fn rejects(self, query: &[u8], q: usize, x: i32, cutoff: i32) -> bool {
+        if q < 8 || query.len().saturating_sub(q) < self.width + 8 {
+            return false;
+        }
+        let left = mismatches::<true>(query, q - 8, self.left);
+        let right = mismatches::<false>(query, q + self.width, self.right);
+        let (a, da) = PREFIX[left as usize];
+        let (b, db) = PREFIX[right as usize];
+        da.min(db) > x && self.width as i32 + a + b < cutoff
+    }
 }
 
 impl DirectWord {
-    /// A sufficient rejection proof for exact ungapped scoring, never
-    /// a replacement score. The running sum after resets is at most
-    /// the cumulative sum. If the latter's upper bound drops strictly
-    /// below -X, that direction must stop within eight steps. The
-    /// score it can add is at most the largest prefix sum. Rightward
-    /// X_current only tightens this test. With X in 0..24 and the
-    /// checked matrix range no step in these prefixes can overflow.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+    #[inline(always)]
+    pub(crate) fn flanks(
+        self,
+        packed: &[u8],
+        s: usize,
+        subject_len: usize,
+        x: i32,
+        cutoff: i32,
+    ) -> Option<Flanks> {
+        if !self.bounded
+            || !(0..24).contains(&x)
+            || cutoff <= self.score
+            || s < 8
+            || subject_len.saturating_sub(s) <= self.len + 8
+        {
+            return None;
+        }
+        Some(Flanks {
+            left: bases_at(packed, s - 8),
+            right: bases_at(packed, s + self.len),
+            width: self.len,
+        })
+    }
+
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn below_cutoff(
@@ -213,21 +273,8 @@ impl DirectWord {
         x: i32,
         cutoff: i32,
     ) -> bool {
-        if !self.bounded
-            || !(0..24).contains(&x)
-            || cutoff <= self.score
-            || q < 8
-            || s < 8
-            || query.len().saturating_sub(q) < self.len + 8
-            || subject_len.saturating_sub(s) <= self.len + 8
-        {
-            return false;
-        }
-        let left = mismatches(query, packed, q - 8, s - 8).reverse_bits();
-        let right = mismatches(query, packed, q + self.len, s + self.len);
-        let (a, da) = PREFIX[left as usize];
-        let (b, db) = PREFIX[right as usize];
-        da.min(db) > x && self.score + a + b < cutoff
+        self.flanks(packed, s, subject_len, x, cutoff)
+            .is_some_and(|flanks| flanks.rejects(query, q, x, cutoff))
     }
 }
 

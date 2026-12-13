@@ -352,3 +352,52 @@ fn packed_triplets_match_scalar_at_branch_free_range_limits() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
+// Compare to a vector per word, including all presence bits, the unused
+// cell slots and the final overflow order. The first spills arise in reverse
+// key order, and later hits revisit both inline and spilled chains.
+#[test]
+fn pssm_inline_build_preserves_every_cell_and_cursor() {
+    let mut table = ThinBackbone::new(3);
+    let mut expected = vec![Vec::new(); table.cells.len()];
+    let mut append = |word: [u8; 3], offset| {
+        let key = word.iter().fold(0usize, |k, &c| (k << 5) | usize::from(c));
+        expected[key].push(offset);
+        blast_lookup_add_word_hit(&mut table, 3, 5, &word, offset);
+    };
+    for i in 0..9 {
+        append([27; 3], i);
+        append([0; 3], i + 1);
+    }
+    let mut state = 771u32;
+    for _ in 0..16_384 {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let [a, b, c, _] = state.to_le_bytes();
+        append([a % 12, b % 16, c % 24], state as i32);
+    }
+    let result = table.finalize(24_000, 11);
+    let mut pv = vec![0u32; (expected.len() >> PV_ARRAY_BTS) + 1];
+    let mut overflow = Vec::new();
+    let mut longest = 0;
+    for (key, chain) in expected.iter().enumerate() {
+        let cell = &result.backbone[key];
+        assert_eq!(cell.num_used as usize, chain.len());
+        assert_eq!(result.get_hits(key), chain.as_slice());
+        longest = longest.max(chain.len());
+        if !chain.is_empty() {
+            pv[key >> PV_ARRAY_BTS] |= 1u32 << (key & PV_ARRAY_MASK);
+        }
+        let mut reference = BackboneCell::default();
+        if chain.len() > AA_HITS_PER_CELL {
+            reference.set_cursor(overflow.len());
+            overflow.extend_from_slice(chain);
+        } else {
+            reference.entries[..chain.len()].copy_from_slice(chain);
+        }
+        assert_eq!(cell.entries, reference.entries);
+    }
+    assert_eq!(result.pv, pv);
+    assert_eq!(result.overflow[..], overflow[..]);
+    assert_eq!(result.longest_chain as usize, longest);
+}

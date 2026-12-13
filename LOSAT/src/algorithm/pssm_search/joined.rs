@@ -312,16 +312,14 @@ impl<'a, R: PssmRows> JoinedPssm<'a, R> {
             };
             let coord = (q.wrapping_sub(s) & mask) as usize;
             let entry = &mut scratch.diagonals[base + coord];
-            // The same exact overlap and too-far updates as blastp's per-hit
-            // loop, only after checking its signed 31-bit range for the subject.
-            // Flagged entries and candidates still run the full diagonal test.
-            if UNIFORM {
-                let fast = XHitBf::in_range(offset, window, 3);
-                if fast.test(entry, fast.here(s)) {
-                    return;
-                }
-            }
-            if let Some((last, diff)) = x_test_hit(entry, s, offset, window, 3) {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
+            // The uniform scan checked the signed range once for every lane.
+            let pair = if UNIFORM {
+                super::triplet_hit(entry, s, offset, window)
+            } else {
+                x_test_hit(entry, s, offset, window, 3)
+            };
+            if let Some((last, diff)) = pair {
                 self.profiles[lane].extend_candidate(
                     &mut scratch.subjects[lane].init_hsps,
                     raw,

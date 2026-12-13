@@ -204,6 +204,76 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                     .unwrap_or(&[])
             };
 
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:828-841,900-941
+            // A one-hit direct table has no word extension. When every
+            // context has the same exact thresholds, its identity matters
+            // only for a saved hit. Keep the original hash updates even
+            // on rejected extensions: the negative insertion window can
+            // displace another diagonal in this bucket.
+            if let Some((drop, cutoff, _)) = scan.direct_thresholds {
+                if x_lv_ref && !timing_enabled && exact_ungapped && !matches_slice.is_empty() {
+                    let s = kmer_start;
+                    let offset = diag_offset as usize;
+                    let pos = s + offset;
+                    let start = pos as i32;
+                    let level = (pos + safe_k) as i32;
+                    let window = scan.diag_hash_window;
+                    let query = encoded_query_concat_blastna;
+                    let flanks = direct_word.flanks(search_seq_packed, s, s_len, drop, cutoff);
+                    for &q_off_1 in matches_slice {
+                        if q_off_1 == 0 {
+                            continue;
+                        }
+                        let q = q_off_1 as usize - 1;
+                        let diag = (s as isize - q as isize) as i32;
+                        let last = diag_hash
+                            .retrieve_below::<false>(diag, &x_lv_seeds, pos)
+                            .map_or(0, |entry| entry.0);
+                        if start < last {
+                            continue;
+                        }
+                        if !flanks.is_some_and(|f| f.rejects(query, q, drop, cutoff)) {
+                            let hit = extend_counted_from_word(
+                                query,
+                                search_seq_packed,
+                                q,
+                                s,
+                                s_len,
+                                drop,
+                                score_matrix,
+                                direct_word,
+                            );
+                            if hit.score >= cutoff {
+                                let idx = query_context_index.context_for_offset(q);
+                                let ctx = &query_contexts[idx];
+                                x_push_ungapped(
+                                    ungapped_hits,
+                                    UngappedHit::saved(idx as u32, ctx, q, s, &hit),
+                                );
+                                diag_hash.insert_plain(
+                                    diag,
+                                    (hit.s_start + hit.length + offset) as i32,
+                                    0,
+                                    true,
+                                    start,
+                                    window,
+                                );
+                                continue;
+                            }
+                        }
+                        diag_hash.insert_inl::<false>(
+                            diag,
+                            level,
+                            safe_k as i32,
+                            false,
+                            start,
+                            window,
+                        );
+                    }
+                    return;
+                }
+            }
+
             for &q_off_1 in matches_slice {
                 if debug_enabled {
                     *dbg_seeds_found += 1;

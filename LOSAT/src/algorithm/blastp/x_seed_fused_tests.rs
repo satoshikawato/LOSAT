@@ -562,7 +562,9 @@ fn the_masked_batch_equals_the_deferred_calls() {
     let size = 2048usize;
     let mask = (size - 1) as i32;
     let mut calls = 0;
-    for (window, word_size) in [(40, 3), (4, 3), (2, 2)] {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
+    // Cover the two-letter path with a full window as well as the overlap-only case.
+    for (window, word_size) in [(40, 3), (4, 3), (2, 2), (40, 2)] {
         for diag_offset in DIAG_OFFSETS {
             for n in HIT_COUNTS {
                 let test = XDiagTest {

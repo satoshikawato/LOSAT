@@ -641,6 +641,8 @@ const START_MASK: u32 = (1 << START_BITS) - 1;
 pub(super) struct ShortChains {
     directory: Vec<u32>,
     offsets: Vec<u16>,
+    // Inclusive upper bound of all relative offsets, checked during packing.
+    span: usize,
 }
 
 impl ShortChains {
@@ -685,7 +687,11 @@ impl ShortChains {
                 }
             }
         }
-        (count == offsets.len()).then_some(Self { directory, offsets })
+        (count == offsets.len()).then_some(Self {
+            directory,
+            offsets,
+            span: x_unit_span(group),
+        })
     }
 
     #[inline(always)]
@@ -719,6 +725,56 @@ fn short_hit<S: XInitSink, M: TbxScore, const SENT: usize>(
     };
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-606
+// Update only expired or reset cells. A candidate has s < old <= s + window - 3
+// and no flag, so keeps its original value until the extension. All other
+// outcomes are idempotent at the same s: a reset gives s + window, an overlap.
+#[inline(always)]
+fn flat_step(cell: &mut u16, s: u32, window: u32) -> bool {
+    let old = *cell;
+    *cell = if s >= u32::from(old & (SHORT_FLAG - 1)) {
+        (s + window) as u16
+    } else {
+        old
+    };
+    u32::from(old).wrapping_sub(s + 1) < window - 3
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-606
+// Two consecutive hits of one subject word share a single extension branch.
+// If either needs the ordinary per-hit body, replay both in their original
+// order. Non-candidate updates are idempotent, and candidate cells have not
+// changed. Even when the two offsets coincide, the first pass leaves either
+// the same candidate twice or an expired/overlapping/masked cell twice.
+// The second hit then sees the exact outcome of the first extension.
+//
+// SAFETY: every offset is strictly below diag.len(). The callback updates
+// just that diagonal, with the ordinary short_hit transition.
+#[inline(always)]
+unsafe fn flat_word(
+    offsets: &[u16],
+    diag: &mut [u16],
+    s: u32,
+    window: u32,
+    mut resolve: impl FnMut(&mut u16, u16),
+) {
+    let (pairs, tail) = offsets.as_chunks::<2>();
+    for &[a, b] in pairs {
+        // SAFETY: both offsets are in the caller's range. Each mutable
+        // borrow ends before the next, including when a == b.
+        let first = flat_step(unsafe { diag.get_unchecked_mut(usize::from(a)) }, s, window);
+        let second = flat_step(unsafe { diag.get_unchecked_mut(usize::from(b)) }, s, window);
+        if first | second {
+            resolve(&mut diag[usize::from(a)], a);
+            resolve(&mut diag[usize::from(b)], b);
+        }
+    }
+    if let Some(&last) = tail.first() {
+        resolve(&mut diag[usize::from(last)], last);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-130
 #[inline(never)]
 fn scan_flat<S: XInitSink, M: TbxScore, const SENT: usize>(
     chains: &ShortChains,
@@ -727,12 +783,23 @@ fn scan_flat<S: XInitSink, M: TbxScore, const SENT: usize>(
     diag: &mut [u16],
     sink: &mut S,
 ) {
+    assert!(diag.len() >= chains.span + h.subject.len());
     for (s, word) in h.subject.windows(3).enumerate() {
         let key = (usize::from(word[0]) << 10) | (usize::from(word[1]) << 5) | usize::from(word[2]);
         let shift = h.subject.len() - 1 - s;
-        for &offset in chains.hits(key) {
-            let cell = &mut diag[shift + usize::from(offset)];
-            short_hit::<S, M, SENT>(cell, q_min + u32::from(offset), s as u32, h, sink);
+        let s = s as u32;
+        // SAFETY: build checks each relative offset against span. The
+        // assertion above leaves at least span + 1 cells after this shift.
+        unsafe {
+            flat_word(
+                chains.hits(key),
+                &mut diag[shift..],
+                s,
+                h.window as u32,
+                |cell, offset| {
+                    short_hit::<S, M, SENT>(cell, q_min + u32::from(offset), s, h, sink);
+                },
+            );
         }
     }
 }

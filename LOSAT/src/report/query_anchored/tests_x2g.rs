@@ -75,8 +75,7 @@ fn subject_hsps_at(
     rows: &[(u32, u32, u32, u32, u32, i8, &str)],
     subject_offset: u64,
 ) -> Hsps {
-    let mut hsps = Hsps::of_translated_query();
-    hsps.set_query_length(query_len);
+    let mut hsps = Hsps::of_translated_query(query_len);
     let mut segments = Segments::default();
     for &(subject, qstart, qend, sstart, send, qframe, btop) in rows {
         let hit = hit(

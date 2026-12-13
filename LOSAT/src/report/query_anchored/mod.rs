@@ -166,9 +166,9 @@ pub(crate) struct Hsps {
     /// program's query's. A query row of `other_queries` has its own (`Hsps::hsp`).
     query_protein: bool,
     /// The length of the query's record (`GetBioseqLength` of the query's Bioseq) in a section of
-    /// a translated query (`set_query_length`), of which `s_GetFrame` takes the frame of a
-    /// minus-strand query row (`prepare_rows`); 0 in the other sections, whose query rows are
-    /// not of width 3 on the minus strand.
+    /// a translated query (given to `of_translated_query` and `of_translated_nucleotides`), of
+    /// which `s_GetFrame` takes the frame of a minus-strand query row (`prepare_rows`); 0 in the
+    /// other sections, whose query rows are not of width 3 on the minus strand.
     query_length: usize,
     /// Whether the subjects' Bioseqs are proteins as the program's are: each HSP's
     /// `Hsp::subject_protein` unless NCBI's scope finds another's (`subject_proteins`).
@@ -220,22 +220,28 @@ impl Hsps {
     }
 
     /// The HSPs of a section whose query is a nucleotide sequence translated against protein
-    /// subjects (BLASTX): grouped by the query's frame.
-    pub(crate) fn of_translated_query() -> Self {
+    /// subjects (BLASTX): grouped by the query's frame. `query_length` is the length of the
+    /// query's record, the one that its HSPs' rows are made in
+    /// (`seqalign::translated_row_segments`).
+    pub(crate) fn of_translated_query(query_length: usize) -> Self {
         Self {
             query_width: 3,
             query_protein: false,
+            query_length,
             ..Self::default()
         }
     }
 
     /// The HSPs of a section of nucleotide sequences translated on both sides (TBLASTX): grouped by
-    /// the query's frame and added with `fForceTranslation`.
-    pub(crate) fn of_translated_nucleotides() -> Self {
+    /// the query's frame and added with `fForceTranslation`. `query_length` is the length of the
+    /// query's record, the one that its HSPs' rows are made in
+    /// (`seqalign::translated_row_segments`).
+    pub(crate) fn of_translated_nucleotides(query_length: usize) -> Self {
         Self {
             query_width: 3,
             subject_width: 3,
             translate_nuc_to_nuc: true,
+            query_length,
             ..Self::of_nucleotides()
         }
     }
@@ -301,12 +307,6 @@ impl Hsps {
     /// Marks subject `subject` as the query's own Bioseq (`query_bioseq`).
     pub(crate) fn set_query_bioseq(&mut self, subject: u32) {
         self.query_bioseq = Some(subject);
-    }
-
-    /// Sets the length of the translated query's record (`query_length`): the one that its HSPs'
-    /// rows are made in (`seqalign::translated_row_segments`).
-    pub(crate) fn set_query_length(&mut self, length: usize) {
-        self.query_length = length;
     }
 
     /// Marks the query's Bioseq as not a protein (`other_queries`): a PSSM query of the molecule
@@ -1687,12 +1687,12 @@ struct RowData {
 /// length 0 of another frame (`HspStrands::no_widths`) or the BLASTP section's. A merge with
 /// `fPreserveRows` puts its first row on the plus strand; only one with `fForceTranslation`
 /// (BLASTX's minus frames, TBLASTX) can put it on the minus strand, where it is the frame of its
-/// last position (`GetSeqStop`) counted from the end of the query's record (`query_length`,
-/// `Hsps::set_query_length`): that of the HSP whose query row ends the row, also where it is not
-/// the group's (an HSP whose query row starts with a gap is in the group of the record's length,
-/// `HspStrands::master_frame`; `query_row_frame`). The subjects' masks have none (`Mask`), so
-/// `x_OutputSeq` (where `locFrame` equals `frame`) shows none on a subject's row of width 3
-/// (TBLASTN's, TBLASTX's).
+/// last position (`GetSeqStop`) counted from the end of the query's record (`query_length`, given
+/// to `Hsps::of_translated_query` and `Hsps::of_translated_nucleotides`): that of the HSP whose
+/// query row ends the row, also where it is not the group's (an HSP whose query row starts with a
+/// gap is in the group of the record's length, `HspStrands::master_frame`; `query_row_frame`). The
+/// subjects' masks have none (`Mask`), so `x_OutputSeq` (where `locFrame` equals `frame`) shows
+/// none on a subject's row of width 3 (TBLASTN's, TBLASTX's).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:483-489
 /// (`m_PositiveStrand` of the first row: `aln_mix::Mix::place`.)

@@ -4299,17 +4299,15 @@ pub(crate) fn blastx_section_hsps(
     ),
     is_query: impl Fn(u32) -> bool,
 ) -> super::query_anchored::Hsps {
-    let mut hsps = section_hsps(
-        super::query_anchored::Hsps::of_translated_query(),
+    // The query's record, in which `blastx_row_segments` makes each HSP's rows (the hits' own).
+    section_hsps(
+        super::query_anchored::Hsps::of_translated_query(group_query_length(group)),
         num_alignments,
         group,
         parsed,
         is_query,
         blastx_row_segments,
-    );
-    // The query's record, in which `blastx_row_segments` makes each HSP's rows (the hits' own).
-    hsps.set_query_length(group_query_length(group));
-    hsps
+    )
 }
 
 /// The Dense-seg segments of a BLASTX HSP, for its rows in outfmt 0 (`write_blastx_alignment`)
@@ -4541,16 +4539,14 @@ pub(crate) fn tblastx_section_hsps(
     is_query: impl Fn(u32) -> bool,
     query_length: usize,
 ) -> super::query_anchored::Hsps {
-    let mut hsps = section_hsps(
-        super::query_anchored::Hsps::of_translated_nucleotides(),
+    section_hsps(
+        super::query_anchored::Hsps::of_translated_nucleotides(query_length),
         num_alignments,
         group,
         parsed,
         is_query,
         |hit, segments| tblastx_row_segments(hit, query_length, segments),
-    );
-    hsps.set_query_length(query_length);
-    hsps
+    )
 }
 
 /// Whether the merge of the query-anchored section (`view`) of query `q_idx` of a BLASTP

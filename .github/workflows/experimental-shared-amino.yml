@@ -1,4 +1,4 @@
-name: Check formatting, serial WASI parity and the all-feature native build
+name: Compare shared amino-acid searches with NCBI, dev and round tiles
 on:
   push:
     branches: [experiment/shared-amino-20261213]
@@ -17,71 +17,204 @@ env:
   CASES_ROOT: experiments/joined_scans_20261212
   TRIAL_ROOT: experiments/round_tiles_20261213
 jobs:
-  wasi:
+  prepare:
     runs-on: ubuntu-22.04
-    timeout-minutes: 35
+    timeout-minutes: 40
+    outputs:
+      sha: ${{ steps.build.outputs.sha }}
+      alt: ${{ steps.platform.outputs.alt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a51a59352fa55ab4112f44683211acc736b8527c
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: baselines
+          path: bin
+          run-id: 49073503841
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: trial-losat
+          path: oldbin
+          run-id: 49082757223
+          github-token: ${{ github.token }}
+      - name: Check whether both previous binaries also run on Ubuntu 22.04
+        id: platform
+        run: |
+          alt=ubuntu-24.04
+          echo "41ab80eb030a501c70ddafca0087c9223ae90ee93ecdaa2e1206cf5e8be33dcc  bin/dev-losat" | sha256sum -c -
+          echo "925d1183372c4826b751177b41cfd11dab8ad2aa41f0440e4b05e28a6d1f29d6  oldbin/losat" | sha256sum -c -
+          chmod +x bin/dev-losat oldbin/losat
+          if bin/dev-losat blastn -version && oldbin/losat blastn -version && ls -d "$RUNNER_TOOL_CACHE"/Python/3.12.*/x64/bin; then
+            alt=ubuntu-22.04
+          fi
+          echo "alt=$alt" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Build release from the formatted source snapshot
+        id: build
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          rustc -Vv
+          cargo build --release --locked --manifest-path LOSAT/Cargo.toml --bin losat
+          sha256sum LOSAT/target/release/losat | tee digest.txt
+          echo "sha=$(cut -d ' ' -f1 digest.txt)" >> "$GITHUB_OUTPUT"
+          LOSAT/target/release/losat blastn -version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unified-losat
+          path: LOSAT/target/release/losat
+          retention-days: 7
+  compare:
+    needs: prepare
+    name: compare (${{ matrix.batch }})
+    runs-on: ${{ matrix.alternate && needs.prepare.outputs.alt || 'ubuntu-24.04' }}
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        include:
+          - {batch: tx, alternate: true, cases: 'large_tx fish_tx main_tx main_edge main_extra'}
+          - {batch: psi, alternate: false, cases: 'large_psi main_psi fish_psi'}
+          - {batch: delta, alternate: true, cases: 'large_delta main_delta large_ps main_ps'}
+          - {batch: p, alternate: false, cases: 'large_p main_p fish_p'}
+          - {batch: rps, alternate: true, cases: 'large_rps main_profiles large_rpst'}
+          - {batch: x, alternate: false, cases: 'large_x main_x large_xf main_xf'}
+          - {batch: wide, alternate: true, cases: 'diverse_rps diverse_rpst'}
+          - {batch: short, alternate: false, cases: 'large_short main_short fish_short fish_ps'}
+          - {batch: dna, alternate: true, cases: 'large_rm main_rm large_dc main_dc large_pf main_pf'}
+          - {batch: tn, alternate: false, cases: 'large_tn main_tn large_tf main_tf fish_tn'}
+          - {batch: dna2, alternate: true, cases: 'large_nucl main_nucl fish_nucl large_mega main_mega fish_mega'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+          sparse-checkout: |
+            experiments/joined_scans_20261212
+            experiments/round_tiles_20261213
+            experiments/shared_amino_20261213
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: contains(matrix.cases, 'fish_')
         with:
-          toolchain: 1.92.0
-          targets: wasm32-wasip1
-          components: rustfmt, clippy
-      - name: Check the formatted tree and lint both native and test paths
-        run: |
-          cargo fmt --manifest-path LOSAT/Cargo.toml -- --check
-          cargo clippy --manifest-path LOSAT/Cargo.toml --all-features --all-targets --locked -- -D warnings
-          ls -d "$RUNNER_TOOL_CACHE"/Python/3.12.*/x64/bin | sort -V | tail -1 >> "$GITHUB_PATH"
+          name: ensembl-113
+          path: reference
+          run-id: 49073503841
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: baselines
+          path: bin
+          run-id: 49073503841
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: trial-losat
+          path: oldbin
+          run-id: 49082757223
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unified-losat
+          path: bin
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ${{ runner.temp }}/ncbi.tar.gz
           key: large-search-oracle-20261212-3888112d
-      - name: Prepare the external reference
-        run: bash experiments/joined_scans_20261212/oracle.sh
-      - name: Build serial command WASI for untimed comparisons
+      - name: Verify and record the four builds
+        run: |
+          set -euo pipefail
+          if grep -q '^VERSION_ID="22.04"$' /etc/os-release; then
+            ls -d "$RUNNER_TOOL_CACHE"/Python/3.12.*/x64/bin | sort -V | tail -1 >> "$GITHUB_PATH"
+          fi
+          mkdir evidence
+          cp oldbin/losat bin/previous
+          chmod +x bin/losat bin/dev-losat bin/previous
+          echo "41ab80eb030a501c70ddafca0087c9223ae90ee93ecdaa2e1206cf5e8be33dcc  bin/dev-losat" | sha256sum -c -
+          echo "925d1183372c4826b751177b41cfd11dab8ad2aa41f0440e4b05e28a6d1f29d6  bin/previous" | sha256sum -c -
+          echo "${{ needs.prepare.outputs.sha }}  bin/losat" | sha256sum -c -
+          bash "$CASES_ROOT/oracle.sh" | tee evidence/oracle.txt
+          { echo "dev b86a9f5e6cc8a45364b72d080e2947888c995a67"; echo "candidate a51a59352fa55ab4112f44683211acc736b8527c"; echo "previous 8b4976e3c2be1edefd49eebe2972a6c5eaedd9b9"; sha256sum bin/*; lscpu; uname -a; python3 -V; free -h; nproc; } | tee evidence/machine.txt
+      - name: Warm up then rotate four arms, check single-thread oracle separately
         env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
-          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+          CASES: ${{ matrix.cases }}
         run: |
-          cargo build --locked --manifest-path LOSAT/Cargo.toml --bin losat --target wasm32-wasip1 --no-default-features --features no-web-abi-v1
-          sha256sum LOSAT/target/wasm32-wasip1/debug/losat.wasm
-      - name: Run fixed mixed-length inputs with one thread
-        run: |
-          set -eu
-          node -v
-          export WASM="$PWD/LOSAT/target/wasm32-wasip1/debug/losat.wasm"
-          cat >launch.cjs <<'JS'
-          const { WASI } = require('node:wasi');
-          const args = ['losat', ...process.argv.slice(2)];
-          const wasi = new WASI({version:'preview1',args,env:{},preopens:{'.':process.cwd()},returnOnExit:true});
-          const m = new WebAssembly.Module(require('node:fs').readFileSync(process.env.WASM));
-          process.exitCode = wasi.start(new WebAssembly.Instance(m,{wasi_snapshot_preview1:wasi.wasiImport}));
-          JS
-          PYTHONPATH=experiments/joined_scans_20261212 python3 - <<'PY'
-          import hashlib,subprocess
-          from pathlib import Path
-          from edges import generate
-          d=Path('test_wasm').resolve()
-          d.mkdir()
-          generate(d)
-          count=0
-          for spec in [
-              'blastn -task blastn-short -query short.fa -db direct',
-              'blastn -task blastn -query dna.fa -db direct',
-              'blastp -task blastp-short -query peptides.fa -db ref',
-              'blastp -task blastp -query iter.fa -db ref',
-              'tblastn -query iter.fa -db translated',
-              'tblastx -query x.fa -db translated',
-              'psiblast -num_iterations 3 -query iter.fa -db ref',
-          ]:
-              flags=spec.split()+['-outfmt','6','-evalue','0.001','-num_threads','1']
-              a=subprocess.run(flags,cwd=d,capture_output=True,check=True)
-              b=subprocess.run(['node','../launch.cjs',*flags],cwd=d,capture_output=True,timeout=180)
-              same=b.returncode==0 and a.stdout==b.stdout and len(a.stdout)>0
-              print('WASI',spec,same,len(a.stdout.splitlines()),hashlib.sha256(a.stdout).hexdigest(),hashlib.sha256(b.stdout).hexdigest())
-              if not same: print(b.stderr.decode(errors='replace')[:600])
-              count+=int(same)
-          assert count==7
+          set -euo pipefail
+          export TRIAL_ROOT="$GITHUB_WORKSPACE/$TRIAL_ROOT"
+          export CASES_ROOT="$GITHUB_WORKSPACE/$CASES_ROOT"
+          function run_condition() (
+          set -euo pipefail
+          export BENCH_SERIES="${1%%_*}"
+          GROUP="${1#*_}"
+          mkdir -p "$1/evidence"
+          cd "$1"
+          ln -s "$GITHUB_WORKSPACE/bin" bin
+          if [[ "$BENCH_SERIES" = fish ]]; then ln -s "$GITHUB_WORKSPACE/reference" reference; fi
+          python3 -V
+          uptime
+          if [ "$GROUP" = edge ]; then
+            python3 -u "$CASES_ROOT/edges.py"
+            python3 -u "$TRIAL_ROOT/rounds.py"
+            python3 -u "$GITHUB_WORKSPACE/experiments/shared_amino_20261213/checkpoints.py"
+            exit 0
+          fi
+          if [[ "$BENCH_SERIES" = diverse ]]; then export BENCH_SERIES=large PROFILE_VARIANTS=wide; fi
+          if [[ "$BENCH_SERIES" = fish ]]; then
+            python3 "$TRIAL_ROOT/reference.py" "$GROUP" data
+            cases="$GROUP"
+          else
+          case "$GROUP" in
+            profiles)
+              python3 "$CASES_ROOT/inputs.py" tpssm data
+              python3 "$CASES_ROOT/profile_inputs.py" data
+              cases="rps,rpst"
+              ;;
+            extra)
+              python3 "$CASES_ROOT/inputs.py" tpssm data
+              PROFILE_COUNT=64 python3 "$CASES_ROOT/profile_inputs.py" data
+              cases="phi,pssm,msa,tpssm"
+              ;;
+            rps|rpst)
+              python3 "$CASES_ROOT/inputs.py" tpssm data
+              PROFILE_COUNT=12800 python3 "$CASES_ROOT/profile_inputs.py" data
+              cases="$GROUP"
+              ;;
+            delta)
+              python3 "$CASES_ROOT/inputs.py" tpssm data
+              PROFILE_VOLUME=20000 PROFILE_COUNT=6400 python3 "$CASES_ROOT/profile_inputs.py" data
+              test -s data/profiledb.rps
+              cases="delta"
+              ;;
+            *) python3 "$CASES_ROOT/inputs.py" "$GROUP" data; cases="$GROUP" ;;
+          esac
+          fi
+          makeblastdb -version | tee evidence/db-builder.txt
+          python3 - <<'PY'
+          import json, pathlib
+          for f in sorted(pathlib.Path("data").glob("*.json")):
+              src = json.loads(f.read_text())
+              for name, obj in src.items():
+                  print("PREP", f.name, name, json.dumps(obj, separators=(",",":")))
           PY
+          flock "$RUNNER_TEMP/oracle.lock" python3 -u "$TRIAL_ROOT/run.py" "$cases"
+          case "$GROUP" in
+            tx|psi|rps|rpst|xf|ps|delta|p|tn|x) python3 -u "$GITHUB_WORKSPACE/experiments/shared_amino_20261213/phase.py" "$GROUP" ;;
+          esac
+          )
+          for item in $CASES; do
+            echo "CONDITION $item"
+            run_condition "$item"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: data-${{ matrix.batch }}
+          path: |
+            evidence/
+            */evidence/
+          if-no-files-found: warn
+          retention-days: 7

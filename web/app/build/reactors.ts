@@ -7,6 +7,7 @@
 // build has no engine (ENGINE_ASSETS is null) and the application uses the FakeEngine, with its
 // banner (web/AGENTS.md rule 7).
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { REACTOR_KINDS, REACTORS_ENV, readReactors, type ReactorBytes } from '../../packages/losat/build/reactors.ts';
 
@@ -14,6 +15,12 @@ export { REACTORS_ENV };
 
 const VIRTUAL_ID = 'virtual:losat-engine';
 const RESOLVED_ID = `\0${VIRTUAL_ID}`;
+const VIRTUAL_FAKE_ENGINE_ID = 'virtual:losat-fake-engine';
+const RESOLVED_FAKE_ENGINE_ID = `\0${VIRTUAL_FAKE_ENGINE_ID}`;
+const VIRTUAL_FAKE_DATA_ID = 'virtual:losat-fake-data';
+const RESOLVED_FAKE_DATA_ID = `\0${VIRTUAL_FAKE_DATA_ID}`;
+const FAKE_ENGINE_MODULE = fileURLToPath(new URL('../src/infra/fake/fake-engine.ts', import.meta.url));
+const FAKE_FASTA_MODULE = fileURLToPath(new URL('../src/infra/fake/fake-fasta.ts', import.meta.url));
 const NAMES = REACTOR_KINDS;
 
 export interface ReactorFile extends ReactorBytes {
@@ -56,11 +63,25 @@ export function losatEngine(options: { readonly reactors?: Reactors | undefined;
       building = config.command === 'build';
     },
     resolveId(id) {
-      return id === VIRTUAL_ID ? RESOLVED_ID : undefined;
+      if (id === VIRTUAL_ID) return RESOLVED_ID;
+      if (id === VIRTUAL_FAKE_ENGINE_ID) return RESOLVED_FAKE_ENGINE_ID;
+      if (id === VIRTUAL_FAKE_DATA_ID) return RESOLVED_FAKE_DATA_ID;
+      return undefined;
     },
     load(id) {
+      if (id === RESOLVED_FAKE_ENGINE_ID) {
+        if (reactors !== undefined) return 'export const createFakeEngine = null;\n';
+        return `import { FakeEngine } from ${JSON.stringify(FAKE_ENGINE_MODULE)};\nexport const createFakeEngine = (options) => new FakeEngine(options);\n`;
+      }
+      if (id === RESOLVED_FAKE_DATA_ID) {
+        if (reactors !== undefined) return 'export const createFakeDataParts = null;\n';
+        return (
+          `import { FakeInputChecker, FakeScanner } from ${JSON.stringify(FAKE_FASTA_MODULE)};\n` +
+          'export const createFakeDataParts = () => ({ scanner: new FakeScanner(), checker: new FakeInputChecker() });\n'
+        );
+      }
       if (id !== RESOLVED_ID) return undefined;
-      if (reactors === undefined) return 'export const ENGINE_ASSETS = null;\n';
+      if (reactors === undefined) return 'export const HAS_ENGINE_ASSETS = false;\nexport const ENGINE_ASSETS = null;\n';
       const asset = (file: ReactorFile) => ({
         url: `${base}${file.name}`,
         sha256: file.sha256,
@@ -69,7 +90,7 @@ export function losatEngine(options: { readonly reactors?: Reactors | undefined;
         ...(file.transform === undefined ? {} : { transform: file.transform }),
       });
       const assets = { serial: asset(reactors.serial), threads: asset(reactors.threads) };
-      return `export const ENGINE_ASSETS = Object.freeze(${JSON.stringify(assets)});\n`;
+      return `export const HAS_ENGINE_ASSETS = true;\nexport const ENGINE_ASSETS = Object.freeze(${JSON.stringify(assets)});\n`;
     },
     buildStart() {
       if (!emit || !building || reactors === undefined) return;

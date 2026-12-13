@@ -1,6 +1,6 @@
 // Composition root: the only module that chooses implementations for the ports.
-import { ENGINE_ASSETS } from 'virtual:losat-engine';
-import { VERIFICATION_TABLE } from 'virtual:losat-verification';
+import { ENGINE_ASSETS, HAS_ENGINE_ASSETS } from 'virtual:losat-engine';
+import { createFakeEngine } from 'virtual:losat-fake-engine';
 import { engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
 import type { EngineGateway, ToolEngine } from 'losat/ports';
 import { CUSTOM_OUTPUT } from 'losat/domain';
@@ -29,7 +29,6 @@ import { BrowserFileDownloader } from './infra/browser/example-downloader';
 import { browserPage } from './infra/browser/page';
 import { browserDownloader, browserFileSaver } from './infra/browser/platform';
 import { startDataWorker } from './infra/data-worker/gateway';
-import { FakeEngine } from './infra/fake/fake-engine';
 
 export interface App {
   readonly coordinator: Coordinator;
@@ -76,21 +75,19 @@ export function createApp(options: AppOptions = {}): App {
   let dataWorkerEnd: (error: Error) => void = () => undefined;
   const dataWorkerEnded = new Promise<Error>((resolve) => (dataWorkerEnd = resolve));
   const data = startDataWorker((error) => dataWorkerEnd(error));
-  const engine: EngineGateway & ToolEngine =
-    ENGINE_ASSETS === null
-      ? new FakeEngine({ phaseDelayMs: 50 })
-      : new WasmEngine({
-          assets: ENGINE_ASSETS,
-          control: data,
-          ...(options.renewal === undefined ? {} : { renewal: options.renewal }),
-          ...(options.onRuntimeEnd === undefined ? {} : { onRuntimeEnd: options.onRuntimeEnd }),
-        });
+  const engine: EngineGateway & ToolEngine = HAS_ENGINE_ASSETS
+    ? new WasmEngine({
+        assets: ENGINE_ASSETS!,
+        control: data,
+        ...(options.renewal === undefined ? {} : { renewal: options.renewal }),
+        ...(options.onRuntimeEnd === undefined ? {} : { onRuntimeEnd: options.onRuntimeEnd }),
+      })
+    : createFakeEngine!({ phaseDelayMs: 50 });
   const sessionFiles = new SessionFiles((token) => void data.dropSessionFile(token).catch(() => undefined));
   const countsLocks = browserCountsLocks();
-  const toolRuntime =
-    ENGINE_ASSETS === null
-      ? { path: 'fake' as const, engineBuild: 'fake-engine' }
-      : { path: 'serial' as const, engineBuild: engineBuildName('serial', ENGINE_ASSETS.serial) };
+  const toolRuntime = HAS_ENGINE_ASSETS
+    ? { path: 'serial' as const, engineBuild: engineBuildName('serial', ENGINE_ASSETS!.serial) }
+    : { path: 'fake' as const, engineBuild: 'fake-engine' };
   const coordinator = new Coordinator({
     engine,
     data,
@@ -174,7 +171,7 @@ export function createApp(options: AppOptions = {}): App {
     describe: (program) => engine.describe(program),
     describeTool: (tool) => engine.describeTool(tool),
     runs: coordinator.state,
-    verification: VERIFICATION_TABLE,
+    verification: () => import('virtual:losat-verification').then((module) => module.VERIFICATION_TABLE),
   });
   const attention = new Attention({
     page: browserPage,
@@ -198,6 +195,6 @@ export function createApp(options: AppOptions = {}): App {
     results,
     attention,
     availability,
-    usesFakeEngine: ENGINE_ASSETS === null,
+    usesFakeEngine: !HAS_ENGINE_ASSETS,
   };
 }

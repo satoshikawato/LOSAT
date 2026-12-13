@@ -1,5 +1,33 @@
+<script lang="ts">
+import { PROGRAM_INPUTS, type ProgramId, type SequenceKind } from 'losat/domain';
+
+/**
+ * The Search program for a made database of `kind`: preserves `current` when it already searches that
+ * molecule kind (`blastn`/`tblastn`/`tblastx` for nucleotide, `blastp`/`blastx`/`psiblast` for protein)
+ * and otherwise switches to `blastn` or `blastp`.
+ */
+export function programForDatabase(current: ProgramId, kind: SequenceKind): ProgramId {
+  if (PROGRAM_INPUTS[current].subject === kind) return current;
+  return kind === 'nucleotide' ? 'blastn' : 'blastp';
+}
+</script>
+
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watchEffect, type Ref } from 'vue';
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  shallowRef,
+  useId,
+  watch,
+  watchEffect,
+  type Component,
+  type Ref,
+} from 'vue';
 import { holdsResults, type Attention } from '../application/attention';
 import { withRemedy, type Availability } from '../application/availability';
 import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
@@ -13,20 +41,40 @@ import type { MaskingDraft } from '../application/masking-draft';
 import type { ResultsBrowser } from '../application/results';
 import type { ToolDraft } from '../application/tool-draft';
 import { useStore } from './useStore';
-import FormatArchivePanel from './FormatArchivePanel.vue';
 import LiveAnnouncer from './LiveAnnouncer.vue';
 import LosatLogo from './LosatLogo.vue';
-import MakeblastdbPanel from './MakeblastdbPanel.vue';
-import MaskingPanel from './MaskingPanel.vue';
+import type MakeblastdbPanelComponent from './MakeblastdbPanel.vue';
 import { holdWhilePressed } from './press-hold';
-import ResultsPanel, { type ResultsView } from './ResultsPanel.vue';
+import type ResultsPanelComponent from './ResultsPanel.vue';
+import type { ResultsView } from './ResultsPanel.vue';
 import ResumeNotice from './ResumeNotice.vue';
 import SearchPanel from './SearchPanel.vue';
 import { useRunAnnouncements } from './run-announcements';
-import StorageStatus from './StorageStatus.vue';
+import StorageStatus, { hasStorageNotice } from './StorageStatus.vue';
 import { tabNavigation, type MainTab } from './tab-history';
 import TabList from './TabList.vue';
-import WindowMaskerPanel from './WindowMaskerPanel.vue';
+
+function makeAsyncPanel<T extends Component>(loader: () => Promise<T | { default: T }>) {
+  const failed = ref(false);
+  const component = defineAsyncComponent(async () => {
+    failed.value = false;
+    try {
+      return await loader();
+    } catch (error) {
+      failed.value = true;
+      throw error;
+    }
+  });
+  return { component, failed };
+}
+
+const resultsAsync = makeAsyncPanel(() => import('./ResultsPanel.vue'));
+const ResultsPanel = resultsAsync.component;
+const WindowMaskerPanel = defineAsyncComponent(() => import('./WindowMaskerPanel.vue'));
+const MaskingPanel = defineAsyncComponent(() => import('./MaskingPanel.vue'));
+const makeblastdbAsync = makeAsyncPanel(() => import('./MakeblastdbPanel.vue'));
+const MakeblastdbPanel = makeblastdbAsync.component;
+const FormatArchivePanel = defineAsyncComponent(() => import('./FormatArchivePanel.vue'));
 
 const props = defineProps<{
   coordinator: Coordinator;
@@ -99,9 +147,13 @@ const toolTab = computed<ToolTab>({
     tab.value = value;
   },
 });
+const storageNoticeVisible = computed(() => hasStorageNotice(state.value.storage));
+/** Tool tabs opened at least once: unvisited panels are neither fetched nor mounted at startup. */
+const visitedTools = reactive(new Set<ToolTab>());
 // Load tool `-xmlhelp` descriptions (and saved counts) lazily on the first visit to each tool tab
 // so startup on Search does not issue extra worker calls.
 watchEffect(() => {
+  if (isToolTab(shown.value)) visitedTools.add(shown.value);
   if (shown.value === 'windowmasker') {
     props.toolDraft.ensureLoaded();
     props.counts.refreshList();
@@ -114,8 +166,57 @@ watchEffect(() => {
   }
 });
 const searchPanel = ref<InstanceType<typeof SearchPanel>>();
-const makeblastdbPanel = ref<InstanceType<typeof MakeblastdbPanel>>();
-const resultsPanel = ref<InstanceType<typeof ResultsPanel>>();
+const makeblastdbPanel = ref<InstanceType<typeof MakeblastdbPanelComponent>>();
+const resultsPanel = ref<InstanceType<typeof ResultsPanelComponent>>();
+const pendingRefStops = new Set<() => void>();
+let unmounted = false;
+
+const hasShowHeading = (
+  instance: InstanceType<typeof ResultsPanelComponent> | undefined,
+): instance is InstanceType<typeof ResultsPanelComponent> =>
+  typeof (instance as { showHeading?: unknown } | undefined)?.showHeading === 'function';
+
+const hasShowMessagesAtTop = (
+  instance: InstanceType<typeof MakeblastdbPanelComponent> | undefined,
+): instance is InstanceType<typeof MakeblastdbPanelComponent> =>
+  typeof (instance as { showMessagesAtTop?: unknown } | undefined)?.showMessagesAtTop === 'function';
+
+/**
+ * Waits until an async panel's inner component has mounted and exposed its methods (before its
+ * chunk resolves, Vue's template ref points to AsyncComponentWrapper's empty proxy).
+ */
+async function whenRefReady<T>(
+  target: Ref<T | undefined>,
+  isReady: (instance: T | undefined) => instance is T,
+  stillValid: () => boolean,
+  failed: Ref<boolean>,
+): Promise<T | undefined> {
+  await nextTick();
+  if (unmounted || !stillValid() || failed.value) return undefined;
+  if (isReady(target.value)) return target.value;
+  return new Promise<T | undefined>((resolve) => {
+    let stop: (() => void) | undefined;
+    let settled = false;
+    const finish = (value: T | undefined) => {
+      if (settled) return;
+      settled = true;
+      pendingRefStops.delete(cancel);
+      stop?.();
+      resolve(value);
+    };
+    const cancel = () => finish(undefined);
+    pendingRefStops.add(cancel);
+    stop = watch(
+      [target, stillValid, failed],
+      ([instance, valid, isFailed]) => {
+        if (unmounted || !valid || isFailed) finish(undefined);
+        else if (isReady(instance)) finish(instance);
+      },
+      { flush: 'post', immediate: true },
+    );
+    if (settled) stop();
+  });
+}
 const mainTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 const toolTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 /** Search, Results, and Tools (with sub-tabs for WindowMasker, Masking, makeblastdb, and Format Archive): tabs, each with its panel (WA2-AX-12). */
@@ -143,8 +244,8 @@ const resultsView = ref<ResultsView>('hits');
 async function openResults(runId: string): Promise<void> {
   tab.value = 'results';
   void props.results.open(runId);
-  await nextTick();
-  resultsPanel.value?.showHeading();
+  const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsAsync.failed);
+  panel?.showHeading();
 }
 
 /**
@@ -214,10 +315,13 @@ async function formatArchiveFromRun(entry: SessionArchiveEntry): Promise<void> {
 
 /**
  * "Use as Database (-db)" on a makeblastdb run's database: Search with the run's files as the database folder, the
- * database selected, in BLASTN for a nucleotide database and BLASTP for a protein one (line WW, WW4b2).
+ * database selected, keeping the current program if it searches that molecule kind and otherwise switching to BLASTN
+ * (nucleotide) or BLASTP (protein) (line WW, WW4b2).
  */
 async function useAsDatabase(made: MadeDatabase): Promise<void> {
-  props.draft.setProgram(made.kind === 'nucleotide' ? 'blastn' : 'blastp');
+  const currentProgram = props.draft.state.get().program;
+  const targetProgram = programForDatabase(currentProgram, made.kind);
+  if (targetProgram !== currentProgram) props.draft.setProgram(targetProgram);
   tab.value = 'search';
   await props.draft.setSubjectDatabaseFiles(made.files, made.names, { madeBy: made.runNumber });
   await nextTick();
@@ -236,9 +340,11 @@ async function useAsRepeatsDatabase(made: MadeDatabase): Promise<void> {
 /** "Use as -mask_data in makeblastdb" on a masking run's mask data: the file joins makeblastdb's `-mask_data`. */
 async function useAsMaskData(data: MaskDataHandover): Promise<void> {
   props.makeblastdbDraft.addMaskData(data.file, data.name, data.origin);
-  makeblastdbPanel.value?.showMessagesAtTop();
+  if (hasShowMessagesAtTop(makeblastdbPanel.value)) makeblastdbPanel.value.showMessagesAtTop();
   tab.value = 'makeblastdb';
   await toolFromTop();
+  const panel = await whenRefReady(makeblastdbPanel, hasShowMessagesAtTop, () => shown.value === 'makeblastdb', makeblastdbAsync.failed);
+  panel?.showMessagesAtTop();
 }
 
 /**
@@ -257,7 +363,8 @@ async function arrived(): Promise<void> {
   if (isToolTab(next)) lastTool.value = next;
   await nextTick();
   if (next === 'results') {
-    resultsPanel.value?.showHeading();
+    const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsAsync.failed);
+    panel?.showHeading();
     return;
   }
   const saved = forms[next];
@@ -313,6 +420,8 @@ onMounted(() => {
   );
 });
 onUnmounted(() => {
+  unmounted = true;
+  for (const cancel of [...pendingRefStops]) cancel();
   window.removeEventListener('dragover', keep);
   window.removeEventListener('drop', keep);
   window.removeEventListener('popstate', onPopState);
@@ -325,11 +434,13 @@ onUnmounted(() => {
     <h1><LosatLogo /><span class="visually-hidden">LOSAT</span></h1>
     <span class="tagline">A miniaturized reimplementation of NCBI BLAST algorithm</span>
   </header>
-  <p v-if="usesFakeEngine" class="banner" data-testid="fake-engine-banner">
-    Development build: a fake engine is in use. Outputs are not search results.
-  </p>
-  <p v-if="unavailableShown" class="error unavailable" role="alert" data-testid="losat-unavailable">{{ unavailableShown }}</p>
-  <ResumeNotice v-if="resumeShown" :report="resumeShown" @dismiss="dismissResume" />
+  <div v-if="usesFakeEngine || unavailableShown || resumeShown" role="region" aria-label="System notices">
+    <p v-if="usesFakeEngine" class="banner" data-testid="fake-engine-banner">
+      Development build: a fake engine is in use. Outputs are not search results.
+    </p>
+    <p v-if="unavailableShown" class="error unavailable" role="alert" data-testid="losat-unavailable">{{ unavailableShown }}</p>
+    <ResumeNotice v-if="resumeShown" :report="resumeShown" @dismiss="dismissResume" />
+  </div>
   <!-- The tabs stay in the page's navigation landmark, which they were before they were tabs (WA2-AX-12). -->
   <nav aria-label="Main">
     <TabList ref="mainTabs" v-model="topTab" class="main-tabs" label="Main" :tabs="MAIN_TABS" />
@@ -383,6 +494,7 @@ onUnmounted(() => {
       >
         <TabList ref="toolTabs" v-model="toolTab" class="tool-tabs" label="Tools" :tabs="TOOL_TABS" />
         <WindowMaskerPanel
+          v-if="visitedTools.has('windowmasker')"
           v-show="tab === 'windowmasker'"
           :id="TOOL_TABS[0].panel"
           role="tabpanel"
@@ -393,6 +505,7 @@ onUnmounted(() => {
           @submitted="openResults"
         />
         <MaskingPanel
+          v-if="visitedTools.has('masking')"
           v-show="tab === 'masking'"
           :id="TOOL_TABS[1].panel"
           role="tabpanel"
@@ -401,6 +514,7 @@ onUnmounted(() => {
           @submitted="openResults"
         />
         <MakeblastdbPanel
+          v-if="visitedTools.has('makeblastdb')"
           v-show="tab === 'makeblastdb'"
           :id="TOOL_TABS[2].panel"
           ref="makeblastdbPanel"
@@ -411,6 +525,7 @@ onUnmounted(() => {
           @submitted="openResults"
         />
         <FormatArchivePanel
+          v-if="visitedTools.has('blast_formatter')"
           v-show="tab === 'blast_formatter'"
           :id="TOOL_TABS[3].panel"
           role="tabpanel"
@@ -422,9 +537,12 @@ onUnmounted(() => {
       </div>
     </section>
     <!-- Under the page: the storage's warnings, when there are any (design §3.4). -->
-    <aside class="notes">
+    <aside v-if="storageNoticeVisible" class="notes" aria-label="Storage notices">
       <StorageStatus :storage="state.storage" />
     </aside>
+    <div v-else hidden>
+      <StorageStatus :storage="state.storage" />
+    </div>
   </main>
   <LiveAnnouncer />
 </template>

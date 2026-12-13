@@ -1,6 +1,15 @@
+<script lang="ts">
+import type { StorageInfo } from '../ports/data';
+
+/** Whether the storage has a user-visible warning to show in the Storage notices landmark. */
+export function hasStorageNotice(storage: StorageInfo | undefined): boolean {
+  return Boolean(storage?.fallbackReason || storage?.cleanup.state === 'unavailable');
+}
+</script>
+
 <script setup lang="ts">
 import { computed } from 'vue';
-import { MEMORY_RESULTS_CAPACITY, type StorageInfo } from '../ports/data';
+import { MEMORY_RESULTS_CAPACITY } from '../ports/data';
 
 const props = defineProps<{ storage: StorageInfo | undefined }>();
 

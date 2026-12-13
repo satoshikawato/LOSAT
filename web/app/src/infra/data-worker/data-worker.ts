@@ -6,7 +6,8 @@
 // engine's describe/start/validate (web/packages/losat/src/infra/reactor/control.ts); the inflation of compressed sources
 // and of downloaded Example sets (the package's src/infra/reactor/inflater.ts) runs on an instance of its own
 // for each file, dropped at its end. This module is the worker's composition root.
-import { ENGINE_ASSETS } from 'virtual:losat-engine';
+import { ENGINE_ASSETS, HAS_ENGINE_ASSETS } from 'virtual:losat-engine';
+import { createFakeDataParts } from 'virtual:losat-fake-data';
 import {
   instantiateSerial,
   loadReactor,
@@ -29,7 +30,6 @@ import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
 import { beginDataSession, type SessionLocks } from '../data/session';
-import { FakeInputChecker, FakeScanner } from '../fake/fake-fasta';
 import type { RpcEndpoint } from './rpc';
 import { serveDataWorker } from './serve';
 
@@ -41,22 +41,8 @@ let inflater: FileInflater;
 let whole: WholeFileInflater;
 let checker: InputChecker;
 let control: EngineControl & ToolControl;
-if (ENGINE_ASSETS === null) {
-  // A build without the engine (build/reactors.ts): the development build's fakes. Without the
-  // engine's decoders every source is read as it is, whatever its name, and a downloaded Example
-  // set that is compressed cannot be read.
-  scanner = new FakeScanner();
-  inflater = { open: async () => undefined };
-  whole = { inflateFile: () => Promise.reject(new Error('this build has no engine')) };
-  checker = new FakeInputChecker();
-  control = {
-    describe: () => Promise.reject(new Error('this build has no engine')),
-    describeTool: () => Promise.reject(new Error('this build has no engine')),
-    start: () => Promise.reject(new Error('this build has no engine')),
-    validate: () => Promise.reject(new Error('this build has no engine')),
-  };
-} else {
-  const serial = ENGINE_ASSETS.serial;
+if (HAS_ENGINE_ASSETS) {
+  const serial = ENGINE_ASSETS!.serial;
   let compiled: Promise<WebAssembly.Module> | undefined;
   const module = () => {
     if (compiled === undefined) {
@@ -82,6 +68,21 @@ if (ENGINE_ASSETS === null) {
   checker = new ReactorInputChecker(reactor);
   // A validation with the registry file of -conffile takes an instance of its own, as an inflation does.
   control = reactorControl(reactor, instantiate);
+} else {
+  // A build without the engine (build/reactors.ts): the development build's fakes. Without the
+  // engine's decoders every source is read as it is, whatever its name, and a downloaded Example
+  // set that is compressed cannot be read.
+  const fake = createFakeDataParts!();
+  scanner = fake.scanner;
+  inflater = { open: async () => undefined };
+  whole = { inflateFile: () => Promise.reject(new Error('this build has no engine')) };
+  checker = fake.checker;
+  control = {
+    describe: () => Promise.reject(new Error('this build has no engine')),
+    describeTool: () => Promise.reject(new Error('this build has no engine')),
+    start: () => Promise.reject(new Error('this build has no engine')),
+    validate: () => Promise.reject(new Error('this build has no engine')),
+  };
 }
 
 // The session's storage opens in the background (session.ts): a source is read once the session's lock is known, which

@@ -92,6 +92,11 @@ per letter, BACK), with the Seq-ids `pdb|1AB1|A` and `pdb|1AB2|A` as makeblastdb
 `q_pdb1ab1.fna` the query `pdb|1AB1|A` of the duplicated record's letters back-translated: NCBI's scope finds the query
 (`q_pdb1ab1.faa` in TBLASTN, `q_pdb1ab1.fna` in BLASTN and TBLASTX) for `1AB1`.
 
+`pdbdualdom` (line PS, PS-FQB-O3) is `pdbdual`'s sequence files (`.phr .pin .pjs .pog .psd .psi .psq`) with the RPS files
+(`.aux .freq .loo .obsr .rps .wcounts`) of `../x7r/domqid`, copied (not made by makeblastdb, as `../dlz/wdom2`): DELTABLAST's
+domain database and -db at once, so that `-show_domain_hits` meets the dual record's throwing load in the domain loader
+too (row `db.fqb.o3.dl.dom.it1.15`: the `Hit` is NCBI's catch form, the query by its Seq-loc id).
+
 `pdbtagdual` (line DBID pf9b, review of the merge of item pfoff-9, M1) holds the three records of
 `../ids/pordtagc.faa` (`gnl|BL_ORD_ID|x051`, a packed text tag whose lookup throws on its id) and `pdbdual`'s `dual`
 and `first`; `pdbntagdual` is its back-translation, and `q_tagdual.faa` / `q_tagdual.fna` the queries `qd` (the
@@ -139,6 +144,7 @@ inputs, under the caller's `flock` on the oracle lock).
 """
 import os
 import random
+import shutil
 import struct
 import subprocess
 import sys
@@ -314,7 +320,14 @@ DATABASES = {
     "pdbntagdualx": False,
     "pdbdual2x": False,
     "pdbdualy": False,
+    "pdbdualdom": False,
 }
+
+# `pdbdualdom` (line PS, PS-FQB-O3): `pdbdual`'s sequence files with the RPS files of `../x7r/domqid` (not made by
+# makeblastdb: copied as `../dlz/wdom2` is), so that it serves as DELTABLAST's -rpsdb and -db at once.
+DOM_SEQ_EXTENSIONS = ("phr", "pin", "pjs", "pog", "psd", "psi", "psq")
+DOM_RPS_EXTENSIONS = ("aux", "freq", "loo", "obsr", "rps", "wcounts")
+DOM_RPS_SOURCE = os.path.join("tests", "db_search", "x7r", "domqid")
 
 # The seed of the letters of `pdbnthrow`'s first record (`random.Random`, A C G T, three per query letter).
 NOHIT_SEED = 20261128
@@ -589,6 +602,12 @@ def main(ncbi_bin, names):
             f.write("".join(f">{line}\n{translate(letters_q)}\n" for line, letters_q in stop_queries))
     for db in names:
         fasta = os.path.join(work, f"{db}.faa")
+        if db == "pdbdualdom":
+            for ext in DOM_SEQ_EXTENSIONS:
+                shutil.copyfile(os.path.join(HERE, f"pdbdual.{ext}"), os.path.join(HERE, f"{db}.{ext}"))
+            for ext in DOM_RPS_EXTENSIONS:
+                shutil.copyfile(f"{DOM_RPS_SOURCE}.{ext}", os.path.join(HERE, f"{db}.{ext}"))
+            continue
         if db in DUAL_DATABASES:
             nucl = db in ("pdbndual", "pdbndualx", "pdbntagdual", "pdbntagdualx")
             rows, other = {"pdbdualx": (DUALX, alt_x), "pdbndualx": (DUALX, alt_x), "pdbdual2x": (DUAL2X, alt_x),

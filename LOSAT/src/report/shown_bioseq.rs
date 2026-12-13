@@ -214,7 +214,7 @@ impl FoundBioseq {
 fn record_taxonomy(record: QueryRecordRef<'_>) -> TabularTaxonomy {
     record
         .source
-        .map(|source| source.taxonomy.clone())
+        .map(|read| read.source.taxonomy.clone())
         .unwrap_or_default()
 }
 

@@ -3573,7 +3573,7 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
   accession (`gb||KCNAMEE` and `gb|KCW91005.1|KCNAMEE`, cells `na`, `an`, in any program) and BLASTN's two queries of an
   accession with and without its version (`u1`, `1u`) are two records, as NCBI writes them; BLASTN refuses such a pair
   only where DUST masks letters of the searched record with the version (NCBI then writes a warning of its scope, or
-  reads the other record's letters and fails, by their order).
+  reads the other record's letters and fails, by their order); the default query store and `LOSAT_X_BNQPACK=0` (Records mode) give that one answer, for a batch split or not).
 
 ## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
 

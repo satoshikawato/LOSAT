@@ -726,6 +726,44 @@ fn field_run(
     epilog: Option<usize>,
     write: &FieldWriter<'_>,
 ) -> (Vec<Event>, Option<String>) {
+    field_run_with(case, spec, ungapped, epilog, None, write)
+}
+
+/// The warnings' sink (`Side`) that fails its first write holding the bytes `fail`.
+struct FailingSink {
+    side: Side,
+    fail: Option<Vec<u8>>,
+}
+
+impl Write for FailingSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(fail) = &self.fail {
+            if buf
+                .windows(fail.len())
+                .any(|bytes| fail.as_slice() == bytes)
+            {
+                self.fail = None;
+                return Err(io::Error::other("the sink of the warnings failed"));
+            }
+        }
+        self.side.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.side.flush()
+    }
+}
+
+/// `field_run` with a sink of the warnings that fails its first write holding the bytes `fail`
+/// (`FailingSink`; never with `None`).
+fn field_run_with(
+    case: &FieldCase,
+    spec: &TabularSpec,
+    ungapped: bool,
+    epilog: Option<usize>,
+    fail: Option<&[u8]>,
+    write: &FieldWriter<'_>,
+) -> (Vec<Event>, Option<String>) {
     let query_input = crate::blastinput::seq_range::QueryInput::default();
     let lengths = &case.subject_lengths;
     let length = move |s_idx: usize| lengths.get(s_idx).copied().unwrap_or_default();
@@ -763,9 +801,12 @@ fn field_run(
         log: log.clone(),
         sink: false,
     };
-    let mut sink = Side {
-        log: log.clone(),
-        sink: true,
+    let mut sink = FailingSink {
+        side: Side {
+            log: log.clone(),
+            sink: true,
+        },
+        fail: fail.map(<[u8]>::to_vec),
     };
     let mut warnings = QueryWarnings::of_posts(&case.warnings, None, &mut sink)
         .with_subject_reads(&case.reads)
@@ -973,4 +1014,176 @@ fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
         Ok(())
     })
     .unwrap();
+}
+
+/// The list and the HSP of row `k` of `piece` (0 its first) among its query's HSP lists `lists`.
+fn row_of(lists: &[BlastnHspList], piece: &Piece, k: usize) -> (usize, usize) {
+    let (mut list, mut hsp, mut k) = (piece.list, piece.hsp, k);
+    loop {
+        let left = lists[list].hsps.len() - hsp;
+        if k < left {
+            return (list, hsp + k);
+        }
+        k -= left;
+        list += 1;
+        hsp = 0;
+    }
+}
+
+/// The rows of the report of `hit_lists` before row `hsp` of HSP list `list` of query `q_idx`.
+fn rows_before(
+    hit_lists: &[Option<BlastnHitList>],
+    q_idx: usize,
+    list: usize,
+    hsp: usize,
+) -> usize {
+    let rows = |lists: &[BlastnHspList]| lists.iter().map(|list| list.hsps.len()).sum::<usize>();
+    (0..q_idx)
+        .map(|q| rows(lists_of(hit_lists, q)))
+        .sum::<usize>()
+        + rows(&lists_of(hit_lists, q_idx)[..list])
+        + hsp
+}
+
+// An end of the run in a piece in the middle of a window: on the pool, a row whose subject's
+// letters cannot be read (an HSP of a subject not in the set, `xml_rows_into`) ends its piece
+// (`PieceEnd::Error`) while the window's later pieces are formatted; on the calling thread, the
+// read of a subject (`Post::SubjectRead`) whose text the warnings' sink fails to write. The
+// pool's log is the serial writer's: its rows up to the error and none after it, its flushes and
+// warnings, and its error's text; at 2 and 3 threads and two cuts.
+#[test]
+fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
+    const SEED: u64 = 0xe7_7e;
+    let spec = TabularSpec {
+        kind: TabularKind::Tabular,
+        fields: crate::report::tabular::parse_fields(
+            "qseqid sseqid qstart qend sstart send sseq btop evalue",
+        ),
+        delimiter: b"\t".to_vec(),
+    };
+    let cuts = [
+        Cut {
+            piece: 700,
+            window: 1200,
+        },
+        Cut {
+            piece: 1500,
+            window: 3000,
+        },
+    ];
+    let lines = |events: &[Event]| report_bytes(events).iter().filter(|&&b| b == b'\n').count();
+    let (mut ends, mut posts) = (0, 0);
+    for threads in [2usize, 3] {
+        crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+            for cut in cuts {
+                let good = field_case(&mut Rng(SEED), 20, 12);
+                // The windows as `write_lines_on_pool` takes them: the pieces with rows that are
+                // neither their window's first nor its last.
+                let mut pieces = Pieces::new(
+                    &good.hit_lists,
+                    &good.query_ids,
+                    &good.subject_ids,
+                    0,
+                    RowBytes::of_spec(&spec),
+                    cut.piece,
+                );
+                let mut inside = Vec::new();
+                loop {
+                    let window = pieces.window(cut.window.saturating_mul(pool.threads().max(1)));
+                    let n = window.len();
+                    if n == 0 {
+                        break;
+                    }
+                    inside.extend(
+                        window
+                            .into_iter()
+                            .enumerate()
+                            .filter(|(at, piece)| *at > 0 && *at + 1 < n && piece.rows > 0)
+                            .map(|(_, piece)| piece),
+                    );
+                }
+                assert!(!inside.is_empty(), "threads {threads} {cut:?}");
+                let serial = |case: &FieldCase, fail: Option<&[u8]>| {
+                    field_run_with(case, &spec, true, None, fail, &|tab, out, warn| {
+                        write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
+                    })
+                };
+                let pooled = |case: &FieldCase, fail: Option<&[u8]>| {
+                    field_run_with(case, &spec, true, None, fail, &|tab, out, warn| {
+                        write_lines_on_pool(
+                            pool,
+                            cut,
+                            tab,
+                            &case.hit_lists,
+                            &case.subject_ids,
+                            out,
+                            warn,
+                        )
+                    })
+                };
+                let whole = serial(&good, None);
+                assert_eq!(whole.1, None);
+                // The run ends on the pool: a row in the piece (not its list's first, whose
+                // subject the list's values read) asks for the letters of subject 7.
+                for piece in inside.iter().step_by(3) {
+                    let lists = lists_of(&good.hit_lists, piece.q_idx);
+                    let rows: Vec<(usize, usize)> = (0..piece.rows)
+                        .map(|k| row_of(lists, piece, k))
+                        .filter(|&(_, hsp)| hsp > 0)
+                        .collect();
+                    let Some(&(list, hsp)) = rows.get(rows.len() / 2) else {
+                        continue;
+                    };
+                    let mut broken = field_case(&mut Rng(SEED), 20, 12);
+                    broken.hit_lists[piece.q_idx]
+                        .as_mut()
+                        .unwrap()
+                        .hsplist_array[list]
+                        .hsps[hsp]
+                        .s_idx = 7;
+                    let what = format!(
+                        "threads {threads} {cut:?} query {} list {list} hsp {hsp}",
+                        piece.q_idx
+                    );
+                    let expected = serial(&broken, None);
+                    let error = expected.1.clone().unwrap_or_default();
+                    assert!(
+                        error.contains("BLASTN HSP of an unknown subject"),
+                        "{what}: {error}"
+                    );
+                    let before = rows_before(&broken.hit_lists, piece.q_idx, list, hsp);
+                    assert_eq!(lines(&expected.0), before, "{what}");
+                    assert!(before < lines(&whole.0), "{what}");
+                    assert_eq!(pooled(&broken, None), expected, "{what}");
+                    ends += 1;
+                }
+                // A post fails on the calling thread: the read of the subject of a list that
+                // starts in the piece, whose text (`field_case`'s `T<query>.<subject>`) the sink
+                // fails to write; a subject without a read in its query writes none.
+                for piece in &inside {
+                    let lists = lists_of(&good.hit_lists, piece.q_idx);
+                    for k in 0..piece.rows {
+                        let (list, hsp) = row_of(lists, piece, k);
+                        if hsp > 0 {
+                            continue;
+                        }
+                        let text = format!("T{}.{}\n", piece.q_idx, lists[list].oid);
+                        let expected = serial(&good, Some(text.as_bytes()));
+                        let Some(error) = &expected.1 else {
+                            continue;
+                        };
+                        let what = format!("threads {threads} {cut:?} read {text:?}");
+                        assert!(error.contains("the sink of the warnings failed"), "{what}");
+                        assert!(lines(&expected.0) < lines(&whole.0), "{what}");
+                        assert_eq!(pooled(&good, Some(text.as_bytes())), expected, "{what}");
+                        posts += 1;
+                    }
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+    assert!(ends >= 4, "{ends} ends of the run");
+    assert!(posts >= 4, "{posts} failed posts");
 }

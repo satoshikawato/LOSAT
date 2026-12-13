@@ -207,7 +207,7 @@ pub(crate) fn refuse_pairwise_reports(
                 )
             },
             sort,
-            true,
+            (true, &[]),
         )
         .map_or_else(Vec::new, |group| group.described(num_descriptions).to_vec()))
     };

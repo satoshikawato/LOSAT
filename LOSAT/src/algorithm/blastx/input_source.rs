@@ -254,23 +254,23 @@ pub(crate) struct QueryStreamSettings {
 }
 
 impl QueryStreamSettings {
-    /// The search's stream of the query file; `keep_defline`: the BLAST archive (outfmt 11) or
-    /// the search strategy writes each record's defline line, and a record cut to a range keeps
-    /// its whole letters.
+    /// The search's stream of the query file; `files`: the BLAST archive (outfmt 11) or
+    /// the search strategy (`RecordFiles::keeps_deflines`) writes each record's defline line, and
+    /// a record cut to a range keeps its whole letters.
     pub(crate) fn stream(
         &self,
         file: impl Into<crate::blastinput::input_files::InputFile>,
-        keep_defline: bool,
+        files: crate::api::input::RecordFiles,
     ) -> QueryStream<crate::blastinput::input_files::InputFile> {
         let mut config = ReaderConfig::query(self.program.refusal, false, self.data_loaders)
-            .with_defline(keep_defline)
+            .with_record_files(files)
             .with_parse_deflines(self.parse_deflines);
         config.strand = self.strand;
         let mut source = FastaInputSource::from_file(file, config);
         source.set_id_scope(self.id_scope.clone());
         QueryStream {
             source,
-            keep_whole: keep_defline,
+            keep_whole: files.keeps_deflines(),
             around: 0,
             // The records that `-query_loc` skips join the scopes of the queries
             // (`input::scope_records`).
@@ -283,13 +283,13 @@ impl QueryStreamSettings {
     /// A stream of the query file for a read before the search: its ids go to a copy of the
     /// search's (`IdScope::copy`), so that it stops at the record the search refuses (a query
     /// with the id of a subject) and the search reads its records into its ids as before.
-    /// `keep_defline` as for `stream`.
+    /// `files` as for `stream`.
     pub(crate) fn stream_before_search(
         &self,
         file: impl Into<crate::blastinput::input_files::InputFile>,
-        keep_defline: bool,
+        files: crate::api::input::RecordFiles,
     ) -> QueryStream<crate::blastinput::input_files::InputFile> {
-        let mut stream = self.stream(file, keep_defline);
+        let mut stream = self.stream(file, files);
         stream.source.set_id_scope(
             self.id_scope
                 .as_deref()

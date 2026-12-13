@@ -94,8 +94,9 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   and which NCBI survives, are plain `ncbi` rows).
   The row has no frozen stdout or stderr of its own; `freeze` does not run NCBI for it and copies ROW_ID's columns
   (`near_row`), and for a row with PSSM files (the same `files` kind as ROW_ID's) ROW_ID's `side_sha256` and frozen
-  PSSM files under the row's own names (`copy_near_pssm`). ROW_ID is an `ncbi` row of the same outfmt without a
-  near row of its own, and an `ncbi` row takes all of its bytes.
+  PSSM files under the row's own names (`copy_near_pssm`; none when ROW_ID froze none: of the kinds `pssm-asn` and
+  `pssm-both`, a file over 64 KB is its `side_sha256` item alone). ROW_ID is an `ncbi` row of the same outfmt without
+  a near row of its own, and an `ncbi` row takes all of its bytes.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-valgrind`: the frozen bytes are NCBI's run under valgrind
   memcheck, where NCBI's native run reads past its buffers (PD-LOSAT-NCBI-DEFECTS exception 3: the window of a one-hit
   gapped start of negative length; natively NCBI may crash there or read bytes that differ from run to run, valgrind
@@ -1659,12 +1660,17 @@ def copy_near_pssm(row: dict[str, str], source: dict[str, str]) -> None:
     """The PSSM files of an `ncbi` row whose expectation is its near row's (`near_row`): the near row's `side_sha256`
     and its frozen PSSM files under the row's own names, so that `check` and `frozen_pssm_agrees` read them as the
     row's (DELTABLAST `-query_loc` past NCBI's alignment, PD-LOSAT-NCBI-DEFECTS exception 37: the PSSM of the
-    range's letters as their own query). Both rows have the same PSSM `files` kind."""
+    range's letters as their own query). Both rows have the same PSSM `files` kind. The near row's freeze keeps
+    of the kinds `pssm-asn` and `pssm-both` only the files of `xinclude.FREEZE_LIMIT` or less (`xinclude.freeze_pssm`;
+    a larger one is its `side_sha256` item alone), so a near run whose every PSSM file is larger has none frozen
+    and the row takes the cell alone; what refuses is a near row without PSSM files in its cell or whose frozen
+    files do not agree with it (`xinclude.frozen_pssm_agrees`)."""
     if not (xinclude.wants_pssm(row) and xinclude.wants_pssm(source)) or row["files"] != source["files"]:
         raise SystemExit(f"{row['row_id']}: ncbi-near {source['row_id']} has other files ({source.get('files', '')!r})")
+    if not source.get("side_sha256") or not xinclude.frozen_pssm_agrees(source, FROZEN):
+        raise SystemExit(f"{row['row_id']}: ncbi-near {source['row_id']} has no PSSM files that agree with its "
+                         f"side_sha256 ({source.get('side_sha256', '')!r})")
     new, _ = xinclude.pssm_files(FROZEN, source["row_id"])
-    if not new:
-        raise SystemExit(f"{row['row_id']}: ncbi-near {source['row_id']} has no frozen PSSM files")
     old, _ = xinclude.pssm_files(FROZEN, row["row_id"])
     for name, _ in old:
         (FROZEN / name).unlink()

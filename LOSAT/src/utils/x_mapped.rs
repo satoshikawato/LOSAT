@@ -85,6 +85,94 @@ pub(crate) fn x_unthresholded_capacity(elements: usize, size: usize) -> usize {
     }
 }
 
+/// No NCBI counterpart: the pages that lie whole inside the `bytes` bytes at `base`, as the start
+/// and length of a page advice's range (none when no page lies whole inside).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn x_whole_pages(base: *const u8, bytes: usize) -> Option<(*mut std::ffi::c_void, usize)> {
+    let page = rustix::param::page_size();
+    let start = base.addr().next_multiple_of(page);
+    let end = (base.addr() + bytes) / page * page;
+    (end > start).then(|| (base.with_addr(start).cast_mut().cast(), end - start))
+}
+
+/// No NCBI counterpart: asks the system to fault the pages that lie whole inside the `bytes` bytes
+/// at `base`, part of a block glibc maps (`x_is_mapped`; the caller checks), one by one and not as
+/// transparent huge pages of 2 MiB; elsewhere nothing is asked. Where the kernel gives anonymous
+/// mappings huge pages by default (`/sys/kernel/mm/transparent_hugepage/enabled` `[always]`:
+/// WSL2's kernel, the RHEL family's default), the first write in a 2 MiB page of a mapped block
+/// faults all of it, so a block written only in part holds up to 2 MiB that nothing uses
+/// (TBLASTX's record blocks, `x_clut_direct.rs` `x_no_huge_pages`; the unused tails of its lookup
+/// tables' regions, `x_return_unused`). The advice changes how the pages are faulted, never what
+/// they hold, and it is a system call that takes the process's `mmap_lock` for writing.
+pub(crate) fn x_advise_no_huge_pages(base: *const u8, bytes: usize) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if let Some((start, len)) = x_whole_pages(base, bytes) {
+        // SAFETY: the range lies inside the caller's block, an allocation of this process; the
+        // advice only stops the system from backing its pages with huge pages, and changes no
+        // value.
+        let _ = unsafe { rustix::mm::madvise(start, len, rustix::mm::Advice::LinuxNoHugepage) };
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = (base, bytes);
+}
+
+/// No NCBI counterpart: returns to the system the pages that lie whole inside the `bytes` bytes at
+/// `base`, part of a block glibc maps (`x_is_mapped`; the caller checks) that is never read or
+/// written there again, and keeps them off transparent huge pages (`x_advise_no_huge_pages`).
+/// Where the kernel backed the bytes before `base` with a huge page that reaches past it (the last
+/// block written before the unused part), the huge page is split and its pages from `base` on are
+/// returned; the advice keeps the kernel's merging of pages (khugepaged) from making it whole
+/// again. Elsewhere nothing is returned.
+pub(crate) fn x_return_unused(base: *const u8, bytes: usize) {
+    x_advise_no_huge_pages(base, bytes);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if let Some((start, len)) = x_whole_pages(base, bytes) {
+        // SAFETY: the range lies inside the caller's block, an allocation of this process that
+        // nothing reads or writes there again; MADV_DONTNEED on private anonymous memory only
+        // drops its pages, which read as zeros if they are touched again.
+        let _ = unsafe { rustix::mm::madvise(start, len, rustix::mm::Advice::LinuxDontNeed) };
+    }
+}
+
+/// No NCBI counterpart: the flags (`VmFlags` of `/proc/self/smaps`; `nh` = no huge pages) of the
+/// mapping that holds `address` (the unit tests of the callers of `x_advise_no_huge_pages` and
+/// `x_return_unused`).
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+pub(crate) fn x_vm_flags_at(address: usize) -> Vec<String> {
+    let smaps = std::fs::read_to_string("/proc/self/smaps").expect("smaps");
+    let mut inside = false;
+    for line in smaps.lines() {
+        let range = line
+            .split_once(' ')
+            .and_then(|(range, _)| range.split_once('-'));
+        if let Some((lo, hi)) = range {
+            if let (Ok(lo), Ok(hi)) = (usize::from_str_radix(lo, 16), usize::from_str_radix(hi, 16))
+            {
+                inside = lo <= address && address < hi;
+                continue;
+            }
+        }
+        if let Some(flags) = line.strip_prefix("VmFlags:").filter(|_| inside) {
+            return flags.split_whitespace().map(str::to_owned).collect();
+        }
+    }
+    panic!("no mapping holds {address:#x}");
+}
+
+/// No NCBI counterpart: whether the page that holds `address` is resident (bit 63 of its entry in
+/// `/proc/self/pagemap`, which the kernel shows to the process itself; the unit tests of
+/// `x_return_unused`'s callers).
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+pub(crate) fn x_page_resident(address: usize) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut pagemap = std::fs::File::open("/proc/self/pagemap").expect("pagemap");
+    let entry = (address / rustix::param::page_size()) as u64 * 8;
+    pagemap.seek(SeekFrom::Start(entry)).expect("pagemap seek");
+    let mut bytes = [0u8; 8];
+    pagemap.read_exact(&mut bytes).expect("pagemap entry");
+    u64::from_ne_bytes(bytes) >> 63 == 1
+}
+
 /// No NCBI counterpart: `Vec::reserve(additional)` (the same doubling), with the capacity of
 /// `x_mapped_capacity` once the buffer reaches `X_MAPPED_FROM` bytes.
 pub(crate) fn x_reserve_mapped<T>(v: &mut Vec<T>, additional: usize) {

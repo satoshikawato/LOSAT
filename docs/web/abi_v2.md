@@ -335,9 +335,11 @@ the WASI imports.
   refused where it mixes the pairwise report or the query-anchored formats (`-outfmt` 0 to 4) with BLAST XML, XML2 or JSON
   (5, 13 to 16), SAM (17), the archive (11), or a table whose fields read the found query's letters (the default fields of
   BLASTP and psiblast do, those of BLASTN do not; so does a field such as `sseq`); other calls, such as BLASTP with `-outfmt`
-  6 and 7, 5 and 6, or 0 and 18, write it. The Web asks for streams 0, 6 and 7 with the default fields: every Web `blastp` and
-  `psiblast` run with such a find that has a hit is refused, and a Web `blastn` run writes it. Earlier versions refused such
-  records too. A check for each format is a follow-up.
+  6 and 7, 5 and 6, or 0 and 18, write it. The Web asks for streams 0, 6 and 7 with the default fields, and for
+  stream 4 (§7) in the same call where the argv's `-outfmt` is another format or 6 or 7 with fields: every Web `blastp`
+  and `psiblast` run with such a find that has a hit is refused, and a Web `blastn` run writes it unless that stream 4
+  is BLAST XML, XML2 or JSON, SAM, the archive or a table whose fields read the found query's letters, in which case
+  the whole run is refused. Earlier versions refused such records too. A check for each format is a follow-up.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
   (`blast_args.cpp:2894-2973`): format 0 keeps the larger of `-num_descriptions` (500) and `-num_alignments` (250) where

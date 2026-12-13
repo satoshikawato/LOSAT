@@ -2000,11 +2000,14 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     // translated-subject minus-strand HSPs only; plus-strand HSPs do not stop.
     for fields in ["qseqid qstart sframe", "qseqid length frames"] {
         let s = spec(fields);
-        assert!(s.empty_handle_reads_minus_frame(Program::Tblastn));
-        assert!(s.empty_handle_reads_minus_frame(Program::Tblastx));
-        assert!(!s.empty_handle_reads_minus_frame(Program::Blastp));
-        assert!(!s.empty_handle_reads_minus_frame(Program::Blastn));
-        assert!(!s.empty_handle_reads_minus_frame(Program::Blastx));
+        assert!(s.empty_handle_reads_minus_frame(true));
+        assert!(!s.empty_handle_reads_minus_frame(false));
+        for program in [Program::Blastp, Program::Blastn, Program::Blastx] {
+            assert!(
+                failed_lookup_stop_for(Some(&s), empty, false, program, true).is_none(),
+                "{fields} {program:?}"
+            );
+        }
         for program in [Program::Tblastn, Program::Tblastx] {
             assert!(
                 failed_lookup_stop_for(Some(&s), empty, true, program, false).is_none(),
@@ -2016,12 +2019,19 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
                 "{fields} {program:?}"
             );
             assert!(
-                s.empty_handle_stop(program, true)
+                s.empty_handle_stop(program, true, true)
                     == Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
-                    && s.empty_handle_stop(program, false).is_none(),
+                    && s.empty_handle_stop(program, true, false).is_none(),
                 "{fields} {program:?}"
             );
         }
+        // The row's form decides the frame, whatever the report's program (blast_formatter's
+        // Std-seg rows of a BLASTN file, `translated_rows`).
+        assert_eq!(
+            s.empty_handle_stop(Program::Blastn, true, true),
+            Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
+        );
+        assert_eq!(s.empty_handle_stop(Program::Tblastn, false, true), None);
     }
     // `TabularWriter::row` writes plus-strand empty-handle rows and stops before writing any byte
     // of a minus-strand empty-handle row (with earlier rows intact).
@@ -2112,6 +2122,37 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         assert_eq!(stop.kind, RowStopKind::UnresolvedRow);
         assert_eq!(stop.subject, 0);
     }
+    // blast_formatter's Std-seg rows of a BLASTN report (`translated_rows`): the letters follow
+    // BLASTN (`mismatch` fetches none, tabular.cpp:978-980), the minus-strand frame the row's
+    // form (tabular.cpp:1071-1085).
+    let mismatch_spec = spec("qseqid mismatch");
+    let std_rows = [&mismatch_spec, &frame_spec]
+        .map(|s| TabularWriter::new(s, Program::Blastn, "BLASTN 2.17.0+", None).translated_rows());
+    let mut rows = TabularRows::default();
+    let mut buf = Vec::new();
+    assert!(std_rows[0]
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .is_none());
+    assert_eq!(buf, b"q1\t0\n");
+    let stop = std_rows[1]
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .unwrap();
+    assert_eq!(
+        stop.kind,
+        RowStopKind::Refused(RowRefusal::EmptyHandleFrame)
+    );
+    assert_eq!(
+        mismatch_spec.subject_fetch_rows(Program::Blastn, true),
+        SubjectFetch::Never
+    );
+    assert_eq!(
+        mismatch_spec.subject_fetch_rows(Program::Blastp, true),
+        mismatch_spec.subject_fetch(Program::Tblastn)
+    );
+    assert_eq!(
+        frame_spec.subject_fetch_rows(Program::Blastn, true),
+        frame_spec.subject_fetch(Program::Tblastn)
+    );
     // Standalone `sframe`/`frames` never open the alignment block.
     assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastx));
     assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastn));

@@ -2,7 +2,9 @@
 //! and the refusal of what NCBI crashes on (DESIGN_OF4 1.5, 2.2, 2.3). NCBI's XML stream writes
 //! every other text itself, a byte >= 0x80 or a control byte included (`report::serial::xml`).
 
-use crate::report::defline::{generate_bioseq_defline, BioseqFacts, Descriptors};
+use crate::report::defline::{
+    first_word, generate_bioseq_defline, generate_defline, BioseqFacts, Descriptors,
+};
 
 /// NCBI's `-outfmt 5` crashes making the text; LOSAT refuses the search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,17 +37,17 @@ impl Refusal {
 /// title's encoding, `report::defline::UnknownEncoding`), which NCBI's XML writers catch
 /// (`QueryText::id`, `SubjectNames::of_unknown`).
 fn generated(title: &[u8], protein: bool) -> Result<Option<Vec<u8>>, Refusal> {
-    bioseq_generated(title, protein, &BioseqFacts::default())
+    generated_of(generate_defline(title, protein, false))
 }
 
-/// `generated` of a Bioseq with the facts `facts` (`report::defline::generate_bioseq_defline`):
-/// the one producer of the XML family's generated titles.
-fn bioseq_generated(
-    title: &[u8],
-    protein: bool,
-    facts: &BioseqFacts,
+/// `generated` of a Bioseq whose `GenerateDefline` (no flags) gave `defline`: the one producer
+/// of the XML family's generated titles (a record's title, a whole Bioseq's
+/// `report::defline::BioseqTitles`, a query's Bioseq with its Seq-ids and descriptors,
+/// `query_title`).
+fn generated_of(
+    defline: Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>,
 ) -> Result<Option<Vec<u8>>, Refusal> {
-    let Ok(defline) = generate_bioseq_defline(title, protein, false, facts) else {
+    let Ok(defline) = defline else {
         return Ok(None);
     };
     if defline.reads_past_end {
@@ -82,7 +84,7 @@ fn query_title(
         crate::report::defline::bioseq_facts(&believed.ids)
     });
     facts.descriptors = descriptors.cloned();
-    bioseq_generated(title, protein, &facts)
+    generated_of(generate_bioseq_defline(title, protein, false, &facts))
 }
 
 /// `kSeqId.AsFastaString()` of a query or `-subject` record: `lcl|` and the local id, or the
@@ -112,10 +114,19 @@ pub fn xml_subject_names(
     title: &[u8],
     protein: bool,
 ) -> Result<Option<(Vec<u8>, Vec<u8>)>, Refusal> {
-    let Some(text) = generated(title, protein)? else {
+    xml_subject_names_of(local_id, generate_defline(title, protein, false))
+}
+
+/// `xml_subject_names` of a Bioseq whose `GenerateDefline` (no flags) gave `defline` (a Bioseq
+/// of a blast_formatter request: `report::defline::BioseqTitles`).
+pub fn xml_subject_names_of(
+    local_id: &[u8],
+    defline: Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>,
+) -> Result<Option<(Vec<u8>, Vec<u8>)>, Refusal> {
+    let Some(text) = generated_of(defline)? else {
         return Ok(None);
     };
-    let word = text.split(|&byte| byte == b' ').next().unwrap_or(&[]);
+    let word = first_word(&text);
     let id = if word.is_empty() {
         local_id.to_vec()
     } else {

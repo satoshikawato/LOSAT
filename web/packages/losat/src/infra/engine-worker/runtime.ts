@@ -626,7 +626,14 @@ export class EngineRuntime {
     const { memory, maximumPages } = createSharedMemory(artifact.memory);
     // The table of the directory's descriptors, which every thread of the instance shares.
     const directory = new RunDirectory(new SharedArrayBuffer(TABLE_BYTES));
-    const threads = new ThreadHost({ module, memory, maximumPages, use, directory });
+    const threads = new ThreadHost({
+      module,
+      memory,
+      maximumPages,
+      ...(artifact.guardCellsBase === undefined ? {} : { guardCellsBase: artifact.guardCellsBase }),
+      use,
+      directory,
+    });
     try {
       const instance = await instantiateThreadedMain(module, memory, threads.spawn, directory);
       this.loaded = { path, instance, directory, threads, runs: 0, retained: undefined, counts: undefined, ran: new Set(), checkOnly: false };

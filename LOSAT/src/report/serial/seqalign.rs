@@ -510,12 +510,19 @@ pub(crate) fn translated_row_segments(
     // residue of the HSP's first codon is `(start - (frame - 1)) / 3` on the plus strand, where
     // `frame - 1 + 3 * offset` is its first nucleotide, and `(length + frame + 1 - high) / 3` on
     // the minus strand, where `length - 3 * offset + frame + 1` is its end; an untranslated row's
-    // positions are its residues.
+    // positions are its residues. A row that runs past the end of the record it is given in
+    // (`blast_formatter`'s row of a protein Bioseq that NCBI's scope finds for a nucleotide row,
+    // shorter than the searched record) is taken in a record that ends with it, the one whose
+    // frame it carries (`blast_formatter::pairwise::hsp_core`): the searched record's starts count
+    // down from the row's high end whatever its length past it.
     let row = |start: usize, end: usize, translated: Option<(i8, usize)>| {
         let (low, high) = (start.min(end) as SubjectPos, start.max(end) as SubjectPos);
         match translated {
             Some((frame, length)) => {
-                let (frame, length) = (SubjectPos::from(frame), length as SubjectPos);
+                let (frame, length) = (
+                    SubjectPos::from(frame),
+                    length.max(start.max(end)) as SubjectPos,
+                );
                 let offset = if frame > 0 {
                     (low - 1 - (frame - 1)) / CODON_LENGTH
                 } else {

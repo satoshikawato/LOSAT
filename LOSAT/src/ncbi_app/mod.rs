@@ -39,6 +39,12 @@ pub(crate) struct Tool {
     pub(crate) help: &'static str,
     /// The prefix of the program's diagnostics (`SetDiagPostPrefix`), if it sets one.
     pub(crate) post_prefix: Option<&'static str>,
+    /// NCBI's version of the program, which the first line of NCBI's `-version` states after its
+    /// name and LOSAT's keeps before LOSAT's name and version (`ncbi_version::print`): the BLAST+
+    /// release (`wording::NCBI_VERSION`, `2.17.0+`, `CBlastVersion`) for most programs, the
+    /// version that the program's application sets otherwise (the maskers' `1.0.0`, rpsbproc's
+    /// `0.5.1`, makembindex's package version `2.17.0`).
+    pub(crate) ncbi_version: &'static str,
     /// The components of its full versions (`CVersionAPI::AddComponentVersion`; windowmasker's).
     pub(crate) components: &'static [crate::ncbi_version::Component],
     /// NCBI's `-help-full` text where it is not `help` (makeblastdb's, which lists its hidden
@@ -1100,8 +1106,7 @@ fn run_app_target<'a>(
         // `-version` and the full versions (`ncbi_version::print`, line RG item E3), before the
         // arguments are read, whatever their bytes.
         Preparsed::Version(request) => {
-            let text =
-                crate::ncbi_version::print_with_components(request, tool.program, tool.components);
+            let text = crate::ncbi_version::print(request, tool);
             return print(out, text.as_bytes(), &mut diag);
         }
         Preparsed::Words { words, dryrun, .. } => (words, dryrun),

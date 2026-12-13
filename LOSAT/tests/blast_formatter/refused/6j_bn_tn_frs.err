@@ -1,0 +1,1 @@
+Error: subject Seq-id lcl|nowhere is a local or SRA Seq-id that neither the request nor the database holds, by which NCBI BLAST+'s scope gets no Bioseq; NCBI BLAST+ stops with a null pointer exception (exit 255) when reading the minus-strand subject frame in its row, which is not supported by LOSAT's BLAST_FORMATTER

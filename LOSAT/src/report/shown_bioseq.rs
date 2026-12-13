@@ -151,9 +151,16 @@ impl FoundBioseq {
             tax_deflines: std::sync::OnceLock::from(vec![
                 crate::report::tax_report::TaxDefline::of_record(
                     id,
-                    record.title,
+                    crate::report::defline::generate_bioseq_defline(
+                        record.title,
+                        protein,
+                        false,
+                        &crate::report::defline::BioseqFacts {
+                            descriptors: QuerySource::descriptors_of(record.source).cloned(),
+                            ..crate::report::defline::BioseqFacts::default()
+                        },
+                    ),
                     protein,
-                    QuerySource::descriptors_of(record.source),
                 ),
             ]),
             protein,

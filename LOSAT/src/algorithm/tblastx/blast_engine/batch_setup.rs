@@ -141,7 +141,7 @@ pub(super) fn batch_flags<S: TbxScore>(
     let scan_debug_range =
         scan_debug_center.map(|center| (center - scan_debug_window, center + scan_debug_window));
     if let Some((lo, hi)) = scan_debug_range {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG SCAN_OFF] enabled s_off_range=[{},{}] (center={} window={})",
             lo,
             hi,

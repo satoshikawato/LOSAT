@@ -1,0 +1,7 @@
+# BLASTN (LOSAT 0.2.0)
+# Query: qn test nucleotide query
+# Database: in/db/6h_n
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 4 hits found
+qn	AB000012.1	98.000	300	6	0	1	300	101	400	5.35e-152	521
+qn	

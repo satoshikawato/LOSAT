@@ -299,7 +299,7 @@ fn the_web_engine_prints_the_command_lines_help() {
     for program in WEB_V2_PROGRAMS {
         let web = |words: &[&str]| {
             let argv = ["losat", program].into_iter().chain(words.iter().copied());
-            try_parse_with_printing_start(argv, &DiagTarget::Stderr).map(|_| ())
+            try_parse_with_printing_start(argv, &DiagTarget::Stderr, None).map(|_| ())
         };
         let xml = web(&["-evalue", "1", "-xmlhelp", "-bogus"]).unwrap_err();
         assert_eq!(

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "g1c",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "g1c.faa",
+  "number-of-letters": 664,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T03:15:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50162,
+  "bytes-to-cache": 771,
+  "files": [
+    "g1c.pdb",
+    "g1c.phr",
+    "g1c.pin",
+    "g1c.pog",
+    "g1c.pos",
+    "g1c.pot",
+    "g1c.psq",
+    "g1c.ptf",
+    "g1c.pto"
+  ]
+}

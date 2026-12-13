@@ -192,12 +192,13 @@ fn a_utf8_string_of_a_header_is_warned_in_the_volume_s_line() {
     );
 }
 
-/// `-show_filters` whose output is a closed pipe ends at once with exit status 0 and no extra
-/// message (NCBI 2.17.0 is ended by SIGPIPE; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
-/// An earlier warning (such as `-stride` on a legacy index) still goes to stderr before
-/// `-show_filters` writes to stdout.
+/// `-show_filters` whose output is a closed pipe stops at once and ends with "BLAST failed to
+/// write output", exit status 6 (NCBI 2.17.0 is ended by SIGPIPE;
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, Owner 2026-12-04 Q-RGT-PIPE=A). An earlier
+/// warning (such as `-stride` on a legacy index) still goes to stderr before `-show_filters`
+/// writes to stdout.
 #[test]
-fn show_filters_on_a_closed_pipe_ends_silently() {
+fn show_filters_on_a_closed_pipe_ends_with_a_failed_write() {
     fn broken_pipe() -> std::io::Error {
         std::io::ErrorKind::BrokenPipe.into()
     }
@@ -220,7 +221,10 @@ fn show_filters_on_a_closed_pipe_ends_silently() {
     ];
     let mut err = Vec::new();
     let status = run_with(&words, &mut std::io::empty(), &mut ClosedPipe, &mut err);
-    assert_eq!((status, String::from_utf8_lossy(&err).as_ref()), (0, ""));
+    assert_eq!(
+        (status, String::from_utf8_lossy(&err).as_ref()),
+        (6, "BLAST failed to write output\n")
+    );
 
     let words_with_warn = [
         OsString::from("-input"),
@@ -239,8 +243,9 @@ fn show_filters_on_a_closed_pipe_ends_silently() {
     assert_eq!(
         (status, String::from_utf8_lossy(&err).as_ref()),
         (
-            0,
-            "Warning: -stride has no effect upon legacy index creation\n"
+            6,
+            "Warning: -stride has no effect upon legacy index creation\n\
+             BLAST failed to write output\n"
         )
     );
 }

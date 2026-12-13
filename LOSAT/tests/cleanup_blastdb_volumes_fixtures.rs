@@ -412,14 +412,16 @@ fn cleanup_blastdb_volumes_matches_frozen_ncbi_oracle() {
     assert!(differ.is_empty(), "rows that differ from NCBI: {differ:?}");
 }
 
+// NCBI's first line (`cleanup-blastdb-volumes.py 1.0`, argparse's `%(prog)s 1.0`), then LOSAT's
+// name and version (the Owner 2026-12-10 「Q-VERLINE=A」).
 #[test]
-fn version_prints_losat_version() {
+fn version_prints_ncbis_line_and_losats_version() {
     let dir = scratch("version");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let expected = format!(
-        "cleanup-blastdb-volumes.py {}\n",
-        losat::wording::LOSAT_VERSION
+        "cleanup-blastdb-volumes.py 1.0{}\n",
+        losat::wording::VERSION_LINE_SUFFIX
     );
     for flag in ["-version", "-vers"] {
         let out = base_command(&dir, &dir).arg(flag).output().unwrap();
@@ -427,37 +429,31 @@ fn version_prints_losat_version() {
         assert_eq!(String::from_utf8(out.stdout).unwrap(), expected, "{flag}");
         assert!(out.stderr.is_empty(), "{flag}");
     }
-    // `-version` wraps with `COLUMNS` like `argparse.HelpFormatter`.
-    let out_31 = base_command(&dir, &dir)
-        .env("COLUMNS", "31")
-        .arg("-version")
-        .output()
-        .unwrap();
-    assert_eq!(out_31.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8(out_31.stdout).unwrap(),
-        format!(
-            "cleanup-blastdb-volumes.py\n{}\n",
-            losat::wording::LOSAT_VERSION
-        )
-    );
-    let out_39 = base_command(&dir, &dir)
-        .env("COLUMNS", "39")
-        .arg("-version")
-        .output()
-        .unwrap();
-    assert_eq!(out_39.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8(out_39.stdout).unwrap(),
-        "cleanup-blastdb-volumes.py LOSAT\n0.2.0\n"
-    );
-    let out_40 = base_command(&dir, &dir)
-        .env("COLUMNS", "40")
-        .arg("-version")
-        .output()
-        .unwrap();
-    assert_eq!(out_40.status.code(), Some(0));
-    assert_eq!(String::from_utf8(out_40.stdout).unwrap(), expected);
+    // `-version` wraps with `COLUMNS` like `argparse.HelpFormatter` (Python 3.13's argparse
+    // printed these texts with `version='%(prog)s 1.0 compatible (LOSAT 0.2.0)'`).
+    for (columns, text) in [
+        (
+            "31",
+            "cleanup-blastdb-volumes.py\n1.0 compatible (LOSAT 0.2.0)\n",
+        ),
+        (
+            "39",
+            "cleanup-blastdb-volumes.py 1.0\ncompatible (LOSAT 0.2.0)\n",
+        ),
+        (
+            "56",
+            "cleanup-blastdb-volumes.py 1.0 compatible (LOSAT\n0.2.0)\n",
+        ),
+        ("57", expected.as_str()),
+    ] {
+        let out = base_command(&dir, &dir)
+            .env("COLUMNS", columns)
+            .arg("-version")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{columns}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), text, "{columns}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -706,8 +702,6 @@ fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_stat
         (300, 1, false),
     ] {
         let dir = make_db(&format!("unlink-pipe-{nvol}"), nvol);
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(reader);
         let err_file = fs::File::create(dir.join("err.txt")).unwrap();
         let status = Command::new(bin)
             .args(["cleanup-blastdb-volumes.py", "-db", "db", "-dbtype", "prot"])
@@ -716,7 +710,7 @@ fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_stat
             .env_remove("BLASTDB")
             .env_remove("NCBI")
             .stdin(Stdio::null())
-            .stdout(writer)
+            .stdout(crate::closed_pipe::closed_pipe())
             .stderr(err_file)
             .status()
             .unwrap();

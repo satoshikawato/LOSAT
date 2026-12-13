@@ -41,7 +41,7 @@ pub fn trace_hsp_target() -> Option<TraceHspTarget> {
             .filter(|p| !p.is_empty())
             .collect();
         if parts.len() != 4 {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TRACE_HSP] invalid LOSAT_TRACE_HSP (expected 4 integers): {:?}",
                 raw
             );
@@ -115,7 +115,7 @@ pub fn trace_ungapped_hit_if_match(stage: &str, h: &UngappedHit) {
             i64::from(target.s_end),
         )
     {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TRACE_HSP] stage={} raw_score={} e={} ctx_idx={} s_f_idx={} q_frame={} s_frame={} linked_set={} start_of_chain={} q={}-{} s={}-{}",
             stage,
             h.raw_score,
@@ -141,9 +141,16 @@ pub fn trace_final_hit_if_match(stage: &str, h: &Hit) {
         return;
     };
     if trace_match_target(target, h.q_start, h.q_end, h.s_start, h.s_end) {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TRACE_HSP] stage={} raw_score={} bit={:.1} e={} q={}-{} s={}-{}",
-            stage, h.raw_score, h.bit_score, h.e_value, h.q_start, h.q_end, h.s_start, h.s_end
+            stage,
+            h.raw_score,
+            h.bit_score,
+            h.e_value,
+            h.q_start,
+            h.q_end,
+            h.s_start,
+            h.s_end
         );
     }
 }

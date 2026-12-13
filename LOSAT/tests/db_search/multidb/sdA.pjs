@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "sdA",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "sdA",
+  "number-of-letters": 160,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-06T19:10:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49568,
+  "bytes-to-cache": 250,
+  "files": [
+    "sdA.pdb",
+    "sdA.phr",
+    "sdA.pin",
+    "sdA.pog",
+    "sdA.pos",
+    "sdA.pot",
+    "sdA.psq",
+    "sdA.ptf",
+    "sdA.pto"
+  ]
+}

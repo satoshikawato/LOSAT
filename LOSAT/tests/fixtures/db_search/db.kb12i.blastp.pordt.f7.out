@@ -1,0 +1,7 @@
+# BLASTP 2.17.0+
+# Query: pordq3 query of record 3
+# Database: tests/db_search/kb12i/pordt_vx
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+pordq3	own	7.273	220	204	0	1	220	1	220	1.48e-173	465
+# BLAST processed 1 queries

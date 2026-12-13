@@ -250,7 +250,7 @@ fn translations(residues: &[u8]) -> Result<[Vec<u8>; 6], PrintError> {
     translate_all(residues).ok_or_else(|| {
         PrintError::Unsupported(
             format!(
-                "a nucleotide query of {} bases whose reverse complement has {} IUPACna letters, fewer than 3 in either (NCBI's TranslateAll erases from an empty string, undefined), is not supported by LOSAT's rpsbproc",
+                "a nucleotide query of {} bases whose reverse complement has {} IUPACna letters, fewer than 3 in either (NCBI's translation of the six frames erases from an empty string, undefined), is not supported by LOSAT's rpsbproc",
                 residues.len(),
                 super::frames::complement(residues).len()
             )

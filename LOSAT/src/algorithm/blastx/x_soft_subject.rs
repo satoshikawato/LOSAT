@@ -184,8 +184,8 @@ pub(super) fn x_set_subject_row_masks(
                 letters: row.as_bytes(),
                 residue: move |column: usize| row.as_bytes()[column] != b'-',
                 seq_range: (
-                    hit.hit.q_start.min(hit.hit.q_end) as u32 - 1,
-                    hit.hit.q_start.max(hit.hit.q_end) as u32 - 1,
+                    hit.hit.q_start.min(hit.hit.q_end) as u64 - 1,
+                    hit.hit.q_start.max(hit.hit.q_end) as u64 - 1,
                 ),
                 plus: hit.query_frame.is_none_or(|frame| frame > 0),
                 width: 3,
@@ -198,7 +198,7 @@ pub(super) fn x_set_subject_row_masks(
                 residue: |column: usize| {
                     letters[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
                 },
-                seq_range: (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+                seq_range: (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
                 plus: true,
                 width: 1,
             },

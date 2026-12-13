@@ -1,0 +1,3 @@
+Warning: [tblastn] q1: Composition-based statistics cannot be used with the IDENTITY matrix, resetting the composition-based statistics option to 0 
+Warning: [tblastn] q1: Composition-based statistics cannot be used with the IDENTITY matrix, resetting the composition-based statistics option to 0 
+Warning: [tblastn] q2: Composition-based statistics cannot be used with the IDENTITY matrix, resetting the composition-based statistics option to 0 

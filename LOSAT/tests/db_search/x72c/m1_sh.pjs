@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "m1_sh",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "m1_sh",
+  "number-of-letters": 56,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-05T21:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49660,
+  "bytes-to-cache": 172,
+  "files": [
+    "m1_sh.pdb",
+    "m1_sh.phr",
+    "m1_sh.pin",
+    "m1_sh.pog",
+    "m1_sh.pos",
+    "m1_sh.pot",
+    "m1_sh.psq",
+    "m1_sh.ptf",
+    "m1_sh.pto"
+  ]
+}

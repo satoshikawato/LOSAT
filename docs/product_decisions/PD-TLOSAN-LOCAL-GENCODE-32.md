@@ -1,5 +1,7 @@
 # PD-TLOSAN-LOCAL-GENCODE-32
 
+New entries go into `PD-TLOSAN-LOCAL-GENCODE-32.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 Status: approved TBLASTN v0.2.0 product requirement; this Stage A record is
 neither an implementation nor a certification claim.
 

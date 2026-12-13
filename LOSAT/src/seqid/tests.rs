@@ -694,6 +694,25 @@ fn printings_of_forms_without_a_fixture() {
     assert_eq!(find_best(&[], text_score), None);
 }
 
+/// `GetSeqIdString` of a Bioseq's ids (`label::seq_id_string`): the bare label of the best id by
+/// `text_score`, nothing without ids.
+#[test]
+fn seq_id_string_is_the_bare_label_of_the_best_id() {
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    let string = |text: &str| with(|o| super::label::seq_id_string(&ids(text), o));
+    assert_eq!(string("gi|7|ref|NP_100001.1|"), "NP_100001.1");
+    assert_eq!(string("lcl|Query_1"), "Query_1");
+    // `GetBareId` writes a gi (as a prf or pir id) in its FASTA form.
+    assert_eq!(string("gi|7"), "gi|7");
+    assert_eq!(with(|o| super::label::seq_id_string(&[], o)), "");
+}
+
 // LOSAT's check that no two sequences of a database are taken for one (line DBID, ID4t fix 2b):
 // every pair of ids that `compare` finds the same shares a key of `match_keys`.
 #[test]
@@ -1836,8 +1855,14 @@ fn header_reads_fail_as_ncbis_object_stream_fails() {
         // NCBI's report, and LOSAT's: NCBI's in LOSAT's words (`crate::wording::losat_bytes`).
         let losat = crate::wording::losat_bytes(report.as_bytes()).into_owned();
         match program {
+            // NCBI's report, whose message with a position is in LOSAT's words there
+            // (`NcbiException::text`): compared in LOSAT's words.
             "what" => {
-                assert_eq!(exception.ncbi_what(), report.as_bytes(), "{case}");
+                assert_eq!(
+                    crate::wording::losat_bytes(&exception.ncbi_what()).into_owned(),
+                    losat,
+                    "{case}"
+                );
                 assert_eq!(exception.what(), losat, "{case}");
             }
             _ => assert_eq!(

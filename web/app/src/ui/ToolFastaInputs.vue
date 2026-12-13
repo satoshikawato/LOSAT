@@ -84,7 +84,7 @@ function onInFiles(event: Event): void {
           :data-testid="`${prefix}-fasta-files`"
           @change="onFastaFiles"
         />
-        <span class="muted">Drop FASTA files here (.fa, .fna, .gz, .bz2, .zst)</span>
+        <span class="muted">or drop files here</span>
       </div>
     </div>
 

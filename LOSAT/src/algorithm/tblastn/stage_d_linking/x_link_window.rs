@@ -77,7 +77,9 @@ static STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 pub fn print_summary() {
     let [heads, window, chosen, sets] = STATS.each_ref().map(|v| v.load(Ordering::Relaxed));
     if heads > 0 && std::env::var_os("LOSAT_X_STATS").is_some() {
-        eprintln!("[X_STATS] TBNLINKWIN heads={heads} window={window} chosen={chosen} sets={sets}");
+        crate::report::ostream::diag_line!(
+            "[X_STATS] TBNLINKWIN heads={heads} window={window} chosen={chosen} sets={sets}"
+        );
     }
 }
 

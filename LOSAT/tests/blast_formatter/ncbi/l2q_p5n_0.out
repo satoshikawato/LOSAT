@@ -1,0 +1,115 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: in/vs2.fa
+           2 sequences; 1,000 total letters
+
+
+
+Query= AB000033.1 query three
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000044.1 subject four                                               555     2e-162
+
+
+>AB000044.1 subject four
+Length=500
+
+ Score = 510 bits (276),  Expect = 5e-149
+ Identities = 73/300 (24%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    AGGCCGTCGACTACCATCCATGTAATCCTGCGTCTCGAgacgatcAAAAGCGGTGGAAGA  60
+               |                          |   | |        |   |    |  | |
+Sbjct  1    GACCGCAATCTCCGGGGTACGACTTCAAAACTGGTAGGACATTGGAGTTGACAAGCGAAA  60
+
+Query  61   TTGCTCGAAGAGAACACAGTGATAGGCTTGAGCATACGCGCTTTTTGTCATCGCCTAACA  120
+            |  |       |       |       | | |    |||  | |  |          |||
+Sbjct  61   TCCCAGAGGACGTGGTATCTACCGAAGTGGGGGGGCCGCATTATGGGGTTCGCAAGCACA  120
+
+Query  121  TCGGACGTGTTACACCCACCCAATTCGGGCACAATATGTTTCGATTTTACCTGGAAAATT  180
+                |  | | |        |        | |     |        |  || | |  | |
+Sbjct  121  CAACAGCTTTGATTAATTATCCCAATACCCGCGCCGAGGGCTATGCTGGCCAGCACTACT  180
+
+Query  181  TCCAAAAACTATTTCCTGTAACCCACCACGCTCTACTCTTCGGAATCTTTTCAGATAACT  240
+            || |  ||| |   ||        || |      | |     |||| |     | |  | 
+Sbjct  181  TCGAGTAACAACGGCCATCGGGAAACGAGCGGGAAATTGAGTGAATGTGGCTTGTTCGCA  240
+
+Query  241  TATATAGCGAAGTTCCTCAGCGGCCATTGCCGAGACGGGACCCCAGGATCAAACGGCTGT  300
+             |  |   |      | |     ||   |                      ||    |  
+Sbjct  241  AACTTCCGGTTCCAGCGCGAATCCCCGAGAACTTGTTCTGAAGAGTCTCTCAATCTGTTC  300
+
+
+ Score = 555 bits (300),  Expect = 2e-162
+ Identities = 73/300 (24%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    AGGCCGTCGACTACCATCCATGTAATCCTGCGTCTCGAgacgatcAAAAGCGGTGGAAGA  60
+            |        |   |     | ||  |          | |  |           |||    
+Sbjct  51   ACAAGCGAAATCCCAGAGGACGTGGTATCTACCGAAGTGGGGGGGCCGCATTATGGGGTT  110
+
+Query  61   TTGCTCGAAGAGAACACAGTGATAGGCTTGAGCATACGCGCTTTTTGTCATCGCCTAACA  120
+                   |    |   |  ||||    |    ||    |                     
+Sbjct  111  CGCAAGCACACAACAGCTTTGATTAATTATCCCAATACCCGCGCCGAGGGCTATGCTGGC  170
+
+Query  121  TCGGACGTGTTACACCCACCCAATTCGGGCACAATATGTTTCGATTTTACCTGGAAAATT  180
+              | ||   ||  |   ||      |      ||        ||  ||   || |     
+Sbjct  171  CAGCACTACTTCGAGTAACAACGGCCATCGGGAAACGAGCGGGAAATTGAGTGAATGTGG  230
+
+Query  181  TCCAAAAACTATTTCCTGTAACCCACCACGCTCTACTCTTCGGAATCTTTTCAGATAACT  240
+                    | |  | | |   ||  |     ||  |         |  |      |  ||
+Sbjct  231  CTTGTTCGCAAACTTCCGGTTCCAGCGCGAATCCCCGAGAACTTGTTCTGAAGAGTCTCT  290
+
+Query  241  TATATAGCGAAGTTCCTCAGCGGCCATTGCCGAGACGGGACCCCAGGATCAAACGGCTGT  300
+             |    |       | ||          |  || ||   |||    |          |  
+Sbjct  291  CAATCTGTTCGTCACATCCTTATTTCAAGAGGAAACCCAACCGACCGTATTCTATTTTAC  350
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 282642
+
+
+Query= AB000055.1 query four
+
+Length=300
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 282642
+
+
+  Database: in/vs2.fa
+    Posted date:  Nov 27, 2026  1:35 PM
+  Number of letters in database: 1,000
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

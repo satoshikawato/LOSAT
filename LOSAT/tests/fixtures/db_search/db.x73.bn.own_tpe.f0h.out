@@ -1,0 +1,281 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=10890397&dopt=Citation">Reference</a>:</b>
+Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000),
+"A greedy algorithm for aligning DNA sequences", J Comput Biol 2000;
+7(1-2):203-14.
+
+
+
+Database: nucl_v5 (parsed Seq-ids)
+           24 sequences; 11,712 total letters
+
+
+
+<b>Query=</b> BN000025.1 q own_tpe
+
+Length=488
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for BN000025.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BN000025.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >BN000025.1 </a>q own_tpe                                                  <a href=#BN000025.1>902</a>     0.0  
+<a title="Show report for 123" href="https://www.ncbi.nlm.nih.gov/Traces/trace.cgi?cmd=retrieve&dopt=fasta&val=123&RID=">ti:123 </a>trace id nucleotide                                            <a href=#ti:123>902</a>     0.0  
+<a title="Show report for NR_000023.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NR_000023.1?report=genbank&log$=nucltop&blast_rank=3&RID=" >NR_000023.1 </a>                                                          <a href=#NR_000023.1>902</a>     0.0  
+<a title="Show report for AF000022.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AF000022.1?report=genbank&log$=nucltop&blast_rank=4&RID=" >AF000022.1 </a>subject id beside an accession                             <a href=#AF000022.1>902</a>     0.0  
+<a title="Show report for AF000021.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AF000021.1?report=genbank&log$=nucltop&blast_rank=5&RID=" >AF000021.1 </a>a long nucleotide title that goes past the sixty byte ...  <a href=#AF000021.1>902</a>     0.0  
+
+
+><a title="Show report for BN000025.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BN000025.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >BN000025.1</a><a name=BN000025></a> TPA: q own_tpe
+Length=488
+
+ Score = 902 bits (488),  Expect = 0.0
+ Identities = 488/488 (100%), Gaps = 0/488 (0%)
+ Strand=Plus/Plus
+
+Query  1    TGTTTGCTGTTGTCGCAGGATTTCCAGCTGCATTCGTAAAAGGATATGTGGATGGAACAC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TGTTTGCTGTTGTCGCAGGATTTCCAGCTGCATTCGTAAAAGGATATGTGGATGGAACAC  60
+
+Query  61   TCCGTGCTAGAAGCAATTTTTGCCGTGCTTCGTAAAGTGATGGACGACCCGAAAATACGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TCCGTGCTAGAAGCAATTTTTGCCGTGCTTCGTAAAGTGATGGACGACCCGAAAATACGG  120
+
+Query  121  GATGGGCCCATGGCTGCAATGAAGGGCTGGGAGAACTATTGCTGGCCCGCGAATATAAGC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATGGGCCCATGGCTGCAATGAAGGGCTGGGAGAACTATTGCTGGCCCGCGAATATAAGC  180
+
+Query  181  TGGAAAGTCCTTATGAAGTTTGAGTTTTCCTCCGATATCCACCCTTGCAATTTATGCATT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TGGAAAGTCCTTATGAAGTTTGAGTTTTCCTCCGATATCCACCCTTGCAATTTATGCATT  240
+
+Query  241  TGCTGCCTAAGGATATGGCAAACCCAGGATTGTCGAAGACGGATACGTTGCATAGGTCAG  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TGCTGCCTAAGGATATGGCAAACCCAGGATTGTCGAAGACGGATACGTTGCATAGGTCAG  300
+
+Query  301  CAATGGGTCTGTGGAGGCATAAGCATCTCAAGGGTATGTGTGTAACGTGGTGAGAATCAC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CAATGGGTCTGTGGAGGCATAAGCATCTCAAGGGTATGTGTGTAACGTGGTGAGAATCAC  360
+
+Query  361  AGATCAATCTCTCCGGCATTGCAAACCTAACCATGACGCTAACTGCGAGAAATTTAAGAT  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  AGATCAATCTCTCCGGCATTGCAAACCTAACCATGACGCTAACTGCGAGAAATTTAAGAT  420
+
+Query  421  CTTCCACAACATGGTGGGTCATGGGAGAACAGCATCTGAGGGCAACGTGGTGACGGCTTT  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  CTTCCACAACATGGTGGGTCATGGGAGAACAGCATCTGAGGGCAACGTGGTGACGGCTTT  480
+
+Query  481  GAAGTAGC  488
+            ||||||||
+Sbjct  481  GAAGTAGC  488
+
+
+><a title="Show report for 123" href="https://www.ncbi.nlm.nih.gov/Traces/trace.cgi?cmd=retrieve&dopt=fasta&val=123&RID=0">ti:123</a><a name=ti:123></a> trace id nucleotide
+Length=488
+
+ Score = 902 bits (488),  Expect = 0.0
+ Identities = 488/488 (100%), Gaps = 0/488 (0%)
+ Strand=Plus/Plus
+
+Query  1    TGTTTGCTGTTGTCGCAGGATTTCCAGCTGCATTCGTAAAAGGATATGTGGATGGAACAC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TGTTTGCTGTTGTCGCAGGATTTCCAGCTGCATTCGTAAAAGGATATGTGGATGGAACAC  60
+
+Query  61   TCCGTGCTAGAAGCAATTTTTGCCGTGCTTCGTAAAGTGATGGACGACCCGAAAATACGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TCCGTGCTAGAAGCAATTTTTGCCGTGCTTCGTAAAGTGATGGACGACCCGAAAATACGG  120
+
+Query  121  GATGGGCCCATGGCTGCAATGAAGGGCTGGGAGAACTATTGCTGGCCCGCGAATATAAGC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATGGGCCCATGGCTGCAATGAAGGGCTGGGAGAACTATTGCTGGCCCGCGAATATAAGC  180
+
+Query  181  TGGAAAGTCCTTATGAAGTTTGAGTTTTCCTCCGATATCCACCCTTGCAATTTATGCATT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TGGAAAGTCCTTATGAAGTTTGAGTTTTCCTCCGATATCCACCCTTGCAATTTATGCATT  240
+
+Query  241  TGCTGCCTAAGGATATGGCAAACCCAGGATTGTCGAAGACGGATACGTTGCATAGGTCAG  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TGCTGCCTAAGGATATGGCAAACCCAGGATTGTCGAAGACGGATACGTTGCATAGGTCAG  300
+
+Query  301  CAATGGGTCTGTGGAGGCATAAGCATCTCAAGGGTATGTGTGTAACGTGGTGAGAATCAC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CAATGGGTCTGTGGAGGCATAAGCATCTCAAGGGTATGTGTGTAACGTGGTGAGAATCAC  360
+
+Query  361  AGATCAATCTCTCCGGCATTGCAAACCTAACCATGACGCTAACTGCGAGAAATTTAAGAT  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  AGATCAATCTCTCCGGCATTGCAAACCTAACCATGACGCTAACTGCGAGAAATTTAAGAT  420
+
+Query  421  CTTCCACAACATGGTGGGTCATGGGAGAACAGCATCTGAGGGCAACGTGGTGACGGCTTT  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  CTTCCACAACATGGTGGGTCATGGGAGAACAGCATCTGAGGGCAACGTGGTGACGGCTTT  480
+
+Query  481  GAAGTAGC  488
+            ||||||||
+Sbjct  481  GAAGTAGC  488
+
+
+><a title="Show report for NR_000023.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NR_000023.1?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >NR_000023.1</a><a name=NR_000023.1></a> 
+Length=488
+
+ Score = 902 bits (488),  Expect = 0.0
+ Identities = 488/488 (100%), Gaps = 0/488 (0%)
+ Strand=Plus/Plus
+
+Query  1    TGTTTGCTGTTGTCGCAGGATTTCCAGCTGCATTCGTAAAAGGATATGTGGATGGAACAC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TGTTTGCTGTTGTCGCAGGATTTCCAGCTGCATTCGTAAAAGGATATGTGGATGGAACAC  60
+
+Query  61   TCCGTGCTAGAAGCAATTTTTGCCGTGCTTCGTAAAGTGATGGACGACCCGAAAATACGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TCCGTGCTAGAAGCAATTTTTGCCGTGCTTCGTAAAGTGATGGACGACCCGAAAATACGG  120
+
+Query  121  GATGGGCCCATGGCTGCAATGAAGGGCTGGGAGAACTATTGCTGGCCCGCGAATATAAGC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATGGGCCCATGGCTGCAATGAAGGGCTGGGAGAACTATTGCTGGCCCGCGAATATAAGC  180
+
+Query  181  TGGAAAGTCCTTATGAAGTTTGAGTTTTCCTCCGATATCCACCCTTGCAATTTATGCATT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TGGAAAGTCCTTATGAAGTTTGAGTTTTCCTCCGATATCCACCCTTGCAATTTATGCATT  240
+
+Query  241  TGCTGCCTAAGGATATGGCAAACCCAGGATTGTCGAAGACGGATACGTTGCATAGGTCAG  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TGCTGCCTAAGGATATGGCAAACCCAGGATTGTCGAAGACGGATACGTTGCATAGGTCAG  300
+
+Query  301  CAATGGGTCTGTGGAGGCATAAGCATCTCAAGGGTATGTGTGTAACGTGGTGAGAATCAC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CAATGGGTCTGTGGAGGCATAAGCATCTCAAGGGTATGTGTGTAACGTGGTGAGAATCAC  360
+
+Query  361  AGATCAATCTCTCCGGCATTGCAAACCTAACCATGACGCTAACTGCGAGAAATTTAAGAT  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  AGATCAATCTCTCCGGCATTGCAAACCTAACCATGACGCTAACTGCGAGAAATTTAAGAT  420
+
+Query  421  CTTCCACAACATGGTGGGTCATGGGAGAACAGCATCTGAGGGCAACGTGGTGACGGCTTT  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  CTTCCACAACATGGTGGGTCATGGGAGAACAGCATCTGAGGGCAACGTGGTGACGGCTTT  480
+
+Query  481  GAAGTAGC  488
+            ||||||||
+Sbjct  481  GAAGTAGC  488
+
+
+><a title="Show report for AF000022.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AF000022.1?report=genbank&log$=nuclalign&blast_rank=4&RID=0" >AF000022.1</a><a name=AF000022.1></a> subject id beside an accession
+Length=488
+
+ Score = 902 bits (488),  Expect = 0.0
+ Identities = 488/488 (100%), Gaps = 0/488 (0%)
+ Strand=Plus/Plus
+
+Query  1    TGTTTGCTGTTGTCGCAGGATTTCCAGCTGCATTCGTAAAAGGATATGTGGATGGAACAC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TGTTTGCTGTTGTCGCAGGATTTCCAGCTGCATTCGTAAAAGGATATGTGGATGGAACAC  60
+
+Query  61   TCCGTGCTAGAAGCAATTTTTGCCGTGCTTCGTAAAGTGATGGACGACCCGAAAATACGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TCCGTGCTAGAAGCAATTTTTGCCGTGCTTCGTAAAGTGATGGACGACCCGAAAATACGG  120
+
+Query  121  GATGGGCCCATGGCTGCAATGAAGGGCTGGGAGAACTATTGCTGGCCCGCGAATATAAGC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATGGGCCCATGGCTGCAATGAAGGGCTGGGAGAACTATTGCTGGCCCGCGAATATAAGC  180
+
+Query  181  TGGAAAGTCCTTATGAAGTTTGAGTTTTCCTCCGATATCCACCCTTGCAATTTATGCATT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TGGAAAGTCCTTATGAAGTTTGAGTTTTCCTCCGATATCCACCCTTGCAATTTATGCATT  240
+
+Query  241  TGCTGCCTAAGGATATGGCAAACCCAGGATTGTCGAAGACGGATACGTTGCATAGGTCAG  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TGCTGCCTAAGGATATGGCAAACCCAGGATTGTCGAAGACGGATACGTTGCATAGGTCAG  300
+
+Query  301  CAATGGGTCTGTGGAGGCATAAGCATCTCAAGGGTATGTGTGTAACGTGGTGAGAATCAC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CAATGGGTCTGTGGAGGCATAAGCATCTCAAGGGTATGTGTGTAACGTGGTGAGAATCAC  360
+
+Query  361  AGATCAATCTCTCCGGCATTGCAAACCTAACCATGACGCTAACTGCGAGAAATTTAAGAT  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  AGATCAATCTCTCCGGCATTGCAAACCTAACCATGACGCTAACTGCGAGAAATTTAAGAT  420
+
+Query  421  CTTCCACAACATGGTGGGTCATGGGAGAACAGCATCTGAGGGCAACGTGGTGACGGCTTT  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  CTTCCACAACATGGTGGGTCATGGGAGAACAGCATCTGAGGGCAACGTGGTGACGGCTTT  480
+
+Query  481  GAAGTAGC  488
+            ||||||||
+Sbjct  481  GAAGTAGC  488
+
+
+><a title="Show report for AF000021.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AF000021.1?report=genbank&log$=nuclalign&blast_rank=5&RID=0" >AF000021.1</a><a name=AF000021.1></a> a long nucleotide title that goes past the sixty byte wrap of 
+the alignment heading line of outfmt zero
+ <a title="Show report for AJ000021.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AJ000021.1?report=genbank&log$=nuclalign&blast_rank=5&RID=0" >AJ000021.1</a><a name=AJ000021.1></a> another long title for the second definition line of this record, 
+also past sixty bytes
+Length=488
+
+ Score = 902 bits (488),  Expect = 0.0
+ Identities = 488/488 (100%), Gaps = 0/488 (0%)
+ Strand=Plus/Plus
+
+Query  1    TGTTTGCTGTTGTCGCAGGATTTCCAGCTGCATTCGTAAAAGGATATGTGGATGGAACAC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TGTTTGCTGTTGTCGCAGGATTTCCAGCTGCATTCGTAAAAGGATATGTGGATGGAACAC  60
+
+Query  61   TCCGTGCTAGAAGCAATTTTTGCCGTGCTTCGTAAAGTGATGGACGACCCGAAAATACGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TCCGTGCTAGAAGCAATTTTTGCCGTGCTTCGTAAAGTGATGGACGACCCGAAAATACGG  120
+
+Query  121  GATGGGCCCATGGCTGCAATGAAGGGCTGGGAGAACTATTGCTGGCCCGCGAATATAAGC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATGGGCCCATGGCTGCAATGAAGGGCTGGGAGAACTATTGCTGGCCCGCGAATATAAGC  180
+
+Query  181  TGGAAAGTCCTTATGAAGTTTGAGTTTTCCTCCGATATCCACCCTTGCAATTTATGCATT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TGGAAAGTCCTTATGAAGTTTGAGTTTTCCTCCGATATCCACCCTTGCAATTTATGCATT  240
+
+Query  241  TGCTGCCTAAGGATATGGCAAACCCAGGATTGTCGAAGACGGATACGTTGCATAGGTCAG  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TGCTGCCTAAGGATATGGCAAACCCAGGATTGTCGAAGACGGATACGTTGCATAGGTCAG  300
+
+Query  301  CAATGGGTCTGTGGAGGCATAAGCATCTCAAGGGTATGTGTGTAACGTGGTGAGAATCAC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CAATGGGTCTGTGGAGGCATAAGCATCTCAAGGGTATGTGTGTAACGTGGTGAGAATCAC  360
+
+Query  361  AGATCAATCTCTCCGGCATTGCAAACCTAACCATGACGCTAACTGCGAGAAATTTAAGAT  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  AGATCAATCTCTCCGGCATTGCAAACCTAACCATGACGCTAACTGCGAGAAATTTAAGAT  420
+
+Query  421  CTTCCACAACATGGTGGGTCATGGGAGAACAGCATCTGAGGGCAACGTGGTGACGGCTTT  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  CTTCCACAACATGGTGGGTCATGGGAGAACAGCATCTGAGGGCAACGTGGTGACGGCTTT  480
+
+Query  481  GAAGTAGC  488
+            ||||||||
+Sbjct  481  GAAGTAGC  488
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 5369496
+
+
+  Database: nucl_v5 (parsed Seq-ids)
+    Posted date:  Oct 27, 2026  12:40 PM
+  Number of letters in database: 11,712
+  Number of sequences in database:  24
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+</PRE>
+</BODY>
+</HTML>

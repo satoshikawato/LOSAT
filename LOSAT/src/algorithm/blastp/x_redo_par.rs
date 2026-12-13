@@ -1893,7 +1893,7 @@ where
 
 // No NCBI counterpart: prints counters and changes no value NCBI computes.
 fn x_print_timing(counts: &XCounts) {
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] x_bpredopar: matches={} jobs={} windows={} split={} ended={} skipped={} wasted={} par_s={:.6} replay_s={:.6}{}{}",
         counts.matches,
         counts.jobs,

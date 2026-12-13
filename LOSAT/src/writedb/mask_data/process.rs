@@ -131,7 +131,7 @@ impl MaskDataError {
     ///   "BLAST ran out of memory" of a `std::bad_alloc`, status 4; "Error: ..." of the
     ///   `std::length_error` of a string longer than `std::string` holds, status 255); LOSAT's
     ///   refusal of a negative algorithm id ("losat makeblastdb: ...", status 1); the closed pipe
-    ///   of a log line ([`WriteDbError::ClosedPipe`], status 0, no message).
+    ///   of a log line ([`WriteDbError::ClosedPipe`], status 6, "BLAST failed to write output").
     /// * [`MaskFileError::Unsupported`]: NCBI reads the file and LOSAT does not
     ///   (`MakedbError::Unsupported`, status 1).
     /// * [`MaskFileError::EofInContinuation`]: `None`, exactly as NCBI (status 0, nothing is

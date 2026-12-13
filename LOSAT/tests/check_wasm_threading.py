@@ -98,6 +98,7 @@ DB_TOTAL_ROWS = ["db.cnt.l4295.bn", "db.cnt.avg2p32.bn", "db.cnt.l4295.bp.0", "d
                  "db.ak.bn.nseq0.l62.alln.7", "db.ak.tbn.nseq0.l62.allx.7",
                  "db.ak.tbn.nseq1.l62p3.allx.7", "db.ak.tbx.nseq1.l62p3.alln.7",
                  "db.xc.dup.split.avg.7", "db.xc.gapvalid.avg.7", "db.xc.ord.neggap.avg.7",
+                 "db.xc.dup.split.lcboth.avg.7", "db.xc.dup.split.lcfirst.avg.7",
                  "db.ak.bp.l55.hba.0", "db.ak.bp.l55.hba.5", "db.ak.bp.l55.hba.6", "db.ak.bp.l55.hba.7",
                  "db.ak.bp.l55.x1hba.7", "db.ak.bp.l55.x6.7", "db.ak.ps.l55.hba.7"]
 

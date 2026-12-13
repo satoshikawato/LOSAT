@@ -814,6 +814,12 @@ impl LazyTaxDb {
         self.open_into(&mut Vec::new())?.any_lookup_may_fail()
     }
 
+    /// Whether a call opened the database and handed its texts of opening over, so that no later
+    /// call hands them (not after [`LazyTaxDb::restart`] until the next call).
+    pub fn opened(&self) -> bool {
+        self.db.get().is_some() && !self.again.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Whether the database has been opened (a name has been asked for).
     #[cfg(test)]
     pub fn is_open(&self) -> bool {

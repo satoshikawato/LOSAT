@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "pb4t",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pb4.faa",
+  "number-of-letters": 39,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T09:34:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 2,
+  "bytes-total": 49551,
+  "bytes-to-cache": 146,
+  "files": [
+    "pb4t.pdb",
+    "pb4t.phr",
+    "pb4t.pin",
+    "pb4t.pog",
+    "pb4t.pos",
+    "pb4t.pot",
+    "pb4t.psq",
+    "pb4t.ptf",
+    "pb4t.pto"
+  ]
+}

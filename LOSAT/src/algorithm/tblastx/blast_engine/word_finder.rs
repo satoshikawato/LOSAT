@@ -390,7 +390,7 @@ pub(super) fn scan_next_hits(
                 }
             }
             if duplicate_count > 0 {
-                eprintln!("[DEBUG SCAN_DUPES] s_f_idx={} scan_range=[{},{}] hits={} duplicates={} ({:.2}%)",
+                crate::report::ostream::diag_line!("[DEBUG SCAN_DUPES] s_f_idx={} scan_range=[{},{}] hits={} duplicates={} ({:.2}%)",
                         s_f_idx, prev_scan_left, scan_range[1], hits, duplicate_count,
                         (duplicate_count as f64 / hits as f64) * 100.0);
             }
@@ -754,7 +754,7 @@ pub(super) fn two_hit_one_hit<S: TbxScore>(
                 let (s_start_dna, s_end_dna) =
                     convert_coords(s_aa_start, s_aa_end, s_frame.frame, s_len);
                 if trace_match_target(target, q_start_dna, q_end_dna, s_start_dna, s_end_dna) {
-                    eprintln!(
+                    crate::report::ostream::diag_line!(
                             "[TRACE_HSP] seed/extend ctx_idx={} s_f_idx={} q_frame={} s_frame={} score={} cutoff={} x_dropoff={} last_hit={} subject_offset={} chunk_offset={} diff={} q_raw={} query_offset={} diag_coord={} right_extend={} s_last_off={}",
                             ctx_idx,
                             s_f_idx,
@@ -778,7 +778,7 @@ pub(super) fn two_hit_one_hit<S: TbxScore>(
                     // NCBI uses Uint4 offsets; apply unsigned wrap here as well.
                     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:141-150
                     let q_minus_diff = query_offset.wrapping_sub(diff as u32);
-                    eprintln!(
+                    crate::report::ostream::diag_line!(
                             "[TRACE_HSP] two_hit_pass diff={} window={} wordsize={} diff>=window={} diff<wordsize={} q_minus_diff={} ctx_frame_base={} q_minus_diff<base={} diag_offset={} diag_mask={} diag_array_size={}",
                             diff,
                             window,
@@ -1073,7 +1073,7 @@ fn scan_chunk_plain<S: TbxScore>(
                     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:141-150
                     let subject_offset_i32 = subject_offset as i32 + chunk.offset as i32;
                     if subject_offset_i32 >= lo && subject_offset_i32 <= hi {
-                        eprintln!(
+                        crate::report::ostream::diag_line!(
                             "[DEBUG SCAN_OFF] s_f_idx={} s_off={} local_s_off={} q_off={} scan_range=[{},{}] chunk_offset={} diag_offset={}",
                             s_f_idx,
                             subject_offset_i32,

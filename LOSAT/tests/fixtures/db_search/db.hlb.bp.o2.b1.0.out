@@ -1,0 +1,169 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: xpP.fa; vpP
+           2 sequences; 440 total letters
+
+
+
+Query= qp1 protein query one
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_100001.1 xtitle holder with the letters of qp1                     630     0.0  
+NP_100001.1 xtitle holder with the letters of qp1                     135     7e-44
+
+
+>NP_100001.1 xtitle holder with the letters of qp1
+Length=300
+
+ Score = 630 bits (1624),  Expect = 0.0, Method: Compositional matrix adjust.
+ Identities = 300/300 (100%), Positives = 300/300 (100%), Gaps = 0/300 (0%)
+
+Query  1    MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG  60
+            MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG
+Sbjct  1    MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG  60
+
+Query  61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
+            WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG
+Sbjct  61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
+
+Query  121  PDRRYWMISFYNYGVITMRMRSLIWMPQIEETGDNSPIDYDCKNLAHYTMQEGAYNPMVQ  180
+            PDRRYWMISFYNYGVITMRMRSLIWMPQIEETGDNSPIDYDCKNLAHYTMQEGAYNPMVQ
+Sbjct  121  PDRRYWMISFYNYGVITMRMRSLIWMPQIEETGDNSPIDYDCKNLAHYTMQEGAYNPMVQ  180
+
+Query  181  YNNVCHREDVLGLAFYNIADLSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQGTLYGW  240
+            YNNVCHREDVLGLAFYNIADLSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQGTLYGW
+Sbjct  181  YNNVCHREDVLGLAFYNIADLSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQGTLYGW  240
+
+Query  241  YFWKENRGSNWQQDATVIRYSGGMTEGEKIQNNSCLDQVPLNSYIRIEWFHTIMYTQKMG  300
+            YFWKENRGSNWQQDATVIRYSGGMTEGEKIQNNSCLDQVPLNSYIRIEWFHTIMYTQKMG
+Sbjct  241  YFWKENRGSNWQQDATVIRYSGGMTEGEKIQNNSCLDQVPLNSYIRIEWFHTIMYTQKMG  300
+
+
+>NP_100001.1 xtitle holder with the letters of qp1
+Length=300
+
+ Score = 135 bits (339),  Expect = 7e-44, Method: Compositional matrix adjust.
+ Identities = 2/85 (2%), Positives = 9/85 (11%), Gaps = 1/85 (1%)
+
+Query  61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
+              Q          +        +E    +                  +            
+Sbjct  11   RIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGWDQHNLNCLV  70
+
+Query  121  PDRR-YWMISFYNYGVITMRMRSLI  144
+               +      +         +    
+Sbjct  71   AWTKLGGGPGYKIEPAAWKHLCKKQ  95
+
+
+ Score = 14.2 bits (25),  Expect = 5.0, Method: Compositional matrix adjust.
+ Identities = 2/19 (11%), Positives = 2/19 (11%), Gaps = 0/19 (0%)
+
+Query  222  YRLLSVAVRILTQGTLYGW  240
+              L     R          
+Sbjct  31   PSLEGWNGRQFYDIGENTG  49
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.139    0.482    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 103522
+
+
+Query= qp2 protein query two
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_100001 vtitle 1 unversioned                                        139     7e-48
+NP_100001.1 xtitle holder with the letters of qp1                     82.4    5e-24
+
+
+>NP_100001 vtitle 1 unversioned
+Length=140
+
+ Score = 139 bits (351),  Expect = 7e-48, Method: Compositional matrix adjust.
+ Identities = 66/70 (94%), Positives = 66/70 (94%), Gaps = 0/70 (0%)
+
+Query  81   NGLSTTRPWGRQQEGHWGRPAYCWYRIRDYMHNAIESEHVLPKKKGPDESRMAQKMDDNP  140
+            NGLSTTRPWGRQQEGHWGRPAYCW RIRDYMHNAIESEHVL KKKGPDESR AQKMD NP
+Sbjct  61   NGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAIESEHVLEKKKGPDESREAQKMDRNP  120
+
+Query  141  LYSVRFGKAI  150
+            LYSVRFGKAI
+Sbjct  121  LYSVRFGKAI  130
+
+
+>NP_100001.1 xtitle holder with the letters of qp1
+Length=300
+
+ Score = 82.4 bits (202),  Expect = 5e-24, Method: Compositional matrix adjust.
+ Identities = 42/78 (54%), Positives = 52/78 (67%), Gaps = 1/78 (1%)
+
+Query  1    LSCSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQRTLYGWIVTRAERKGYRQGEEVVMQQ  60
+            LS SNIGNSPQFGYNKCLVRRYRLLSVAVRILTQ TLYGW   + E +G    ++  + +
+Sbjct  201  LSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQGTLYGWYFWK-ENRGSNWQQDATVIR  259
+
+Query  61   VDQKRCQKDNTMTNPCME  78
+                  + +    N C++
+Sbjct  260  YSGGMTEGEKIQNNSCLD  277
+
+
+ Score = 24.6 bits (52),  Expect = 0.001, Method: Compositional matrix adjust.
+ Identities = 9/10 (90%), Positives = 10/10 (100%), Gaps = 0/10 (0%)
+
+Query  81   NGLSTTRPWG  90
+            NGLST+RPWG
+Sbjct  111  NGLSTSRPWG  120
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.135    0.435    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 49392
+
+
+  Database: xpP.fa
+    Posted date:  Nov 24, 2026  4:51 AM
+  Number of letters in database: 300
+  Number of sequences in database:  1
+
+  Database: vpP
+    Posted date:  Nov 23, 2026  8:09 AM
+  Number of letters in database: 140
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

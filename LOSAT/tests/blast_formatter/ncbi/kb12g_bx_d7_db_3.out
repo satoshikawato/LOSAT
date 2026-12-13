@@ -1,0 +1,94 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12g_bx7.faa
+           2 sequences; 650 total letters
+
+
+
+Query= no own record
+
+Length=1200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+o1 other                                                              546     0.0  
+x1 unrelated                                                          186     2e-62
+
+
+
+x4  1125  EVD*LNNVVIKKY*l*y*ylflvyyycl*IRIVDHLTYHQY*LIYPVYISAELVSEYHSF  946
+o1  126   ...X.........X.X.X..........X............X..................  185
+
+x4  945   SI*VHRSLYVHYIFGKKHKIFQYQNQDPSH*QKRYYQNLKGHH*IMTLKLSYFL*YFDYR  766
+o1  186   ..X...........................X............X..........X.....  245
+
+x4  765   DDLLHL*YTR*LISLNTTPRQ*TDQLIWEKGYP*DFFLTFD*QYMILYLKKNISKDCDMY  586
+o1  246   ......X...X..........X...........X.......X..................  305
+
+x4  585   LSLKNSPLTYLRIK*G*SQil*iltlllviTFQIYVLIHNYTWLLDFLSLQYYNLEFVVK  406
+o1  306   ..............X.X....X......................................  365
+
+x4  405   SFYISFLNIYGYYE**SGKGIVD*CNHHY*YHIFLKGD*NIEYWFYLKAVSNELKG*M*K  226
+o1  366   ..............XX.......X.....X........X.................X.X.  425
+
+x4  225   T*SCHQNQILINLPFPNlyyl*lvvllYS*KVRHLNQIHMF*KHQN*FSLRL*FFH*SRK  46
+o1  426   .X...................X.......X...........X....X.....X...X...  485
+
+x4  45    LSIS  34
+o1  486   ....  489
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 213012
+
+
+Query= unrelated
+
+Length=1200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+o1 other                                                              15.4    5.8  
+x1 unrelated                                                          14.6    9.0  
+
+
+
+x1  1114  DYHCADVYLHRAF  1152
+o1  181   E..SFSIXV..SL  193
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 213012
+
+
+  Database: in/kb12g_bx7.faa
+    Posted date:  Dec 5, 2026  7:35 AM
+  Number of letters in database: 650
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

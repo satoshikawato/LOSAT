@@ -22,6 +22,9 @@
 //! `CParseTemplException<CCoreException>`: `m_Pos = <pos>`,
 //! ncbistr.hpp:4435-4439, 4499).
 
+use std::borrow::Cow;
+use std::sync::Arc;
+
 /// The build tree that NCBI's reports name: that of the official Linux x64 release of BLAST+
 /// 2.17.0 (`ncbi-blast-2.17.0+-x64-linux.tar.gz`). Other builds of 2.17.0 name their own tree
 /// and print the same text around it (line NP, M/DECISIONS.md 14).
@@ -99,11 +102,84 @@ impl ThrowSite {
 pub struct NcbiException {
     site: ThrowSite,
     message: Vec<u8>,
-    /// A boxed `str`, so that the exception (and `seqdb::SeqDbError`, which holds one) stays as
+    /// One pointer, so that the exception (and `seqdb::SeqDbError`, which holds one) stays as
     /// small as before `main_text`.
-    extra: Option<Box<str>>,
+    extra: Option<Extra>,
     predecessor: Option<Box<NcbiException>>,
     main_text: bool,
+}
+
+/// The extra text of an exception's class (`ReportExtra`): a `CStringException`'s position
+/// (`m_Pos = <n>`), or a `CSerialException`'s frame stack (` at `, then the names of the frames
+/// it left, outermost first, with a `.` between them). It is held as a list of those pieces,
+/// outermost first, whose links the exceptions of a chain share: a name put in front of the stack
+/// (`add_frame_infos`) is one new link, and the copy that `NCBI_RETHROW_SAME` freezes in the
+/// predecessor (`rethrow_same`) holds the same links. An error that leaves a nest of any depth,
+/// rethrown at each level (`ReadWithSetFlagMember`), so holds the frame stacks of its chain in
+/// memory linear in the depth, where a text of each, as NCBI's copies hold, takes memory and time
+/// quadratic in it; the text is made where it is shown (`text`).
+#[derive(Clone)]
+struct Extra(Arc<ExtraLink>);
+
+/// A piece of an [`Extra`] and the pieces after it.
+struct ExtraLink {
+    /// A frame's name, or the text that the stack goes on with (the position, last).
+    text: Cow<'static, str>,
+    /// Whether the extra text is a frame stack (` at ` before it): the first link's flag.
+    stack: bool,
+    rest: Option<Arc<ExtraLink>>,
+}
+
+impl Extra {
+    /// The text: ` at A.B.C` for a frame stack, the text itself otherwise.
+    fn text(&self) -> String {
+        let mut out = String::from(if self.0.stack { " at " } else { "" });
+        out.push_str(&self.0.text);
+        let mut link = self.0.rest.as_deref();
+        while let Some(piece) = link {
+            out.push('.');
+            out.push_str(&piece.text);
+            link = piece.rest.as_deref();
+        }
+        out
+    }
+}
+
+/// Equal texts (a shared link shares the rest).
+impl PartialEq for Extra {
+    fn eq(&self, other: &Self) -> bool {
+        if self.0.stack != other.0.stack {
+            return false;
+        }
+        let (mut a, mut b) = (Some(&self.0), Some(&other.0));
+        loop {
+            match (a, b) {
+                (None, None) => return true,
+                (Some(x), Some(y)) if Arc::ptr_eq(x, y) => return true,
+                (Some(x), Some(y)) if x.text == y.text => {
+                    (a, b) = (x.rest.as_ref(), y.rest.as_ref())
+                }
+                _ => return false,
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for Extra {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.text().fmt(f)
+    }
+}
+
+/// The links no other extra text holds are dropped one by one (the drop of each inside the one
+/// before it would recurse as deep as the stack).
+impl Drop for ExtraLink {
+    fn drop(&mut self) {
+        let mut next = self.rest.take();
+        while let Some(link) = next {
+            next = Arc::into_inner(link).and_then(|mut link| link.rest.take());
+        }
+    }
 }
 
 impl NcbiException {
@@ -125,7 +201,11 @@ impl NcbiException {
     /// adds the position.
     pub fn with_pos(site: ThrowSite, message: impl Into<Vec<u8>>, pos: usize) -> Self {
         let mut exception = Self::new(site, message);
-        exception.extra = Some(format!("m_Pos = {pos}").into_boxed_str());
+        exception.extra = Some(Extra(Arc::new(ExtraLink {
+            text: Cow::Owned(format!("m_Pos = {pos}")),
+            stack: false,
+            rest: None,
+        })));
         exception
     }
 
@@ -145,7 +225,8 @@ impl NcbiException {
     // `seqid::ber`).
     /// `NCBI_RETHROW_SAME(self, message)` at `site` (`AddBacklog`): the same exception (its class,
     /// error code and extra text; `site.kind` is not used) with the place of `site` and `message`,
-    /// its predecessor its copy before the call, which keeps the main text of the chain. The one
+    /// its predecessor its copy before the call, which keeps the main text of the chain (and shares
+    /// the links of the extra text, `Extra`). The one
     /// owner of the macro: the object frames of NCBI's object streams (`seqid::ber`'s reads,
     /// `report::serial::xml`'s `END_OBJECT_FRAME`). `function` is `None` where NCBI's report names
     /// none (`ThrowSite::function`).
@@ -215,23 +296,25 @@ impl NcbiException {
     /// the frame stack, after a `.` when the stack has one. The frame stack is the extra text of
     /// the exception's report (`ReportExtra`, ` at <stack>`; a `CSerialException` has no other).
     /// `NCBI_RETHROW_SAME` (`rethrow_same`) keeps the stack in the new exception and freezes a copy
-    /// in its predecessor, as `AddBacklog` clones it. The names are added in one pass, in time
-    /// linear in the length of the stack: adding them one by one in front of it, as NCBI does,
-    /// copies the stack once for each frame, quadratic in the depth of a nest.
-    pub(crate) fn add_frame_infos(&mut self, frame_infos: &[&str]) {
-        let mut stack = String::new();
-        for name in frame_infos.iter().rev().filter(|name| !name.is_empty()) {
-            stack.push_str(if stack.is_empty() { " at " } else { "." });
-            stack.push_str(name);
+    /// in its predecessor, as `AddBacklog` clones it. Each name is one link put in front of the
+    /// stack ([`Extra`]), in time independent of the length of the stack: adding it in front of the
+    /// text, as NCBI does, copies the stack once for each frame, quadratic in the depth of a nest.
+    pub(crate) fn add_frame_infos<S: Into<Cow<'static, str>>>(
+        &mut self,
+        frame_infos: impl IntoIterator<Item = S>,
+    ) {
+        for name in frame_infos {
+            let text = name.into();
+            if text.is_empty() {
+                continue;
+            }
+            let rest = self.extra.take().map(|extra| extra.0);
+            self.extra = Some(Extra(Arc::new(ExtraLink {
+                text,
+                stack: true,
+                rest,
+            })));
         }
-        if stack.is_empty() {
-            return;
-        }
-        if let Some(extra) = self.extra.take() {
-            stack.push('.');
-            stack.push_str(extra.strip_prefix(" at ").unwrap_or(&extra));
-        }
-        self.extra = Some(stack.into_boxed_str());
     }
 
     /// `GetMsg()`: the message, without the place or the extra text.
@@ -335,7 +418,13 @@ impl NcbiException {
     pub(crate) fn text(&self) -> Vec<u8> {
         match &self.extra {
             Some(extra) => crate::wording::losat_bytes(
-                &[self.message.as_slice(), b" (", extra.as_bytes(), b")"].concat(),
+                &[
+                    self.message.as_slice(),
+                    b" (",
+                    extra.text().as_bytes(),
+                    b")",
+                ]
+                .concat(),
             )
             .into_owned(),
             None => self.message.clone(),

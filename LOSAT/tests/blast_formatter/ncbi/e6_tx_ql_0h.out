@@ -1,0 +1,395 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/e6rc.fa
+           4 sequences; 1,400 total letters
+
+
+
+<b>Query=</b> AB000011.1 s1 in gb
+
+Length=400
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+<a title="Show report for AB000099.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000099.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB000099.1 </a>s1 reverse complement                                      <a href=#AB000099.1>227</a>     2e-64  1
+<a title="Show report for AB000011.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000011.1?report=genbank&log$=nucltop&blast_rank=2&RID=" >AB000011.1 </a>s1 in gb                                                   <a href=#AB000011.1>227</a>     2e-64  1
+<a title="Show report for AB000012.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000012.1?report=genbank&log$=nucltop&blast_rank=3&RID=" >AB000012.1 </a>s2 in gb                                                   <a href=#AB000012.1>211</a>     1e-59  1
+<a title="Show report for AB000013.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000013.2?report=genbank&log$=nucltop&blast_rank=4&RID=" >AB000013.2 </a>s3 in gb                                                   <a href=#AB000013.2>83.5</a>    4e-21  1
+
+
+><a title="Show report for AB000099.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000099.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AB000099.1</a><a name=AB000099.1></a> s1 reverse complement
+Length=400
+
+ Score = 227 bits (491),  Expect = 2e-64
+ Identities = 93/93 (100%), Positives = 93/93 (100%), Gaps = 0/93 (0%)
+ Frame = -2/+2
+
+Query  300  AFRE*TTPIGCQRHD*PQ<font color="#000000">ssttts</font>NLNL*KWRRLTLLANPMSHNSIWWARDRVYLRIADC  121
+            AFRE*TTPIGCQRHD*PQSSTTTSNLNL*KWRRLTLLANPMSHNSIWWARDRVYLRIADC
+Sbjct  101  AFRE*TTPIGCQRHD*PQSSTTTSNLNL*KWRRLTLLANPMSHNSIWWARDRVYLRIADC  280
+
+Query  120  SDNTQLRTFTTMVLSRLCLIDPWSITKLISVHH  22
+            SDNTQLRTFTTMVLSRLCLIDPWSITKLISVHH
+Sbjct  281  SDNTQLRTFTTMVLSRLCLIDPWSITKLISVHH  379
+
+
+ Score = 224 bits (483),  Expect = 2e-63
+ Identities = 92/92 (100%), Positives = 92/92 (100%), Gaps = 0/92 (0%)
+ Frame = -1/+1
+
+Query  298  V*GVNNANWVPAPRLTTVVDHHLQPKSLEMAALNIAGKSNVS*QYMVGTRPCLLKDSGLL  119
+            V*GVNNANWVPAPRLTTVVDHHLQPKSLEMAALNIAGKSNVS*QYMVGTRPCLLKDSGLL
+Sbjct  103  V*GVNNANWVPAPRLTTVVDHHLQPKSLEMAALNIAGKSNVS*QYMVGTRPCLLKDSGLL  282
+
+Query  118  GQYPTANFYHNGLVSTLSH*PVVYHKTHKRPP  23
+            GQYPTANFYHNGLVSTLSH*PVVYHKTHKRPP
+Sbjct  283  GQYPTANFYHNGLVSTLSH*PVVYHKTHKRPP  378
+
+
+ Score = 221 bits (476),  Expect = 2e-62
+ Identities = 92/92 (100%), Positives = 92/92 (100%), Gaps = 0/92 (0%)
+ Frame = +2/-2
+
+Query  23   WWTLMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVK  202
+            WWTLMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVK
+Sbjct  378  WWTLMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVK  199
+
+Query  203  RRHF*RFR<font color="#000000">levvvd</font>DCG*SWRWHPIGVVHSLN  298
+            RRHF*RFRLEVVVDDCG*SWRWHPIGVVHSLN
+Sbjct  198  RRHF*RFRLEVVVDDCG*SWRWHPIGVVHSLN  103
+
+
+ Score = 220 bits (474),  Expect = 3e-62
+ Identities = 93/93 (100%), Positives = 93/93 (100%), Gaps = 0/93 (0%)
+ Frame = +3/-3
+
+Query  21   SGGRL*VL**TTGQ*DKVETRPLW*KFAVGYCPSNPLSLSRHGLVPTIYCYETLDLPAML  200
+            SGGRL*VL**TTGQ*DKVETRPLW*KFAVGYCPSNPLSLSRHGLVPTIYCYETLDLPAML
+Sbjct  380  SGGRL*VL**TTGQ*DKVETRPLW*KFAVGYCPSNPLSLSRHGLVPTIYCYETLDLPAML  201
+
+Query  201  SAAISRDLGWRWWSTTVVSRGAGTQLALFTP*T  299
+            SAAISRDLGWRWWSTTVVSRGAGTQLALFTP*T
+Sbjct  200  SAAISRDLGWRWWSTTVVSRGAGTQLALFTP*T  102
+
+
+ Score = 216 bits (467),  Expect = 3e-61
+ Identities = 93/93 (100%), Positives = 93/93 (100%), Gaps = 0/93 (0%)
+ Frame = +1/-1
+
+Query  22   VVDAYEFCDRPRVNETKSRQDHCGKSSQLGIVRAIRYP*VDTVSCPPYTVMRHWICQQC*  201
+            VVDAYEFCDRPRVNETKSRQDHCGKSSQLGIVRAIRYP*VDTVSCPPYTVMRHWICQQC*
+Sbjct  379  VVDAYEFCDRPRVNETKSRQDHCGKSSQLGIVRAIRYP*VDTVSCPPYTVMRHWICQQC*  200
+
+Query  202  APPFLEI*VGGGGRRLWLVVALAPNWRCSLPKR  300
+            APPFLEI*VGGGGRRLWLVVALAPNWRCSLPKR
+Sbjct  199  APPFLEI*VGGGGRRLWLVVALAPNWRCSLPKR  101
+
+
+ Score = 202 bits (435),  Expect = 8e-57
+ Identities = 93/93 (100%), Positives = 93/93 (100%), Gaps = 0/93 (0%)
+ Frame = -3/+3
+
+Query  299  RLGSEQRQLGASATTNHSRRPPPPT*ISRNGGA*HCWQIQCLITVYGGHETVST*G*RIA  120
+            RLGSEQRQLGASATTNHSRRPPPPT*ISRNGGA*HCWQIQCLITVYGGHETVST*G*RIA
+Sbjct  102  RLGSEQRQLGASATTNHSRRPPPPT*ISRNGGA*HCWQIQCLITVYGGHETVST*G*RIA  281
+
+Query  119  RTIPNCELLPQWSCLDFVSLTRGLSQNS*ASTT  21
+            RTIPNCELLPQWSCLDFVSLTRGLSQNS*ASTT
+Sbjct  282  RTIPNCELLPQWSCLDFVSLTRGLSQNS*ASTT  380
+
+
+ Score = 13.0 bits (22),  Expect = 7.5
+ Identities = 7/15 (47%), Positives = 8/15 (53%), Gaps = 0/15 (0%)
+ Frame = -3/+1
+
+Query  179  CLITVYGGHETVST*  135
+            CL  V   + T ST*
+Sbjct  13   CLGAVSPRYGTTST*  57
+
+
+><a title="Show report for AB000011.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000011.1?report=genbank&log$=nuclalign&blast_rank=2&RID=0" >AB000011.1</a><a name=AB000011.1></a> s1 in gb
+Length=400
+
+ Score = 227 bits (491),  Expect = 2e-64
+ Identities = 93/93 (100%), Positives = 93/93 (100%), Gaps = 0/93 (0%)
+ Frame = -2/-2
+
+Query  300  AFRE*TTPIGCQRHD*PQ<font color="#000000">ssttts</font>NLNL*KWRRLTLLANPMSHNSIWWARDRVYLRIADC  121
+            AFRE*TTPIGCQRHD*PQSSTTTSNLNL*KWRRLTLLANPMSHNSIWWARDRVYLRIADC
+Sbjct  300  AFRE*TTPIGCQRHD*PQSSTTTSNLNL*KWRRLTLLANPMSHNSIWWARDRVYLRIADC  121
+
+Query  120  SDNTQLRTFTTMVLSRLCLIDPWSITKLISVHH  22
+            SDNTQLRTFTTMVLSRLCLIDPWSITKLISVHH
+Sbjct  120  SDNTQLRTFTTMVLSRLCLIDPWSITKLISVHH  22
+
+
+ Score = 224 bits (483),  Expect = 2e-63
+ Identities = 92/92 (100%), Positives = 92/92 (100%), Gaps = 0/92 (0%)
+ Frame = -1/-1
+
+Query  298  V*GVNNANWVPAPRLTTVVDHHLQPKSLEMAALNIAGKSNVS*QYMVGTRPCLLKDSGLL  119
+            V*GVNNANWVPAPRLTTVVDHHLQPKSLEMAALNIAGKSNVS*QYMVGTRPCLLKDSGLL
+Sbjct  298  V*GVNNANWVPAPRLTTVVDHHLQPKSLEMAALNIAGKSNVS*QYMVGTRPCLLKDSGLL  119
+
+Query  118  GQYPTANFYHNGLVSTLSH*PVVYHKTHKRPP  23
+            GQYPTANFYHNGLVSTLSH*PVVYHKTHKRPP
+Sbjct  118  GQYPTANFYHNGLVSTLSH*PVVYHKTHKRPP  23
+
+
+ Score = 221 bits (476),  Expect = 2e-62
+ Identities = 92/92 (100%), Positives = 92/92 (100%), Gaps = 0/92 (0%)
+ Frame = +2/+2
+
+Query  23   WWTLMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVK  202
+            WWTLMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVK
+Sbjct  23   WWTLMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVK  202
+
+Query  203  RRHF*RFR<font color="#000000">levvvd</font>DCG*SWRWHPIGVVHSLN  298
+            RRHF*RFRLEVVVDDCG*SWRWHPIGVVHSLN
+Sbjct  203  RRHF*RFRLEVVVDDCG*SWRWHPIGVVHSLN  298
+
+
+ Score = 220 bits (474),  Expect = 3e-62
+ Identities = 93/93 (100%), Positives = 93/93 (100%), Gaps = 0/93 (0%)
+ Frame = +3/+3
+
+Query  21   SGGRL*VL**TTGQ*DKVETRPLW*KFAVGYCPSNPLSLSRHGLVPTIYCYETLDLPAML  200
+            SGGRL*VL**TTGQ*DKVETRPLW*KFAVGYCPSNPLSLSRHGLVPTIYCYETLDLPAML
+Sbjct  21   SGGRL*VL**TTGQ*DKVETRPLW*KFAVGYCPSNPLSLSRHGLVPTIYCYETLDLPAML  200
+
+Query  201  SAAISRDLGWRWWSTTVVSRGAGTQLALFTP*T  299
+            SAAISRDLGWRWWSTTVVSRGAGTQLALFTP*T
+Sbjct  201  SAAISRDLGWRWWSTTVVSRGAGTQLALFTP*T  299
+
+
+ Score = 216 bits (467),  Expect = 3e-61
+ Identities = 93/93 (100%), Positives = 93/93 (100%), Gaps = 0/93 (0%)
+ Frame = +1/+1
+
+Query  22   VVDAYEFCDRPRVNETKSRQDHCGKSSQLGIVRAIRYP*VDTVSCPPYTVMRHWICQQC*  201
+            VVDAYEFCDRPRVNETKSRQDHCGKSSQLGIVRAIRYP*VDTVSCPPYTVMRHWICQQC*
+Sbjct  22   VVDAYEFCDRPRVNETKSRQDHCGKSSQLGIVRAIRYP*VDTVSCPPYTVMRHWICQQC*  201
+
+Query  202  APPFLEI*VGGGGRRLWLVVALAPNWRCSLPKR  300
+            APPFLEI*VGGGGRRLWLVVALAPNWRCSLPKR
+Sbjct  202  APPFLEI*VGGGGRRLWLVVALAPNWRCSLPKR  300
+
+
+ Score = 202 bits (435),  Expect = 8e-57
+ Identities = 93/93 (100%), Positives = 93/93 (100%), Gaps = 0/93 (0%)
+ Frame = -3/-3
+
+Query  299  RLGSEQRQLGASATTNHSRRPPPPT*ISRNGGA*HCWQIQCLITVYGGHETVST*G*RIA  120
+            RLGSEQRQLGASATTNHSRRPPPPT*ISRNGGA*HCWQIQCLITVYGGHETVST*G*RIA
+Sbjct  299  RLGSEQRQLGASATTNHSRRPPPPT*ISRNGGA*HCWQIQCLITVYGGHETVST*G*RIA  120
+
+Query  119  RTIPNCELLPQWSCLDFVSLTRGLSQNS*ASTT  21
+            RTIPNCELLPQWSCLDFVSLTRGLSQNS*ASTT
+Sbjct  119  RTIPNCELLPQWSCLDFVSLTRGLSQNS*ASTT  21
+
+
+ Score = 13.0 bits (22),  Expect = 7.5
+ Identities = 7/15 (47%), Positives = 8/15 (53%), Gaps = 0/15 (0%)
+ Frame = -3/-1
+
+Query  179  CLITVYGGHETVST*  135
+            CL  V   + T ST*
+Sbjct  388  CLGAVSPRYGTTST*  344
+
+
+><a title="Show report for AB000012.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000012.1?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >AB000012.1</a><a name=AB000012.1></a> s2 in gb
+Length=400
+
+ Score = 211 bits (456),  Expect = 1e-59
+ Identities = 88/93 (95%), Positives = 90/93 (97%), Gaps = 0/93 (0%)
+ Frame = -2/-2
+
+Query  300  AFRE*TTPIGCQRHD*PQ<font color="#000000">ssttts</font>NLNL*KWRRLTLLANPMSHNSIWWARDRVYLRIADC  121
+            AFRE*TTPIGCQR+D*PQSSTTTSNL L*KWRRLTLLANPMSHNSIWWARDRV LRIADC
+Sbjct  300  AFRE*TTPIGCQRYD*PQSSTTTSNLIL*KWRRLTLLANPMSHNSIWWARDRVDLRIADC  121
+
+Query  120  SDNTQLRTFTTMVLSRLCLIDPWSITKLISVHH  22
+            SDNTQL TFTTMVLSRLCL+DPWSITKLISVHH
+Sbjct  120  SDNTQLLTFTTMVLSRLCLMDPWSITKLISVHH  22
+
+
+ Score = 208 bits (449),  Expect = 9e-59
+ Identities = 87/92 (95%), Positives = 87/92 (95%), Gaps = 0/92 (0%)
+ Frame = -1/-1
+
+Query  298  V*GVNNANWVPAPRLTTVVDHHLQPKSLEMAALNIAGKSNVS*QYMVGTRPCLLKDSGLL  119
+            V*GVNNANWVPA RLTTVVDHHLQP SLEMAALNIAGKS VS*QYMVGTRPC LKDSGLL
+Sbjct  298  V*GVNNANWVPALRLTTVVDHHLQPNSLEMAALNIAGKSYVS*QYMVGTRPCRLKDSGLL  119
+
+Query  118  GQYPTANFYHNGLVSTLSH*PVVYHKTHKRPP  23
+            GQYPTANFYHNGLVSTLSH PVVYHKTHKRPP
+Sbjct  118  GQYPTANFYHNGLVSTLSHGPVVYHKTHKRPP  23
+
+
+ Score = 206 bits (444),  Expect = 5e-58
+ Identities = 88/92 (96%), Positives = 88/92 (96%), Gaps = 0/92 (0%)
+ Frame = +2/+2
+
+Query  23   WWTLMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVK  202
+            WWTLMSFVIDHGSMRQSRDKTIVVKV SWVLSEQSAILK TRSRAHHILL*DIGFASNVK
+Sbjct  23   WWTLMSFVIDHGSMRQSRDKTIVVKVSSWVLSEQSAILKSTRSRAHHILL*DIGFASNVK  202
+
+Query  203  RRHF*RFR<font color="#000000">levvvd</font>DCG*SWRWHPIGVVHSLN  298
+            RRHF*R RLEVVVDDCG*S RWHPIGVVHSLN
+Sbjct  203  RRHF*RIRLEVVVDDCG*S*RWHPIGVVHSLN  298
+
+
+ Score = 204 bits (440),  Expect = 2e-57
+ Identities = 87/92 (95%), Positives = 88/92 (96%), Gaps = 0/92 (0%)
+ Frame = +3/+3
+
+Query  24   GGRL*VL**TTGQ*DKVETRPLW*KFAVGYCPSNPLSLSRHGLVPTIYCYETLDLPAMLS  203
+            GGRL*VL**TTG *DKVETRPLW*K AVGYCPSNPLSLSRHGLVPTIYCYET DLPAMLS
+Sbjct  24   GGRL*VL**TTGP*DKVETRPLW*KLAVGYCPSNPLSLSRHGLVPTIYCYET*DLPAMLS  203
+
+Query  204  AAISRDLGWRWWSTTVVSRGAGTQLALFTP*T  299
+            AAISR+LGWRWWSTTVVSR AGTQLALFTP*T
+Sbjct  204  AAISRELGWRWWSTTVVSRSAGTQLALFTP*T  299
+
+
+ Score = 201 bits (433),  Expect = 2e-56
+ Identities = 89/93 (96%), Positives = 90/93 (97%), Gaps = 0/93 (0%)
+ Frame = +1/+1
+
+Query  22   VVDAYEFCDRPRVNETKSRQDHCGKSSQLGIVRAIRYP*VDTVSCPPYTVMRHWICQQC*  201
+            VVDAYEFCDRPRV+ETKSRQDHCGKS QLGIVRAIRYP*VDTVSCPPYTVMRH ICQQC*
+Sbjct  22   VVDAYEFCDRPRVHETKSRQDHCGKS*QLGIVRAIRYP*VDTVSCPPYTVMRHRICQQC*  201
+
+Query  202  APPFLEI*VGGGGRRLWLVVALAPNWRCSLPKR  300
+            APPFLE *VGGGGRRLWLVVALAPNWRCSLPKR
+Sbjct  202  APPFLEN*VGGGGRRLWLVVALAPNWRCSLPKR  300
+
+
+ Score = 190 bits (409),  Expect = 3e-53
+ Identities = 89/93 (96%), Positives = 89/93 (96%), Gaps = 0/93 (0%)
+ Frame = -3/-3
+
+Query  299  RLGSEQRQLGASATTNHSRRPPPPT*ISRNGGA*HCWQIQCLITVYGGHETVST*G*RIA  120
+            RLGSEQRQLGASATTNHSRRPPPPT* SRNGGA*HCWQI CLITVYGGHETVST*G*RIA
+Sbjct  299  RLGSEQRQLGASATTNHSRRPPPPT*FSRNGGA*HCWQILCLITVYGGHETVST*G*RIA  120
+
+Query  119  RTIPNCELLPQWSCLDFVSLTRGLSQNS*ASTT  21
+            RTIPNC LLPQWSCLDFVS TRGLSQNS*ASTT
+Sbjct  119  RTIPNC*LLPQWSCLDFVSWTRGLSQNS*ASTT  21
+
+
+ Score = 16.2 bits (29),  Expect = 0.81
+ Identities = 7/15 (47%), Positives = 9/15 (60%), Gaps = 0/15 (0%)
+ Frame = -3/-1
+
+Query  179  CLITVYGGHETVST*  135
+            CL+ V   + T ST*
+Sbjct  388  CLVAVSPRYGTTST*  344
+
+
+><a title="Show report for AB000013.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000013.2?report=genbank&log$=nuclalign&blast_rank=4&RID=0" >AB000013.2</a><a name=AB000013.2></a> s3 in gb
+Length=200
+
+ Score = 83.5 bits (176),  Expect = 4e-21
+ Identities = 32/32 (100%), Positives = 32/32 (100%), Gaps = 0/32 (0%)
+ Frame = +2/+3
+
+Query  203  RRHF*RFR<font color="#000000">levvvd</font>DCG*SWRWHPIGVVHSLN  298
+            RRHF*RFRLEVVVDDCG*SWRWHPIGVVHSLN
+Sbjct  3    RRHF*RFRLEVVVDDCG*SWRWHPIGVVHSLN  98
+
+
+ Score = 81.7 bits (172),  Expect = 2e-20
+ Identities = 33/33 (100%), Positives = 33/33 (100%), Gaps = 0/33 (0%)
+ Frame = +3/+1
+
+Query  201  SAAISRDLGWRWWSTTVVSRGAGTQLALFTP*T  299
+            SAAISRDLGWRWWSTTVVSRGAGTQLALFTP*T
+Sbjct  1    SAAISRDLGWRWWSTTVVSRGAGTQLALFTP*T  99
+
+
+ Score = 79.9 bits (168),  Expect = 5e-20
+ Identities = 33/33 (100%), Positives = 33/33 (100%), Gaps = 0/33 (0%)
+ Frame = -2/-2
+
+Query  300  AFRE*TTPIGCQRHD*PQ<font color="#000000">ssttts</font>NLNL*KWRR  202
+            AFRE*TTPIGCQRHD*PQSSTTTSNLNL*KWRR
+Sbjct  100  AFRE*TTPIGCQRHD*PQSSTTTSNLNL*KWRR  2
+
+
+ Score = 79.0 bits (166),  Expect = 1e-19
+ Identities = 32/32 (100%), Positives = 32/32 (100%), Gaps = 0/32 (0%)
+ Frame = -1/-1
+
+Query  298  V*GVNNANWVPAPRLTTVVDHHLQPKSLEMAA  203
+            V*GVNNANWVPAPRLTTVVDHHLQPKSLEMAA
+Sbjct  98   V*GVNNANWVPAPRLTTVVDHHLQPKSLEMAA  3
+
+
+ Score = 66.1 bits (138),  Expect = 7e-16
+ Identities = 33/33 (100%), Positives = 33/33 (100%), Gaps = 0/33 (0%)
+ Frame = +1/+2
+
+Query  202  APPFLEI*VGGGGRRLWLVVALAPNWRCSLPKR  300
+            APPFLEI*VGGGGRRLWLVVALAPNWRCSLPKR
+Sbjct  2    APPFLEI*VGGGGRRLWLVVALAPNWRCSLPKR  100
+
+
+ Score = 59.7 bits (124),  Expect = 6e-14
+ Identities = 33/33 (100%), Positives = 33/33 (100%), Gaps = 0/33 (0%)
+ Frame = -3/-3
+
+Query  299  RLGSEQRQLGASATTNHSRRPPPPT*ISRNGGA  201
+            RLGSEQRQLGASATTNHSRRPPPPT*ISRNGGA
+Sbjct  99   RLGSEQRQLGASATTNHSRRPPPPT*ISRNGGA  1
+
+
+ Score = 13.0 bits (22),  Expect = 7.5
+ Identities = 7/15 (47%), Positives = 8/15 (53%), Gaps = 0/15 (0%)
+ Frame = -3/-1
+
+Query  179  CLITVYGGHETVST*  135
+            CL  V   + T ST*
+Sbjct  188  CLGAVSPRYGTTST*  144
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 30248
+
+
+  Database: in/e6rc.fa
+    Posted date:  Nov 30, 2026  8:40 AM
+  Number of letters in database: 1,400
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

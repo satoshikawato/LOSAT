@@ -100,14 +100,14 @@ fn positive_frame_subject_rem0_rem2_k2_and_rem1_k1() {
     assert!(n2.scores_invalidated);
     assert!(n2.std_seg_lengths_inaccurate);
     assert!(!n2.translate_na_failure);
-    assert_eq!(n2.last_seg_fuzz, Some((58, 1)));
+    assert_eq!(n2.last_seg_fuzz, Some((58, true)));
     assert_eq!(l2.hsp.q_end, 15);
 
     let (l1, _, n1) = run_prepare(1, vec![Sub(1), Ins(4), Del(4), Sub(1)], 58, true);
     assert!(n1.scores_invalidated);
     assert!(!n1.std_seg_lengths_inaccurate);
     assert!(n1.translate_na_failure);
-    assert_eq!(n1.last_seg_fuzz, Some((57, 0)));
+    assert_eq!(n1.last_seg_fuzz, Some((57, false)));
     assert_eq!(l1.hsp.q_end, 16);
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::subject_pos::{ChunkOrigin, SubjectPos};
 
 fn extent_of(&(context, frame, offset, end): &(i64, i32, i64, i64)) -> BestHitExtent {
     BestHitExtent {
@@ -188,10 +189,10 @@ struct TestChunkHsp {
     subject_frame: i32,
     q_start: i32,
     q_end: i32,
-    s_start: i32,
-    s_end: i32,
+    s_start: SubjectPos,
+    s_end: SubjectPos,
     q_gapped_start: i32,
-    s_gapped_start: i32,
+    s_gapped_start: SubjectPos,
     score: i32,
     tag: i32,
 }
@@ -209,10 +210,10 @@ impl ChunkMergeHsp for TestChunkHsp {
     fn merge_q_end(&self) -> i32 {
         self.q_end
     }
-    fn merge_s_start(&self) -> i32 {
+    fn merge_s_start(&self) -> SubjectPos {
         self.s_start
     }
-    fn merge_s_end(&self) -> i32 {
+    fn merge_s_end(&self) -> SubjectPos {
         self.s_end
     }
     fn merge_score(&self) -> i32 {
@@ -221,16 +222,22 @@ impl ChunkMergeHsp for TestChunkHsp {
     fn merge_q_gapped_start(&self) -> i32 {
         self.q_gapped_start
     }
-    fn merge_s_gapped_start(&self) -> i32 {
+    fn merge_s_gapped_start(&self) -> SubjectPos {
         self.s_gapped_start
     }
-    fn set_merge_bounds(&mut self, q_start: i32, q_end: i32, s_start: i32, s_end: i32) {
+    fn set_merge_bounds(
+        &mut self,
+        q_start: i32,
+        q_end: i32,
+        s_start: SubjectPos,
+        s_end: SubjectPos,
+    ) {
         self.q_start = q_start;
         self.q_end = q_end;
         self.s_start = s_start;
         self.s_end = s_end;
     }
-    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: i32) {
+    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: SubjectPos) {
         self.q_gapped_start = q_gapped_start;
         self.s_gapped_start = s_gapped_start;
     }
@@ -248,7 +255,13 @@ fn test_score_cmp(a: &TestChunkHsp, b: &TestChunkHsp) -> std::cmp::Ordering {
         .then_with(|| b.q_end.cmp(&a.q_end))
 }
 
-fn hsp(context: i32, q: (i32, i32), s: (i32, i32), gapped: (i32, i32), score: i32) -> TestChunkHsp {
+fn hsp(
+    context: i32,
+    q: (i32, i32),
+    s: (SubjectPos, SubjectPos),
+    gapped: (i32, SubjectPos),
+    score: i32,
+) -> TestChunkHsp {
     TestChunkHsp {
         context,
         subject_frame: 0,
@@ -285,7 +298,7 @@ fn merge_subject_chunk_hsps_joins_gapped_and_ungapped_across_overlap() {
     merge_subject_chunk_hsps(
         &mut combined,
         &mut incoming,
-        4_999_920,
+        ChunkOrigin::new(4_999_920),
         100,
         i32::MAX as usize,
         true,
@@ -328,7 +341,7 @@ fn merge_subject_chunk_hsps_joins_gapped_and_ungapped_across_overlap() {
     merge_subject_chunk_hsps(
         &mut ungapped,
         &mut incoming,
-        4_999_920,
+        ChunkOrigin::new(4_999_920),
         100,
         i32::MAX as usize,
         false,
@@ -346,7 +359,7 @@ fn merge_subject_chunk_hsps_joins_gapped_and_ungapped_across_overlap() {
     merge_subject_chunk_hsps(
         &mut far_diag,
         &mut incoming,
-        130,
+        ChunkOrigin::new(130),
         100,
         i32::MAX as usize,
         true,
@@ -364,7 +377,7 @@ fn merge_subject_chunk_hsps_respects_zero_overlap_context_frame_and_undefined_ze
     merge_subject_chunk_hsps(
         &mut combined,
         &mut incoming,
-        130,
+        ChunkOrigin::new(130),
         0,
         i32::MAX as usize,
         false,
@@ -379,7 +392,7 @@ fn merge_subject_chunk_hsps_respects_zero_overlap_context_frame_and_undefined_ze
     merge_subject_chunk_hsps(
         &mut diff_ctx,
         &mut incoming,
-        130,
+        ChunkOrigin::new(130),
         100,
         i32::MAX as usize,
         true,
@@ -395,7 +408,7 @@ fn merge_subject_chunk_hsps_respects_zero_overlap_context_frame_and_undefined_ze
     merge_subject_chunk_hsps(
         &mut diff_frame,
         &mut incoming,
-        130,
+        ChunkOrigin::new(130),
         100,
         i32::MAX as usize,
         true,
@@ -411,7 +424,7 @@ fn merge_subject_chunk_hsps_respects_zero_overlap_context_frame_and_undefined_ze
         merge_subject_chunk_hsps(
             &mut zero_len,
             &mut incoming,
-            130,
+            ChunkOrigin::new(130),
             100,
             i32::MAX as usize,
             false,
@@ -445,7 +458,7 @@ fn merge_subject_chunk_hsps_preserves_swap_displacement_and_hsp_num_max_tie_orde
     merge_subject_chunk_hsps(
         &mut combined,
         &mut incoming,
-        100,
+        ChunkOrigin::new(100),
         0,
         i32::MAX as usize,
         true,
@@ -462,8 +475,71 @@ fn merge_subject_chunk_hsps_preserves_swap_displacement_and_hsp_num_max_tie_orde
     // With hsp_num_max = 2, ties prefer `combined` over `incoming`.
     let mut capped = vec![make(80, 10), make(80, 11)];
     let mut incoming = vec![make(80, 20), make(80, 21)];
-    merge_subject_chunk_hsps(&mut capped, &mut incoming, 100, 0, 2, true, test_score_cmp).unwrap();
+    merge_subject_chunk_hsps(
+        &mut capped,
+        &mut incoming,
+        ChunkOrigin::new(100),
+        0,
+        2,
+        true,
+        test_score_cmp,
+    )
+    .unwrap();
     assert!(incoming.is_empty());
     let tags: Vec<i32> = capped.iter().map(|h| h.tag).collect();
     assert_eq!(tags, vec![10, 11]);
+}
+
+// A chunk merge is the same at any origin: the HSPs of two chunks around a split at 2^31, 2^32 - 1,
+// 2^32 and 2^33 + 5 merge as those of the same chunks of a short subject, at full-subject
+// positions past NCBI's `Int4` (`SubjectPos`, a subject of 2^31 letters or more).
+#[test]
+fn merge_subject_chunk_hsps_is_the_same_past_int4() {
+    let shifted = |base: SubjectPos| {
+        let mut combined = vec![
+            hsp(0, (0, 180), (base - 160, base + 20), (40, base - 120), 400),
+            hsp(
+                0,
+                (300, 400),
+                (base - 900, base - 800),
+                (310, base - 890),
+                90,
+            ),
+        ];
+        let mut incoming = vec![
+            hsp(0, (78, 218), (base - 80, base + 60), (120, base - 38), 500),
+            hsp(1, (0, 50), (base + 10, base + 60), (5, base + 15), 70),
+        ];
+        let origin = ChunkOrigin::new(u64::try_from(base - 80).unwrap());
+        merge_subject_chunk_hsps(
+            &mut combined,
+            &mut incoming,
+            origin,
+            100,
+            i32::MAX as usize,
+            true,
+            test_score_cmp,
+        )
+        .unwrap();
+        combined
+            .into_iter()
+            .map(|h| {
+                (
+                    h.context,
+                    h.q_start,
+                    h.q_end,
+                    h.s_start - base,
+                    h.s_end - base,
+                    h.q_gapped_start,
+                    h.s_gapped_start - base,
+                    h.score,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let short = shifted(5_000_000);
+    assert_eq!(short.len(), 3, "{short:?}");
+    for base in [1 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
+        assert_eq!(shifted(base), short, "split at {base}");
+    }
 }

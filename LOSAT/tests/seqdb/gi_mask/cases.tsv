@@ -8,7 +8,7 @@ w10	same	nucl.fa dust_nucl.asnt	-in	nucl.fa	-dbtype	nucl	-parse_seqids	-out	db	-
 w11	same	nucl.fa masks/ dust_nucl.asnb>masks/dust_nucl.asnb	-in	nucl.fa	-dbtype	nucl	-parse_seqids	-out	db	-title	t	-mask_data	masks/dust_nucl.asnb	-gi_mask
 w12	same	nucl.fa dust_nucl.asnb	-in	nucl.fa	-dbtype	nucl	-parse_seqids	-out	sub/db	-title	t	-mask_data	dust_nucl.asnb	-gi_mask	-gi_mask_name	gm1
 w13	same	nucl.fa dust_nucl.asnb sub2/	-in	nucl.fa	-dbtype	nucl	-parse_seqids	-out	db	-title	t	-mask_data	dust_nucl.asnb	-gi_mask	-gi_mask_name	sub2/gm1
-w14	same	nucl.fa dust_nucl.asnb	-in	nucl.fa	-dbtype	nucl	-parse_seqids	-out	db	-title	t	-mask_data	dust_nucl.asnb	-gi_mask	-gi_mask_name	nodir/gm1
+w14	failed	nucl.fa dust_nucl.asnb	-in	nucl.fa	-dbtype	nucl	-parse_seqids	-out	db	-title	t	-mask_data	dust_nucl.asnb	-gi_mask	-gi_mask_name	nodir/gm1
 w17	same	prot.fa seg_prot.asnb	-in	prot.fa	-dbtype	prot	-parse_seqids	-out	db	-title	pt	-mask_data	seg_prot.asnb	-gi_mask	-gi_mask_name	pm1
 w18	same	prot.fa seg_prot.asnb	-in	prot.fa	-dbtype	prot	-parse_seqids	-out	db	-title	pt	-blastdb_version	4	-mask_data	seg_prot.asnb	-gi_mask
 w21	same	nogi.fa dust_nogi.asnb	-in	nogi.fa	-dbtype	nucl	-parse_seqids	-out	db	-title	t	-mask_data	dust_nogi.asnb	-gi_mask	-gi_mask_name	ng

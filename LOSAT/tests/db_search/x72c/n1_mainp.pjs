@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "n1_mainp",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "n1_mainp",
+  "number-of-letters": 22,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-05T21:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49435,
+  "bytes-to-cache": 120,
+  "files": [
+    "n1_mainp.pdb",
+    "n1_mainp.phr",
+    "n1_mainp.pin",
+    "n1_mainp.pog",
+    "n1_mainp.pos",
+    "n1_mainp.pot",
+    "n1_mainp.psq",
+    "n1_mainp.ptf",
+    "n1_mainp.pto"
+  ]
+}

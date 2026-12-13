@@ -5,7 +5,7 @@
 //! against CDD v3.22, the data files are CDD v3.22 cut to the rows the archives reach). A `compare` case gives NCBI's standard output, standard
 //! error and exit status (and the `-o` file `out.txt` and the `-logfile` file `log.txt`), a `linux`
 //! case so on Linux, a `device` case so on Linux with a stream on a device that fails (a closed
-//! pipe ends LOSAT with exit status 0 where SIGPIPE ends NCBI); a `refuse` case is refused by LOSAT
+//! pipe ends LOSAT with `BLAST failed to write output` and exit status 6 where SIGPIPE ends NCBI); a `refuse` case is refused by LOSAT
 //! (exit 1, the
 //! last line of standard error `Error: ... is not supported by LOSAT's rpsbproc...`, standard
 //! output cut at a line end) with the bytes of `refused/` (LOSAT's own; README.md); a `widened`
@@ -15,10 +15,14 @@
 //! NCBI's `std::sort` leaves in an order of its own (PD-LOSAT-NCBI-DEFECTS 1.67), which differ
 //! from NCBI's frozen bytes only as `tied/CLASSES.tsv` counts. NCBI is not run here.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+mod temp_support;
+use temp_support::SYSTEM_WIDE_REGISTRY;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rpsbproc")
@@ -152,12 +156,6 @@ fn set_up(dir: &Path, setup: &str) {
         set_up_part(dir, part);
     }
 }
-
-// NCBI reference (598d8ae6): c++/src/corelib/metareg.cpp:284-303 (cited at
-// `ncbi_environment::SYSTEM_WIDE_REGISTRY`): the registry file that NCBI's application reads in
-// the current directory is `.ncbirc`, and `ncbi.ini` on Windows (`eName_RcOrIni`). The fixtures were frozen on Linux
-// with `.ncbirc`; a Windows run gives the file the name its NCBI reads.
-const SYSTEM_WIDE_REGISTRY: &str = if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" };
 
 /// One part of `set_up`.
 fn set_up_part(dir: &Path, setup: &str) {
@@ -373,7 +371,7 @@ fn compare_rows(stem: &str, usage: &str, expected: &str) -> usize {
 
 #[test]
 fn rpsbproc_gives_ncbis_bytes() {
-    assert_eq!(compare_rows("compare", "compare", "oracle"), 386);
+    assert_eq!(compare_rows("compare", "compare", "oracle"), 454);
 }
 
 // The rows where LOSAT's order of hits is its own (PD-LOSAT-NCBI-DEFECTS 1.67, the Owner's decision
@@ -776,11 +774,79 @@ fn rpsbproc_refuses_what_it_does_not_give() {
         assert_same(&expected, &case, &out, &err, status);
         refused += 1;
     }
-    assert_eq!(refused, 16);
+    assert_eq!(refused, 26);
+}
+
+/// The frozen files that the tests read for a row of CASES.tsv: its `use`, the directory and the
+/// suffixes of `<case>.<suffix>` there.
+const FROZEN: [(&str, &str, &[&str]); 7] = [
+    ("compare", "oracle", RUN),
+    ("linux", "oracle", RUN),
+    ("device", "oracle", RUN),
+    ("tied", "oracle", STREAMS),
+    ("tied", "tied", RUN),
+    ("widened", "widened", RUN),
+    ("refuse", "refused", STREAMS),
+];
+
+/// The files of a run that `compare_rows` and
+/// `rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams` read: standard output, standard error
+/// and exit status, and `outfile` and `log` where the run makes `out.txt` or `log.txt`.
+const RUN: &[&str] = &["out", "err", "rc", "outfile", "log"];
+
+/// The files that `rpsbproc_refuses_what_it_does_not_give` reads of `refused/`, and
+/// `tied_rows_differ_from_ncbi_only_in_the_order_of_tied_hits` of `oracle/` for a `tied` row.
+const STREAMS: &[&str] = &["out", "err", "rc"];
+
+// Every file of the directories of frozen bytes is `<case>.<suffix>` of a row of CASES.tsv whose
+// `use` reads it there (`FROZEN`), or a table that a test reads by name: a file that no row reads
+// (the files of a removed row) fails the test, named. Every other directory of the fixtures holds
+// inputs. The other way round, a row without its `out`, `err` or `rc` fails the test that reads it.
+#[test]
+fn every_frozen_file_belongs_to_a_row() {
+    const INPUTS: [&str; 5] = ["arch", "conf", "data", "data_with", "root"];
+    let mut read: BTreeSet<String> = ["tied/CLASSES.tsv", "widened/PAIRS.tsv"]
+        .map(String::from)
+        .into();
+    for [case, usage, ..] in cases() {
+        for (_, dir, suffixes) in FROZEN.iter().filter(|(kind, ..)| *kind == usage) {
+            for suffix in *suffixes {
+                read.insert(format!("{dir}/{case}.{suffix}"));
+            }
+        }
+    }
+    let mut unread = Vec::new();
+    for entry in fs::read_dir(fixtures()).unwrap() {
+        let entry = entry.unwrap();
+        if !entry.file_type().unwrap().is_dir() {
+            continue;
+        }
+        let dir = entry.file_name().to_string_lossy().into_owned();
+        if !FROZEN.iter().any(|(_, frozen, _)| *frozen == dir) {
+            assert!(
+                INPUTS.contains(&dir.as_str()),
+                "{dir}/: a directory of the fixtures that is neither of inputs nor in FROZEN"
+            );
+            continue;
+        }
+        for file in fs::read_dir(entry.path()).unwrap() {
+            let name = format!("{dir}/{}", file.unwrap().file_name().to_string_lossy());
+            if !read.contains(&name) {
+                unread.push(name);
+            }
+        }
+    }
+    unread.sort();
+    assert!(
+        unread.is_empty(),
+        "frozen files that no row of CASES.tsv reads:\n{}",
+        unread.join("\n")
+    );
 }
 
 // The command line outside NCBI's report (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`): `-version`
-// prints rpsbproc's version (NCBI: `rpsbproc: 0.5.1`), so does `-version-full` in NCBI's form
+// prints NCBI's first line, rpsbproc's version `rpsbproc: 0.5.1`, then LOSAT's name and version
+// (the Owner 2026-12-10 「Q-VERLINE=A」), so does `-version-full` in NCBI's form
 // with LOSAT's values (line RG item E3), `-help` NCBI's help in LOSAT's words, the argument
 // errors are NCBI's reader's (status 1: `-dryrun=1` is the unknown `dryrun`, as `-dryrun` is not
 // an argument of the reader, `--i` is the unknown `-i`; line RG item K4i-2b), and a file name
@@ -794,9 +860,9 @@ fn rpsbproc_command_line() {
     let out = String::from_utf8(out).unwrap();
     assert!(
         out.starts_with(concat!(
-            "rpsbproc: LOSAT ",
+            "rpsbproc: 0.5.1 compatible (LOSAT ",
             env!("CARGO_PKG_VERSION"),
-            "\n Package: LOSAT "
+            ")\n Package: LOSAT "
         )),
         "{out}"
     );
@@ -814,9 +880,9 @@ fn rpsbproc_command_line() {
     let out = String::from_utf8(out).unwrap();
     assert!(
         out.starts_with(concat!(
-            "rpsbproc: LOSAT ",
+            "rpsbproc: 0.5.1 compatible (LOSAT ",
             env!("CARGO_PKG_VERSION"),
-            "\n Package: LOSAT "
+            ")\n Package: LOSAT "
         )) && out.ends_with(" Package-Config:  \n GI-64bit:  TRUE\n"),
         "{out}"
     );
@@ -977,13 +1043,15 @@ fn rpsbproc_refuses_reader_variables() {
 // error on `/dev/full`), `merged` (standard error into the pipe of standard output). NCBI's
 // rpsbproc 0.5.1 never reads its streams' state: a failed write drops the later writes of that
 // stream and the run goes on to its exit status (where it is 0 after a failed write of the report,
-// LOSAT's is 6 with its text of a failed write: `without_failed_write_end`). A write that meets a closed pipe ends NCBI's
+// LOSAT's is 6 with its text of a failed write). A write that meets a closed pipe ends NCBI's
 // process by SIGPIPE (its frozen `rc` is `-13`, the signal): LOSAT has written what NCBI wrote
-// before it and ends there with exit status 0 and no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-// exception 10; `-help`, `-xmlhelp` and `-version` end with its text of a failed write and exit
-// status 6, as on a full standard output, line RG-T item W2f), also where the write is a post to a
-// `-logfile` on that pipe (`-logfile /dev/stdout`, `-logfile /dev/stderr`). The `-o` file `out.txt` and the `-logfile` file `log.txt` are compared as
-// in `compare_rows` (a run that ends before `Init` opens them leaves none).
+// before it and ends there with its text of a failed write on a standard error that is open and
+// exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; the Owner's answer
+// 「Q-RGT-PIPE=A」 of 2026-12-04, exit status 0 and no text before; `-help`, `-xmlhelp` and
+// `-version` end so too, as on a full standard output, line RG-T item W2f), also where the write
+// is a post to a `-logfile` on that pipe (`-logfile /dev/stdout`, `-logfile /dev/stderr`). The `-o`
+// file `out.txt` and the `-logfile` file `log.txt` are compared as in `compare_rows` (a run that
+// ends before `Init` opens them leaves none).
 #[cfg(target_os = "linux")]
 #[test]
 fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
@@ -1019,12 +1087,11 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
                 (output.stdout, Vec::new(), output.status)
             }
             mode @ ("closed" | "errclosed") => {
-                let (reader, writer) = std::io::pipe().unwrap();
-                drop(reader);
+                let closed = crate::closed_pipe::closed_pipe();
                 if mode == "closed" {
-                    command.stdout(writer);
+                    command.stdout(closed);
                 } else {
-                    command.stderr(writer);
+                    command.stderr(closed);
                 }
                 let output = command.output().unwrap();
                 (output.stdout, output.stderr, output.status)
@@ -1045,23 +1112,27 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
         let code = status
             .code()
             .unwrap_or_else(|| panic!("{case}: ended by a signal ({status:?})"));
-        // A full standard output where NCBI's run ends with exit status 0; `-help`, `-xmlhelp`
-        // and `-version` also on a closed pipe, which ends NCBI's run by SIGPIPE (line RG-T item
-        // W2f: their text cannot be written).
-        let info_text = matches!(words[..], ["-help"] | ["-xmlhelp"] | ["-version"]);
-        let (err, status) = if (case.starts_with("full.") && frozen_status(&oracle, &case) == 0)
-            || (case.starts_with("closed.") && info_text)
-        {
-            without_failed_write_end(&case, &err, code)
-        } else {
-            (&err[..], code)
+        // LOSAT's end of a failed write (exit status 6) where NCBI's run ended with 0 after a
+        // failed write of the report (standard output on `/dev/full`) and where a write met a
+        // closed pipe (NCBI's SIGPIPE): its text after NCBI's on standard error, which is taken
+        // off, but where standard error is the closed pipe; `-help`, `-xmlhelp` and `-version`
+        // end so too, on a full standard output and on a closed pipe (line RG-T item W2f).
+        let frozen = frozen_status(&oracle, &case);
+        let failed_end = (case.starts_with("full.") && frozen == 0) || frozen == -13;
+        let err = match failed_end && !case.starts_with("errclosed.") {
+            true => err
+                .strip_suffix(b"BLAST failed to write output\n".as_slice())
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{case}: no text of a failed write at the end of stderr:\n{}",
+                        String::from_utf8_lossy(&err)
+                    )
+                }),
+            false => &err[..],
         };
         assert_same_streams(&oracle, &case, &out, err);
-        let expected = match frozen_status(&oracle, &case) {
-            -13 => 0,
-            frozen => frozen,
-        };
-        assert_eq!(status, expected, "{case}: exit status");
+        let expected = if failed_end { 6 } else { frozen };
+        assert_eq!(code, expected, "{case}: exit status");
         for (suffix, made) in [("outfile", "out.txt"), ("log", "log.txt")] {
             let expected = oracle.join(format!("{case}.{suffix}"));
             let got = fs::read(dir.join(made)).ok();
@@ -1088,12 +1159,10 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
 fn rpsbproc_drops_an_argument_error_it_cannot_write() {
     let run_dir = RunDir::new("argerr");
     let dir = &run_dir.0;
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
     let output = command(dir)
         .args(["-i", "arch/three.asn", "-x"])
         .stdin(Stdio::null())
-        .stderr(Stdio::from(writer))
+        .stderr(crate::closed_pipe::closed_pipe())
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));

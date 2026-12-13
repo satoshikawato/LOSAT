@@ -90,6 +90,8 @@ mod blastn_query_stream;
 mod blastn_report_stream;
 #[path = "../blastn_seed_piece.rs"]
 mod blastn_seed_piece;
+#[path = "../blastn_sort_in_place.rs"]
+mod blastn_sort_in_place;
 #[path = "../blastn_strand.rs"]
 mod blastn_strand;
 #[path = "../blastn_subject_store.rs"]

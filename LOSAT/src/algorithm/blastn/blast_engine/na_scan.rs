@@ -544,9 +544,12 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                         *dbg_ungapped_low += 1;
                     }
                     if in_window && debug_mode {
-                        eprintln!(
+                        crate::report::ostream::diag_line!(
                             "[DEBUG WINDOW] Seed at q={}, s={} SKIPPED: ungapped_score={} < {}",
-                            q_pos_usize, s_pos, ungapped_score, min_ungapped_score
+                            q_pos_usize,
+                            s_pos,
+                            ungapped_score,
+                            min_ungapped_score
                         );
                     }
                     continue;
@@ -557,9 +560,12 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                 }
 
                 if in_window && debug_mode {
-                    eprintln!(
+                    crate::report::ostream::diag_line!(
                         "[DEBUG WINDOW] Seed at q={}, s={} -> COLLECT UNGAPPED (score={}, len={})",
-                        q_pos_usize, s_pos, ungapped_score, ungapped.length
+                        q_pos_usize,
+                        s_pos,
+                        ungapped_score,
+                        ungapped.length
                     );
                 }
 

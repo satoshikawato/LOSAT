@@ -1,0 +1,92 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: prot_v5 (parsed Seq-ids)
+           51 sequences; 4,677 total letters
+
+
+
+Query= DAA00016.1 q own_tpg
+
+Length=137
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+DAA00016.1 q own_tpg                                                  285     1e-104
+XP_000001.1 alpha protein [Homo sapiens]                              211     4e-75 
+CAA90002.1 second defline with a gi                                   206     2e-73 
+NP_000002.1 gi plus ref protein                                       206     2e-73 
+XP_910001.1 long title number 01 with many words so that it is lo...  200     5e-71 
+
+
+
+DAA00016.1   1    MWMEHSVLKACFAVRFKVMDCMKIRDGPMAVWKGWENYGCWANMKWKILMKYEFSSDSHT  60
+DAA00016.1   1    MWMEHSVLKACFAVRFKVMDCMKIRDGPMAVWKGWENYGCWANMKWKILMKYEFSSDSHT  60
+XP_000001.1  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENY-CWANMSWKVLMKYEFSSDIHP  60
+                                                           \                  
+                                                           |                  
+                                                           P
+CAA90002.1   1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENY-CWANMSWKVLMKYEFSSDIHP  60
+                                                           \                  
+                                                           |                  
+                                                           P
+NP_000002.1  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENY-CWANMSWKVLMKYEFSSDIHP  60
+                                                           \                  
+                                                           |                  
+                                                           P
+XP_910001.1  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENY-CWANMSWKVLMIYEFSSDIQP  60
+                                                           \                  
+                                                           |                  
+                                                           P
+
+DAA00016.1   61   WICWIKWWQQTPFVWKTVTLHCAEMGLWIAKYPKHWCCMVRYWDQSNRHWEINTDANFEK  120
+DAA00016.1   61   WICWIKWWQQTPFVWKTVTLHCAEMGLWIAKYPKHWCCMVRYWDQSNRHWEINTDANFEK  120
+XP_000001.1  61   WICWIPKEQQTPGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHWEINTDANFEK  120
+CAA90002.1   61   WICWIPKEQQTPGWWKTDTQHMAEAGLWMHKYPKCMCVMVRYTDQSLRHWEINTDANFEK  120
+NP_000002.1  61   WICWIPKEQQTPGWWKTDTQHMAEAGLWMHKYPKCMCVMVRYTDQSLRHWEINTDANFEK  120
+XP_910001.1  61   WACWIPKEQQTQGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHWEINTDANFEK  120
+
+DAA00016.1   121  LKLLHYMVGHGRTASEG  137
+DAA00016.1   121  LKLLHYMVGHGRTASEG  137
+XP_000001.1  121  LKILHHMVGHGRTASEG  137
+CAA90002.1   121  LKILHHMVGHGRTASEG  137
+NP_000002.1  121  LKILHHMVGHGRTASEG  137
+XP_910001.1  121  LKILHHMVGHGRTASEG  137
+
+
+Lambda      K        H        a         alpha
+   0.327    0.136    0.537    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 286941
+
+
+  Database: prot_v5 (parsed Seq-ids)
+    Posted date:  Oct 26, 2026  9:07 PM
+  Number of letters in database: 4,677
+  Number of sequences in database:  51
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

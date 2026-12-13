@@ -49,9 +49,9 @@
 //! (`mdb_xcursor_init1` sets only `C_SUB` for `F_SUBDATA` nodes). [`Env::first_value`] and
 //! [`Env::values`] work for those keys.
 
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:60-67
@@ -558,7 +558,7 @@ pub struct Env<'r, R: ReadAt + ?Sized> {
     npages: u64,
     main: Db,
     txnid: u64,
-    cache: RefCell<HashMap<u64, Rc<Vec<u8>>>>,
+    cache: RefCell<FxHashMap<u64, Rc<Vec<u8>>>>,
 }
 
 impl<R: ReadAt + ?Sized> std::fmt::Debug for Env<'_, R> {
@@ -594,7 +594,7 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
             npages,
             main: meta.main,
             txnid: meta.txnid,
-            cache: RefCell::new(HashMap::new()),
+            cache: RefCell::new(FxHashMap::default()),
         })
     }
 

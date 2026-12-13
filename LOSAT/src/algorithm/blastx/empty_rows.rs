@@ -298,15 +298,17 @@ impl MappedRows {
         let srow = subject.sequence.get(s_from..)?.to_vec();
         let n = srow.len();
         let last = n.checked_sub(1)?;
-        let place = query.placement();
+        // The Bioseq that NCBI's mapper reads for the query's ids: an earlier record's for a
+        // repeat of its ids (`FastaRecord::bioseq_placement`).
+        let place = query.bioseq_placement();
         let searched = query.sequence.len();
         // The query row's start in the record: `RemapToQueryLoc` moves the row first.
         let start = usize::try_from(
             crate::report::serial::seqalign::ungapped_interval(
-                hsp.q_start,
-                hsp.q_end,
+                hsp.q_start.into(),
+                hsp.q_end.into(),
                 hsp.frame,
-                searched as i32,
+                searched as i64,
             )
             .0,
         )

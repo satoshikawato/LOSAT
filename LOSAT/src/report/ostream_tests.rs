@@ -29,7 +29,12 @@ fn the_organism_reports_file_buffer_writes_at_its_8191st_byte() {
     // buffer holds to the end, 6 where the buffer writes.
     use std::io::Write;
     let offered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let mut buffer = ReportStream::file(Box::new(Full(offered.clone())), "blastn", Site::Report);
+    let mut buffer = ReportStream::file(
+        Box::new(Full(offered.clone())),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     buffer.write_all(&[b'x'; 8190]).unwrap();
     buffer.flush().unwrap();
     assert_eq!(offered.load(std::sync::atomic::Ordering::Relaxed), 0);
@@ -41,7 +46,12 @@ fn the_organism_reports_file_buffer_writes_at_its_8191st_byte() {
     assert_eq!(lock(&buffer.0).ncbi_written(), 0);
     // What a buffer holds at the end is written, a failure unreported.
     let quiet = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let mut buffer = ReportStream::file(Box::new(Full(quiet.clone())), "blastn", Site::Report);
+    let mut buffer = ReportStream::file(
+        Box::new(Full(quiet.clone())),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     buffer.write_all(b"held").unwrap();
     drop(buffer);
     assert_eq!(quiet.load(std::sync::atomic::Ordering::Relaxed), 4);
@@ -282,14 +292,24 @@ fn native(result: anyhow::Result<()>) -> (i32, String) {
 fn a_tabular_report_that_fails_at_byte_n_terminates_as_ncbis() {
     use std::io::Write;
     // Held to the end: the flush of the last `CBlastTabularInfo` fails while it throws.
-    let mut stream = ReportStream::file(Box::new(FailAt(10)), "blastn", Site::Tabular);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(10)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Tabular,
+    );
     stream.write_all(&[b'x'; 100]).unwrap();
     assert_eq!(
         native(stream.finish(Ok(()))),
         (-6, TERMINATE_TEXT.to_string())
     );
     // Where NCBI's buffer writes: the insertion fails, and every later one.
-    let mut stream = ReportStream::file(Box::new(FailAt(10)), "blastn", Site::Tabular);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(10)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Tabular,
+    );
     stream.write_all(&[b'x'; 8000]).unwrap();
     let failed = stream.write_all(&[b'x'; 500]).unwrap_err();
     assert!(is_report_write_failure(&failed));
@@ -302,7 +322,12 @@ fn the_alignments_post_802_4_in_a_file_and_on_standard_output_at_their_flush() {
     use std::io::Write;
     let post = "Error: (802.4) [blastp] [Cannot close serializing output stream] \
                     Exception: basic_ios::clear: iostream error\nBLAST failed to write output\n";
-    let mut stream = ReportStream::file(Box::new(FailAt(5)), "blastp", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(5)),
+        crate::cli::NcbiStdio::File,
+        "blastp",
+        Site::Report,
+    );
     let mut ostream = NcbiOstream::report(stream_of(&mut stream));
     ostream.write_all(b"prolog\n").unwrap();
     let mut display = DisplaySeqalign::default();
@@ -373,35 +398,65 @@ fn a_failure_after_the_formatter_or_of_sam_ends_the_run_with_exit_status_6() {
     let failed = (6, "BLAST failed to write output\n".to_string());
     // Held to the end, written after `~CBlastFormat`: NCBI does not report it (exit status 0),
     // `finish` neither; the run's `end` does (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
-    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(0)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     stream.write_all(b"held").unwrap();
     assert!(stream.finish(Ok(())).is_ok());
     assert!(stream.failed());
     assert_eq!(native(stream.end(Ok(()))), failed);
     // SAM writes after `~CBlastFormat` (`Site::Silent`).
-    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Silent);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(0)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Silent,
+    );
     stream.write_all(&[b'x'; 9000]).unwrap();
     stream.write_all(b"more").unwrap();
     assert!(stream.finish(Ok(())).is_ok());
     assert_eq!(native(stream.end(Ok(()))), failed);
     // A run that ended without a post (`NativeError::silent_end`) and failed a write ends so too.
-    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(0)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     stream.write_all(b"held").unwrap();
     let silent = stream.finish(Err(crate::cli::NativeError::silent_end().into()));
     assert_eq!(native(stream.end(silent)), failed);
     // A failed run ends with its error, the bytes held left for the drop.
-    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(0)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     stream.write_all(b"held").unwrap();
     let ended = stream.end(Err(anyhow::anyhow!("the run's error")));
     assert_eq!(ended.unwrap_err().to_string(), "the run's error");
     // A stream whose writes all succeed writes what it holds and ends with `result`.
     let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let mut stream = ReportStream::file(Box::new(Writes2(written.clone())), "blastn", Site::Silent);
+    let mut stream = ReportStream::file(
+        Box::new(Writes2(written.clone())),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Silent,
+    );
     stream.write_all(b"held").unwrap();
     assert!(stream.finish(Ok(())).is_ok());
     assert!(stream.end(Ok(())).is_ok());
     assert_eq!(*lock(&written), b"held");
-    let mut stream = ReportStream::file(Box::new(Writes2(written.clone())), "blastn", Site::Silent);
+    let mut stream = ReportStream::file(
+        Box::new(Writes2(written.clone())),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Silent,
+    );
     let silent = stream.end(Err(crate::cli::NativeError::silent_end().into()));
     assert!(crate::cli::is_silent_end(&silent.unwrap_err()));
 }
@@ -432,7 +487,12 @@ fn an_xml_iteration_that_fails_is_posted_once_and_the_run_goes_on_to_the_epilog(
     use std::io::Write;
     // probe `T/t6/survey` blastn.f5.qm full2: one post per query from the failing one, then
     // the epilog's insertion throws: "BLAST failed to write output", exit 6.
-    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(0)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     let posts = posts_of(&stream);
     let mut ostream = NcbiOstream::report(stream_of(&mut stream));
     let mut cuts = Cuts::default();
@@ -492,7 +552,12 @@ fn a_report_held_to_its_epilogs_flush_fails_there() {
     // A small BLAST XML report that NCBI's file buffer holds: `endl` at the epilog flushes it
     // while the formatter lives (exit 6); without that flush the bytes would reach the device
     // after `~CBlastFormat`, unreported.
-    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastp", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(0)),
+        crate::cli::NcbiStdio::File,
+        "blastp",
+        Site::Report,
+    );
     let mut ostream = NcbiOstream::report(stream_of(&mut stream));
     let mut cuts = Cuts::default();
     cuts.push(0, Cut::Site(Site::Report));
@@ -550,7 +615,12 @@ fn a_serial_object_that_fails_inside_ends_the_run_and_one_that_fails_at_close_go
     let pieces = [4096, 4096, 1808];
     // The file buffer holds the first piece and writes 8,192 bytes at the second: past 8,000
     // bytes that write fails inside the object (802.4 at `Close`, then `CATCH_ALL`).
-    let mut stream = ReportStream::file(Box::new(FailAt(8000)), "blastn", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(8000)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     let posts = posts_of(&stream);
     let mut ostream = NcbiOstream::report(stream_of(&mut stream));
     let error = serial_object(&mut ostream, 10_000, &pieces).unwrap_err();
@@ -562,7 +632,12 @@ fn a_serial_object_that_fails_inside_ends_the_run_and_one_that_fails_at_close_go
     );
     // Up to 9,000 bytes that write succeeds and only `Close`'s flush fails: posted, the run
     // goes on, and the next object's first insertion throws.
-    let mut stream = ReportStream::file(Box::new(FailAt(9000)), "blastn", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(9000)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     let posts = posts_of(&stream);
     let mut ostream = NcbiOstream::report(stream_of(&mut stream));
     serial_object(&mut ostream, 10_000, &pieces).unwrap();
@@ -575,7 +650,12 @@ fn a_serial_object_that_fails_inside_ends_the_run_and_one_that_fails_at_close_go
     );
     // A report that the file's buffer holds to `Close`: its flush fails, the run ends well
     // (NCBI 2.17.0, `blastp.f9.q1`: exit 0 after one 802.4).
-    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastp", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(0)),
+        crate::cli::NcbiStdio::File,
+        "blastp",
+        Site::Report,
+    );
     let posts = posts_of(&stream);
     let mut ostream = NcbiOstream::report(stream_of(&mut stream));
     serial_object(&mut ostream, 3000, &[3000]).unwrap();
@@ -651,7 +731,12 @@ fn an_error_archive_into_the_failed_stream_is_a_write_fault() {
     use std::io::Write;
     // `PrintErrorArchive` after `CATCH_ALL` (probe `T/t6/survey` blastn.f11.q1 full2: 802.5
     // at byte 356, the error archive's length).
-    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(0)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     let posts = posts_of(&stream);
     let failed = stream.write_all(&[b'x'; 9000]).unwrap_err();
     assert_eq!(native(stream.finish(Err(failed.into()))).0, 6);
@@ -683,7 +768,12 @@ fn an_error_archive_into_the_failed_stream_is_a_write_fault() {
 #[test]
 fn an_xml2_report_that_fails_is_caught_after_its_close() {
     // probe blastn.f16: 802.4 at `Close`, then the catch's post; the run goes on.
-    let mut stream = ReportStream::file(Box::new(FailAt(100)), "blastn", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(100)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     let posts = posts_of(&stream);
     let mut ostream = NcbiOstream::report(stream_of(&mut stream));
     let report = [
@@ -715,7 +805,12 @@ fn an_xml2_report_that_fails_is_caught_after_its_close() {
 fn a_held_xml2_report_caught_at_its_close_ends_the_run_at_what_follows_it() {
     // review D4 (outfmt 16 with `-subject`): the report that `PrintEpilog` writes is caught
     // (802.4, `XML format failed`), and the end of the document after it throws.
-    let mut stream = ReportStream::file(Box::new(FailAt(100)), "blastn", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(100)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     let posts = posts_of(&stream);
     let mut ostream = NcbiOstream::report(stream_of(&mut stream));
     let report = [&b"  <x>12345</x>\n".repeat(700)[..], b"</BlastXML2>\n"].concat();
@@ -749,7 +844,12 @@ fn a_tabular_report_flushed_at_each_query_fails_before_the_next_querys_post() {
     // review D2: `~CBlastTabularInfo` flushes after each query; on `-out /dev/full` the first
     // query's flush terminates, before the second query's warning.
     use std::io::Write;
-    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Tabular);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(0)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Tabular,
+    );
     let posts = posts_of(&stream);
     let mut ostream = NcbiOstream::report(stream_of(&mut stream));
     ostream.write_all(b"w1\tsubject\t100.000\n").unwrap();
@@ -922,7 +1022,7 @@ fn report_over(device: Recorder, stream: NcbiStdio) -> ReportStream {
     ReportStream::new(
         Box::new(device),
         Some(NcbiBuffer::new(stream)),
-        stream != NcbiStdio::File,
+        !stream.is_file(),
         "blastn",
         Site::Report,
     )
@@ -1104,7 +1204,12 @@ fn a_serial_objects_close_writes_its_failed_piece_again_and_that_write_decides_t
     // On the `-out` file the write again (the bytes the file's buffer kept and the piece) fails
     // as the file's write did: 802.4, then `CATCH_ALL`.
     let (device, calls) = Recorder::new(&[None, None]);
-    let mut stream = ReportStream::file(Box::new(device), "blastp", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(device),
+        crate::cli::NcbiStdio::File,
+        "blastp",
+        Site::Report,
+    );
     let posts = posts_of(&stream);
     let post = cannot_close_post("blastp");
     let got_file = finish_serial_failure(&mut stream, &object, &pieces);
@@ -1260,7 +1365,12 @@ fn a_refused_strategy_file_comes_after_ncbis_writes() {
     // merge 4's edge (fix 3): `-out /dev/full -export_search_strategy /dev/full` outfmt 0. NCBI's
     // prolog flush fails before its first request: `BLAST failed to write output`, exit 6.
     use std::io::Write;
-    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
+    let mut stream = ReportStream::file(
+        Box::new(FailAt(0)),
+        crate::cli::NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
     let mut ostream = NcbiOstream::report(stream_of(&mut stream));
     ostream.write_all(b"BLASTN (LOSAT 0.2.0)\n\n").unwrap();
     // The prolog's flush is NCBI's write, which fails there, before the request.
@@ -1279,6 +1389,7 @@ fn a_refused_strategy_file_comes_after_ncbis_writes() {
             took: took.clone(),
             limit: usize::MAX,
         }),
+        crate::cli::NcbiStdio::File,
         "blastn",
         Site::Report,
     );
@@ -1302,7 +1413,8 @@ fn strategy_stream_models_close_failure_and_subsequent_write_fault() {
 
     // Batch 1 (< 8,191 B) on a full device: `Close` flush fails, sets `bad`, posts the 4-line
     // chain (4 ERROR messages in outfmt 11), and returns `Ok(())`.
-    let mut stream = StrategyStream::new(Box::new(FailAt(0)), "blastp");
+    let mut stream =
+        StrategyStream::new(Box::new(FailAt(0)), crate::cli::NcbiStdio::File, "blastp");
     let handle = ArchiveHandle::new(
         ArchiveEncoding::Text,
         ArchiveRequest {
@@ -1363,7 +1475,8 @@ fn strategy_stream_partial_request_ends_by_its_document_end() {
     // `Close`'s flush of the 420 bytes written posts NCBI's chain at byte 420; the run goes on to
     // the exception.
     let doc = vec![b'a'; 420];
-    let mut stream = StrategyStream::new(Box::new(FailAt(0)), "tblastn");
+    let mut stream =
+        StrategyStream::new(Box::new(FailAt(0)), crate::cli::NcbiStdio::File, "tblastn");
     let mut diag = Vec::new();
     stream
         .write_partial(&doc, &[], &[], DocumentEnd::Unwound, &mut diag, None)
@@ -1392,7 +1505,8 @@ fn strategy_stream_partial_request_ends_by_its_document_end() {
     // `Close`'s write of more bytes than the file's buffer holds reaches the device: its write
     // fault at the request's length.
     let long = vec![b'b'; 9000];
-    let mut stream = StrategyStream::new(Box::new(FailAt(0)), "tblastn");
+    let mut stream =
+        StrategyStream::new(Box::new(FailAt(0)), crate::cli::NcbiStdio::File, "tblastn");
     diag.clear();
     stream
         .write_partial(&long, &[], &[], DocumentEnd::Unwound, &mut diag, None)
@@ -1405,7 +1519,8 @@ fn strategy_stream_partial_request_ends_by_its_document_end() {
     );
     assert!(stream.failed());
     // The stream's own throw (`DocumentEnd::Thrown`): the flush's failure is swallowed.
-    let mut stream = StrategyStream::new(Box::new(FailAt(0)), "tblastn");
+    let mut stream =
+        StrategyStream::new(Box::new(FailAt(0)), crate::cli::NcbiStdio::File, "tblastn");
     diag.clear();
     stream
         .write_partial(&doc, &[], &[], DocumentEnd::Thrown, &mut diag, None)
@@ -1428,6 +1543,7 @@ fn strategy_stream_large_request_faults_at_piece_plus_back_limit() {
             took: took.clone(),
             limit: 10_000,
         }),
+        crate::cli::NcbiStdio::File,
         "tblastn",
     );
     let doc = vec![b'x'; 13_000];
@@ -1458,7 +1574,8 @@ fn strategy_stream_byte_block_fault_posts_line_and_live_stack_trace() {
     // When `FlushBuffer` with `false` fails inside a constructed `CObjectOStream::ByteBlock`
     // (`ncbi2na`), `~ByteBlock()` unwinds into `Unended` while `CObjectOStreamAsn` is still alive,
     // posting `line N: <stack>: write fault` instead of `byte P: stack is empty: write fault`.
-    let mut stream = StrategyStream::new(Box::new(FailAt(0)), "blastn");
+    let mut stream =
+        StrategyStream::new(Box::new(FailAt(0)), crate::cli::NcbiStdio::File, "blastn");
     let mut doc = b"line1\nline2\n".repeat(350);
     doc.resize(13_000, b'A');
     let trace =
@@ -1545,6 +1662,7 @@ fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
         let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
         let unopened = write_object_file(
             Err::<std::io::Sink, _>(std::io::Error::other("no such directory")),
+            crate::cli::NcbiStdio::File,
             &doc,
             first,
             "psiblast",
@@ -1552,17 +1670,39 @@ fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
             &mut posts,
         );
         assert_eq!(text(unopened.map(|_| ())), want(4096));
-        let opened = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", Whole, &mut posts);
+        let opened = write_object_file(
+            Ok(FailAt(0)),
+            crate::cli::NcbiStdio::File,
+            &doc,
+            third,
+            "psiblast",
+            Whole,
+            &mut posts,
+        );
         assert_eq!(text(opened.map(|_| ())), want(12_128));
         // A write before NCBI's throw, or before an exception from outside the stream, fails as
         // without it.
         for end in [Thrown, Unwound] {
-            let thrown = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", end, &mut posts);
+            let thrown = write_object_file(
+                Ok(FailAt(0)),
+                crate::cli::NcbiStdio::File,
+                &doc,
+                third,
+                "psiblast",
+                end,
+                &mut posts,
+            );
             assert_eq!(text(thrown.map(|_| ())), want(12_128), "{end:?}");
         }
     }
     assert!(diagnostics.is_empty());
-    let side = SideFileWriter::new(FailAt(0), true, Some("psiblast")).whole(&doc, third);
+    let side = SideFileWriter::new(
+        FailAt(0),
+        crate::cli::NcbiStdio::File,
+        true,
+        Some("psiblast"),
+    )
+    .whole(&doc, third);
     assert_eq!(text(side), want(12_128));
 }
 
@@ -1587,7 +1727,15 @@ fn an_object_files_close_only_failure_posts_ncbis_chain_and_a_throw_swallows_it(
     let mut diagnostics = Vec::new();
     {
         let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
-        let closed = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", Whole, &mut posts);
+        let closed = write_object_file(
+            Ok(FailAt(0)),
+            crate::cli::NcbiStdio::File,
+            doc,
+            whole,
+            "psiblast",
+            Whole,
+            &mut posts,
+        );
         assert!(!closed.unwrap());
     }
     assert_eq!(
@@ -1597,10 +1745,26 @@ fn an_object_files_close_only_failure_posts_ncbis_chain_and_a_throw_swallows_it(
     let mut diagnostics = Vec::new();
     {
         let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
-        let thrown = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", Thrown, &mut posts);
+        let thrown = write_object_file(
+            Ok(FailAt(0)),
+            crate::cli::NcbiStdio::File,
+            doc,
+            whole,
+            "psiblast",
+            Thrown,
+            &mut posts,
+        );
         assert!(thrown.unwrap());
         // NCBI's stream threw before its first write of its buffer.
-        let unopened = write_object_file(unopened(), doc, Vec::new, "psiblast", Thrown, &mut posts);
+        let unopened = write_object_file(
+            unopened(),
+            crate::cli::NcbiStdio::File,
+            doc,
+            Vec::new,
+            "psiblast",
+            Thrown,
+            &mut posts,
+        );
         assert!(unopened.unwrap());
     }
     assert!(diagnostics.is_empty());
@@ -1611,6 +1775,7 @@ fn an_object_files_close_only_failure_posts_ncbis_chain_and_a_throw_swallows_it(
         let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
         let closed = write_object_file(
             Ok(FailAt(0)),
+            crate::cli::NcbiStdio::File,
             doc,
             Vec::new,
             "psiblast",
@@ -1626,7 +1791,15 @@ fn an_object_files_close_only_failure_posts_ncbis_chain_and_a_throw_swallows_it(
     let mut diagnostics = Vec::new();
     {
         let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
-        let closed = write_object_file(unopened(), doc, Vec::new, "psiblast", Unwound, &mut posts);
+        let closed = write_object_file(
+            unopened(),
+            crate::cli::NcbiStdio::File,
+            doc,
+            Vec::new,
+            "psiblast",
+            Unwound,
+            &mut posts,
+        );
         assert!(!closed.unwrap());
     }
     assert_eq!(
@@ -1654,7 +1827,11 @@ fn strategy_stream_interleaves_803_7_posts_around_8191_byte_flush() {
     }
 
     let merged = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let mut stream = StrategyStream::new(Box::new(SharedBuf(merged.clone())), "blastp");
+    let mut stream = StrategyStream::new(
+        Box::new(SharedBuf(merged.clone())),
+        crate::cli::NcbiStdio::File,
+        "blastp",
+    );
     let mut diag = SharedBuf(merged.clone());
     let mut doc = vec![b'A'; 4016];
     doc.extend(std::iter::repeat_n(b'B', 4016));
@@ -1784,7 +1961,7 @@ fn report_over_kinds(stream: NcbiStdio) -> (ReportStream, Kinds) {
     let report = ReportStream::new(
         Box::new(kinds.clone()),
         Some(NcbiBuffer::new(stream)),
-        stream != NcbiStdio::File,
+        !stream.is_file(),
         "blastn",
         Site::Report,
     );
@@ -1899,22 +2076,48 @@ fn lossats_buffer_before_the_stream_makes_the_same_writes_in_any_split() {
 /// side file of the T8e review probe: a `writev` of 8,192 bytes, then a `write` of 7,315).
 #[test]
 fn a_side_files_pieces_are_written_as_the_out_files_stream_writes_them() {
-    let document: Vec<u8> = (0..15_507u32).map(|i| b'a' + (i % 26) as u8).collect();
+    // A newline every 70 bytes (what a terminal's buffer writes through).
+    let document: Vec<u8> = (0..15_507u32)
+        .map(|i| match i % 70 {
+            69 => b'\n',
+            at => b'a' + (at % 26) as u8,
+        })
+        .collect();
     let cases: [&[usize]; 4] = [
         &[4_096, 4_096, 4_096, 3_219],
         &[10, 700, 4_000, 4_096, 6_701],
         &[15_507],
         &[],
     ];
-    for sizes in cases {
+    // macOS's file buffer (`NcbiStdio::MacFile`) writes a side file's pieces as its report stream
+    // does too (`NcbiBuffer::written`), on a terminal through each `fwrite`'s last newline.
+    let streams = [
+        NcbiStdio::File,
+        NcbiStdio::MacFile {
+            block: 4096,
+            lines: false,
+        },
+        NcbiStdio::MacFile {
+            block: 16384,
+            lines: false,
+        },
+        NcbiStdio::MacFile {
+            block: 16384,
+            lines: true,
+        },
+    ];
+    for (stream, sizes) in streams
+        .into_iter()
+        .flat_map(|stream| cases.map(|sizes| (stream, sizes)))
+    {
         let pieces: Vec<BufferPiece> = sizes.iter().map(|&n| BufferPiece::new(n, 0)).collect();
         let side = Kinds::default();
-        SideFileWriter::new(side.clone(), true, Some("BLASTN"))
+        SideFileWriter::new(side.clone(), stream, true, Some("BLASTN"))
             .whole(&document, || pieces)
             .unwrap();
         let landed: usize = lock(&side.0).iter().map(|&(_, n)| n).sum();
-        assert_eq!(landed, document.len(), "{sizes:?}");
-        let (mut report, kinds) = report_over_kinds(NcbiStdio::File);
+        assert_eq!(landed, document.len(), "{stream:?} {sizes:?}");
+        let (mut report, kinds) = report_over_kinds(stream);
         let mut at = 0;
         for &n in sizes {
             std::io::Write::write_all(&mut report, &document[at..at + n]).unwrap();
@@ -1922,7 +2125,7 @@ fn a_side_files_pieces_are_written_as_the_out_files_stream_writes_them() {
         }
         std::io::Write::write_all(&mut report, &document[at..]).unwrap();
         drop(report);
-        assert_eq!(*lock(&side.0), *lock(&kinds.0), "{sizes:?}");
+        assert_eq!(*lock(&side.0), *lock(&kinds.0), "{stream:?} {sizes:?}");
     }
 }
 
@@ -2091,13 +2294,13 @@ fn a_command_lines_side_file_is_written_in_pieces_with_or_without_the_searchs_st
     assert!(lock(&expected.0).len() > 1);
     for program in [Some("BLASTN"), None] {
         let side = Kinds::default();
-        SideFileWriter::new(side.clone(), true, program)
+        SideFileWriter::new(side.clone(), crate::cli::NcbiStdio::File, true, program)
             .whole(&document, pieces)
             .unwrap();
         assert_eq!(*lock(&side.0), *lock(&expected.0), "{program:?}");
     }
     let side = Kinds::default();
-    SideFileWriter::new(side.clone(), false, None)
+    SideFileWriter::new(side.clone(), crate::cli::NcbiStdio::File, false, None)
         .whole(&document, pieces)
         .unwrap();
     assert_eq!(*lock(&side.0), [(false, document.len())]);
@@ -2127,7 +2330,8 @@ fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
     // document's bytes whose posts NCBI made (the part's start and `posted_before_failure`).
     type End = (anyhow::Result<Option<Vec<u8>>>, Option<usize>);
     let write = |device: &mut dyn std::io::Write, split: &[usize]| -> End {
-        let mut writer = SideFileWriter::new(device, true, Some("BLASTN"));
+        let mut writer =
+            SideFileWriter::new(device, crate::cli::NcbiStdio::File, true, Some("BLASTN"));
         let mut at = 0;
         for ends in split.windows(2) {
             let part = &pieces[ends[0]..ends[1]];
@@ -2201,6 +2405,7 @@ fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
     // goes on after NCBI's chain and ends with exit status 6.
     let mut report = ReportStream::file(
         Box::new(Writes2(Default::default())),
+        crate::cli::NcbiStdio::File,
         "blastn",
         Site::Report,
     );
@@ -2208,7 +2413,8 @@ fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
         took: Default::default(),
         limit: 26_000,
     };
-    let mut writer = SideFileWriter::new(device, true, Some("BLASTN")).noting(&report);
+    let mut writer = SideFileWriter::new(device, crate::cli::NcbiStdio::File, true, Some("BLASTN"))
+        .noting(&report);
     writer.part(&document, &pieces).expect("every piece lands");
     assert!(writer.finish().expect("Close's chain").is_some());
     assert_eq!(
@@ -2236,14 +2442,16 @@ fn a_side_files_write_fault_ends_the_run_with_one_text_where_its_error_is_droppe
     let stream = || {
         ReportStream::file(
             Box::new(Writes2(Default::default())),
+            crate::cli::NcbiStdio::File,
             "blastn",
             Site::Report,
         )
     };
     let fails = |report: &ReportStream| {
-        let failed = SideFileWriter::new(FailAt(0), true, Some("BLASTN"))
-            .noting(report)
-            .whole(&document, pieces);
+        let failed =
+            SideFileWriter::new(FailAt(0), crate::cli::NcbiStdio::File, true, Some("BLASTN"))
+                .noting(report)
+                .whole(&document, pieces);
         failed.expect_err("the side file fails")
     };
     let mut report = stream();
@@ -2261,9 +2469,14 @@ fn a_side_files_write_fault_ends_the_run_with_one_text_where_its_error_is_droppe
         assert_eq!(native(report.end(result)), (6, text.to_string()));
     }
     let mut report = stream();
-    let written = SideFileWriter::new(std::io::sink(), true, Some("BLASTN"))
-        .noting(&report)
-        .whole(&document, pieces);
+    let written = SideFileWriter::new(
+        std::io::sink(),
+        crate::cli::NcbiStdio::File,
+        true,
+        Some("BLASTN"),
+    )
+    .noting(&report)
+    .whole(&document, pieces);
     assert!(written.is_ok());
     assert!(report.end(Ok(())).is_ok());
 }
@@ -2293,6 +2506,30 @@ fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
             block: 16,
             lines: true,
         },
+        NcbiStdio::MacFile {
+            block: 4096,
+            lines: false,
+        },
+        NcbiStdio::MacFile {
+            block: 16384,
+            lines: false,
+        },
+        NcbiStdio::MacFile {
+            block: 4096,
+            lines: true,
+        },
+        NcbiStdio::MacFile {
+            block: 16384,
+            lines: true,
+        },
+        NcbiStdio::MacCout {
+            block: 16384,
+            lines: false,
+        },
+        NcbiStdio::MacCout {
+            block: 16384,
+            lines: true,
+        },
     ];
     // Mix of tiny tabular-like fields, newlines, LEB128 boundaries (127, 128, 16_384), and
     // lengths that hit File (8191) and Cout (4096 / 1024 / 16) boundaries cleanly.
@@ -2319,18 +2556,32 @@ fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
         chunks.push(v);
     }
     let scripts: [&[Option<usize>]; 2] = [&[], &[Some(usize::MAX), None]];
-    for stream in modes {
+    // A flush first (`flushed`) puts macOS's file buffer where its `FILE`'s blocks end before an
+    // insertion's bytes (`NcbiBuffer::written`).
+    let flushed_over = |device, stream, flushed: bool| {
+        let mut report = report_over(device, stream);
+        if flushed {
+            let _ = report
+                .write_all(&[b'f'; 70])
+                .and_then(|()| lock(&report.0).flush());
+        }
+        report
+    };
+    for (stream, flushed) in modes
+        .into_iter()
+        .flat_map(|stream| [(stream, false), (stream, true)])
+    {
         for script in scripts {
             // 1. Reference: serial write_all directly to ReportStream.
             let (dev_ref, calls_ref) = Recorder::new(script);
-            let mut r_ref = report_over(dev_ref, stream);
+            let mut r_ref = flushed_over(dev_ref, stream, flushed);
             let res_ref = chunks.iter().try_for_each(|c| r_ref.write_all(c));
             let res_ref_ok = res_ref.is_ok();
             drop(r_ref);
 
             // 2. Direct LEB128 walk: CutBuffer::of_writes -> write_to (insert_write_ends).
             let (dev_we, calls_we) = Recorder::new(script);
-            let mut r_we = report_over(dev_we, stream);
+            let mut r_we = flushed_over(dev_we, stream, flushed);
             let mut buf_we = CutBuffer::of_writes(64);
             for c in &chunks {
                 buf_we.write_all(c).unwrap();
@@ -2340,7 +2591,7 @@ fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
 
             // 3. Expanded cuts: into_parts -> CutCursor::write (insert_cut_run with room skip).
             let (dev_cr, calls_cr) = Recorder::new(script);
-            let mut r_cr = report_over(dev_cr, stream);
+            let mut r_cr = flushed_over(dev_cr, stream, flushed);
             let mut buf_cr = CutBuffer::of_writes(64);
             for c in &chunks {
                 buf_cr.write_all(c).unwrap();
@@ -2354,21 +2605,21 @@ fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
 
             assert_eq!(
                 res_we_ok, res_ref_ok,
-                "{stream:?} script={script:?} write_ends ok"
+                "{stream:?} {flushed} script={script:?} write_ends ok"
             );
             assert_eq!(
                 res_cr_ok, res_ref_ok,
-                "{stream:?} script={script:?} cut_run ok"
+                "{stream:?} {flushed} script={script:?} cut_run ok"
             );
             assert_eq!(
                 *lock(&calls_we),
                 *lock(&calls_ref),
-                "{stream:?} script={script:?} write_ends calls"
+                "{stream:?} {flushed} script={script:?} write_ends calls"
             );
             assert_eq!(
                 *lock(&calls_cr),
                 *lock(&calls_ref),
-                "{stream:?} script={script:?} cut_run calls"
+                "{stream:?} {flushed} script={script:?} cut_run calls"
             );
         }
     }
@@ -2522,7 +2773,7 @@ fn a_report_written_in_parts_is_written_as_its_one_write() {
                 Site::Report,
             )
         } else {
-            ReportStream::file(device, "blastn", Site::Report)
+            ReportStream::file(device, crate::cli::NcbiStdio::File, "blastn", Site::Report)
         };
         let posts = posts_of(&stream);
         (stream, kept, posts)
@@ -2604,6 +2855,7 @@ fn xml2_report_in_parts(
             kept: kept.clone(),
             room,
         }),
+        crate::cli::NcbiStdio::File,
         "blastn",
         Site::Report,
     );
@@ -2740,5 +2992,124 @@ fn a_write_faults_line_leaves_out_the_ends_of_line_that_the_line_count_does_not_
             post.contains(&format!(" error at line {line}: {trace}: write fault\n")),
             "{raw_eols}: {post}"
         );
+    }
+}
+
+/// macOS's file buffer (`NcbiStdio::MacFile`) in a report stream: after a flush, its `FILE` of a
+/// block above 4,096 bytes writes blocks that end before an insertion's bytes
+/// (`NcbiBuffer::written`), and on a terminal (`lines`) writes through the last newline of each
+/// `fwrite`, a prefix of the bytes held where it is in the put area. After each insertion, `put`
+/// or flush the device has every byte inserted but those that the buffer holds, each write of
+/// NCBI's one write of the device.
+#[test]
+fn macos_file_buffer_in_a_report_stream_writes_what_its_buffer_wrote() {
+    use std::io::Write;
+    const PUT: usize = usize::MAX;
+    const FLUSH: usize = 0;
+    let ops = [
+        70, FLUSH, 1, 37, 4095, 4096, PUT, 4097, 5000, 1, 16384, 20000, 3, PUT, 70, 70, FLUSH,
+        12289, 1, 1, 4094, PUT, 65536, 40000,
+    ];
+    let mut prefixes = 0;
+    let blocks = [
+        (4096, false),
+        (16384, false),
+        (65536, false),
+        (4096, true),
+        (16384, true),
+    ];
+    for (block, lines) in blocks {
+        let stream = NcbiStdio::MacFile { block, lines };
+        let (device, calls) = Recorder::new(&[]);
+        let mut report = report_over(device, stream);
+        let mut buffer = NcbiBuffer::new(stream);
+        let mut inserted: Vec<u8> = Vec::new();
+        let mut writes = 0;
+        for round in 0..3 {
+            for (i, &op) in ops.iter().enumerate() {
+                let before = buffer.held();
+                if op == FLUSH {
+                    lock(&report.0).flush().unwrap();
+                    writes += usize::from(before > 0);
+                    buffer.flush();
+                } else {
+                    let bytes: Vec<u8> = if op == PUT {
+                        b"\n".to_vec()
+                    } else {
+                        // A newline every 71 bytes (what a terminal's buffer writes through).
+                        (0..op)
+                            .map(|k| match (i + k) % 71 {
+                                70 => b'\n',
+                                at => b'a' + (at % 26) as u8,
+                            })
+                            .collect()
+                    };
+                    inserted.extend_from_slice(&bytes);
+                    if op == PUT {
+                        lock(&report.0).put(&bytes).unwrap();
+                        buffer.sputc(&inserted);
+                    } else {
+                        report.write_all(&bytes).unwrap();
+                        buffer.sputn(bytes.len(), &inserted);
+                    }
+                    if let Some(written) = buffer.written(before, bytes.len()) {
+                        writes += 1;
+                        prefixes += usize::from(written.held < before);
+                    }
+                }
+                let device: Vec<u8> = lock(&calls)
+                    .iter()
+                    .flat_map(|(bytes, _)| bytes.iter().copied())
+                    .collect();
+                let landed = inserted.len() - buffer.held();
+                let at = format!("{stream:?} round {round} op {i} (held {before} before)");
+                assert_eq!(device.len(), landed, "{at}: bytes written");
+                assert!(
+                    device == inserted[..landed],
+                    "{at}: the bytes inserted first"
+                );
+                assert_eq!(lock(&calls).len(), writes, "{at}: writes");
+            }
+        }
+    }
+    assert!(prefixes > 0);
+}
+
+/// A search strategy's documents into macOS's file buffer (`NcbiStdio::MacFile`), each closed by
+/// a flush (`StrategyStream::write_object`), are written as a report stream writes the same
+/// insertions and flushes: after the first flush, a block of the bytes held ends before a piece
+/// (`NcbiBuffer::written`).
+#[test]
+fn a_strategys_pieces_into_macos_file_buffer_are_written_as_the_report_stream_writes_them() {
+    use std::io::Write;
+    let document: Vec<u8> = (0..50_000u32).map(|i| b'a' + (i % 26) as u8).collect();
+    // The object stream's writes of its buffer, the last its `Close`'s: the whole document.
+    let mut lengths = vec![70usize, 4096, 4096, 4096, 4096, 4096, 4096, 3000, 9000];
+    lengths.push(document.len() - lengths.iter().sum::<usize>());
+    let pieces: Vec<BufferPiece> = lengths.iter().map(|&n| BufferPiece::new(n, 0)).collect();
+    for block in [4096, 16384] {
+        let stream = NcbiStdio::MacFile {
+            block,
+            lines: false,
+        };
+        let (device, calls) = Recorder::new(&[]);
+        let mut strategy = StrategyStream::new(Box::new(device), stream, "blastn");
+        let (device, report_calls) = Recorder::new(&[]);
+        let mut report = report_over(device, stream);
+        let mut diagnostics = Vec::new();
+        for _ in 0..3 {
+            strategy
+                .write_object(&document, &pieces, &[], &mut diagnostics, None)
+                .unwrap();
+            let mut at = 0;
+            for &n in &lengths {
+                report.write_all(&document[at..at + n]).unwrap();
+                at += n;
+            }
+            lock(&report.0).flush().unwrap();
+        }
+        assert!(diagnostics.is_empty());
+        assert_eq!(sizes(&calls), sizes(&report_calls), "{stream:?}");
+        assert!(*lock(&calls) == *lock(&report_calls), "{stream:?}");
     }
 }

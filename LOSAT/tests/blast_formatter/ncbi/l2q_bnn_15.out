@@ -1,0 +1,145 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "AB000013.1"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "AB000011",
+            "query_title": "ps251_290 residues 251-290 of YP_009220601.1 TK-TMK",
+            "query_len": 40,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "gb|AB000013.1|",
+                    "accession": "AB000013",
+                    "title": "nt3 back-translation of subject two"
+                  }
+                ],
+                "len": 120,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 53.9138,
+                    "score": 128,
+                    "evalue": 1.62165e-17,
+                    "identity": 3,
+                    "positive": 4,
+                    "query_from": 1,
+                    "query_to": 40,
+                    "hit_from": 1,
+                    "hit_to": 40,
+                    "align_len": 40,
+                    "gaps": 0,
+                    "qseq": "DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV",
+                    "hseq": "GATTATCTGGCGAAAAAAATTGAACTGGATGCGCATGCGG",
+                    "midline": "   T        AA    +                     "
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 50,
+                    "score": 120,
+                    "evalue": 1e-29,
+                    "identity": 36,
+                    "query_from": 1,
+                    "query_to": 40,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 40,
+                    "hit_strand": "Plus",
+                    "align_len": 40,
+                    "gaps": 0,
+                    "qseq": "GATTATCTGACCAAAAAAATTGAACTGGATGATCATGCGG",
+                    "hseq": "GATTATCTGGCGAAAAAAATTGAACTGGATGCGCATGCGG",
+                    "midline": "||||||||| | |||||||||||||||||||  |||||||"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 4,
+              "eff_space": 3168,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          },
+          {
+            "query_id": "AB000011",
+            "query_title": "ps251_290 residues 251-290 of YP_009220601.1 TK-TMK",
+            "query_len": 40,
+            "hits": [
+            ],
+            "stat": {
+              "hsp_len": 4,
+              "eff_space": 3168,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            },
+            "message": "No hits found"
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "AB000013.1"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "AB000013.1",
+            "query_title": "nt3 back-translation of subject two",
+            "query_len": 120,
+            "hits": [
+            ],
+            "stat": {
+              "hsp_len": 4,
+              "eff_space": 3168,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            },
+            "message": "No hits found"
+          }
+        ]
+      }
+    }
+  }
+]
+}

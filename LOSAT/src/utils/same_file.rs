@@ -29,9 +29,19 @@ pub(crate) fn path_identity(path: &Path) -> Option<PathBuf> {
 /// ([`std::fs::canonicalize`]), or `None` where that fails. Where the platform has no
 /// `canonicalize` (WASI preview 1, whose files a host gives: LOSAT Web's engine), the same
 /// resolution made name by name ([`resolved_by_names`]), so that two names of one file or
-/// directory are one path there too.
+/// directory are one path there too. On macOS also `None` where the kernel's own lookup of
+/// `path` fails (`stat(2)`; NCBI's code opens files through the kernel): macOS's
+/// `realpath(3)` resolves `..`, `.` or a final `/` after a file (`a/file/..` is `a`), which the
+/// kernel refuses (`ENOTDIR`) as Linux's does (Platform checks probe 48481441905).
 pub(crate) fn canonical_path(path: &Path) -> Option<PathBuf> {
     match std::fs::canonicalize(path) {
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:196-201
+        // NCBI's code opens a file through the kernel, never through `realpath(3)`
+        // (`CWriteDB_File::Create`: `ofstream::open`, which fails with `ENOTDIR` where a file stands
+        // before `..`, `.` or a final `/`, and writes nothing): a path the kernel does not find is
+        // no file there.
+        #[cfg(target_os = "macos")]
+        Ok(_) if std::fs::metadata(path).is_err() => None,
         Ok(canonical) => Some(canonical),
         Err(error) if error.kind() == ErrorKind::Unsupported => resolved_by_names(path),
         Err(_) => None,

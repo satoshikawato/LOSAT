@@ -241,8 +241,8 @@ fn command(binary: &Path, program: &str, case: &Case) -> Command {
 
 /// NCBI's stdout, stderr and exit status for `case` of `program`; a row of an approved exception
 /// expects what its table names (`EMPTY_ID_ROWS`, `NESTED_QUERY_ROWS`, `TRUE_LENGTH_ROWS`). NCBI's
-/// bytes come from Linux. Where NCBI's code does otherwise on Windows, the row expects what it does there (the rest of
-/// the text is the Linux build's, which LOSAT writes on every platform):
+/// bytes come from Linux. Where NCBI's code does otherwise on Windows, the row expects what it does
+/// there (the rest of the text is the Linux build's, which LOSAT writes on every platform):
 /// - a directory does not open as a file (`CArg_InputFile::x_Open`: the `ifstream::open` of
 ///   MSVC's library fails on a directory, `is_open()` is false, the exception
 ///   `CArgException::eNoFile`), so `-in` naming one is "File is not accessible" as a file that
@@ -531,7 +531,7 @@ const NESTED_MASKED_ROWS: [(&str, &str); 4] = [
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:398-399
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:410-411
 /// blast_formatter's rows of `PD-LOSAT-NCBI-DEFECTS` approved exception 40 (Owner 2026-12-10
-/// 「Q-LS-HITLEN=A」): the XML (`-outfmt 5`) and JSON (`-outfmt 15`) reports of the `-subject`
+/// `Q-LS-HITLEN=A`): the XML (`-outfmt 5`) and JSON (`-outfmt 15`) reports of the `-subject`
 /// archives `in/sh_tx_d1f.asn` and `in/sh_tn_d1.asn`, whose subject `s1` declares 4294967295
 /// letters, with the prefetch off (`PRE_FETCH_SEQS_LIMIT=0`), so that its `Hit` reads the declared
 /// length. NCBI writes that length as its `int`, -1; LOSAT writes the true length, as its
@@ -3060,7 +3060,7 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
     }
 }
 
-/// The rows of `TRUE_LENGTH_ROWS` (approved exception 40, Owner 2026-12-10 「Q-LS-HITLEN=A」), run
+/// The rows of `TRUE_LENGTH_ROWS` (approved exception 40, Owner 2026-12-10 `Q-LS-HITLEN=A`), run
 /// with the prefetch off: NCBI's record of each writes the subject's length as its `int`, -1, in
 /// the named line and nowhere else, while NCBI's table of the same archive writes the true length,
 /// 4294967295 (`slen` of `of6_sh_tn_d1_nopf`); LOSAT writes NCBI's bytes with that length true,

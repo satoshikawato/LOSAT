@@ -2095,7 +2095,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     /// length read, which the `Hit` writes at its value, as LOSAT's searches write a subject's
     /// length: a length of 2^31 letters or more, which NCBI's `int` of it makes negative
     /// (`<Hit_len>-1</Hit_len>` for a Bioseq that declares 4294967295 letters), is the true one
-    /// (`PD-LOSAT-NCBI-DEFECTS` approved exception 40, Owner 2026-12-10 「Q-LS-HITLEN=A」; probes
+    /// (`PD-LOSAT-NCBI-DEFECTS` approved exception 40, Owner 2026-12-10 `Q-LS-HITLEN=A`; probes
     /// `c_dlen_p`, `p_huge`, `slen_huge` of agents 5A4 and 5A7).
     fn hit_subject(
         &self,

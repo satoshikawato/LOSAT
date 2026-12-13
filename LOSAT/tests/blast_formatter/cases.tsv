@@ -4466,6 +4466,12 @@ wkfl3_Lx_gp_0	-archive in/wkfl3_Lx_gp.asn -outfmt 0
 wkfl3_Lx_gp_c	-archive in/wkfl3_Lx_gp.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
 wkfl3_LxU_pg_c	-archive in/wkfl3_LxU_pg.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
 wkfl3_LxU_pg_0	-archive in/wkfl3_LxU_pg.asn -outfmt 0
+# Rows of review 2 H-1 of item WKF-L3 (line RG-F3, agents WKFL3-9 and WKFL3-9b of ad-RG-F3-80, 2026-12-14): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rnu), each run twice with identical bytes, rc 0 (remaining-gaps-20261112/F/f3/tmp/wkfl3/tools/probe_l3.py). in/wkfl3_LxU_gp.asn is in/wkfl3_LxU_pg.asn with its two -subject Bioseqs in the other order (gb||AB12 then prf||AB12). At -outfmt 11 NCBI looks each query location's Seq-id and then each -subject Bioseq's best id up in the formatter's scope, which searches the Bioseqs that it found before first: after the location gb||AB12, the location pir|AB12| and both -subject Bioseqs take gb||AB12, which the archive writes twice (wkfl3_LxU_gp_11, wkfl3_LxU_pg_11); a location pir|AB12| alone takes the -subject Bioseq added last, prf||AB12, and so do both -subject Bioseqs (wkfl3_Lx_gp_11). The other formats take each location's Bioseq from the -subject Bioseqs alone: the location pir|AB12| of in/wkfl3_LxU_gp.asn shows prf||AB12 there (wkfl3_LxU_gp_0, wkfl3_LxU_gp_5).
+wkfl3_Lx_gp_11	-archive in/wkfl3_Lx_gp.asn -outfmt 11
+wkfl3_LxU_pg_11	-archive in/wkfl3_LxU_pg.asn -outfmt 11
+wkfl3_LxU_gp_11	-archive in/wkfl3_LxU_gp.asn -outfmt 11
+wkfl3_LxU_gp_0	-archive in/wkfl3_LxU_gp.asn -outfmt 0
+wkfl3_LxU_gp_5	-archive in/wkfl3_LxU_gp.asn -outfmt 5
 wkfl3_M1_0	-archive in/wkfl3_M1.asn -outfmt 0
 wkfl3_M2_c	-archive in/wkfl3_M2.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
 wkfl3_M8_c	-archive in/wkfl3_M8.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"

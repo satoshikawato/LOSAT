@@ -4,6 +4,8 @@
   refused them before. NCBI takes the last of them in the order it made its records of their ids
   (an accession with a version first), unless the one taken before is better; in the archive's
   first object that is the order of the sequences and their ids in the archive, which LOSAT now
-  follows, also for queries given as locations whose lookups go to the `-subject` sequences. In a
+  follows, also for queries given as locations whose lookups go to the `-subject` sequences; at
+  `-outfmt 11` the archive of such queries holds the `-subject` sequences that NCBI's lookups find
+  (where an earlier lookup found a sequence, that one first), as NCBI writes them. In a
   later object of the archive NCBI's records come from memory that the object before freed, so its
   choice follows memory addresses: LOSAT refuses such an archive with that case named.

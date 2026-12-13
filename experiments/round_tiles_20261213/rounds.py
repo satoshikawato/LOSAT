@@ -39,6 +39,8 @@ def generate(d):
     # buffer. Its neighbours finish in fewer iterations. The input order matters.
     bulk = sample(92)
     write(d, 'bulk', 'many', proteins+[bulk]*2600, 'prot', meta)
+    # In the revision, a single query can now buffer up to 1 MiB.
+    write(d, 'spill', 'many', proteins+[bulk]*10700, 'prot', meta)
     write(d, 'limits', 'lim', [q[4],bulk,*q[6:12]], None, meta)
 
     def strands():
@@ -65,6 +67,7 @@ def main():
         'five': 'psiblast -query q9.fa -db mixed -num_iterations 5 -comp_based_stats 0',
         'unequal': 'psiblast -query q42.fa -db mixed -num_iterations 4',
         'limits': 'psiblast -query limits.fa -db bulk -num_iterations 3 -max_target_seqs 2800',
+        'spill': 'psiblast -query limits.fa -db spill -num_iterations 3 -max_target_seqs 11000',
         'six': 'tblastx -query tq.fa -db td',
         'minus': 'tblastx -query tq.fa -db td -strand minus',
         'code4': 'tblastx -query tq.fa -db td -db_gencode 4 -query_gencode 4',
@@ -81,7 +84,7 @@ def main():
             out = d / (name+'-'+arm+'.tsv')
             with out.open('wb') as fp:
                 proc = subprocess.run(path+flags+['-num_threads',str(n)],cwd=d,stdout=fp,
-                                      stderr=subprocess.PIPE,timeout=180)
+                                      stderr=subprocess.PIPE,timeout=420)
             buf = out.read_bytes()
             if ref is None:
                 ref = buf

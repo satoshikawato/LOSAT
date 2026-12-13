@@ -199,11 +199,8 @@ fn psi_a_failed_write_stops_before_later_diagnostics_and_convergence() {
     report.record(Action::Diagnostic, b"after");
     let mut broken = Broken;
     let mut diagnostics = Vec::new();
-    let mut outputs = ReportOutputs::single(
-        b"6",
-        OutputSink::Writer(&mut broken),
-        &mut diagnostics,
-    );
+    let mut outputs =
+        ReportOutputs::single(b"6", OutputSink::Writer(&mut broken), &mut diagnostics);
     assert!(report.replay(&mut outputs).is_err());
     drop(outputs);
     assert_eq!(diagnostics, b"before");

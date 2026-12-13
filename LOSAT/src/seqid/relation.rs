@@ -1206,8 +1206,7 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 /// (`x_FindBestTSE`, the first added: `exact`); where none does, of the handles that the id
 /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: for a text id
 /// `weak_match_holds`, for a local or general tag its other form, `other_form`) the
-/// one that is better than every other (`IsBetter`: in one tree, `handle_tree`, a version above
-/// the other's or the only version), and its first added Bioseq. Where no handle is better than
+/// one that is better than every other ([`better_handle`]), and its first added Bioseq. Where no handle is better than
 /// every other (two text ids of one version), NCBI takes the last of them in its set of handles,
 /// whose order follows the addresses of their records: `Several`. Made once for a scope, by the
 /// first lookup that needs it, so that an archive whose ids its keys tell apart makes none.
@@ -1228,10 +1227,6 @@ struct WeakHandle<'i> {
     key: u64,
     /// The id of the first Bioseq with the handle that showed it.
     id: &'i ParsedSeqId,
-    /// Its tree (`handle_tree`).
-    tree: u8,
-    /// Its version.
-    version: Option<i32>,
     /// Its first Bioseq.
     item: usize,
     /// Whether the weak match surely takes it (`weak_match_with`): `false` where NCBI's set of
@@ -1357,19 +1352,14 @@ impl AddedHandles {
                     handles.push(WeakHandle {
                         key,
                         id: held,
-                        tree: handle_tree(held),
-                        version: held.textseq().and_then(|text| text.version),
                         item,
                         sure: matched.is_some(),
                     });
                 }
             }
         }
-        let better = |a: &WeakHandle<'_>, b: &WeakHandle<'_>| {
-            a.tree == b.tree
-                && a.version
-                    .is_some_and(|version| b.version.is_none_or(|other| version > other))
-        };
+        // `IsBetter` of two handles' ids, text ids all ([`better_handle`]).
+        let better = |a: &WeakHandle<'_>, b: &WeakHandle<'_>| better_handle(a.id, b.id);
         // The best is a handle that surely matches and is better than every other, one that may
         // match too: NCBI's set holds that one or not, and the best stays the best either way. Else
         // the choice depends on what NCBI's set holds (review rv_b57 LOW-2 of line RG-KB item b5-2).

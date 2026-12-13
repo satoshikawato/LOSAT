@@ -204,6 +204,7 @@ impl Case {
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn once_h24(
         &self,
         reference: &Built,
@@ -511,7 +512,10 @@ fn once_fill_on_pools_builds_the_loops_tables() {
                 let (b, stats) = pool.install(|| c.once0(&reference, bts, threads, true, chunk));
                 let what = format!("case {i} pool {threads} chunk {chunk}");
                 assert_built(&reference, chain, &b, &what);
-                assert!(stats.broadcast, "{what}: LOSAT_X_MBONCEBAR on a pool of the parts");
+                assert!(
+                    stats.broadcast,
+                    "{what}: LOSAT_X_MBONCEBAR on a pool of the parts"
+                );
                 assert_eq!(stats.subranges, stats.subranges_in_order, "{what}");
                 if i >= 6 && threads >= 3 {
                     assert!(stats.owners_with_values >= 2, "{what}: {stats:?}");
@@ -549,7 +553,10 @@ fn once_fill_with_many_parts_builds_the_loops_tables() {
             let (b, stats) = pool.install(|| c.once0(&reference, bts, 255, true, chunk));
             let what = format!("lut {lut} pool 64 parts 255 chunk {chunk}");
             assert_built(&reference, chain, &b, &what);
-            assert!(!stats.broadcast, "{what}: the scopes on a pool of other size");
+            assert!(
+                !stats.broadcast,
+                "{what}: the scopes on a pool of other size"
+            );
         }
     }
 }
@@ -757,8 +764,9 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
             for chunk in [4_096usize, 70_000, CHUNK_POSITIONS] {
                 for prefault in [true, false] {
                     let what = format!("case {i} pool {threads} chunk {chunk} {prefault}");
-                    let (b, stats, pages) = pool
-                        .install(|| c.once_h24(&reference, bts, threads, true, chunk, prefault, true));
+                    let (b, stats, pages) = pool.install(|| {
+                        c.once_h24(&reference, bts, threads, true, chunk, prefault, true)
+                    });
                     assert_built(&reference, chain, &b, &what);
                     if prefault {
                         most = most.max(pages);

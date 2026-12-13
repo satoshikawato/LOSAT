@@ -209,15 +209,27 @@ fn check_broadcast(task: &str, query: &str, subject: &str) {
     assert_eq!(stderr, "", "{task}");
     for threads in [1u32, 2, 4] {
         let (report, stderr, _log) = blastn(task, query, subject, threads, &[BAR_OFF]);
-        assert!(report == reference, "{task} =0 threads {threads}: the report differs");
+        assert!(
+            report == reference,
+            "{task} =0 threads {threads}: the report differs"
+        );
         assert_eq!(stderr, "", "{task} =0 threads {threads}");
         let reach = reach_support::Reach::new("mboncebar");
         let (report, stderr, _log) = blastn(task, query, subject, threads, &[reach.var()]);
-        assert!(report == reference, "{task} threads {threads}: the report differs");
-        assert_eq!(stderr, "", "{task} threads {threads}: the switch writes nothing");
+        assert!(
+            report == reference,
+            "{task} threads {threads}: the report differs"
+        );
+        assert_eq!(
+            stderr, "",
+            "{task} threads {threads}: the switch writes nothing"
+        );
         let (new, old) = reach.sides("LOSAT_X_MBONCEBAR");
         if threads == 1 {
-            assert!(!new && old, "{task}: one thread runs the loop ({new}, {old})");
+            assert!(
+                !new && old,
+                "{task}: one thread runs the loop ({new}, {old})"
+            );
         } else {
             assert!(new, "{task} threads {threads}: the broadcast did not run");
         }

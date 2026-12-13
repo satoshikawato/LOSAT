@@ -809,7 +809,8 @@ impl Fill<'_, '_, '_> {
     unsafe fn or_marks(&self, marked: Shared<u64>, w0: usize, w1: usize) {
         for w in w0..w1 {
             // SAFETY: no job writes the marks; `w` < the rows' stride.
-            let bits = (0..self.parts).fold(0, |bits, r| bits | unsafe { self.faults.marks.word(r, w) });
+            let bits =
+                (0..self.parts).fold(0, |bits, r| bits | unsafe { self.faults.marks.word(r, w) });
             // SAFETY: the caller's.
             unsafe { marked.set(w, bits) };
         }
@@ -1082,8 +1083,14 @@ impl StepClock {
     fn add(&self) {
         let mut begun = 0u64;
         for (step, &phase) in self.phases.iter().enumerate() {
-            let at = |i: usize, k: usize| self.ns[2 * (step * self.parts + i) + k].load(Ordering::Relaxed);
-            let ended = (0..self.parts).map(|i| at(i, 1)).max().unwrap_or(begun).max(begun);
+            let at = |i: usize, k: usize| {
+                self.ns[2 * (step * self.parts + i) + k].load(Ordering::Relaxed)
+            };
+            let ended = (0..self.parts)
+                .map(|i| at(i, 1))
+                .max()
+                .unwrap_or(begun)
+                .max(begun);
             add_phase(
                 phase,
                 ended - begun,
@@ -1172,6 +1179,7 @@ fn prefault_gate(first: usize, cells: usize) -> bool {
 
 /// `fill` with the chunk size, LOSAT_X_MBLUTPREFAULT (`prefault`) and LOSAT_X_MBONCEBAR (`bar`)
 /// given (the tests take others).
+#[allow(clippy::too_many_arguments)]
 fn fill_chunked(
     parts: usize,
     words: &Words<'_>,
@@ -1368,17 +1376,17 @@ fn fill_chunked(
                     });
                     bar.wait();
                     if mark {
-                        let words = marked.len;
+                        let row = marked.len;
                         // SAFETY: every reader has marked (the barrier); toucher `i` writes its
                         // share of `marked` only.
-                        unsafe { fill.or_marks(marked, words * i / parts, words * (i + 1) / parts) };
+                        unsafe { fill.or_marks(marked, row * i / parts, row * (i + 1) / parts) };
                         bar.wait();
                         // SAFETY: every share is written (the barrier) and nothing writes
                         // `marked` now; toucher `i < parts` alone uses slot `i` of `touched`, the
                         // round runs between phase A and the first phase B, on the zeroed
                         // `hashtable`, and `marked` holds pages of `hashtable` only.
                         phase(&mut || unsafe {
-                            let marked = std::slice::from_raw_parts(marked.ptr, words);
+                            let marked = std::slice::from_raw_parts(marked.ptr, row);
                             fill.prefault_any(h24, i, marked);
                         });
                         bar.wait();

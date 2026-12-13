@@ -11,7 +11,7 @@ pub enum Refusal {
     ReadsPastEnd,
     /// The title of a whole query Bioseq that LOSAT does not make
     /// (`report::query_bioseq::QuerySource::titles` `Err`; the runs refuse such a query before
-    /// the XML and JSON reports, `pssm_search::in_pssm::refuse_annot_defline`).
+    /// the XML and JSON reports, `pssm_search::in_pssm::refuse_unmade_query_title`).
     BioseqTitles,
 }
 

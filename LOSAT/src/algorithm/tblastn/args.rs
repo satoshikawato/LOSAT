@@ -634,10 +634,10 @@ impl TblastnArgs {
                     self.archive.as_ref(),
                     diagnostics,
                 )?;
-                // The XML and JSON reports' query definition that NCBI makes from the query's
-                // annotations, refused where NCBI's report would read it: the query set-up's
-                // stop, after the search strategy's request (line WQA DECISIONS 153, row 22).
-                crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(
+                // The XML and JSON reports' query definition, the title of the query's whole
+                // Bioseq, refused where LOSAT does not make it: the query set-up's stop, after the
+                // search strategy's request (line WQA DECISIONS 153, row 22).
+                crate::algorithm::pssm_search::in_pssm::refuse_unmade_query_title(
                     &mut search,
                     outfmts.unwrap_or(&own_outfmt),
                     "TBLASTN",

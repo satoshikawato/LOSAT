@@ -865,7 +865,6 @@ fn empty_annotations_give_no_messages() {
     ] {
         let search = with_annot(annot).unwrap();
         assert_eq!(search.annot, Default::default(), "{annot:?}");
-        assert!(!search.defline_reads_annot);
     }
 }
 

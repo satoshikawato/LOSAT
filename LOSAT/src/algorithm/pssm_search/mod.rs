@@ -122,8 +122,8 @@ pub struct PsiSearch {
     /// (`PssmQueryStop::Setup`): NCBI's error of that set-up (`SetupQueries_OMF`: the query's
     /// invalid residues, `in_pssm::query_residues`), or LOSAT's refusal of a value that only the
     /// search or its reports read (`StopError::Refused`: the query's Seq-ids and titles, the
-    /// query's definition that the XML and JSON reports read from its annotations
-    /// (`in_pssm::refuse_annot_defline`), the scores' range and sums, and for a PSSM with scores
+    /// query's definition that the XML and JSON reports write where LOSAT does not make it
+    /// (`in_pssm::refuse_unmade_query_title`), the scores' range and sums, and for a PSSM with scores
     /// the query's coding, letters, sizes and Seq-inst, which `CPsiBlastImpl`'s constructor does
     /// not read; psiblast's ASCII PSSM of round 1 may read them first,
     /// `in_pssm::InPssmFile::ascii_refusal`). A PSSM of frequency ratios only meets that set-up
@@ -164,9 +164,6 @@ pub struct PsiSearch {
     /// leaves failed and its exception, which the run writes where NCBI posts them
     /// (`annot_posts`, `annot_abort`); empty without annotations and for a FASTA query's rounds.
     pub(crate) annot: annot_index::AnnotOutcome,
-    /// Whether NCBI's definition line of the query, which its XML and JSON reports make, reads
-    /// the query's annotations (`in_pssm::defline_reads_annot`).
-    pub(crate) defline_reads_annot: bool,
     /// The query that a later round of psiblast searches (`blast_engine::psi_round::RoundQuery`):
     /// the letters that the rounds before masked (X), filtered again without the lower-case mask
     /// that round 1 took; round 1's query for a query that NCBI splits into chunks
@@ -588,7 +585,6 @@ impl PsiSearch {
             archive_pssm: None,
             archive_matrix_name_unwritable: false,
             annot: annot_index::AnnotOutcome::default(),
-            defline_reads_annot: false,
             round_query: None,
             split_setup: None,
             from_msa: false,

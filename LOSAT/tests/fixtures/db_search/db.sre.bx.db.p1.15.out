@@ -1,0 +1,648 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastx",
+      "version": "BLASTX 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/sre/sp_mix"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "qx1 back-translated query",
+          "query_len": 315,
+          "query_masking": [
+            {
+              "from": 10,
+              "to": 64
+            },
+            {
+              "from": 133,
+              "to": 184
+            },
+            {
+              "from": 50,
+              "to": 113
+            },
+            {
+              "from": 149,
+              "to": 203
+            }
+          ],
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gi|777|gnl|mydb|xyz",
+                  "accession": "xyz",
+                  "title": "subject 18"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "loc2",
+                  "accession": "loc2",
+                  "title": "subject 17"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "loc3",
+                  "accession": "loc3",
+                  "title": "subject 16"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 4,
+              "description": [
+                {
+                  "id": "ref|XP_000008.1|",
+                  "accession": "XP_000008",
+                  "title": "subject 15"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 5,
+              "description": [
+                {
+                  "id": "gi|1003|ref|XP_000007.2|",
+                  "accession": "XP_000007",
+                  "title": "subject 14"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 6,
+              "description": [
+                {
+                  "id": "gi|888|tpg|DAA00001.1|",
+                  "accession": "DAA00001",
+                  "title": "subject 13"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 7,
+              "description": [
+                {
+                  "id": "gi|1001|gb|AAA00006.1|LOC1",
+                  "accession": "AAA00006",
+                  "title": "subject 12"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 8,
+              "description": [
+                {
+                  "id": "dbj|BAA00002.1|",
+                  "accession": "BAA00002",
+                  "title": "subject 11"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 9,
+              "description": [
+                {
+                  "id": "sp|P12347|NOVER_HUMAN",
+                  "accession": "P12347",
+                  "title": "subject 10"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 10,
+              "description": [
+                {
+                  "id": "emb|CAA00002.1|",
+                  "accession": "CAA00002",
+                  "title": "subject 9"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 11,
+              "description": [
+                {
+                  "id": "ref|NP_000005.1|",
+                  "accession": "NP_000005",
+                  "title": "subject 8"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 12,
+              "description": [
+                {
+                  "id": "gi|555|ref|NP_000003.1|",
+                  "accession": "NP_000003",
+                  "title": "subject 7"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 13,
+              "description": [
+                {
+                  "id": "myseq",
+                  "accession": "myseq",
+                  "title": "subject 6"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 14,
+              "description": [
+                {
+                  "id": "gi|444|sp|P12346.1|TEST2_HUMAN",
+                  "accession": "P12346",
+                  "title": "subject 5"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 15,
+              "description": [
+                {
+                  "id": "tr|Q9XYZ1|Q9XYZ1_HUMAN",
+                  "accession": "Q9XYZ1",
+                  "title": "subject 4"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 16,
+              "description": [
+                {
+                  "id": "pdb|2XYZ|B",
+                  "accession": "2XYZ_B",
+                  "title": "subject 3"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 17,
+              "description": [
+                {
+                  "id": "gi|333|pdb|1ABC|A",
+                  "accession": "1ABC_A",
+                  "title": "subject 2"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 18,
+              "description": [
+                {
+                  "id": "gi|222|dbj|BAA00001.1|",
+                  "accession": "BAA00001",
+                  "title": "subject 1"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            },
+            {
+              "num": 19,
+              "description": [
+                {
+                  "id": "gi|111|emb|CAA00001.1|",
+                  "accession": "CAA00001",
+                  "title": "subject 0"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 205.682,
+                  "score": 522,
+                  "evalue": 2.00072e-74,
+                  "identity": 101,
+                  "positive": 101,
+                  "query_from": 1,
+                  "query_to": 315,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVKALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVKALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 19,
+            "db_len": 1995,
+            "hsp_len": 29,
+            "eff_space": 109744,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

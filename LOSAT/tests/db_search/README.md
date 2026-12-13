@@ -3792,6 +3792,10 @@ batch: their stdout cells are the first bytes of NCBI's run of the row's own com
 `sp_mix.fa`: 19 protein subjects with every kind of id that a `-parse_deflines` line can hold, a `gi` first, last
 or alone among them (`gi|111|emb|CAA00001.1|`, `tpg|DAA00001.1|gi|888|`, `gnl|mydb|xyz|gi|777`, ...; line RG-F3's
 `remaining-gaps-20261112/F/f3/tmp/rxs1/stage/fa/sp_mix.fa`), and `qg.fa`, a query whose ids are
-`gi|9|emb|CAA09999.1|`. The rows `db.sre.bp.*` (`../../db_search_manifest/blastp.sre.tsv`) search them with
+`gi|9|emb|CAA09999.1|`. `sn_mix.fa` is its nucleotide counterpart with `qn.fa` (blastn, tblastx), `qt.faa` (tblastn) and `qx.fna` (blastx); `sp_mix` and `sn_mix` are
+NCBI 2.17.0 `makeblastdb -parse_seqids` databases (version 5) of them. The rows `db.sre.bp.*` (`../../db_search_manifest/blastp.sre.tsv`) search them with
 `-subject` and `-parse_deflines` with each variable true, false or empty: a true value moves a `gi` after every other id
 of NCBI's ranks (Seq-align ids in outfmt 11, 15 and 16), and these bytes are NCBI BLAST+ 2.17.0's.
+The rows `db.sre.<bp|bx|bn|tn|tx|ps|dl>.db.*` (`<program>.sre.tsv`) search `sp_mix` (blastp, blastx, psiblast with
+`-num_iterations 2`, deltablast with `-rpsdb tests/db_search/delta/deltatest`) and `sn_mix` (blastn, tblastn, tblastx) with
+`-db` and `SEQ_ID_PREFER_ACCESSION_OVER_GI=1` in outfmt 11, 0, 6, 16 and 15, and `SEQ_ID_AVOID_GI=1` in outfmt 11.

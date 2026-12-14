@@ -176,10 +176,10 @@ impl<'a> RunRequests<'a> {
     /// The requests of the archive of a run whose `-subject` records the scope finds as queries
     /// (`archived`: `SubjectFinds::archived`, resolved for the run's first batch): the archive
     /// writes the found query's Bioseq in each such record's place, as NCBI's scope gives it for
-    /// the record's id. `query(item)` is the record of the query numbered `item` in the batch's scope (it
-    /// outlives the requests); its Bioseq has the query's own molecule and no `-query_loc`
-    /// interval. Every batch's archive of the run lists the same ones.
-    #[cfg_attr(not(test), allow(dead_code))] // the programs' archives call it from X7-6c step 2
+    /// the record's id. `query(item)` is the run's input record numbered `item`, the one that
+    /// `SubjectFinds::resolve` judged (it outlives the requests); its Bioseq has the query's own
+    /// molecule and no `-query_loc` interval. Every batch's archive of the call lists the same
+    /// ones (NCBI probe P4 of line RG-XT item X7-6c: a later batch's archive too).
     pub(crate) fn with_found<R: RequestRecord + 'a>(
         mut self,
         archived: &[(u32, usize)],
@@ -188,12 +188,15 @@ impl<'a> RunRequests<'a> {
         self.found = archived
             .iter()
             .filter_map(|&(subject, item)| {
-                let record = query(item)?;
+                let record = query(item);
+                // A found query that the caller does not hold would leave the record's own
+                // Bioseq in its place, which NCBI does not write.
+                debug_assert!(record.is_some(), "the found query {item} is held");
                 Some((
                     subject,
                     BioseqInput {
                         seq_loc: None,
-                        ..record.bioseq(self.policy.query_protein)
+                        ..record?.bioseq(self.policy.query_protein)
                     },
                 ))
             })

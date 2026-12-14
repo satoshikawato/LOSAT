@@ -174,6 +174,9 @@ pub(crate) struct CallBatches<'a> {
     /// The record that the archive lists in each subject record's place (the run's
     /// `db_subject::archive_listed`).
     pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
+    /// NCBI's scope finds as them (`FoundQueries`); none in an ordinary run.
+    pub found: FoundQueries<'a>,
     /// The SEG masks and, with `-lcase_masking`, the lower-case runs of each query that the
     /// results carry, in record coordinates (`blast_engine::result_query_masks`).
     pub masks: &'a [Vec<(i32, i32)>],
@@ -183,6 +186,27 @@ pub(crate) struct CallBatches<'a> {
     pub unsearched: &'a [bool],
     /// The queries of each NCBI batch of the call, in order.
     pub spans: &'a [Range<usize>],
+}
+
+/// The queries that NCBI's scope finds for `-subject` records whose places the archive gives
+/// their Bioseqs (line RG-XT item X7-6c, `RunRequests::with_found`): the run's
+/// `SubjectFinds::archived` (the record's subject index, the query's input number) and the run's
+/// input records from the input number `first` on, which hold those queries. The default holds
+/// none (an ordinary run, `-db`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FoundQueries<'a> {
+    pub archived: &'a [(u32, usize)],
+    pub records: &'a [FastaRecord],
+    pub first: usize,
+}
+
+impl<'a> FoundQueries<'a> {
+    /// `requests` with the found queries' Bioseqs in their records' places.
+    pub(crate) fn requests(self, requests: RunRequests<'a>) -> RunRequests<'a> {
+        requests.with_found(self.archived, |item| {
+            self.records.get(item.checked_sub(self.first)?)
+        })
+    }
 }
 
 /// What psiblast's archive of one round sets in its request (`WriteArchive` with the round's
@@ -302,12 +326,14 @@ pub(crate) fn for_each_batch(
         call.spans
     };
     // The requests' queries are the call's records, or the PSSM of a PSSM search.
-    let requests = requests(
-        call.subject_records,
-        call.lcase_masking,
-        psi.and_then(|psi| psi.pssm.clone()),
-    )
-    .with_listing(call.subject_listing);
+    let requests = call.found.requests(
+        requests(
+            call.subject_records,
+            call.lcase_masking,
+            psi.and_then(|psi| psi.pssm.clone()),
+        )
+        .with_listing(call.subject_listing),
+    );
     for span in spans.iter().cloned() {
         if span.is_empty() {
             continue;

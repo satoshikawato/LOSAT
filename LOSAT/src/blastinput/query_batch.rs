@@ -1334,8 +1334,8 @@ impl SubjectFinds {
     }
 
     /// The finds whose found query's Bioseq the `-subject` archive writes in the record's place:
-    /// (the record's subject index, ascending; the query's number in the batch's scope).
-    #[cfg_attr(not(test), allow(dead_code))] // read by `RunRequests::with_found` from X7-6c step 2
+    /// (the record's subject index, ascending; the query's number in the scope, the number of its
+    /// input record, which `resolve`'s `record` reads).
     pub(crate) fn archived(&self) -> &[(u32, usize)] {
         &self.archived
     }

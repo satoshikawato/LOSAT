@@ -1009,14 +1009,17 @@ impl crate::report::archive::AlignSource for DeltaBatchAligns<'_> {
 /// subject)` calls: `ka-blocks` and `search-stats` come from the batch's first result
 /// (`(*results)[0]`), while `EffectiveSearchSpace` in `algorithm-options` is the space left in the
 /// shared options handle by the batch's last query (`prefetched.last()`). Its `-subject` records
-/// are listed as `listing` (the run's, `RunRecords::listing`).
+/// are listed as `listing` (the run's, `RunRecords::listing`), and those that NCBI's scope finds as
+/// a query hold that query's Bioseq: the SET's finds (`args`, the run's, as resolved before
+/// `subject_results` gives each call its record's alone), whose queries are the run's input
+/// records `query_records` (line RG-XT item X7-6c).
 #[allow(clippy::too_many_arguments)]
 fn write_delta_batch_archive(
     args: &ResolvedBlastpArgs,
     plan: &PsiRoundPlan,
     modes: RoundModes,
     batch_queries: std::ops::Range<usize>,
-    searched_queries: &[FastaRecord],
+    (query_records, searched_queries): (&[FastaRecord], &[FastaRecord]),
     query_input: &seq_range::QueryInput,
     subject_source: BlastpSubjectSource<'_>,
     listing: &crate::report::db_subject::ArchiveListing,
@@ -1077,8 +1080,18 @@ fn write_delta_batch_archive(
         database.map(|db| db.pairwise_database_masked(args.db_mask_resolved.as_ref()));
     let db_title = pairwise_database.as_ref().map(|p| p.definition.as_slice());
     let request_subjects = database.is_none().then(|| subject_source.fasta_records());
-    let requests = super::super::archive::requests(request_subjects, args.lcase_masking, None)
-        .with_listing(listing);
+    let found = super::super::archive::FoundQueries {
+        archived: args
+            .subject_finds
+            .as_deref()
+            .map_or(&[][..], |finds| finds.archived()),
+        records: query_records,
+        first: 0,
+    };
+    let requests = found.requests(
+        super::super::archive::requests(request_subjects, args.lcase_masking, None)
+            .with_listing(listing),
+    );
     let first_placement = query_input.placements.get(batch_queries.start);
     let batch_slice = &searched_queries[batch_queries];
     for format in outputs.formats.iter_mut() {
@@ -1976,7 +1989,7 @@ fn search_delta_batch(
         plan,
         modes,
         batch_queries.clone(),
-        searched_queries,
+        (query_records, searched_queries),
         query_input,
         subject_source,
         &record_hits.listing,

@@ -5289,8 +5289,8 @@ fn a_holder_is_taken_where_ncbis_exact_rule_takes_it() {
 }
 
 // Line RG-XT item X7-6c (DESIGN_6c 2.3): the predicates of the `-subject` archive follow the
-// program's gate (`FoundWriters::archive_writes_finds`: none in step 1), then the program's own
-// find rule (`WrittenFinds`), in every set of the call's writers.
+// program's gate (`FoundWriters::archive_writes_finds`: BLASTP's since step 2), then the program's
+// own find rule (`WrittenFinds`), in every set of the call's writers.
 #[test]
 fn the_subject_archive_predicates_follow_the_gate_and_the_programs_finds() {
     use crate::blastinput::app::Program;
@@ -5300,27 +5300,37 @@ fn the_subject_archive_predicates_follow_the_gate_and_the_programs_finds() {
         search_reads: SearchReads::None,
         finds,
     };
-    let archive = |finds| writers(Program::Blastp, vec![FoundWriter::SubjectArchive], finds);
+    let archive_of = |program, finds| writers(program, vec![FoundWriter::SubjectArchive], finds);
+    let archive = |finds| archive_of(Program::Blastp, finds);
     let all_values = [
         WrittenFinds::All,
         WrittenFinds::GeneratedOnly,
         WrittenFinds::WithoutRows,
         WrittenFinds::Refused,
     ];
-    // No program lands: every value is refused, no set shows the finds (the archive before this
-    // item).
-    assert!(!FoundWriters::archive_writes_finds(Program::Blastp));
+    // A program that has not landed (BLASTN until step 3): every value is refused, no set shows
+    // the finds (the archive before this item).
+    assert!(!FoundWriters::archive_writes_finds(Program::Blastn));
     for finds in all_values {
         assert_eq!(
-            archive(finds).finds_of(&FoundWriter::SubjectArchive),
+            archive_of(Program::Blastn, finds).finds_of(&FoundWriter::SubjectArchive),
             WrittenFinds::Refused
         );
-        assert!(!archive(finds).shows_shown());
+        assert!(!archive_of(Program::Blastn, finds).shows_shown());
     }
-    let gate = ArchiveGateOpen::new();
+    // BLASTP's archive (blastp, psiblast, deltablast) landed in step 2: its own rule decides
+    // without the tests' gate.
     assert!(FoundWriters::archive_writes_finds(Program::Blastp));
     for finds in all_values {
         assert_eq!(archive(finds).finds_of(&FoundWriter::SubjectArchive), finds);
+    }
+    let gate = ArchiveGateOpen::new();
+    assert!(FoundWriters::archive_writes_finds(Program::Blastn));
+    for finds in all_values {
+        assert_eq!(
+            archive_of(Program::Blastn, finds).finds_of(&FoundWriter::SubjectArchive),
+            finds
+        );
     }
     // The sets: the archive alone and beside the Seq-annots show what resolve handed them (where
     // the program's rule writes own finds); beside a table that reads the found letters, or the
@@ -5347,7 +5357,8 @@ fn the_subject_archive_predicates_follow_the_gate_and_the_programs_finds() {
         Some(SUBJECT_ARCHIVE_EFFECT)
     );
     drop(gate);
-    assert!(!FoundWriters::archive_writes_finds(Program::Blastp));
+    assert!(!FoundWriters::archive_writes_finds(Program::Blastn));
+    assert!(FoundWriters::archive_writes_finds(Program::Blastp));
 }
 
 // Line RG-XT item X7-6c (DESIGN_6c 2.2): `SubjectFinds::resolve` rule 2 where the program's archive
@@ -5355,8 +5366,9 @@ fn the_subject_archive_predicates_follow_the_gate_and_the_programs_finds() {
 // weak true) is found and kept for the archive (`archived`: the subject index and the query's
 // number); several queries (`Found::Several`), a weak find by the weak keys alone, a query of a
 // later batch, a display find (written, nothing archived), BLASTX's mapper (rule 1) and the PSSM
-// forms (`search_reads`, `WrittenFinds::Refused`) keep today's refusal. Without the gate, today's
-// refusal for every find by the Seq-align id.
+// forms (`search_reads`, `WrittenFinds::Refused`) keep today's refusal. Without the gate (a
+// program that has not landed, BLASTN until step 3), today's refusal for every find by the
+// Seq-align id; BLASTP's archive landed in step 2.
 #[test]
 fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
     use crate::blastinput::app::Program;
@@ -5375,19 +5387,22 @@ fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
             .map_err(|refused| (refused.error.to_string(), refused.found.archived().to_vec()))
     };
     let archive = || vec![FoundWriter::SubjectArchive];
-    // Today (the gate shut): every find by the Seq-align id refused, a display find written and
-    // not archived.
+    // A program whose gate is shut (BLASTN until step 3): every find by the Seq-align id refused,
+    // a display find written and not archived.
+    let blastn = (Program::Blastn, "BLASTN");
     for (pair, named) in [(own, "lcl|kco1"), (weak, "gb|KCW91004.1|")] {
         assert_eq!(
-            resolve(pair, archive(), blastp),
-            Err((words(named, "BLASTP"), Vec::new())),
+            resolve(pair, archive(), blastn),
+            Err((words(named, "BLASTN"), Vec::new())),
             "{pair:?}"
         );
     }
     assert_eq!(
-        resolve(display, archive(), blastp),
+        resolve(display, archive(), blastn),
         Ok((vec![4], Vec::new()))
     );
+    // BLASTP's archive landed (step 2): its own find is archived without the tests' gate.
+    assert_eq!(resolve(own, archive(), blastp), Ok((vec![4], vec![(4, 0)])));
     let _gate = ArchiveGateOpen::new();
     // Own, and weak where the exact rule takes it: found and archived, with the found query's
     // number (the query after `lcl|qa` is number 1).

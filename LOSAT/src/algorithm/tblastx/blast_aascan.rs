@@ -6,7 +6,7 @@
 //! subject sequences and find k-mer hits against the lookup table.
 
 use super::lookup::{
-    BlastAaLookupTable, XCell, XHit, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
+    BackboneCell, BlastAaLookupTable, XCell, XHit, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
 use super::scan::OffsetPair;
 
@@ -145,17 +145,17 @@ const _: () = assert!(PV_ARRAY_MASK + 1 == PV_WORD_BITS);
 
 // No NCBI counterpart: NCBI reads the presence vector and the cell of a set bit without a check
 // (c++/src/algo/blast/core/blast_aascan.c:89-97, blast_lookup.h:55-57).
-/// The presence vector and backbone of a table as the reference scans read them: `pv` and
-/// `cells` hold the first `n` presence-vector entries and the backbone cells of their bits (`n`
-/// the most both have), so a word of entry `w < n` reads its bit and its cell without a check
-/// (`w < n` is the one test per word, the test `x_presence_bit` makes too); the words past the
-/// cut (none on a valid input, whose letters are below 28 and whose words lie below the backbone
-/// size) take `x_presence_bit` and `x_hit_cell` on the whole slices, out of the loop. A table
-/// whose pv is shorter than its backbone, or longer, reads the same bits and cells as those two
-/// functions on every word.
+/// The presence vector and backbone of a table as the reference scans read them: `pv` holds the
+/// first `n` presence-vector entries and `cells` the backbone cells of their bits (`32 n` cells,
+/// `n` the most both have), so a word of entry `w < n` reads its bit without a check (`w < n` is
+/// the one test per word, the test `x_presence_bit` makes too) and its cell at `index < 32 (w + 1)
+/// <= 32 n` (a test per hit that never fails); the words past the cut (none on a valid input,
+/// whose letters are below 28 and whose words lie below the backbone size) take `x_presence_bit`
+/// and `x_hit_cell` on the whole slices, out of the loop. A table whose pv is shorter than its
+/// backbone, or longer, reads the same bits and cells as those two functions on every word.
 struct XScanCells<'a, C> {
     pv: &'a [u32],
-    cells: &'a [[C; PV_WORD_BITS]],
+    cells: &'a [C],
     pv_all: &'a [u32],
     backbone: &'a [C],
 }
@@ -167,7 +167,7 @@ impl<'a, C> XScanCells<'a, C> {
         let n = pv.len().min(cells.len());
         Self {
             pv: &pv[..n],
-            cells: &cells[..n],
+            cells: cells[..n].as_flattened(),
             pv_all: pv,
             backbone,
         }
@@ -179,12 +179,12 @@ impl<'a, C> XScanCells<'a, C> {
     fn cell(&self, index: usize) -> Option<&'a C> {
         let w = index >> PV_ARRAY_BTS;
         if w < self.pv.len() {
-            // `pv` and `cells` have the same length, so the compiler drops both index checks;
-            // `cells[w][index & PV_ARRAY_MASK]` is `backbone[index]`.
+            // `pv` has `n` entries, so the compiler drops this index check.
             if self.pv[w] & (1u32 << (index & PV_ARRAY_MASK)) == 0 {
                 return None;
             }
-            Some(&self.cells[w][index & PV_ARRAY_MASK])
+            // `cells` is `backbone[..32 n]` and `index < 32 (w + 1) <= 32 n`.
+            Some(&self.cells[index])
         } else {
             x_cell_past_cut(self.pv_all, self.backbone, index)
         }
@@ -200,6 +200,95 @@ fn x_cell_past_cut<'a, C>(pv: &[u32], backbone: &'a [C], index: usize) -> Option
     } else {
         None
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83-124 (the loop over the
+// words of one range, shared by `s_blast_aa_scan_subject` and `s_blast_aa_scan_subject_one_range`)
+/// The hits of the words of one scan range: `letters[k]` is the last letter of the word at
+/// subject offset `s_first + k`, and `index` holds the word's first letters before `letters[0]`
+/// comes in. Writes each hit word's pairs to the front of `free` (the free part of the caller's
+/// `offset_pairs`) and returns how many pairs it wrote, with the offset of the first word whose
+/// hits do not fit (NCBI's early return; `None`: every word's hits fit).
+///
+/// A cell's hit count is read as a `usize`: a negative count (a broken table) is then larger than
+/// any slice, so it takes the overflow branch and fails the cursor check there (a stop, as a
+/// cursor past the overflow array), never the space test, whose early return would make the
+/// caller scan the same word again.
+#[inline(always)]
+fn x_scan_words(
+    cells: &XScanCells<'_, BackboneCell>,
+    overflow: &[i32],
+    letters: &[u8],
+    s_first: usize,
+    mut index: usize,
+    charsize: usize,
+    mask: usize,
+    free: &mut [OffsetPair],
+) -> (usize, Option<usize>) {
+    let free_len = free.len();
+    let mut rest = free;
+    for (k, &ch) in letters.iter().enumerate() {
+        // Advance the lookup index incrementally with the next residue (`ComputeTableIndexIncremental`).
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:85-87
+        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:121-127
+        index = ((index << charsize) | ch as usize) & mask;
+
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:89-93
+        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57
+        let Some(cell) = cells.cell(index) else {
+            continue;
+        };
+        let s = s_first + k;
+        // NCBI BlastOffsetPair uses Uint4 offsets.
+        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:141-150
+        let s_off = s as u32;
+        let count = cell.num_used as usize;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:95-123 (the space
+        // test `numhits <= array_size - totalhits`, then the copy from the cell or the overflow
+        // array; the early return where the hits do not fit)
+        if count <= AA_HITS_PER_CELL {
+            if count > rest.len() {
+                return (free_len - rest.len(), Some(s));
+            }
+            let (dest, tail) = std::mem::take(&mut rest).split_at_mut(count);
+            x_put_pairs(dest, &cell.entries[..count], s_off);
+            rest = tail;
+        } else {
+            let cursor = cell.cursor();
+            let Some(src) = cursor
+                .checked_add(count)
+                .and_then(|end| overflow.get(cursor..end))
+            else {
+                x_overflow_run_past_end()
+            };
+            if count > rest.len() {
+                return (free_len - rest.len(), Some(s));
+            }
+            let (dest, tail) = std::mem::take(&mut rest).split_at_mut(count);
+            x_put_pairs(dest, src, s_off);
+            rest = tail;
+        }
+    }
+    (free_len - rest.len(), None)
+}
+
+/// The pairs of one hit word: each query offset of `src` with the word's subject offset.
+#[inline(always)]
+fn x_put_pairs(dest: &mut [OffsetPair], src: &[i32], s_off: u32) {
+    for (pair, &q) in dest.iter_mut().zip(src) {
+        *pair = OffsetPair {
+            q_off: q as u32,
+            s_off,
+        };
+    }
+}
+
+/// The stop of a cell whose run lies past the overflow array, or whose count is negative (a
+/// broken table, a LOSAT bug), out of the scans' loops.
+#[cold]
+#[inline(never)]
+fn x_overflow_run_past_end() -> ! {
+    panic!("overflow cell cursor exceeds lookup overflow slice")
 }
 
 /// s_BlastAaScanSubject - scan subject sequence for k-mer hits
@@ -235,8 +324,7 @@ pub(crate) fn s_blast_aa_scan_subject(
     let mask = lookup.mask as usize;
     assert_scan_output_bounds(word_length, array_size, offset_pairs.len());
     let cells = XScanCells::new(&lookup.pv, &lookup.backbone);
-    let overflow_len = lookup.overflow.len();
-    let overflow = lookup.overflow.as_ptr();
+    let overflow = &lookup.overflow[..];
 
     // NCBI subject masking support (c++/src/algo/blast/core/masksubj.inl). This walks subject->seq_ranges.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:43-58
@@ -254,87 +342,22 @@ pub(crate) fn s_blast_aa_scan_subject(
             index = (index << charsize) | ch;
         }
 
-        // Walk subject positions from `s_first` through `s_last` inclusive.
-        let mut s = s_first;
-        while s <= s_last {
-            // Advance the lookup index incrementally with the next residue (`ComputeTableIndexIncremental`).
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:85-87
-            // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:121-127
-            // SAFETY: `s <= s_last` and `s_last + word_length <= subject.len()`.
-            let new_char = unsafe { *subject.get_unchecked(s + word_length - 1) } as usize;
-            index = ((index << charsize) | new_char) & mask;
-
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:89-93
-            // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57
-            if let Some(cell) = cells.cell(index) {
-                let numhits = cell.num_used;
-                // A negative count (a broken table) passes the space test below, but as a
-                // `usize` it lies above `isize::MAX`, so above `AA_HITS_PER_CELL` and above the
-                // length of any slice: the overflow branch's cursor check stops the scan. Each
-                // branch below so has `0 <= numhits`, with no test of its own per hit.
-                debug_assert!(numhits >= 0, "negative backbone cell hit count");
-
-                // Emit the cell's hits if they fit in the remaining capacity of `offset_pairs`.
-                if numhits <= array_size - totalhits {
-                    // NCBI BlastOffsetPair uses Uint4 offsets.
-                    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:141-150
-                    let s_off = s as u32;
-                    let dest_base = totalhits as usize;
-                    let count = numhits as usize;
-
-                    if count <= AA_HITS_PER_CELL {
-                        // NCBI: copy hits from backbone entries.
-                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:99-115
-                        // SAFETY: `count <= AA_HITS_PER_CELL == cell.entries.len()`, so
-                        // `0 <= numhits` (see the count above), and with the space test
-                        // `dest_base + count <= array_size <= offset_pairs.len()`.
-                        unsafe {
-                            let dest = offset_pairs.as_mut_ptr().add(dest_base);
-                            for i in 0..count {
-                                (*dest.add(i)) = OffsetPair {
-                                    q_off: cell.entries[i] as u32,
-                                    s_off,
-                                };
-                            }
-                        }
-                    } else {
-                        // NCBI: copy hits from overflow list.
-                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:99-115
-                        let cursor = cell.cursor();
-                        assert!(
-                            cursor
-                                .checked_add(count)
-                                .is_some_and(|end| end <= overflow_len),
-                            "overflow cell cursor exceeds lookup overflow slice"
-                        );
-                        // SAFETY: `cursor + count <= overflow_len`, so `0 <= numhits` (see the
-                        // count above), and with the space test
-                        // `dest_base + count <= array_size <= offset_pairs.len()`.
-                        unsafe {
-                            let src = overflow.add(cursor);
-                            let dest = offset_pairs.as_mut_ptr().add(dest_base);
-                            for i in 0..count {
-                                (*dest.add(i)) = OffsetPair {
-                                    q_off: *src.add(i) as u32,
-                                    s_off,
-                                };
-                            }
-                        }
-                    }
-                    totalhits += numhits;
-                } else {
-                    // Output buffer is full: record where the scan stopped and return
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
-                    s_range[1] = s as i32;
-                    return totalhits;
-                }
-            }
-
-            s += 1;
+        // Walk subject positions from `s_first` through `s_last` inclusive: the last letters of
+        // their words (`s_last + word_length <= subject.len()`, and the range holds a word).
+        let letters = &subject[s_first + word_length - 1..s_last + word_length];
+        let free = &mut offset_pairs[totalhits as usize..array_size as usize];
+        let (hits, stop) = x_scan_words(&cells, overflow, letters, s_first, index, charsize, mask, free);
+        // `hits <= array_size - totalhits`, so the sum stays an `i32`.
+        totalhits += hits as i32;
+        if let Some(s) = stop {
+            // Output buffer is full: record where the scan stopped and return
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
+            s_range[1] = s as i32;
+            return totalhits;
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:126-127
-        s_range[1] = s as i32;
+        s_range[1] = (s_last + 1) as i32;
     }
 
     totalhits
@@ -414,8 +437,7 @@ pub(crate) fn s_blast_aa_scan_subject_one_range(
     let mask = lookup.mask as usize;
     assert_scan_output_bounds(word_length, array_size, offset_pairs.len());
     let cells = XScanCells::new(&lookup.pv, &lookup.backbone);
-    let overflow_len = lookup.overflow.len();
-    let overflow = lookup.overflow.as_ptr();
+    let overflow = &lookup.overflow[..];
 
     let (s_first, s_last) = assert_scan_range_bounds(subject.len(), word_length, s_range);
 
@@ -428,75 +450,19 @@ pub(crate) fn s_blast_aa_scan_subject_one_range(
         index = (index << charsize) | ch;
     }
 
-    let mut s = s_first;
-    while s <= s_last {
-        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:121-127
-        // SAFETY: `s <= s_last` and `s_last + word_length <= subject.len()` by
-        // `assert_scan_range_bounds`.
-        let new_char = unsafe { *subject.get_unchecked(s + word_length - 1) } as usize;
-        index = ((index << charsize) | new_char) & mask;
-
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:89-97
-        if let Some(cell) = cells.cell(index) {
-            let numhits = cell.num_used;
-            // A negative count stops the scan at the overflow branch's cursor check, as in
-            // `s_blast_aa_scan_subject`.
-            debug_assert!(numhits >= 0, "negative one-range cell hit count");
-
-            if numhits <= array_size - totalhits {
-                let s_off = s as u32;
-                let dest_base = totalhits as usize;
-                let count = numhits as usize;
-
-                if count <= AA_HITS_PER_CELL {
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:99-114
-                    // SAFETY: `count <= AA_HITS_PER_CELL == cell.entries.len()`, so
-                    // `0 <= numhits`, and with the space test
-                    // `dest_base + count <= array_size <= offset_pairs.len()`.
-                    unsafe {
-                        let dest = offset_pairs.as_mut_ptr().add(dest_base);
-                        for i in 0..count {
-                            (*dest.add(i)) = OffsetPair {
-                                q_off: cell.entries[i] as u32,
-                                s_off,
-                            };
-                        }
-                    }
-                } else {
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:99-114
-                    let cursor = cell.cursor();
-                    assert!(
-                        cursor
-                            .checked_add(count)
-                            .is_some_and(|end| end <= overflow_len),
-                        "one-range overflow cursor exceeds lookup overflow slice"
-                    );
-                    // SAFETY: `cursor + count <= overflow_len`, so `0 <= numhits`, and with
-                    // the space test `dest_base + count <= array_size <= offset_pairs.len()`.
-                    unsafe {
-                        let src = overflow.add(cursor);
-                        let dest = offset_pairs.as_mut_ptr().add(dest_base);
-                        for i in 0..count {
-                            (*dest.add(i)) = OffsetPair {
-                                q_off: *src.add(i) as u32,
-                                s_off,
-                            };
-                        }
-                    }
-                }
-                totalhits += numhits;
-            } else {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
-                s_range[1] = s as i32;
-                return totalhits;
-            }
-        }
-
-        s += 1;
+    // The last letters of the words at `s_first..=s_last` (`s_first <= s_last` above).
+    let letters = &subject[s_first + word_length - 1..s_last + word_length];
+    let free = &mut offset_pairs[..array_size as usize];
+    let (hits, stop) = x_scan_words(&cells, overflow, letters, s_first, index, charsize, mask, free);
+    let totalhits = hits as i32;
+    if let Some(s) = stop {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
+        s_range[1] = s as i32;
+        return totalhits;
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:125-127
-    s_range[1] = s as i32;
+    s_range[1] = (s_last + 1) as i32;
     totalhits
 }
 

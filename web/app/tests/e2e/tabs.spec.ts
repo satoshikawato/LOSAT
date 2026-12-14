@@ -269,6 +269,23 @@ test('a tab whose code could not be loaded is said above the tabs, with the reme
   await expectTabs(page, 'Tools', TOOLS, 'tab-masking');
 });
 
+test('a tab opened while its code still loads says so in its place, then shows its form', async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/assets/WindowMaskerPanel-*.js', async (route) => {
+    await held;
+    await route.continue();
+  });
+  // WebKit holds the page's load until the held code comes.
+  await openSearch(page, 'domcontentloaded');
+  await page.getByTestId('tab-tools').click();
+  const panel = page.locator(`[id="${await page.getByTestId('tab-windowmasker').getAttribute('aria-controls')}"]`);
+  await expect(panel.getByTestId('part-loading')).toHaveText('Loading the WindowMasker tab…');
+  release();
+  await expect(panel.getByTestId('part-loading')).toHaveCount(0);
+  await expect(panel.getByRole('button').first()).toBeVisible();
+});
+
 test('the notices above the tabs are a region of their own', async ({ page }) => {
   await openSearch(page);
   const notices = page.getByRole('region', { name: 'System notices' });

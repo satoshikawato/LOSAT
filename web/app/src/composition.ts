@@ -179,13 +179,13 @@ export function createApp(options: AppOptions = {}): App {
     runs: coordinator.state,
     // The support table loads apart from the page's first code; the page says when it could not.
     verification: () =>
-      import('virtual:losat-verification').then(
+      import('./verification-table').then(
         (module) => {
           availability.partLoaded(SUPPORT_TABLE_PART);
           return module.VERIFICATION_TABLE;
         },
         (error: unknown) => {
-          availability.partMissing(SUPPORT_TABLE_PART);
+          availability.partMissing(SUPPORT_TABLE_PART, 'results show without it');
           throw error;
         },
       ),

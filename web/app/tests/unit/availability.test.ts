@@ -568,6 +568,9 @@ describe('a part of the page whose code could not be loaded', () => {
     availability.partLoaded('The makeblastdb tab');
     expect(availability.state.get()).toEqual({ missingPart: 'The Results tab could not be loaded.' });
     availability.partLoaded('The Results tab');
+    // A part that the rest works without says so.
+    availability.partMissing('The support status of runs', 'results show without it');
+    expect(availability.state.get()).toEqual({ missingPart: 'The support status of runs could not be loaded; results show without it.' });
     availability.partLoaded('The support status of runs');
     expect(availability.state.get()).toEqual({});
   });

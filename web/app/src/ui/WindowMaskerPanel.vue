@@ -95,11 +95,13 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
   if (first !== undefined) emit('submitted', first);
 }
 
+// immediate: a message set while the panel's code was still loading (AppView's lazyPanel) is said once it is in the page.
 watch(
   () => state.value.message,
   (message) => {
     if (message !== undefined) announce(message.text, message.kind === 'error' ? 'alert' : 'status');
   },
+  { immediate: true },
 );
 
 </script>

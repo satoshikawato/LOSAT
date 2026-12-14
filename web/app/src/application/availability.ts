@@ -38,8 +38,8 @@ export class Availability {
   readonly state = new Store<AvailabilityState>({});
   private ended: string | undefined;
   private draftWasUnavailable = false;
-  /** The parts of the page whose code could not be loaded, in the order they failed. */
-  private readonly missing: string[] = [];
+  /** The parts of the page whose code could not be loaded, in the order they failed, each with its sentence. */
+  private readonly missing: { readonly part: string; readonly sentence: string }[] = [];
 
   constructor(private readonly deps: AvailabilityDeps) {
     deps.draft.state.subscribe(() => this.update());
@@ -66,15 +66,20 @@ export class Availability {
     return this.state.get().problem;
   }
 
-  /** `part` (as "The Results tab") could not be loaded: the page says so, with the remedy, until it loads. */
-  partMissing(part: string): void {
-    if (!this.missing.includes(part)) this.missing.push(part);
+  /**
+   * `part` (as "The Results tab") could not be loaded: the page says so, and `meanwhile` (what works without it), with
+   * the remedy, until it loads.
+   */
+  partMissing(part: string, meanwhile?: string): void {
+    if (!this.missing.some((each) => each.part === part)) {
+      this.missing.push({ part, sentence: `${part} could not be loaded${meanwhile === undefined ? '' : `; ${meanwhile}`}.` });
+    }
     this.update();
   }
 
   /** `part` loaded, also when an earlier load of it failed. */
   partLoaded(part: string): void {
-    const index = this.missing.indexOf(part);
+    const index = this.missing.findIndex((each) => each.part === part);
     if (index < 0) return;
     this.missing.splice(index, 1);
     this.update();
@@ -91,7 +96,7 @@ export class Availability {
     }
     this.draftWasUnavailable = draftProblem !== undefined;
     const problem = this.ended ?? draftProblem ?? toolProblems.find((message) => message !== undefined);
-    const missingPart = this.missing[0] === undefined ? undefined : `${this.missing[0]} could not be loaded.`;
+    const missingPart = this.missing[0]?.sentence;
     const current = this.state.get();
     if (problem === current.problem && missingPart === current.missingPart) return;
     this.state.set({ ...(problem === undefined ? {} : { problem }), ...(missingPart === undefined ? {} : { missingPart }) });

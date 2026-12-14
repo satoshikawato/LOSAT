@@ -52,9 +52,13 @@ const outField = computed(() => blockField('-out'));
 const inputType = computed(() => props.draft.inputType(state.value));
 /** What is wrong with the input, shown in the Input block (files refused at open, the pasted FASTA's name taken). */
 const inputProblem = computed(() => props.draft.inputProblem(state.value));
-watch(inputProblem, (problem) => {
-  if (problem !== undefined) announce(problem, 'alert');
-});
+watch(
+  inputProblem,
+  (problem) => {
+    if (problem !== undefined) announce(problem, 'alert');
+  },
+  { immediate: true },
+);
 /**
  * Why the database of the files of the run cannot be -in, for as long as its files are in the run (line WW, WW4d R1). Not
  * an alert: the check's line, which is live, says the same sentence (WW4d R2).
@@ -120,11 +124,13 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
   if (first !== undefined) emit('submitted', first);
 }
 
+// immediate: a message set while the panel's code was still loading (AppView's lazyPanel) is said once it is in the page.
 watch(
   () => state.value.message,
   (message) => {
     if (message !== undefined) announce(message.text, message.kind === 'error' ? 'alert' : 'status');
   },
+  { immediate: true },
 );
 </script>
 

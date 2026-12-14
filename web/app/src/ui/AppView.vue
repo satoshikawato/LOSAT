@@ -2,6 +2,8 @@
 import {
   computed,
   defineAsyncComponent,
+  defineComponent,
+  h,
   nextTick,
   onMounted,
   onUnmounted,
@@ -27,6 +29,7 @@ import type { ResultsBrowser } from '../application/results';
 import type { ToolDraft } from '../application/tool-draft';
 import { useStore } from './useStore';
 import LiveAnnouncer from './LiveAnnouncer.vue';
+import LosatLoader from './LosatLoader.vue';
 import LosatLogo from './LosatLogo.vue';
 import type MakeblastdbPanelComponent from './MakeblastdbPanel.vue';
 import { holdWhilePressed } from './press-hold';
@@ -55,11 +58,36 @@ const props = defineProps<{
   availability: Availability;
   usesFakeEngine: boolean;
 }>();
+/** Search, Results, and Tools (with sub-tabs for WindowMasker, Masking, makeblastdb, and Format Archive): tabs, each with its panel (WA2-AX-12). */
+const ids = useId();
+const MAIN_TABS = [
+  { value: 'search', label: 'Search', testid: 'tab-search', id: `${ids}-search-tab`, panel: `${ids}-search` },
+  { value: 'results', label: 'Results', testid: 'tab-results', id: `${ids}-results-tab`, panel: `${ids}-results` },
+  { value: 'tools', label: 'Tools', testid: 'tab-tools', id: `${ids}-tools-tab`, panel: `${ids}-tools` },
+] as const;
+const TOOL_TABS = [
+  { value: 'windowmasker', label: 'WindowMasker', testid: 'tab-windowmasker', id: `${ids}-wm-tab`, panel: `${ids}-wm` },
+  { value: 'masking', label: 'Masking', testid: 'tab-masking', id: `${ids}-ms-tab`, panel: `${ids}-ms` },
+  { value: 'makeblastdb', label: 'makeblastdb', testid: 'tab-makeblastdb', id: `${ids}-mk-tab`, panel: `${ids}-mk` },
+  { value: 'blast_formatter', label: 'Format Archive', testid: 'tab-blast-formatter', id: `${ids}-bf-tab`, panel: `${ids}-bf` },
+] as const;
 /**
- * A panel whose code loads apart from the page's first code: once, on its first use or after the page's first paint
- * (warmUp below). A part that could not be loaded is said once on the page, with the remedy (Availability.partMissing).
+ * A tab's panel whose code loads apart from the page's first code: once, on its first use or after the page's first
+ * paint (warmUp below). A tab opened while its code still loads says so in its panel's place once it has waited 0.4 s,
+ * as "Loading the engine…" does (SearchPanel). A panel that could not be loaded is said once on the page, as "The <tab>
+ * tab", with the remedy (Availability.partMissing).
  */
-function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ default: T }>) {
+function lazyPanel<T extends Component>(tab: MainTab, loader: () => Promise<{ default: T }>) {
+  const label = [...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label;
+  const part = `The ${label} tab`;
+  // The panel's place (its id, role and label, which the tab points to), with only the line.
+  const loadingComponent = defineComponent({
+    inheritAttrs: false,
+    setup: (_props, { attrs }) => () =>
+      h('div', { id: attrs['id'], role: attrs['role'], 'aria-labelledby': attrs['aria-labelledby'] }, [
+        h('p', { class: 'muted', role: 'status', 'data-testid': 'part-loading' }, [h(LosatLoader), `Loading the ${label} tab…`]),
+      ]),
+  });
   const failed = ref(false);
   let loading: Promise<T> | undefined;
   const load = (): Promise<T> =>
@@ -71,15 +99,15 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
         throw error;
       },
     ));
-  return { component: defineAsyncComponent(load), failed, load };
+  return { component: defineAsyncComponent({ loader: load, loadingComponent, delay: 400 }), failed, load };
 }
-const resultsLazy = lazyPanel('The Results tab', () => import('./ResultsPanel.vue'));
+const resultsLazy = lazyPanel('results', () => import('./ResultsPanel.vue'));
 const ResultsPanel = resultsLazy.component;
-const WindowMaskerPanel = lazyPanel('The WindowMasker tab', () => import('./WindowMaskerPanel.vue')).component;
-const MaskingPanel = lazyPanel('The Masking tab', () => import('./MaskingPanel.vue')).component;
-const makeblastdbLazy = lazyPanel('The makeblastdb tab', () => import('./MakeblastdbPanel.vue'));
+const WindowMaskerPanel = lazyPanel('windowmasker', () => import('./WindowMaskerPanel.vue')).component;
+const MaskingPanel = lazyPanel('masking', () => import('./MaskingPanel.vue')).component;
+const makeblastdbLazy = lazyPanel('makeblastdb', () => import('./MakeblastdbPanel.vue'));
 const MakeblastdbPanel = makeblastdbLazy.component;
-const FormatArchivePanel = lazyPanel('The Format Archive tab', () => import('./FormatArchivePanel.vue')).component;
+const FormatArchivePanel = lazyPanel('blast_formatter', () => import('./FormatArchivePanel.vue')).component;
 const state = useStore(props.coordinator.state);
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
@@ -214,19 +242,6 @@ async function whenRefReady<T>(
 }
 const mainTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 const toolTabs = ref<{ focus: (options?: FocusOptions) => void }>();
-/** Search, Results, and Tools (with sub-tabs for WindowMasker, Masking, makeblastdb, and Format Archive): tabs, each with its panel (WA2-AX-12). */
-const ids = useId();
-const MAIN_TABS = [
-  { value: 'search', label: 'Search', testid: 'tab-search', id: `${ids}-search-tab`, panel: `${ids}-search` },
-  { value: 'results', label: 'Results', testid: 'tab-results', id: `${ids}-results-tab`, panel: `${ids}-results` },
-  { value: 'tools', label: 'Tools', testid: 'tab-tools', id: `${ids}-tools-tab`, panel: `${ids}-tools` },
-] as const;
-const TOOL_TABS = [
-  { value: 'windowmasker', label: 'WindowMasker', testid: 'tab-windowmasker', id: `${ids}-wm-tab`, panel: `${ids}-wm` },
-  { value: 'masking', label: 'Masking', testid: 'tab-masking', id: `${ids}-ms-tab`, panel: `${ids}-ms` },
-  { value: 'makeblastdb', label: 'makeblastdb', testid: 'tab-makeblastdb', id: `${ids}-mk-tab`, panel: `${ids}-mk` },
-  { value: 'blast_formatter', label: 'Format Archive', testid: 'tab-blast-formatter', id: `${ids}-bf-tab`, panel: `${ids}-bf` },
-] as const;
 useRunAnnouncements(state, useStore(props.results.state));
 /** The results tab's view, kept while the search tab is shown and when another run opens. */
 const resultsView = ref<ResultsView>('hits');

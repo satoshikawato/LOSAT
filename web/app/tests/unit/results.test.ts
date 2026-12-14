@@ -508,7 +508,7 @@ function setup(
     },
     describe: async () => DESCRIPTION,
     runs,
-    verification: { ncbi: '2.17.0', sources: [], programs: {} },
+    verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),
   };
   const results = new ResultsBrowser(deps);
   return {
@@ -1296,12 +1296,13 @@ describe('ResultsBrowser', () => {
       record: { runtimePath: 'serial', exitStatus: 0 },
     };
     const runs = new Store<AppState>({ runs: [toolRun] });
-    const verification: VerificationTable = {
+    const table: VerificationTable = {
       ncbi: '2.17.0',
       sources: [],
       programs: {},
       tools: { windowmasker: { optionSets: [key] } },
     };
+    const verification = async () => table;
     const data: ResultsDeps['data'] = {
       readHitTable: async () => hspTable([]),
       readOutput: async () => new Uint8Array(),
@@ -1484,25 +1485,20 @@ function runsStore(...items: AppState['runs'][number][]): Store<AppState> {
 }
 
 describe('the support table, loaded apart from the page\'s first code (ResultsBrowser)', () => {
-  it('defers loading until open(), caches the table, and matches synchronous badge output', async () => {
+  it('defers loading until open(), and loads the table once', async () => {
     const table = makeTable();
     const runs = runsStore(makeSearchRun('r1', 1), makeSearchRun('r2', 2));
     const loader = vi.fn(async () => table);
 
     const lazy = makeResultsBrowser(runs, loader);
-    const sync = makeResultsBrowser(runs, table);
 
-    // Construction never invokes the lazy loader.
+    // Construction never invokes the loader.
     expect(loader).not.toHaveBeenCalled();
-    expect(lazy.verification).toBeUndefined();
 
     await lazy.open('r1');
-    await sync.open('r1');
     expect(lazy.state.get().phase).toBe('ready');
     expect(loader.mock.calls.length).toBe(1);
-    expect(lazy.verification).toBe(table);
-    expect(lazy.state.get().loaded?.badge).toBeDefined();
-    expect(lazy.state.get().loaded?.badge).toEqual(sync.state.get().loaded?.badge);
+    expect(lazy.state.get().loaded?.badge?.label).toBe('Supported');
 
     // Subsequent opens reuse the cached table without calling the loader again.
     await lazy.open('r2');
@@ -1542,7 +1538,6 @@ describe('the support table, loaded apart from the page\'s first code (ResultsBr
     // The results show without their badge; the table is asked for again with the next results.
     expect(browser.state.get().phase).toBe('ready');
     expect(browser.state.get().loaded?.badge).toBeUndefined();
-    expect(browser.verification).toBeUndefined();
 
     await browser.open('r1');
     expect(attempts).toBe(2);
@@ -1584,7 +1579,6 @@ describe('the support table, loaded apart from the page\'s first code (ResultsBr
     browser.preload();
     expect(loader).toHaveBeenCalledTimes(1);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(browser.verification).toBe(table);
     await browser.open('r1');
     expect(loader).toHaveBeenCalledTimes(1);
     expect(browser.state.get().loaded?.badge?.label).toBe('Supported');

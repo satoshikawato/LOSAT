@@ -3,7 +3,7 @@
 import { resolve } from 'node:path';
 import vue from '@vitejs/plugin-vue';
 import { build, type Rollup } from 'vite';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { losatNotices } from '../../build/notices';
 import { losatEngine, type Reactors } from '../../build/reactors';
 import { losatVerification } from '../../build/verification';
@@ -12,7 +12,8 @@ const APP_ROOT = resolve(import.meta.dirname, '../..');
 const LATER = ['ResultsPanel.vue', 'WindowMaskerPanel.vue', 'MaskingPanel.vue', 'MakeblastdbPanel.vue', 'FormatArchivePanel.vue', 'losat-verification'];
 
 describe('a site built with the engine', () => {
-  it('carries no fake engine, no fake readers and no descriptions of them; the tabs past Search load later', async () => {
+  let built: Rollup.RollupOutput;
+  beforeAll(async () => {
     const dummyWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
     const reactors: Reactors = {
       dir: '/mock-reactors',
@@ -32,7 +33,6 @@ describe('a site built with the engine', () => {
     const notices = losatNotices();
     const prevNodeEnv = process.env['NODE_ENV'];
     process.env['NODE_ENV'] = 'production';
-    let built: Rollup.RollupOutput;
     try {
       built = (await build({
         root: APP_ROOT,
@@ -48,7 +48,9 @@ describe('a site built with the engine', () => {
       if (prevNodeEnv === undefined) delete process.env['NODE_ENV'];
       else process.env['NODE_ENV'] = prevNodeEnv;
     }
+  }, 300_000);
 
+  it('carries no fake engine, no fake readers and no descriptions of them; the tabs past Search load later', () => {
     const chunks = built.output.filter((item): item is Rollup.OutputChunk => item.type === 'chunk');
     const entry = chunks.find((chunk) => chunk.isEntry)!;
     const dataWorker = built.output.find(
@@ -66,5 +68,21 @@ describe('a site built with the engine', () => {
       expect(entry.moduleIds.filter((id) => id.includes(module)), module).toEqual([]);
       expect(chunks.some((chunk) => !chunk.isEntry && chunk.moduleIds.some((id) => id.includes(module))), module).toBe(true);
     }
-  }, 300_000);
+  });
+
+  it('has the page\'s CSS in one file, loaded with the first code, plots.css before styles.css', () => {
+    // A part that loads later would add its CSS after styles.css and turn the ties of equal specificity that
+    // styles.css wins (main.ts) the other way: the Dot Plot's tool band 6 px under it, its popup's heading larger.
+    const css = built.output.filter((item) => item.fileName.endsWith('.css'));
+    expect(css.map((item) => item.fileName)).toEqual([expect.stringMatching(/^assets\/index-[^/]+\.css$/)]);
+    const source = String((css[0] as Rollup.OutputAsset).source);
+    for (const [plots, styles] of [['.plot-tools{', '.tool-band{'], ['.plot-popup h4{', '.hits-view h4,']] as const) {
+      expect(source.indexOf(plots), plots).toBeGreaterThanOrEqual(0);
+      expect(source.indexOf(plots), `${plots} before ${styles}`).toBeLessThan(source.indexOf(styles));
+    }
+  });
+
+  it('names no file with a leading underscore (a host may keep such names for itself)', () => {
+    expect(built.output.map((item) => item.fileName).filter((name) => name.split('/').some((part) => part.startsWith('_')))).toEqual([]);
+  });
 });

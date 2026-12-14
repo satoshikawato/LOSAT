@@ -2145,6 +2145,71 @@ fn a_deferred_heap_test_that_turns_true_is_finished_by_a_continuation_in_the_nex
     );
 }
 
+/// A heap test that a job answered FALSE for certain (`x_sw_heap_test`, on a heap without a NaN
+/// E-value) whose query's heap gains a record with a NaN E-value before its replay is redone at
+/// its replay, as the one-thread loop redoes it: the record's E-value does not order it, so the
+/// test of a candidate with a higher score is TRUE there. On a heap holding such a record the
+/// test is deferred to the replay, never answered FALSE by a job.
+#[test]
+fn a_heap_test_answered_false_is_redone_at_its_replay_where_the_heap_gains_a_nan_evalue() {
+    // One query, one list to keep; windows of one job (four matches). Window 1: match 0 keeps
+    // (0.5, 40). Window 2: match 4 (TRUE for certain: within the cutoff) keeps a NaN E-value
+    // with the score 50, which replaces the root; match 5's test (0.6, 60) is FALSE for certain
+    // on the window's start (0.6 is worse than 0.5) and TRUE at its replay (the scores decide):
+    // redone there, its test deferred on the heap with the NaN E-value and TRUE, so the replay
+    // stops and window 3 continues it. Match 6's test, FALSE for certain in its job, is redone
+    // at its replay and turns FALSE.
+    let lists = || vec![hit_list((0..8).map(|oid| list(oid, 1e-9, false)).collect())];
+    let mut query = vec![sw_case(0.5, SwKind::Kept)];
+    query.extend((1..4).map(|_| sw_case(0.5, SwKind::NotAsked)));
+    query.push(SwCase {
+        evalue: 1e-20,
+        score: 40,
+        final_evalue: f64::NAN,
+        final_score: 50,
+        kind: SwKind::Kept,
+    });
+    query.push(SwCase {
+        evalue: 0.6,
+        score: 60,
+        final_evalue: 0.6,
+        final_score: 60,
+        kind: SwKind::Kept,
+    });
+    query.push(SwCase {
+        score: 10,
+        final_score: 10,
+        ..sw_case(0.7, SwKind::Kept)
+    });
+    query.push(sw_case(0.5, SwKind::NotAsked));
+    let cases = vec![query];
+    let mut model = heaps_of(1, 1);
+    sw_one_thread(&lists(), &cases, &mut model, &alone(1)).expect("no error");
+    assert_eq!(heap_contents(&model)[0].2, [5]);
+    let limits = XWindowLimits {
+        jobs: 1,
+        at_risk_jobs: 1,
+    };
+    let mut heaps = heaps_of(1, 1);
+    let (counts, computed) = sw_drive(&mut lists(), &cases, &mut heaps, &alone(1), limits);
+    let counts = counts.expect("no error");
+    assert_eq!(heap_contents(&heaps), heap_contents(&model));
+    // Eight matches in jobs, match 5 redone at its replay and continued, match 6 redone.
+    assert_eq!(
+        (counts.turned, counts.continued, counts.windows, computed),
+        (Some(1), 1, 3, 11)
+    );
+    // The job's answer on the heaps of window 2's start, and on a heap holding the NaN E-value.
+    let mut heap = BlastCompoHeap::new(1, ECUTOFF);
+    heap.insert(list(0, 0.5, false), 0.5, 40, 0);
+    let mut deferred = None;
+    assert!(!x_sw_heap_test(&heap, 1, (0.6, 60, 5), &mut deferred));
+    assert_eq!(deferred, None);
+    heap.insert(list(4, f64::NAN, false), f64::NAN, 50, 4);
+    assert!(!x_sw_heap_test(&heap, 0, (0.6, 60, 5), &mut deferred));
+    assert_eq!(deferred, Some((0.6, 60)));
+}
+
 /// At a stop, a carried deferred test that `x_sw_continued` leaves to the replay because the
 /// early termination test may end its match still counts as one that may insert a list, so the
 /// bound continues no later match of the query once the heap may be filled before it (review 2 of

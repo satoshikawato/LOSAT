@@ -829,7 +829,7 @@ fn field_run_with(
 // delimiters of outfmt 10 and 20, and outfmt 7's header and last line.
 #[test]
 fn field_lists_on_the_pool_are_the_serial_writers_bytes() {
-    let mut rng = Rng(0xf1e1_d5);
+    let mut rng = Rng(0x00f1_e1d5);
     let cases: Vec<FieldCase> = [(1usize, 0u64), (1, 6), (9, 4), (40, 12), (3, 300)]
         .into_iter()
         .map(|(queries, max_rows)| field_case(&mut rng, queries, max_rows))

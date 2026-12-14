@@ -161,11 +161,13 @@ export class ExampleLoader {
     try {
       told = await deletion;
     } finally {
-      // A Delete pressed again waits for this one: the set stays marked until the last has ended. Why a Delete failed comes
-      // in the change that ends the mark, so that "Deleting the saved copy…" never stands beside it.
-      const last = this.deleting.get(id) === deletion;
-      if (last) this.deleting.delete(id);
-      if (last || Object.keys(told).length > 0) this.update({ ...told, ...(last ? { deleting: this.deletingWith(id, false) } : {}) });
+      // A Delete pressed again waits for this one: the set stays marked until the last has ended, which alone tells why it
+      // failed, in the change that ends the mark, so that "Deleting the saved copy…" never stands beside it. An earlier
+      // Delete's word goes unsaid: the later one tells its own (review r4 nit 1 of #2023).
+      if (this.deleting.get(id) === deletion) {
+        this.deleting.delete(id);
+        this.update({ ...told, deleting: this.deletingWith(id, false) });
+      }
     }
   }
 

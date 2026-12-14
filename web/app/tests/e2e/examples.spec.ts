@@ -14,7 +14,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { exampleById, exampleQuery } from '../../src/domain/examples';
 import { BUILD_HAS_ENGINE } from './support/browser';
-import { deletes, holdDeletes } from './support/delete-gate';
+import { bandBelow, deletes, holdDeletes } from './support/delete-gate';
 import { reload } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
 import { openSearch, program, settled } from './support/search';
@@ -131,10 +131,12 @@ test('an Example downloads its set only when asked; the saved copy loads again w
 });
 
 // Review r3 L2 of #2023: a set pressed while its Delete ran said "Opening the saved copy…" of the copy being removed (dev
-// too), with Save and Delete still offered. While a Delete runs the row says so and offers neither; the set pressed
-// meanwhile waits for the Delete, then downloads again. At 390 px the saved set's row wraps: it keeps its height while the
-// Delete runs, so that the rows below do not rise at the Delete and fall back at its answer.
-test('a set pressed while its Delete runs waits for it, and never says that it opens the copy being removed', async ({ page }) => {
+// too), with Save and Delete still offered. While a Delete runs the row says so and offers neither. At 390 px the saved
+// set's row wraps: it keeps its height while the Delete runs, so that the rows below do not rise at the Delete and fall
+// back at its answer; that height holds only at the width it was taken at (review r4 L2: a page turned during a Delete
+// kept a blank band under the row). The set's button cannot be pressed meanwhile: pressed, it showed "Deleting the saved
+// copy…" with a Cancel that stopped the press, not the Delete (review r4 L1).
+test('while its Delete runs, a set cannot be pressed and never says that it opens the copy being removed', async ({ page }) => {
   await holdDeletes(page);
   const away = await stubHosts(page);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -143,7 +145,8 @@ test('a set pressed while its Delete runs waits for it, and never says that it o
   const id = SIXTEEN_S.id;
   const note = page.getByTestId(`example-${id}-note`);
   const row = page.getByTestId(`example-${id}-row`);
-  await page.getByTestId(`example-${id}`).click();
+  const set = page.getByTestId(`example-${id}`);
+  await set.click();
   await settled(page, 'subject');
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
   const answer = (await row.boundingBox())!.height;
@@ -157,15 +160,27 @@ test('a set pressed while its Delete runs waits for it, and never says that it o
   const deleting = (await row.boundingBox())!.height;
   console.log(`the row at 390 px: ${answer} px with the saved copy, ${deleting} px while its Delete runs`);
   expect(Math.abs(deleting - answer)).toBeLessThan(1);
-  await page.getByTestId(`example-${id}`).click();
-  await expect(page.getByTestId(`example-${id}-cancel`)).toBeVisible();
+
+  // Turned to 1280 px, the row is one row high with no blank band under it; back at 390 px it keeps the answer's height.
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await expect.poll(() => bandBelow(row), { message: 'the blank band under the row at 1280 px' }).toBeLessThan(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => Math.abs((await row.boundingBox())!.height - answer)).toBeLessThan(1);
+
+  // Pressed, with the mouse or the keyboard, the set does nothing: no load, no Cancel.
+  await expect(set).toHaveAttribute('aria-disabled', 'true');
+  await set.click({ force: true });
+  await set.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId(`example-${id}-cancel`)).toHaveCount(0);
   await expect(note).toHaveText('Deleting the saved copy…');
   await deletes(page, 'release', id);
-  await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
+  await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
+  await expect(set).not.toHaveAttribute('aria-disabled');
   const seen = await notesSeen(page);
   expect(seen, JSON.stringify(seen)).not.toContain('Opening the saved copy…');
-  expect(seen.slice(seen.lastIndexOf('Deleting the saved copy…')), JSON.stringify(seen)).toContain('Looking for a saved copy…');
-  expect(away).toEqual([SIXTEEN_S.url, SIXTEEN_S.url]);
+  expect(seen, JSON.stringify(seen)).not.toContain('Looking for a saved copy…');
+  expect(away).toEqual([SIXTEEN_S.url]);
 });
 
 test('a failed download names the site and the status and leaves the boxes as they were', async ({ page }) => {

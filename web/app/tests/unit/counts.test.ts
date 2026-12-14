@@ -1433,6 +1433,33 @@ describe('CountsLoader', () => {
     expect(seen[seen.length - 1]).toEqual({ deleting: false, refusal: true });
   });
 
+  // Review r4 nit 1 of #2023: a Delete pressed again waits for the one before; only the last tells why it failed, in the
+  // change that ends the mark. The earlier one's note stood beside "Deleting the saved counts…" of the later one.
+  it('a Delete that fails while a later Delete of the ID waits tells nothing; the later one tells its own', async () => {
+    const { loader, store } = setup();
+    expect(await loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    store.deleteCounts = async () => {
+      calls += 1;
+      if (calls > 1) await held;
+      throw new Error(`the entry is held (${calls})`);
+    };
+    const seen: Array<{ readonly deleting: boolean; readonly note: string | undefined }> = [];
+    loader.state.subscribe((state) => seen.push({ deleting: state.deleting[562] === true, note: state.note?.taxid === 562 ? state.note.text : undefined }));
+    const first = loader.delete(562);
+    const second = loader.delete(562);
+    await first;
+    expect(loader.state.get().deleting).toEqual({ 562: true });
+    expect(loader.state.get().note).toBeUndefined();
+    release();
+    await second;
+    expect(seen.filter((state) => state.deleting && state.note !== undefined)).toEqual([]);
+    expect(seen[seen.length - 1]).toEqual({ deleting: false, note: 'The saved counts could not be removed: the entry is held (2)' });
+    expect(loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+  });
+
   it('keeps the copy and says why when the storage cannot remove it, and the ID can be used again (no wait on itself)', async () => {
     const { loader, store } = setup();
     expect(await loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });

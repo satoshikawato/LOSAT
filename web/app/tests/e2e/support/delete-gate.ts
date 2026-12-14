@@ -1,6 +1,6 @@
 // Holds the Data worker's removal of a saved file while a step looks at the page (review r3 L2 of #2023): a Delete then
 // runs for as long as the step needs, as one does in a browser whose storage is slow to answer.
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 /** The BroadcastChannel that holds and releases a removal (holdDeletes, deletes). */
 const DELETE_GATE = 'losat-e2e-delete-gate';
@@ -42,4 +42,15 @@ export async function deletes(page: Page, what: 'hold' | 'release', name: string
       }),
     [DELETE_GATE, { what, name }] as const,
   );
+}
+
+/**
+ * The blank height under a line's rows: the line's height less that of its rows, from its top to its lowest child's
+ * bottom. A line that keeps a least height taller than its rows has one (review r4 L2 of #2023).
+ */
+export function bandBelow(line: Locator): Promise<number> {
+  return line.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return box.bottom - Math.max(box.top, ...[...element.children].map((child) => child.getBoundingClientRect().bottom));
+  });
 }

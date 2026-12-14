@@ -575,6 +575,36 @@ describe('ExampleLoader', () => {
     expect(seen).toEqual([{ deleting: { 'refseq-16s-bacteria': true } }, { deleting: {}, note: { id: 'refseq-16s-bacteria', text } }]);
   });
 
+  // Review r4 nit 1 of #2023: a Delete pressed again waits for the one before; only the last tells why it failed, in the
+  // change that ends the mark. The earlier one's note stood beside "Deleting the saved copy…" of the later one.
+  it('a Delete that fails while a later Delete of the set waits tells nothing; the later one tells its own', async () => {
+    const { examples, store, settle } = setup();
+    examples.load('refseq-16s-bacteria');
+    await settle();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    store.deleteExample = async () => {
+      calls += 1;
+      if (calls > 1) await held;
+      throw new Error(`the entry is held (${calls})`);
+    };
+    const seen: Array<{ readonly deleting: boolean; readonly note: string | undefined }> = [];
+    examples.state.subscribe(({ deleting, note }) =>
+      seen.push({ deleting: deleting['refseq-16s-bacteria'] === true, note: note?.id === 'refseq-16s-bacteria' ? note.text : undefined }),
+    );
+    const first = examples.delete('refseq-16s-bacteria');
+    const second = examples.delete('refseq-16s-bacteria');
+    await first;
+    expect(examples.state.get().deleting).toEqual({ 'refseq-16s-bacteria': true });
+    expect(examples.state.get().note).toBeUndefined();
+    release();
+    await second;
+    expect(seen.filter((state) => state.deleting && state.note !== undefined)).toEqual([]);
+    expect(seen[seen.length - 1]).toEqual({ deleting: false, note: 'The saved copy could not be removed: the entry is held (2)' });
+    expect(examples.state.get().saved['refseq-16s-bacteria']).toMatchObject({ bytes: SET_16S.length });
+  });
+
   it('Delete removes the saved copy and the subject source made from it', async () => {
     const { draft, examples, store, settle } = setup();
     examples.load('refseq-16s-bacteria');

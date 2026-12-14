@@ -277,11 +277,13 @@ export class CountsLoader {
     try {
       told = await deletion;
     } finally {
-      // A Delete pressed again waits for this one: the ID stays marked until the last has ended. Why a Delete was refused
-      // comes in the change that ends the mark, so that "Deleting the saved counts…" never stands beside it.
-      const last = this.deleting.get(taxid) === deletion;
-      if (last) this.deleting.delete(taxid);
-      if (last || Object.keys(told).length > 0) this.update({ ...told, ...(last ? { deleting: this.deletingWith(taxid, false) } : {}) });
+      // A Delete pressed again waits for this one: the ID stays marked until the last has ended, which alone tells why it
+      // was refused, in the change that ends the mark, so that "Deleting the saved counts…" never stands beside it. An
+      // earlier Delete's word goes unsaid: the later one tells its own (review r4 nit 1 of #2023).
+      if (this.deleting.get(taxid) === deletion) {
+        this.deleting.delete(taxid);
+        this.update({ ...told, deleting: this.deletingWith(taxid, false) });
+      }
     }
   }
 

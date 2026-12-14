@@ -10,6 +10,6 @@
   (or "Looking for a saved copy…") while the storage is checked again; before, it said "Opening the
   saved counts…" (or "Opening the saved copy…"), which is now said only of a copy that is there.
   While Delete removes a saved copy, its line says "Deleting the saved counts…" (or "Deleting the
-  saved copy…") and offers neither Continue, Save nor Delete; before, it went on offering them, and
-  pressing Continue (or the set) meanwhile said "Opening the saved counts…" (or "Opening the saved
-  copy…") of the copy being removed.
+  saved copy…") and offers neither Continue, Save nor Delete, and the set's button cannot be
+  pressed; before, it went on offering them, and pressing Continue (or the set) meanwhile said
+  "Opening the saved counts…" (or "Opening the saved copy…") of the copy being removed.

@@ -18,7 +18,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { E2E_ORIGIN } from './support/origin';
-import { deletes, holdDeletes } from './support/delete-gate';
+import { bandBelow, deletes, holdDeletes } from './support/delete-gate';
 import { reload } from './support/navigate';
 import { chooseRun, described, openFiles, openParameters, openSearch, program, storedOutputs, submit, task, waitStatus } from './support/search';
 
@@ -598,6 +598,8 @@ test('Cancel stops the download and keeps what came; Delete removes it, and noth
   site.gate = new Promise<void>((resolve) => (open = resolve));
   await page.getByTestId('counts-continue').click();
   await page.getByTestId('counts-cancel').click();
+  // At 390 px the part's line is two rows: Continue, then its sentence with Delete.
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(recordLine);
   open();
   await expect(note(page)).toHaveText(/^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/);
@@ -606,6 +608,8 @@ test('Cancel stops the download and keeps what came; Delete removes it, and noth
   // hidden, and a press of it does nothing. Dev said "Opening the saved counts…" of the part being removed (review r3 L2
   // of #2023).
   const asked = site.ranges.length;
+  const line = page.getByTestId('counts-line');
+  const answer = (await line.boundingBox())!.height;
   await deletes(page, 'hold', '562');
   await page.getByTestId('counts-delete').click();
   await expect(note(page)).toHaveText('Deleting the saved counts…');
@@ -613,15 +617,22 @@ test('Cancel stops the download and keeps what came; Delete removes it, and noth
   await expect(page.getByTestId('counts-continue')).toBeHidden();
   await page.getByTestId('counts-continue').dispatchEvent('click');
   await expect(note(page)).toHaveText('Deleting the saved counts…');
-  await deletes(page, 'release', '562');
-  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
-  expect(site.ranges).toHaveLength(asked);
-  // Nothing moves from the part's line to the Delete's end; the answer's Download then takes Continue's place, as on dev.
+  // Nothing moves from the part's line to the Delete's: the line keeps its box (review r3 L1 of #2023).
   const states = await lineStates(page);
   const deleting = states.findIndex((state) => state.text === 'Deleting the saved counts…');
   expect(states[deleting - 1]?.text, JSON.stringify(states)).toMatch(/^Downloaded /);
   expect(states.map((state) => state.text)).not.toContain('Opening the saved counts…');
-  expectSteady(states.slice(deleting - 1, -1));
+  expectSteady(states.slice(deleting - 1));
+  // The kept height holds at the width it was taken at (review r4 L2 of #2023): turned to 1280 px, the line is one row
+  // with no blank band under it; back at 390 px it keeps the part's height.
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await expect.poll(() => bandBelow(line), { message: 'the blank band under the line at 1280 px' }).toBeLessThan(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => Math.abs((await line.boundingBox())!.height - answer)).toBeLessThan(1);
+  await deletes(page, 'release', '562');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
+  expect(site.ranges).toHaveLength(asked);
+  expect((await lineStates(page)).map((state) => state.text)).not.toContain('Opening the saved counts…');
 });
 
 test('a file that changed on the site (another Last-Modified) is downloaded again from its first byte', async ({ page }) => {

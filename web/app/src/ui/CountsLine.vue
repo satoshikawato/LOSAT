@@ -10,7 +10,7 @@ import { computed, onBeforeUnmount, onBeforeUpdate, onUpdated, ref, watch } from
 import type { CountsLoader } from '../application/counts';
 import { COUNTS_FILE, COUNTS_HOST } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
-import { answerHeight } from './answer-box';
+import { answerBox, boxHeight, type AnswerBox } from './answer-box';
 import { announce } from './announcer';
 import { formatBytes } from './format';
 import HelpTip from './HelpTip.vue';
@@ -75,16 +75,18 @@ const offered = computed<Offer | undefined>(() => {
  * none, and a new line, which has drawn no answer (after a page load, or the first digit in an empty box), keeps nothing:
  * the button the answer brings then appears once (review r2 N2 of #2023). The box is taken when the line leaves its
  * answer, before the line is drawn again (a watch runs before its component's render): the page still holds the answer,
- * however soon the next keystroke comes after it (review r3 L1 of #2023).
+ * however soon the next keystroke comes after it (review r3 L1 of #2023). The height holds at the page width it was taken
+ * at: a page resized while the line waits (a Delete can take seconds) gives the line its own height, and the button keeps
+ * its place (answer-box.ts, boxHeight; review r4 L2 of #2023).
  */
-const kept = ref<{ readonly button: Offer | undefined; readonly height: number } | undefined>(undefined);
+const kept = ref<{ readonly button: Offer | undefined; readonly box: AnswerBox } | undefined>(undefined);
 watch([answered, offered], ([now], [was, before]) => {
-  if (was && !now && root.value !== null) kept.value = { button: before, height: answerHeight(root.value) };
+  if (was && !now && root.value !== null) kept.value = { button: before, box: answerBox(root.value) };
 });
 /** The button drawn before the sentence: the answer's own, else the kept place (none while busy). */
 const button = computed<Offer | undefined>(() => (answered.value ? offered.value : busy.value ? undefined : kept.value?.button));
 /** The line's least height while it waits for its next answer (none while busy: a download draws its own rows). */
-const keptHeight = computed(() => (answered.value || busy.value ? undefined : kept.value?.height));
+const keptHeight = computed(() => (answered.value || busy.value ? undefined : boxHeight(kept.value?.box)));
 /**
  * The inline link action after the sentence, if any; drives `<wbr>` and the button choice together. A download that was
  * stopped keeps its progress until it has read back what it saved, without Cancel: there is nothing left to cancel.

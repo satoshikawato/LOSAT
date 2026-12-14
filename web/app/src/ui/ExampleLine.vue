@@ -11,7 +11,7 @@ import { computed, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
 import type { ProgramId } from 'losat/domain';
 import type { ExampleLoader } from '../application/examples';
 import { exampleById, exampleHost, exampleQuerySources, examplesFor, type ExampleId, type ExampleSet } from '../domain/examples';
-import { answerHeight } from './answer-box';
+import { answerBox, boxHeight, type AnswerBox } from './answer-box';
 import { announce } from './announcer';
 import { formatBytes } from './format';
 import HelpTip from './HelpTip.vue';
@@ -59,7 +59,8 @@ const lookedUp = (set: ExampleSet) => state.value.saved[set.id] !== undefined;
 /**
  * This tab's Delete of the set's copy runs: the copy in the state is the one before the Delete, which the line neither
  * opens nor offers (Save, Delete) until the store has answered (review r3 L2 of #2023; dev said "Opening the saved copy…"
- * of it when the set was pressed meanwhile).
+ * of it when the set was pressed meanwhile). The set's button cannot be pressed meanwhile: pressed, it showed "Deleting
+ * the saved copy…" with Cancel, which stopped the press but not the Delete (review r4 L1 of #2023).
  */
 const deleting = (set: ExampleSet) => state.value.deleting[set.id] === true;
 /** The row shows the storage's answer for the set: looked up, and no Delete of it running. */
@@ -70,7 +71,7 @@ const answered = (set: ExampleSet) => lookedUp(set) && !deleting(set);
  * said only of a copy that the line knows is there: on dev, a set pressed with nothing saved said it too (round 3 of #2023).
  */
 const LOOKING = 'Looking for a saved copy…';
-/** The words while this tab's Delete removes the copy: the set pressed meanwhile waits for it (ExampleLoader.load). */
+/** The words while this tab's Delete removes the copy, until which the set's button cannot be pressed (pressable). */
 const DELETING = 'Deleting the saved copy…';
 
 /** The sentence beside a set's button. */
@@ -111,26 +112,28 @@ const copying = (set: ExampleSet) => state.value.copying === set.id || undefined
  * The height of each set's last drawn answer, kept as the row's least height while its Delete runs, as the counts line
  * keeps its box (CountsLine.vue, kept): at 390 px a saved set's row ("Saved in this browser (…)", Save to folder…, Delete)
  * wraps to two or three rows and "Deleting the saved copy…" takes one, so the rows below rose at the Delete and fell back
- * at its answer. Taken as the row leaves its answer, before it is drawn again: the page still holds the answer.
+ * at its answer. Taken as the row leaves its answer, before it is drawn again: the page still holds the answer. The height
+ * holds at the page width it was taken at: a page resized while the Delete runs gives the row its own height (answer-box.ts,
+ * boxHeight; review r4 L2 of #2023).
  */
 const rows: Partial<Record<ExampleId, HTMLElement>> = {};
 function keepRow(id: ExampleId, element: unknown): void {
   if (element instanceof HTMLElement) rows[id] = element;
   else delete rows[id];
 }
-const kept = ref<Partial<Record<ExampleId, number>>>({});
+const kept = ref<Partial<Record<ExampleId, AnswerBox>>>({});
 watch(
   () => sets.value.filter(answered).map((set) => set.id),
   (now, before) => {
     for (const set of sets.value) {
       const row = rows[set.id];
-      if (before.includes(set.id) && !now.includes(set.id) && row !== undefined) kept.value = { ...kept.value, [set.id]: answerHeight(row) };
+      if (before.includes(set.id) && !now.includes(set.id) && row !== undefined) kept.value = { ...kept.value, [set.id]: answerBox(row) };
     }
   },
 );
 /** A row's least height: its last answer's while it waits for the next (none while busy: a load draws its own rows). */
 function keptHeight(set: ExampleSet): { minHeight: string } | undefined {
-  const height = answered(set) || busy(set) ? undefined : kept.value[set.id];
+  const height = answered(set) || busy(set) ? undefined : boxHeight(kept.value[set.id]);
   return height === undefined ? undefined : { minHeight: `${height}px` };
 }
 
@@ -150,8 +153,10 @@ function keepButton(id: ExampleId, element: unknown): void {
   if (element instanceof HTMLButtonElement) buttons[id] = element;
   else delete buttons[id];
 }
+/** Whether the set's button can be pressed: not while its load runs, nor while this tab's Delete removes its copy. */
+const pressable = (set: ExampleSet) => !busy(set) && !deleting(set);
 function press(set: ExampleSet): void {
-  if (!busy(set)) props.examples.load(set.id);
+  if (pressable(set)) props.examples.load(set.id);
 }
 
 /**
@@ -192,7 +197,7 @@ function remove(set: ExampleSet): void {
           <button
             :ref="(element) => keepButton(set.id, element)"
             type="button"
-            :aria-disabled="busy(set) || undefined"
+            :aria-disabled="!pressable(set) || undefined"
             :data-testid="`example-${set.id}`"
             @click="press(set)"
           >

@@ -15,6 +15,7 @@ import {
   BLAST_FORMATTER_DEFAULT_OUTFMT,
   BLAST_FORMATTER_OUTFMT_CHOICES,
   blastFormatterOptionParameters,
+  outfmtFieldNames,
   outfmtSpecifiers,
   toolLabel,
   toolStageLabel,
@@ -115,6 +116,15 @@ describe('blast_formatter domain helpers', () => {
       { name: 'SR', help: 'Subject as Reference Seq' },
     ]);
     expect(outfmtSpecifiers(undefined)).toEqual({ columns: [], std: [], tags: [] });
+  });
+
+  // PR #2072 review round 3, D-41-2: the names of those columns read the words of an -outfmt value (`outfmtWords`).
+  it("gives the names of blast_formatter's columns, none while its description is not read", () => {
+    const names = outfmtFieldNames(BF_DESC)!;
+    expect([...names]).toEqual(outfmtSpecifiers(BF_DESC).columns.map((column) => column.name));
+    expect(names.has('qseqid') && names.has('qcovus')).toBe(true);
+    expect(names.has('std') || names.has('SQ')).toBe(false);
+    expect(outfmtFieldNames(undefined)).toBeUndefined();
   });
 
   it('counts changed formatting options and identifies labels', () => {

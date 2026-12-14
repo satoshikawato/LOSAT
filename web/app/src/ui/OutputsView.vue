@@ -52,8 +52,11 @@ const printed = computed(() => props.run.snapshot.prints);
 const runFiles = computed(() => (props.files ? (props.run.record.runFiles ?? []) : []));
 const app = useStore(props.coordinator.state);
 
+/** The names of the columns that the engine knows, once their list is read (`AppState.outfmtFields`): a word that names none is no column. */
+const fields = computed(() => app.value.outfmtFields);
+
 /** The formats offered (`formatChoices`), the run's own value first; none for a run that printed. */
-const choices = computed(() => (printed.value === undefined ? formatChoices(props.run) : []));
+const choices = computed(() => (printed.value === undefined ? formatChoices(props.run, fields.value) : []));
 /** The key of the format chosen; the run's own value until one is chosen. */
 const chosenKey = ref<string>();
 const choice = computed(() => choices.value.find((option) => option.key === chosenKey.value) ?? choices.value[0]);
@@ -63,11 +66,11 @@ watch([() => props.run.snapshot.runId, () => choice.value?.key], () => (edited.v
 /** The -outfmt value shown: the choice's own, or the one that the words chosen make. */
 const value = computed(() => (edited.value !== undefined ? outfmtValue(edited.value) : (choice.value?.value ?? '')));
 /**
- * The words of the value shown as the engine reads them (`outfmtWords`), which the Columns, Delimiter and Tags show: the
- * words chosen read again, so that they show what the value makes (a `delim=` word moved first is the delimiter; PR #2072
- * review round 3).
+ * The words of the value shown as the engine reads them (`outfmtWords`, with the columns it knows once their list is read),
+ * which the Columns, Delimiter and Tags show: the words chosen read again, so that they show what the value makes (a
+ * `delim=` word moved first is the delimiter; a word that names no column is not one; PR #2072 review round 3).
  */
-const words = computed(() => outfmtWords(value.value));
+const words = computed(() => outfmtWords(value.value, fields.value));
 /**
  * The words that can be chosen for the format: only where the run keeps an archive to make the value from (`archiveOf`; a
  * lost one says why). A run with none (a failed run, a run whose engine wrote no archive: line WUX's D-33-1, 2026-12-09)
@@ -96,8 +99,8 @@ const specifiers = computed(() => outfmtSpecifiers(description.value));
 const ids = useId();
 
 /** The kept output that is the value (`keptOutputOf`), served as written; undefined for 11 and a made value. */
-const kept = computed(() => keptOutputOf(props.run, value.value));
-/** What the coordinator has of the value (`formatted`), read again as the outputs being made change. */
+const kept = computed(() => keptOutputOf(props.run, value.value, fields.value));
+/** What the coordinator has of the value (`formatted`), read again as the outputs being made (and the columns' list) change. */
 const known = computed(() => {
   void app.value.formats;
   void props.run.result;

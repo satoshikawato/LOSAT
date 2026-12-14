@@ -1635,6 +1635,23 @@ async function completedSearch(engine: ManualEngine, coordinator: Coordinator, s
 // WUX-3 design §5.3-5.4 (W5): an -outfmt value of a completed search is a stored output where the run keeps it, else the
 // output that blast_formatter makes from the run's archive, through the queue of the runs and Tools' one tool path.
 describe('Coordinator.format: outputs made from the archive of a run', () => {
+  // PR #2072 review round 3, D-41-2: once blast_formatter's description is read, the words of a value are read with its
+  // columns (`AppState.outfmtFields`): an own `6 qseqid foo` is served for `6 qseqid`, as the engine wrote no column foo.
+  it("serves a run's own value for the value without its words that name no column, once the columns are read", async () => {
+    const engine = new FakeEngine();
+    const runTool = vi.spyOn(engine, 'runTool');
+    const { coordinator } = setup(engine);
+    const own = (await coordinator.enqueue({ ...request, extra: ['-outfmt', '6 qseqid foo'] })).runId!;
+    await waitFor(coordinator, own, 'completed');
+    expect(coordinator.state.get().outfmtFields).toBeUndefined();
+    expect(coordinator.formatted(own, '6 qseqid')).toBeUndefined();
+    await coordinator.formatterDescription();
+    expect(coordinator.state.get().outfmtFields?.has('qseqid')).toBe(true);
+    expect(coordinator.formatted(own, '6 qseqid')).toEqual({ kind: 'stored', output: CUSTOM_OUTPUT });
+    expect(await coordinator.format(own, '6 qseqid')).toEqual({ kind: 'stored', output: CUSTOM_OUTPUT });
+    expect(runTool).not.toHaveBeenCalled();
+  });
+
   it('serves 0, 6, 7, the own -outfmt and 11 as stored, and makes the others with the command of the Command: line', async () => {
     const engine = new FakeEngine();
     const runTool = vi.spyOn(engine, 'runTool');

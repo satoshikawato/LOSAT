@@ -127,6 +127,10 @@ const DELIMITER_KEY = 'delim=';
 const DELIMITER_START = 'delim';
 /** NCBI's white space other than ' ' in a word: the engine splits the words at ' ' alone, and such a word names nothing. */
 const SPACE_IN_WORD = /[\t\n\v\f\r]/;
+/** The keyword of a tabular format's default columns (report/tabular.rs `parse_fields`). */
+const STD_KEYWORD = 'std';
+/** The start of a word that takes a column out (`-evalue`; report/tabular.rs `parse_fields`). */
+const NOT_COLUMN = '-';
 
 /** The words of an -outfmt value as the Outputs choose them (`outfmtWords`, `outfmtValue`). */
 export interface OutfmtWords {
@@ -151,12 +155,14 @@ export function outfmtChoices(number: number): { readonly columns: boolean; read
  * after its `=`), which the engine takes out of the text wherever it is. Only 6, 7, 10, 17 and 20 keep their words
  * (CONFIGURABLE). The words are split at ' ' alone (report/tabular.rs `parse_fields`, report/sam.rs `SamSpec`): an empty
  * word, and a word with other white space in it (`qseqid\tsseqid`), name nothing and are left out. SAM (17) reads no
- * delimiter, and of its words only its tags (SAM_TAGS), each once. A word that names no column the engine knows
- * (`6 qseqid foo`) stays where it is, as a column. Undefined where the value does not start with a number. The one
- * reading of a value's words: the Outputs' Columns, Delimiter and Tags show it, and `storedOutputOf` compares a run's own
- * value by it.
+ * delimiter, and of its words only its tags (SAM_TAGS), each once. Of a tabular format's words, given the names of the
+ * columns that the engine knows (`fields`: blast_formatter's list, `outfmtFieldNames`), those that name none are left
+ * out, as the engine writes no column for them (`6 qseqid foo` is `6 qseqid`); `std` and a column taken out (`-evalue`)
+ * name columns. While that list is not read (`fields` undefined), such a word stays where it is, as a column. Undefined
+ * where the value does not start with a number. The one reading of a value's words: the Outputs' Columns, Delimiter and
+ * Tags show it, and `storedOutputOf` compares a run's own value by it (PR #2072 review round 3).
  */
-export function outfmtWords(value: string): OutfmtWords | undefined {
+export function outfmtWords(value: string, fields?: ReadonlySet<string>): OutfmtWords | undefined {
   const trimmed = value.replace(NCBI_SPACE, '');
   const number = formatNumber(trimmed);
   if (number === undefined) return undefined;
@@ -165,14 +171,16 @@ export function outfmtWords(value: string): OutfmtWords | undefined {
   let rest = space < 0 ? '' : trimmed.slice(space + 1);
   let delimiter = '';
   const token = rest.startsWith(DELIMITER_START) ? rest.split(' ', 1)[0]! : '';
-  // A token without `=` is refused by the engine ("Delimiter format is invalid"): it stays a word of the value.
+  // A token without `=` is refused by the engine ("Delimiter format is invalid"): it stays a word of the value, one that
+  // names no column.
   if (token.includes('=')) {
     delimiter = token.slice(token.indexOf('=') + 1);
     rest = rest.split(token).join('').replace(NCBI_SPACE, '');
   }
   const words = rest.split(' ').filter((word) => word !== '' && !SPACE_IN_WORD.test(word));
   if (number === SAM_FORMAT) return { number, delimiter: '', columns: [], tags: [...new Set(words.filter((word) => SAM_TAGS.has(word)))] };
-  return { number, delimiter, columns: words, tags: [] };
+  const names = (known: ReadonlySet<string>, word: string) => word === STD_KEYWORD || known.has(word.startsWith(NOT_COLUMN) ? word.slice(NOT_COLUMN.length) : word);
+  return { number, delimiter, columns: fields === undefined ? words : words.filter((word) => names(fields, word)), tags: [] };
 }
 
 /** Whether two readings of -outfmt values (`outfmtWords`) are the same: number, delimiter, and the words in order. */
@@ -346,13 +354,14 @@ export function formatMediaType(value: string): string {
  * Where a run of `argv` keeps -outfmt `value`, if it does (DESIGN §5.3): the argv's own -outfmt value is its own output,
  * 0, 6 and 7 without the words that configure them are the formats that every run writes, and 11 is the run's archive
  * (`archiveOutput`); undefined for a value that is made from the archive by blast_formatter. Values are compared as the
- * engine reads them (`outfmtWords`), not as text: an own `17  SR SQ` is served for `17 SR SQ`, the value that its Tags
- * give again after an edit and back (PR #2072 review round 3).
+ * engine reads them (`outfmtWords`, with the names of the columns that it knows, `fields`, where they are read), not as
+ * text: an own `17  SR SQ` is served for `17 SR SQ`, the value that its Tags give again after an edit and back, and an own
+ * `6 qseqid foo` for `6 qseqid` once the list is read (PR #2072 review round 3).
  */
-export function storedOutputOf(argv: readonly string[], value: string): StoredOutput | undefined {
-  const words = outfmtWords(value);
+export function storedOutputOf(argv: readonly string[], value: string, fields?: ReadonlySet<string>): StoredOutput | undefined {
+  const words = outfmtWords(value, fields);
   if (words === undefined) return undefined;
-  const own = outfmtWords(customOutfmt(argv) ?? '');
+  const own = outfmtWords(customOutfmt(argv) ?? '', fields);
   if (own !== undefined && sameWords(words, own)) return CUSTOM_OUTPUT;
   const { number } = words;
   if (number === ARCHIVE_FORMAT) return archiveOutput(argv);

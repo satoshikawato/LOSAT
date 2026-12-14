@@ -77,7 +77,7 @@ import {
 import { primaryBlastDb } from '../domain/blast-db';
 import { tarArchive } from '../domain/tar';
 import { handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
-import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
+import { outfmtFieldNames, toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
 import type { CountsLocks } from '../ports/counts';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
 import type { Downloader } from '../ports/download';
@@ -323,6 +323,12 @@ export interface AppState {
   readonly storage?: StorageInfo;
   /** The outputs being made from runs' archives (`format`), in the order of the queue; none when nothing is made. */
   readonly formats?: readonly FormatJobView[];
+  /**
+   * The names of the columns that the engine knows, blast_formatter's list (`outfmtFieldNames`), once its description is
+   * read (`formatterDescription`): the words of an -outfmt value are read with them (`outfmtWords`), so that a word that
+   * names no column is no column, as the engine writes none (PR #2072 review round 3); undefined until then.
+   */
+  readonly outfmtFields?: ReadonlySet<string>;
 }
 
 export interface CoordinatorDeps {
@@ -1003,20 +1009,22 @@ export class Coordinator {
   }
 
   /**
-   * -outfmt `value` of a run where it is served without blast_formatter (`keptOutputOf`: a kept output; 11: the archive),
-   * an Error where it cannot be served (no outputs, no archive, a lost archive: no tool runs), or undefined for a value
-   * made from the archive. The one rule of `format` and `formatted`.
+   * -outfmt `value` of a run where it is served without blast_formatter (`keptOutputOf`: a kept output, the words read with
+   * the engine's columns once their list is read, `AppState.outfmtFields`; 11: the archive), an Error where it cannot be
+   * served (no outputs, no archive, a lost archive: no tool runs), or undefined for a value made from the archive. The one
+   * rule of `format` and `formatted`.
    */
   private servedNow(runId: string, value: string): FormatServed | Error | undefined {
     const view = this.findSearch(runId);
     if (view?.result === undefined) return new Error('run has no outputs');
-    const kept = keptOutputOf(view, value);
+    const fields = this.state.get().outfmtFields;
+    const kept = keptOutputOf(view, value, fields);
     if (kept !== undefined) return { kind: 'stored', output: kept };
     const archive = archiveOf(view);
     if (archive === undefined) return new Error(`run ${view.snapshot.number} keeps no archive`);
     if ('lost' in archive) return new Error(`the archive of run ${view.snapshot.number} is not stored`);
     // 11 is the archive; a value that the run stores but did not keep is made, as the others are.
-    if (storedOutputOf(view.snapshot.argv, value) === ARCHIVE_STREAM) return { kind: 'stored', output: archive.output };
+    if (storedOutputOf(view.snapshot.argv, value, fields) === ARCHIVE_STREAM) return { kind: 'stored', output: archive.output };
     return undefined;
   }
 
@@ -1496,9 +1504,16 @@ export class Coordinator {
     const describeTool = this.deps.engine.describeTool;
     if (describeTool === undefined) return Promise.reject(new Error('This engine does not support running tools.'));
     const asked = describeTool.call(this.deps.engine, 'blast_formatter');
-    asked.catch(() => {
-      if (this.formatterDescribed === asked) this.formatterDescribed = undefined;
-    });
+    asked.then(
+      // The columns' list, in the state before the Outputs read the description (they wait on this promise too).
+      (described) => {
+        const outfmtFields = outfmtFieldNames(described);
+        if (outfmtFields !== undefined) this.state.set({ ...this.state.get(), outfmtFields });
+      },
+      () => {
+        if (this.formatterDescribed === asked) this.formatterDescribed = undefined;
+      },
+    );
     return asked;
   }
 

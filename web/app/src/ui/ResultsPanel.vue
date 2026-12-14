@@ -155,6 +155,7 @@ type DownloadItem = { readonly key: string; readonly label: string; readonly tes
   | { readonly input: 'query' | 'subject' }
   | { readonly printed: true }
 );
+const app = useStore(props.coordinator.state);
 /** Why the formats made from the loaded run's archive cannot be had (`archiveOf`'s `lost`), told once under the list. */
 const downloadsLost = computed(() => {
   const run = loaded.value?.run;
@@ -170,12 +171,12 @@ const downloads = computed(() => {
       ? [{ key: 'printed', printed: true, label: prints === 'help' ? 'Help' : 'Version', testid: 'results-download-printed' }]
       : run === undefined
         ? []
-        : downloadFormats(run).map((choice): DownloadItem => ({
+        : downloadFormats(run, app.value.outfmtFields).map((choice): DownloadItem => ({
             key: `format-${choice.key}`,
             value: choice.value,
             label: choice.label,
             testid: `results-download-${choice.key === 'own' ? 'custom' : choice.key}`,
-            ...(downloadsLost.value !== undefined && keptOutputOf(run, choice.value) === undefined ? { disabled: true as const } : {}),
+            ...(downloadsLost.value !== undefined && keptOutputOf(run, choice.value, app.value.outfmtFields) === undefined ? { disabled: true as const } : {}),
           }));
   // The file of a query or subject that is not a file of the user's as given, which the run's command names (line WQA's D22).
   for (const role of ['query', 'subject'] as const) {
@@ -189,7 +190,6 @@ const downloads = computed(() => {
 });
 /** The formats asked from "Download All" ("<runId>:<value>"): their making is shown under it (the Outputs show their own). */
 const downloadsAsked = ref<readonly string[]>([]);
-const app = useStore(props.coordinator.state);
 /** The outputs of the loaded run asked from "Download All" that are being made from its archive, or wait to be (`AppState.formats`). */
 const downloadJobs = computed(() =>
   (app.value.formats ?? []).filter((job) => job.runId === loaded.value?.run.snapshot.runId && downloadsAsked.value.includes(`${job.runId}:${job.value}`)),

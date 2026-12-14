@@ -66,6 +66,14 @@ describe('formatChoices', () => {
       expect(alone[0], outfmt).toMatchObject({ key: 'own', value: outfmt, own: true });
       expect(alone, outfmt).toHaveLength(ALL.length);
     }
+    // D-41-2: once the engine's columns are read, words that name none leave the number alone too: offered once, in the
+    // Outputs and in "Download All"; until then, as written.
+    const columns: ReadonlySet<string> = new Set(['qseqid', 'sseqid']);
+    for (const outfmt of ['6 foo', '10 foo']) {
+      expect(formatChoices(view({ outfmt }), columns), outfmt).toHaveLength(ALL.length);
+      expect(downloadFormats(view({ outfmt }), columns), outfmt).toHaveLength(ALL.length);
+      expect(formatChoices(view({ outfmt })), outfmt).toHaveLength(ALL.length + 1);
+    }
     // The run's own 11 is its archive, offered as its own value.
     expect(formatChoices(view({ outfmt: '11' }))[0]).toMatchObject({ key: 'own', value: '11' });
   });

@@ -231,6 +231,16 @@ export function outfmtSpecifiers(description: ToolDescription | undefined): Outf
   return { columns, std, tags };
 }
 
+/**
+ * The names of the columns that the engine knows, blast_formatter's list (`outfmtSpecifiers`), with which `outfmtWords` leaves
+ * out a word that names none (`6 qseqid foo` is `6 qseqid`, as the engine writes it; PR #2072 review round 3); undefined
+ * while the list is not read, when every word stays.
+ */
+export function outfmtFieldNames(description: ToolDescription | undefined): ReadonlySet<string> | undefined {
+  const { columns } = outfmtSpecifiers(description);
+  return columns.length === 0 ? undefined : new Set(columns.map((column) => column.name));
+}
+
 /** All group-defined non-hidden options of `blast_formatter` in NCBI `-help` usage order. */
 export function allBlastFormatterParameters(description: ToolDescription | undefined): readonly ToolParameterDescription[] {
   if (description === undefined) return [];

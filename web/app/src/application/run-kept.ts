@@ -61,11 +61,12 @@ export function keptOutputs(run: AnyRunView): readonly RunOutput[] {
  * The kept output (`keptOutputs`) that is -outfmt `value` of a run (`storedOutputOf`: 0, 6 and 7 without words, the run's
  * own -outfmt value), served without its archive; undefined for 11 and for a value made from the archive (`archiveOf`),
  * and for an output that a failed run did not keep. The one rule of what is served as stored: `Coordinator.format`, the
- * Outputs and "Download All" ask it.
+ * Outputs and "Download All" ask it, with the names of the columns that the engine knows (`fields`, `outfmtFieldNames`)
+ * where they have read blast_formatter's list.
  */
-export function keptOutputOf(run: AnyRunView, value: string): RunOutput | undefined {
+export function keptOutputOf(run: AnyRunView, value: string, fields?: ReadonlySet<string>): RunOutput | undefined {
   if (isToolRun(run)) return undefined;
-  const stored = storedOutputOf(run.snapshot.argv, value);
+  const stored = storedOutputOf(run.snapshot.argv, value, fields);
   return stored !== undefined && stored !== ARCHIVE_STREAM && keptOutputs(run).includes(stored) ? stored : undefined;
 }
 

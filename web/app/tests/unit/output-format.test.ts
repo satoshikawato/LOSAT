@@ -29,6 +29,8 @@ import {
 } from '../../src/domain/output-format';
 
 const argv = (...words: string[]) => ['blastn', '-query', 'q.fa', '-subject', 's.fa', ...words];
+/** Some of the names of the columns that the engine knows (blast_formatter's list, `outfmtFieldNames`). */
+const COLUMNS: ReadonlySet<string> = new Set(['qseqid', 'sseqid', 'evalue', 'bitscore']);
 
 // The output of the argv's own -outfmt (WA2-OP-03, Owner 2026-11-05), read as the adapter reads it
 // (`run::parse_run`, web/adapter/src/run.rs: the same values in `outfmt_is_read_as_on_the_command_line`).
@@ -189,6 +191,20 @@ describe('storedOutputOf', () => {
     expect(storedOutputOf(argv('-outfmt', own), value)).toBe(CUSTOM_OUTPUT);
   });
 
+  // PR #2072 review round 3, D-41-2: once the engine's columns are read, a word that names none is no column (NCBI 2.17.0
+  // writes `6 qseqid foo` as `6 qseqid`): the own value is served for the value without it; until then, as written.
+  it('serves its own value for the value that the engine reads the same with the columns that it knows', () => {
+    expect(storedOutputOf(argv('-outfmt', '6 qseqid foo'), '6 qseqid', COLUMNS)).toBe(CUSTOM_OUTPUT);
+    expect(storedOutputOf(argv('-outfmt', '6 qseqid foo'), '6 qseqid')).toBeUndefined();
+    expect(storedOutputOf(argv('-outfmt', '10 delim=; foo qseqid'), '10 delim=; qseqid', COLUMNS)).toBe(CUSTOM_OUTPUT);
+    expect(storedOutputOf(argv('-outfmt', '6 foo'), '6', COLUMNS)).toBe(CUSTOM_OUTPUT);
+    expect(storedOutputOf(argv('-outfmt', '6 foo'), '6')).toBe(6);
+    // Another value is read alike: a 6 whose words name no column is the 6 that every run writes.
+    expect(storedOutputOf(argv('-outfmt', '6 qseqid'), '6 foo', COLUMNS)).toBe(6);
+    expect(storedOutputOf(argv('-outfmt', '6 qseqid'), '6 foo')).toBeUndefined();
+    expect(storedOutputOf(argv('-outfmt', '6 qseqid foo'), '6 sseqid', COLUMNS)).toBeUndefined();
+  });
+
   it('makes a value that the engine reads otherwise than the own value', () => {
     // A delimiter after an empty word is a word (the engine writes tabs); the columns' order; a tag less.
     expect(storedOutputOf(argv('-outfmt', '6  delim=, qseqid'), '6 delim=, qseqid')).toBeUndefined();
@@ -299,6 +315,22 @@ describe('outfmtWords and outfmtValue', () => {
     expect(outfmtWords(value)).toEqual(words);
   });
 
+  // PR #2072 review round 3, D-41-2: with the names of the columns that the engine knows, a word that names none is no
+  // column, as the engine writes none (report/tabular.rs `parse_fields`; NCBI 2.17.0 writes `6 qseqid foo` as `6 qseqid`
+  // and says nothing); `std` and a column taken out (`-evalue`) name columns. Until the list is read, the words stay.
+  it.each([
+    ['6 qseqid foo', read(6, '', ['qseqid']), read(6, '', ['qseqid', 'foo'])],
+    ['6 foo', read(6, '', []), read(6, '', ['foo'])],
+    ['6 std -evalue -foo -std --evalue -', read(6, '', ['std', '-evalue']), read(6, '', ['std', '-evalue', '-foo', '-std', '--evalue', '-'])],
+    ['6  delim=, qseqid sseqid', read(6, '', ['qseqid', 'sseqid']), read(6, '', ['delim=,', 'qseqid', 'sseqid'])],
+    ['10 delim=; qseqid Qseqid sseqid', read(10, ';', ['qseqid', 'sseqid']), read(10, ';', ['qseqid', 'Qseqid', 'sseqid'])],
+    ['20 qseqid foo', read(20, '', ['qseqid']), read(20, '', ['qseqid', 'foo'])],
+    ['17 SR foo', read(17, '', [], ['SR']), read(17, '', [], ['SR'])],
+  ])('read %j with the columns that the engine knows', (value, known, unread) => {
+    expect(outfmtWords(value, COLUMNS)).toEqual(known);
+    expect(outfmtWords(value)).toEqual(unread);
+  });
+
   // The Outputs show the words of the value that the words chosen make, read again (OutputsView's `words`): a `delim=` word
   // of an own `6  delim=, qseqid sseqid` that an edit puts first is the delimiter of the value made.
   it('read the value of chosen words as the engine reads it', () => {
@@ -329,6 +361,16 @@ describe('movedColumn and removedColumn', () => {
     const back = movedColumn(movedColumn(words.columns, 0, 1), 1, -1);
     expect(back).toEqual(words.columns);
     expect(storedOutputOf(argv('-outfmt', own), outfmtValue({ ...words, columns: back }))).toBe(CUSTOM_OUTPUT);
+  });
+
+  // D-41-2: an own value with a word that names no column is served again after a move and back, once the columns are read.
+  it('serve an own value with a word that names no column again after a move and back', () => {
+    const own = '6 qseqid foo sseqid';
+    const words = outfmtWords(own, COLUMNS)!;
+    expect(words.columns).toEqual(['qseqid', 'sseqid']);
+    const back = outfmtValue({ ...words, columns: movedColumn(movedColumn(words.columns, 0, 1), 1, -1) });
+    expect(back).toBe('6 qseqid sseqid');
+    expect(storedOutputOf(argv('-outfmt', own), back, COLUMNS)).toBe(CUSTOM_OUTPUT);
   });
 
   it('move a column one place up or down, and leave the columns where it cannot move', () => {

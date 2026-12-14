@@ -1085,8 +1085,7 @@ fn write_delta_batch_archive(
             .subject_finds
             .as_deref()
             .map_or(&[][..], |finds| finds.archived()),
-        records: query_records,
-        first: 0,
+        records: super::super::archive::FoundRecords::From(query_records, 0),
     };
     let requests = found.requests(
         super::super::archive::requests(request_subjects, args.lcase_masking, None)

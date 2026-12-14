@@ -123,6 +123,56 @@ pub(crate) struct RequestPolicy {
     pub lcase: Option<LcaseFrames>,
 }
 
+/// The queries that NCBI's scope finds for `-subject` records whose places the archive gives
+/// their Bioseqs (line RG-XT item X7-6c, `RunRequests::with_found`): the run's
+/// `SubjectFinds::archived` (the record's subject index, the query's number in the scope, which is
+/// its input record's) and the input records that hold those queries. The default holds none (an
+/// ordinary run, `-db`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FoundQueries<'a> {
+    pub archived: &'a [(u32, usize)],
+    pub records: FoundRecords<'a>,
+}
+
+/// The input records that hold the queries of `FoundQueries::archived`, by their numbers.
+#[derive(Clone, Copy)]
+pub(crate) enum FoundRecords<'a> {
+    /// The input records from the number `.1` on (a run's, a call's or a batch's).
+    From(&'a [crate::blastinput::fasta_reader::FastaRecord], usize),
+    /// Input records kept apart, by number ascending (BLASTN's records of the batches taken out of
+    /// a store that a later batch's finds read, `TakenFindRecords::related`).
+    Kept(&'a [(usize, crate::blastinput::fasta_reader::FastaRecord)]),
+}
+
+impl Default for FoundRecords<'_> {
+    fn default() -> Self {
+        FoundRecords::From(&[], 0)
+    }
+}
+
+impl<'a> FoundRecords<'a> {
+    /// The input record numbered `item`, `None` where these records do not hold it.
+    pub(crate) fn get(
+        self,
+        item: usize,
+    ) -> Option<&'a crate::blastinput::fasta_reader::FastaRecord> {
+        match self {
+            FoundRecords::From(records, first) => records.get(item.checked_sub(first)?),
+            FoundRecords::Kept(kept) => kept
+                .binary_search_by_key(&item, |&(at, _)| at)
+                .ok()
+                .map(|at| &kept[at].1),
+        }
+    }
+}
+
+impl<'a> FoundQueries<'a> {
+    /// `requests` with the found queries' Bioseqs in their records' places.
+    pub(crate) fn requests(self, requests: RunRequests<'a>) -> RunRequests<'a> {
+        requests.with_found(self.archived, |item| self.records.get(item))
+    }
+}
+
 /// The requests of a run's query batches (or of the batches of one call that writes their
 /// archives): the policy, the `-subject` records as the Bioseqs that every request holds (made
 /// once; `None` for `-db`), the record that the archive lists in each one's place (`with_listing`),

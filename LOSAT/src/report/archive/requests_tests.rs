@@ -261,3 +261,30 @@ fn the_found_queries_bioseqs_stand_by_subject_index() {
         });
     }
 }
+
+#[test]
+fn the_found_records_give_the_input_records_by_number() {
+    let records = [
+        FastaRecord::new("Query_3", b"q2", b"MKT"),
+        FastaRecord::new("Query_4", b"q3", b"MKG"),
+    ];
+    fn title(record: Option<&FastaRecord>) -> Option<&[u8]> {
+        record.map(|record| &record.title[..])
+    }
+    let from = FoundRecords::From(&records[..], 2);
+    assert_eq!(title(from.get(1)), None);
+    assert_eq!(title(from.get(2)), Some(&b"q2"[..]));
+    assert_eq!(title(from.get(3)), Some(&b"q3"[..]));
+    assert_eq!(title(from.get(4)), None);
+    assert_eq!(title(FoundRecords::default().get(0)), None);
+    let kept = [
+        (1, FastaRecord::new("Query_2", b"q1", b"MKA")),
+        (5, FastaRecord::new("Query_6", b"q5", b"MKV")),
+    ];
+    let kept = FoundRecords::Kept(&kept[..]);
+    assert_eq!(title(kept.get(1)), Some(&b"q1"[..]));
+    assert_eq!(title(kept.get(5)), Some(&b"q5"[..]));
+    for item in [0, 2, 4, 6] {
+        assert_eq!(title(kept.get(item)), None);
+    }
+}

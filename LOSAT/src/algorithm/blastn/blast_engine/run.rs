@@ -5079,6 +5079,9 @@ struct BlastnReportInputs<'a> {
     /// The record that the archive lists in each subject record's place (the run's
     /// `db_subject::archive_listed`, `ReportSubjects::listing`).
     subject_listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
+    /// NCBI's scope finds as them (`ReportSubjects::found`).
+    found: crate::report::archive::requests::FoundQueries<'a>,
     /// Per query, plus strand: DUST and, with `-lcase_masking`, the input lowercase.
     query_masks: &'a [Vec<MaskedInterval>],
     /// The masks from which outfmt 11 writes each query's `LCaseMask`: the DUST-only masks of
@@ -5345,6 +5348,7 @@ fn call_batches<'a>(
                 .unwrap_or_else(|| report.subjects.records())
         }),
         subject_listing: report.subject_listing,
+        found: report.found,
         query_masks: report.query_masks,
         dust_masks: report.archive_dust,
         repeat_hits: report.archive_repeats,
@@ -9641,6 +9645,38 @@ impl SubjectFindRun {
         Ok(())
     }
 
+    /// The queries whose Bioseqs the `-subject` archive of a report call writes in the places of
+    /// the records found (line RG-XT item X7-6c): the finds of the batch resolved last
+    /// (`SubjectFinds::archived`; their queries are of the run's first batch, which every batch's
+    /// archive lists) and the records that hold those queries, as `resolve_subject_finds` reads
+    /// them: the records read before the search (`queries`), else what the loop kept of the
+    /// batches before the call's (`kept_before` of `kept` and `taken`, from the call's first
+    /// input record), else the call's own input records (`call`, which then hold the run's first
+    /// batch). None in an ordinary run.
+    fn archive_found<'r>(
+        &'r self,
+        queries: x_query_stream::Queries<'r>,
+        call: x_query_stream::ReportQueries<'r>,
+        kept: &'r x_query_stream::Kept,
+    ) -> crate::report::archive::requests::FoundQueries<'r> {
+        use crate::report::archive::requests::{FoundQueries, FoundRecords};
+        let archived = self.finds.archived();
+        if archived.is_empty() {
+            return FoundQueries::default();
+        }
+        let records = match (queries, kept_before(kept, &self.taken, call.first)) {
+            (x_query_stream::Queries::Records { input, .. }, _) => FoundRecords::From(input, 0),
+            (_, KeptBefore::Every(records)) => FoundRecords::From(records, 0),
+            (_, KeptBefore::Related(taken)) => FoundRecords::Kept(&taken.related),
+            // Without `-query_loc` the searched records are the input records (`Kept::keep`).
+            (_, KeptBefore::Nothing) if call.input.is_empty() => {
+                FoundRecords::From(call.searched, call.first)
+            }
+            (_, KeptBefore::Nothing) => FoundRecords::From(call.input, call.first),
+        };
+        FoundQueries { archived, records }
+    }
+
     /// The positions in the batch of the queries found, whose letters the batch keeps for the
     /// reports (`x_query_drop::BatchQueries::Held`); none in a run without a find.
     fn kept_letters(&self) -> &[usize] {
@@ -9789,6 +9825,9 @@ fn run_in_pool(
     // The run's subjects as each report takes them (`ReportSubjects`).
     macro_rules! report_subjects {
         () => {
+            report_subjects!(Default::default())
+        };
+        ($found:expr) => {
             ReportSubjects {
                 source,
                 shown: &shown,
@@ -9796,6 +9835,7 @@ fn run_in_pool(
                 titles: &titles,
                 seen: &query_bioseqs,
                 listing: &listing,
+                found: $found,
             }
         };
     }
@@ -10082,7 +10122,11 @@ fn run_in_pool(
                     write_before_failed_batch(
                         &args,
                         queries.before(&kept, start),
-                        report_subjects!(),
+                        report_subjects!(subject_finds.archive_found(
+                            queries,
+                            queries.before(&kept, start),
+                            &kept
+                        )),
                         &report_ranges,
                         outputs,
                         &output_formats,
@@ -11078,7 +11122,11 @@ fn run_in_pool(
                 write_reports(
                     &args,
                     batch_records.report_queries(input_start),
-                    report_subjects!(),
+                    report_subjects!(subject_finds.archive_found(
+                        queries,
+                        batch_records.report_queries(input_start),
+                        &kept
+                    )),
                     &batch_ranges,
                     outputs,
                     &output_formats,
@@ -11168,7 +11216,7 @@ fn run_in_pool(
         write_batch_reports(
             &args,
             queries.all(&kept),
-            report_subjects!(),
+            report_subjects!(subject_finds.archive_found(queries, queries.all(&kept), &kept)),
             &report_ranges,
             outputs,
             &output_formats,
@@ -11478,6 +11526,10 @@ struct ReportSubjects<'a> {
     /// The archive's listing of the run's `-subject` records (`db_subject::archive_listed`), made
     /// once in `run_in_pool` before the search; each its own for a database.
     listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The queries whose Bioseqs the call's `-subject` archive writes in the places of the records
+    /// that NCBI's scope finds as them (`SubjectFindRun::archive_found`, line RG-XT item X7-6c);
+    /// none in an ordinary run and for a call that writes no batch.
+    found: crate::report::archive::requests::FoundQueries<'a>,
 }
 
 /// Writes the reports of `query_records` (the queries of the batches searched), with
@@ -11851,6 +11903,7 @@ fn write_reports_untimed(
         subjects: subject_letters,
         ranges,
         subject_listing: subjects.listing,
+        found: subjects.found,
         query_masks: results.query_masks,
         archive_dust: if x_search_masks {
             archive::DustMasks {

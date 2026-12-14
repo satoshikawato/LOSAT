@@ -5702,21 +5702,20 @@ mod each_format_alone {
         let oid = || crate::seqdb::Oid::of_unrestricted(5);
         // `[Annots, SubjectArchive]` fails as a set (the archive writes no find), `Annots` passes.
         let set = call(vec![FoundWriter::Annots, FoundWriter::SubjectArchive]);
-        let run_of = |writers: &FoundWriters<'_>| SeenRun {
-            shows: writers.shows_shown(),
-            known: 0..usize::MAX,
-            record: &record,
-            skipped: &no_skipped,
-            protein: true,
-            writers: Some(writers),
-            taxdb: false,
-            loads_found: false,
-            load_texts: false,
-            found: NOT_COMPARED,
-        };
         for is_generated in [false, true] {
             let walk_of = |seen: &mut FoundShown, writers: &FoundWriters<'_>| {
-                let run = run_of(writers);
+                let run = SeenRun {
+                    shows: writers.shows_shown(),
+                    known: 0..usize::MAX,
+                    record: &record,
+                    skipped: &no_skipped,
+                    protein: true,
+                    writers: Some(writers),
+                    taxdb: false,
+                    loads_found: false,
+                    load_texts: false,
+                    found: NOT_COMPARED,
+                };
                 if is_generated {
                     check(
                         seen,

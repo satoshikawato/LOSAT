@@ -11,11 +11,12 @@
 //! removal before the build (`DeleteBlastDb` -> `CSeqDB::FindVolumePaths`, along the search path
 //! of the working directory, `BLASTDB` and the registry) finds that database there and removes it,
 //! and the search path in the message names the folder (`[:<folder>:]`).
-//! makeprofiledb's removal looks for its name along the same search path, and keeps a database of
-//! a relative name that it finds beyond the working directory, whose files are then absent to the
-//! run's later look-ups of the name, as NCBI removes them (PD-LOSAT-NCBI-DEFECTS exception #2082):
-//! the two tests before the last. A database that it finds in the output's own folder, as through
-//! a `BLASTDB` of `.`, it removes as NCBI does: the last test.
+//! makeprofiledb's removal looks for its name along the same search path. Of a database of a
+//! relative name that it finds beyond the output's folder it keeps the files outside that folder,
+//! which are then absent to the run's later look-ups of the name, as NCBI removes them
+//! (PD-LOSAT-NCBI-DEFECTS exception #2082): the two tests before the last. A database that it
+//! finds in the output's own folder, as through a `BLASTDB` of `.`, it removes whole, with NCBI's
+//! message and the files that NCBI's run leaves: the last test.
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:664-710 (`CreateAbsolutePath`),
 //! :3708-3716 (`GetCwd`), c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1103,
@@ -627,11 +628,15 @@ fn makeprofiledb_of_two_volumes_does_not_open_the_kept_database() {
 /// makeprofiledb of two volumes in a working directory of 4095 bytes that holds an old version 5
 /// profile database `db` of two volumes, `BLASTDB` being `.` (makeprofiledb 2.17.0, probe of
 /// 2026-12-14, line WQA-LOG item D41-OA, case B5). The search path has no working directory
-/// there, and its directory `.` is the output's folder: NCBI finds `db` in it, removes its files
-/// and writes "Deleted existing BLAST database with identical name."; the alias file of the new
-/// volumes is then opened through that `.`, its volumes are not found, and the run ends with the
-/// error and exit status 2, leaving the volumes without their RPS files. LOSAT removes the
-/// database found in the output's folder whole, as NCBI does: NCBI's bytes and files.
+/// there, and its directory `.` is the output's folder: NCBI finds `db` in it, removes its alias
+/// file and the LMDB files of its volumes and writes "Deleted existing BLAST database with
+/// identical name."; it looks for the other volume files through the working directory that it
+/// cannot read (as `/db.00`), leaves them, and the new build writes files of the same names over
+/// them. The alias file of the new volumes is then opened through that `.`, its volumes are not
+/// found, and the run ends with the error and exit status 2, leaving the volumes without their RPS
+/// files. LOSAT removes every file of the database found in the output's folder (it looks for the
+/// alias file's volumes beside the alias file), so the files after the run are NCBI's, as are the
+/// bytes.
 #[test]
 fn makeprofiledb_in_a_long_cwd_removes_the_database_that_blastdb_dot_finds() {
     let base = temp_base("long-cwd-profile-dot");

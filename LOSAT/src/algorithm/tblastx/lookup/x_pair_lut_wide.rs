@@ -890,8 +890,9 @@ impl XWideBlocks {
 }
 
 // `store`, a vector of glibc's ceiling or more, to `pool` (`XPool::give`; the store is left with
-// what `give` leaves: an empty vector where the pool took it, else the vector as it was); a block
-// of regions stays as it is. Whether the pool kept it.
+// what `give` leaves: an empty vector where the pool kept or freed it, else (below
+// `X_MAPPED_FROM` bytes or off glibc) the vector as it was); a block of regions stays as it is.
+// Whether the pool kept it.
 fn x_wide_give<T: Copy>(pool: &XPool<T>, store: &mut XStore<T>) -> bool {
     if store.capacity() < X_MAPPED_BYTES.div_ceil(std::mem::size_of::<T>().max(1)) {
         return false;

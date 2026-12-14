@@ -595,18 +595,75 @@ const INTERNAL_NAME_STARTS: [u64; 1024] = {
     starts
 };
 
-/// The entry of [`INTERNAL_NAMES`] whose NCBI text starts `text`.
+/// The number of entries of [`INTERNAL_NAMES`].
+const INTERNAL_NAME_COUNT: usize = {
+    let mut count = 0;
+    let mut s = 0;
+    while s < INTERNAL_NAMES.len() {
+        count += INTERNAL_NAMES[s].len();
+        s += 1;
+    }
+    count
+};
+
+/// The entries of [`INTERNAL_NAMES`] as (the first two bytes of the NCBI text, `first * 256 +
+/// second` as in [`INTERNAL_NAME_STARTS`]; the section; the entry in the section), in the order of
+/// those two bytes and, among the entries of one pair, in the table's order: the entries that can
+/// start a text are those of its two bytes, one run of this list.
+static INTERNAL_NAMES_BY_PAIR: [(u16, u16, u16); INTERNAL_NAME_COUNT] = {
+    let mut by_pair = [(0u16, 0u16, 0u16); INTERNAL_NAME_COUNT];
+    let mut placed = 0;
+    let mut s = 0;
+    while s < INTERNAL_NAMES.len() {
+        let mut k = 0;
+        while k < INTERNAL_NAMES[s].len() {
+            let ncbi = INTERNAL_NAMES[s][k].0.as_bytes();
+            let pair = u16::from_be_bytes([ncbi[0], ncbi[1]]);
+            assert!(s <= u16::MAX as usize && k <= u16::MAX as usize);
+            // Placed after every entry of a lower or the same pair: the table's order stays
+            // within a pair.
+            let mut at = placed;
+            while at > 0 && by_pair[at - 1].0 > pair {
+                by_pair[at] = by_pair[at - 1];
+                at -= 1;
+            }
+            by_pair[at] = (pair, s as u16, k as u16);
+            placed += 1;
+            k += 1;
+        }
+        s += 1;
+    }
+    by_pair
+};
+
+/// The entry of [`INTERNAL_NAMES`] whose NCBI text starts `text`: the first in the table's order.
+/// [`maps`] asks at each byte of a post's line, so the bit of the text's first two bytes is read
+/// here and the entries are compared only for a pair that starts one
+/// ([`internal_name_of_pair`]).
+#[inline]
 fn internal_name(text: &[u8]) -> Option<&'static (&'static str, &'static str)> {
     let [first, second, ..] = *text else {
         return None;
     };
-    let bit = first as usize * 256 + second as usize;
+    let pair = u16::from_be_bytes([first, second]);
+    let bit = usize::from(pair);
     if INTERNAL_NAME_STARTS[bit / 64] & (1 << (bit % 64)) == 0 {
         return None;
     }
-    INTERNAL_NAMES
+    internal_name_of_pair(text, pair)
+}
+
+/// [`internal_name`] of a text whose first two bytes are `pair`. Only an entry of those two bytes
+/// can start the text (each NCBI text has two bytes or more, [`INTERNAL_NAME_STARTS`]), so the
+/// entries of that pair are compared, in the table's order ([`INTERNAL_NAMES_BY_PAIR`]), and no
+/// other.
+#[inline(never)]
+fn internal_name_of_pair(text: &[u8], pair: u16) -> Option<&'static (&'static str, &'static str)> {
+    let from = INTERNAL_NAMES_BY_PAIR.partition_point(|&(other, ..)| other < pair);
+    INTERNAL_NAMES_BY_PAIR[from..]
         .iter()
-        .flat_map(|section| section.iter())
+        .take_while(|&&(other, ..)| other == pair)
+        .map(|&(_, s, k)| &INTERNAL_NAMES[usize::from(s)][usize::from(k)])
         .find(|(ncbi, _)| text.starts_with(ncbi.as_bytes()))
 }
 

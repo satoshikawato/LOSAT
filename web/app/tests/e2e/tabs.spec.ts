@@ -7,7 +7,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { focused } from './support/live';
 import { BUILD_HAS_ENGINE } from './support/browser';
-import { chooseRun, openSearch, paste, program, submit, waitStatus } from './support/search';
+import { chooseRun, openSearch, openToolTab, paste, program, submit, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
 
@@ -248,4 +248,30 @@ test('a right press whose release never comes leaves the page its height', async
   await page.getByTestId('tab-search').focus();
   await press(page, 'ArrowRight', 'tab-results');
   await expect.poll(height).toBeCloseTo(results, 0);
+});
+
+// The code of the Results tab and of the tool tabs loads apart from the page's first code, after the first paint.
+test('the tool panels are in the page, hidden, before a tool tab is first opened', async ({ page }) => {
+  await openSearch(page);
+  for (const testid of TOOLS) {
+    const panel = page.locator(`[id="${await page.getByTestId(testid).getAttribute('aria-controls')}"]`);
+    await expect(panel).toBeAttached();
+    await expect(panel).toBeHidden();
+  }
+});
+
+test('a tab whose code could not be loaded is said above the tabs, with the remedy, and the other tabs work', async ({ page }) => {
+  await page.route('**/assets/MakeblastdbPanel-*.js', (route) => route.abort());
+  await openSearch(page);
+  const notices = page.getByRole('region', { name: 'System notices' });
+  await expect(notices.getByTestId('losat-unavailable')).toHaveText('The makeblastdb tab could not be loaded. Reload the page.');
+  await openToolTab(page, 'masking');
+  await expectTabs(page, 'Tools', TOOLS, 'tab-masking');
+});
+
+test('the notices above the tabs are a region of their own', async ({ page }) => {
+  await openSearch(page);
+  const notices = page.getByRole('region', { name: 'System notices' });
+  if (BUILD_HAS_ENGINE) await expect(notices).toHaveCount(0);
+  else await expect(notices.getByTestId('fake-engine-banner')).toBeVisible();
 });

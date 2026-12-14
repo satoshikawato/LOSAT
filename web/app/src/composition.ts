@@ -30,6 +30,9 @@ import { browserPage } from './infra/browser/page';
 import { browserDownloader, browserFileSaver } from './infra/browser/platform';
 import { startDataWorker } from './infra/data-worker/gateway';
 
+/** The support table, as the page names it when it could not be loaded (Availability.partMissing). */
+const SUPPORT_TABLE_PART = 'The support status of runs';
+
 export interface App {
   readonly coordinator: Coordinator;
   /** The job being edited on the search screen. */
@@ -174,7 +177,18 @@ export function createApp(options: AppOptions = {}): App {
     describe: (program) => engine.describe(program),
     describeTool: (tool) => engine.describeTool(tool),
     runs: coordinator.state,
-    verification: () => import('virtual:losat-verification').then((module) => module.VERIFICATION_TABLE),
+    // The support table loads apart from the page's first code; the page says when it could not.
+    verification: () =>
+      import('virtual:losat-verification').then(
+        (module) => {
+          availability.partLoaded(SUPPORT_TABLE_PART);
+          return module.VERIFICATION_TABLE;
+        },
+        (error: unknown) => {
+          availability.partMissing(SUPPORT_TABLE_PART);
+          throw error;
+        },
+      ),
   });
   const attention = new Attention({
     page: browserPage,

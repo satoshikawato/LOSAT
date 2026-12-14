@@ -5,7 +5,6 @@ import {
   nextTick,
   onMounted,
   onUnmounted,
-  reactive,
   ref,
   shallowRef,
   useId,
@@ -40,27 +39,6 @@ import StorageStatus, { hasStorageNotice } from './StorageStatus.vue';
 import { tabNavigation, type MainTab } from './tab-history';
 import TabList from './TabList.vue';
 
-function makeAsyncPanel<T extends Component>(loader: () => Promise<T | { default: T }>) {
-  const failed = ref(false);
-  const component = defineAsyncComponent(async () => {
-    failed.value = false;
-    try {
-      return await loader();
-    } catch (error) {
-      failed.value = true;
-      throw error;
-    }
-  });
-  return { component, failed };
-}
-
-const resultsAsync = makeAsyncPanel(() => import('./ResultsPanel.vue'));
-const ResultsPanel = resultsAsync.component;
-const WindowMaskerPanel = defineAsyncComponent(() => import('./WindowMaskerPanel.vue'));
-const MaskingPanel = defineAsyncComponent(() => import('./MaskingPanel.vue'));
-const makeblastdbAsync = makeAsyncPanel(() => import('./MakeblastdbPanel.vue'));
-const MakeblastdbPanel = makeblastdbAsync.component;
-const FormatArchivePanel = defineAsyncComponent(() => import('./FormatArchivePanel.vue'));
 
 const props = defineProps<{
   coordinator: Coordinator;
@@ -77,16 +55,43 @@ const props = defineProps<{
   availability: Availability;
   usesFakeEngine: boolean;
 }>();
+/**
+ * A panel whose code loads apart from the page's first code: once, on its first use or after the page's first paint
+ * (warmUp below). A part that could not be loaded is said once on the page, with the remedy (Availability.partMissing).
+ */
+function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ default: T }>) {
+  const failed = ref(false);
+  let loading: Promise<T> | undefined;
+  const load = (): Promise<T> =>
+    (loading ??= loader().then(
+      (module) => module.default,
+      (error: unknown) => {
+        failed.value = true;
+        props.availability.partMissing(part);
+        throw error;
+      },
+    ));
+  return { component: defineAsyncComponent(load), failed, load };
+}
+const resultsLazy = lazyPanel('The Results tab', () => import('./ResultsPanel.vue'));
+const ResultsPanel = resultsLazy.component;
+const WindowMaskerPanel = lazyPanel('The WindowMasker tab', () => import('./WindowMaskerPanel.vue')).component;
+const MaskingPanel = lazyPanel('The Masking tab', () => import('./MaskingPanel.vue')).component;
+const makeblastdbLazy = lazyPanel('The makeblastdb tab', () => import('./MakeblastdbPanel.vue'));
+const MakeblastdbPanel = makeblastdbLazy.component;
+const FormatArchivePanel = lazyPanel('The Format Archive tab', () => import('./FormatArchivePanel.vue')).component;
 const state = useStore(props.coordinator.state);
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
 /**
- * What of LOSAT could not be loaded or stopped, and the remedy, once for the page (line WQA's sweep, D1 and D2): a
- * reload also loses the results of this session, which the page then says.
+ * What of LOSAT could not be loaded or stopped, else a part of the page whose code could not be loaded, and the remedy,
+ * once for the page (line WQA's sweep, D1 and D2): a reload also loses the results of this session, which the page
+ * then says.
  */
 const unavailable = computed(() => {
-  const problem = availabilityState.value.problem;
-  return problem === undefined ? undefined : withRemedy(problem, state.value.runs.some(holdsResults));
+  const { problem, missingPart } = availabilityState.value;
+  const message = problem ?? missingPart;
+  return message === undefined ? undefined : withRemedy(message, state.value.runs.some(holdsResults));
 });
 type ToolTab = Exclude<MainTab, 'search' | 'results'>;
 type TopTab = 'search' | 'results' | 'tools';
@@ -134,12 +139,16 @@ const toolTab = computed<ToolTab>({
   },
 });
 const storageNoticeVisible = computed(() => hasStorageNotice(state.value.storage));
-/** Tool tabs opened at least once: unvisited panels are neither fetched nor mounted at startup. */
-const visitedTools = reactive(new Set<ToolTab>());
+/**
+ * Whether the four tool panels are in the page: from the first visit of a tool tab or, at the latest, once the page
+ * has painted (warmUp). As before their code loaded apart, they are then all in the page, hidden but for the one shown,
+ * and say their messages as they change.
+ */
+const toolPanelsMounted = ref(false);
 // Load tool `-xmlhelp` descriptions (and saved counts) lazily on the first visit to each tool tab
 // so startup on Search does not issue extra worker calls.
 watchEffect(() => {
-  if (isToolTab(shown.value)) visitedTools.add(shown.value);
+  if (isToolTab(shown.value)) toolPanelsMounted.value = true;
   if (shown.value === 'windowmasker') {
     props.toolDraft.ensureLoaded();
     props.counts.refreshList();
@@ -230,7 +239,7 @@ const resultsView = ref<ResultsView>('hits');
 async function openResults(runId: string): Promise<void> {
   tab.value = 'results';
   void props.results.open(runId);
-  const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsAsync.failed);
+  const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsLazy.failed);
   panel?.showHeading();
 }
 
@@ -323,13 +332,13 @@ async function useAsRepeatsDatabase(made: MadeDatabase): Promise<void> {
 /** "Use as -mask_data in makeblastdb" on a masking run's mask data: the file joins makeblastdb's `-mask_data`. */
 async function useAsMaskData(data: MaskDataHandover): Promise<void> {
   props.makeblastdbDraft.addMaskData(data.file, data.name, data.origin);
-  // A panel not mounted yet (its code loads on the first visit) is told once it is.
+  // A panel not in the page yet (its code is still loading) is told once it is.
   const mounted = hasShowMessagesAtTop(makeblastdbPanel.value) ? makeblastdbPanel.value : undefined;
   mounted?.showMessagesAtTop();
   tab.value = 'makeblastdb';
   await toolFromTop();
   if (mounted !== undefined) return;
-  const panel = await whenRefReady(makeblastdbPanel, hasShowMessagesAtTop, () => shown.value === 'makeblastdb', makeblastdbAsync.failed);
+  const panel = await whenRefReady(makeblastdbPanel, hasShowMessagesAtTop, () => shown.value === 'makeblastdb', makeblastdbLazy.failed);
   panel?.showMessagesAtTop();
 }
 
@@ -349,7 +358,7 @@ async function arrived(): Promise<void> {
   if (isToolTab(next)) lastTool.value = next;
   await nextTick();
   if (next === 'results') {
-    const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsAsync.failed);
+    const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsLazy.failed);
     panel?.showHeading();
     return;
   }
@@ -394,7 +403,19 @@ const resumeShown = steady(() => attentionState.value.resume);
 const keep = (event: DragEvent) => {
   if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
 };
+/**
+ * After the page's first paint, the code of the Results tab, of the tool panels and the table of supported option
+ * sets loads, and the tool panels go into the page: the first code is smaller, and the first visit of a tab shows it
+ * at once.
+ */
+function warmUp(): void {
+  if (unmounted) return;
+  toolPanelsMounted.value = true;
+  resultsLazy.load().catch(() => undefined);
+  props.results.preload();
+}
 onMounted(() => {
+  requestAnimationFrame(() => setTimeout(warmUp, 0));
   window.addEventListener('dragover', keep);
   window.addEventListener('drop', keep);
   window.addEventListener('popstate', onPopState);
@@ -480,7 +501,7 @@ onUnmounted(() => {
       >
         <TabList ref="toolTabs" v-model="toolTab" class="tool-tabs" label="Tools" :tabs="TOOL_TABS" />
         <WindowMaskerPanel
-          v-if="visitedTools.has('windowmasker')"
+          v-if="toolPanelsMounted"
           v-show="tab === 'windowmasker'"
           :id="TOOL_TABS[0].panel"
           role="tabpanel"
@@ -491,7 +512,7 @@ onUnmounted(() => {
           @submitted="openResults"
         />
         <MaskingPanel
-          v-if="visitedTools.has('masking')"
+          v-if="toolPanelsMounted"
           v-show="tab === 'masking'"
           :id="TOOL_TABS[1].panel"
           role="tabpanel"
@@ -500,7 +521,7 @@ onUnmounted(() => {
           @submitted="openResults"
         />
         <MakeblastdbPanel
-          v-if="visitedTools.has('makeblastdb')"
+          v-if="toolPanelsMounted"
           v-show="tab === 'makeblastdb'"
           :id="TOOL_TABS[2].panel"
           ref="makeblastdbPanel"
@@ -511,7 +532,7 @@ onUnmounted(() => {
           @submitted="openResults"
         />
         <FormatArchivePanel
-          v-if="visitedTools.has('blast_formatter')"
+          v-if="toolPanelsMounted"
           v-show="tab === 'blast_formatter'"
           :id="TOOL_TABS[3].panel"
           role="tabpanel"

@@ -14,6 +14,12 @@ import type { ToolForm } from './tool-draft-core';
 export interface AvailabilityState {
   /** What of LOSAT could not be loaded or stopped (an UnavailableError's message); undefined while LOSAT works. */
   readonly problem?: string;
+  /**
+   * A part of the page whose code could not be loaded (the code of the Results tab, of a tool tab or of the support
+   * status loads apart from the page's first code), as a sentence; undefined while every part loaded. It refuses
+   * nothing (an Example reads `problem` only): the rest of the page works, and a reload loads the part again.
+   */
+  readonly missingPart?: string;
 }
 
 export interface AvailabilityDeps {
@@ -32,6 +38,8 @@ export class Availability {
   readonly state = new Store<AvailabilityState>({});
   private ended: string | undefined;
   private draftWasUnavailable = false;
+  /** The parts of the page whose code could not be loaded, in the order they failed. */
+  private readonly missing: string[] = [];
 
   constructor(private readonly deps: AvailabilityDeps) {
     deps.draft.state.subscribe(() => this.update());
@@ -58,6 +66,20 @@ export class Availability {
     return this.state.get().problem;
   }
 
+  /** `part` (as "The Results tab") could not be loaded: the page says so, with the remedy, until it loads. */
+  partMissing(part: string): void {
+    if (!this.missing.includes(part)) this.missing.push(part);
+    this.update();
+  }
+
+  /** `part` loaded, also when an earlier load of it failed. */
+  partLoaded(part: string): void {
+    const index = this.missing.indexOf(part);
+    if (index < 0) return;
+    this.missing.splice(index, 1);
+    this.update();
+  }
+
   private update(): void {
     const draftProblem = unavailableOf(this.deps.draft.state.get());
     const tools = this.deps.tools ?? [];
@@ -69,8 +91,10 @@ export class Availability {
     }
     this.draftWasUnavailable = draftProblem !== undefined;
     const problem = this.ended ?? draftProblem ?? toolProblems.find((message) => message !== undefined);
-    if (problem === this.state.get().problem) return;
-    this.state.set(problem === undefined ? {} : { problem });
+    const missingPart = this.missing[0] === undefined ? undefined : `${this.missing[0]} could not be loaded.`;
+    const current = this.state.get();
+    if (problem === current.problem && missingPart === current.missingPart) return;
+    this.state.set({ ...(problem === undefined ? {} : { problem }), ...(missingPart === undefined ? {} : { missingPart }) });
   }
 }
 

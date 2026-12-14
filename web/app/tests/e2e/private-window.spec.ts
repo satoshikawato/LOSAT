@@ -77,6 +77,8 @@ test("a private window keeps results in memory and says why in LOSAT words, not 
       await expect(status).toHaveAttribute('data-backend', 'opfs');
       await expect(status).not.toHaveAttribute('data-cleanup', 'pending');
       await expect(status.locator('p')).toHaveCount(0);
+      // Storage with nothing to say leaves no empty notes area under the page.
+      await expect(page.locator('aside')).toHaveCount(0);
     } else {
       const [note, errorName] = PRIVATE[browserName as keyof typeof PRIVATE];
       await expectMemoryNote(page, note, errorName);
@@ -107,7 +109,9 @@ test('a site whose data the browser blocks keeps results in memory, with no note
     });
   }
   try {
-    await expectMemoryNote(await openApp(window), REFUSED_NOTE, 'SecurityError');
+    const page = await openApp(window);
+    await expectMemoryNote(page, REFUSED_NOTE, 'SecurityError');
+    await expect(page.getByRole('complementary', { name: 'Storage notices' }).getByTestId('storage-memory-note')).toBeVisible();
   } finally {
     await blockingBrowser?.close();
   }

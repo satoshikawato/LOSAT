@@ -547,3 +547,28 @@ describe('the remedy', () => {
     }
   });
 });
+
+// The code of the Results tab, of the tool tabs and of the support status loads apart from the page's first code
+// (AppView, composition.ts): a part that could not be loaded is said on the page, and refuses nothing else.
+describe('a part of the page whose code could not be loaded', () => {
+  const never = new Promise<Error>(() => undefined);
+
+  it('is said once, until it loads, apart from what of LOSAT is unavailable', async () => {
+    const { draft } = setup({ index: true });
+    const availability = new Availability({ draft, dataWorkerEnded: never });
+    availability.partMissing('The makeblastdb tab');
+    availability.partMissing('The Results tab');
+    availability.partMissing('The makeblastdb tab');
+    expect(availability.state.get()).toEqual({ missingPart: 'The makeblastdb tab could not be loaded.' });
+    draft.setPaste('query', '>q\nACGT\n');
+    await draft.idle();
+    // An Example reads `problem` only: a missing tab does not refuse it.
+    expect(availability.state.get()).toEqual({ problem: SERIAL, missingPart: 'The makeblastdb tab could not be loaded.' });
+    draft.removeSource('query', 'paste');
+    availability.partLoaded('The makeblastdb tab');
+    expect(availability.state.get()).toEqual({ missingPart: 'The Results tab could not be loaded.' });
+    availability.partLoaded('The Results tab');
+    availability.partLoaded('The support status of runs');
+    expect(availability.state.get()).toEqual({});
+  });
+});

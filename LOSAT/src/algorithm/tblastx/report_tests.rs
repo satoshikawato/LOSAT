@@ -857,3 +857,29 @@ fn the_tables_that_read_the_rows() {
         assert_eq!(output_format(outfmt).reads_rows(), reads, "{outfmt}");
     }
 }
+
+/// Line RG-XT item X7-6: a `-subject` search's finds are read by the subject index, a `-db`
+/// search's by the reported sequence's ordinal id (`FoundIds::of_pair`); none where none is noted.
+#[test]
+fn found_ids_read_a_subject_search_by_subject_index() {
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    let mut seen = FoundShown::default();
+    let record = QueryRecordRef {
+        believed: None,
+        local_id: "Query_1",
+        title: b"query one",
+        length: 179,
+        letters: &[],
+    };
+    seen.note_generated((0, 2), Some(record), false);
+    let subjects = FoundIds::of(None, seen.numbered_from(0));
+    assert!(subjects.any());
+    assert_eq!(subjects.of_pair(0, 2).map(FoundBioseq::length), Some(179));
+    assert!(subjects.of_pair(0, 1).is_none());
+    assert!(subjects.of_pair(1, 2).is_none());
+    let database = FoundIds::of(Some(&[5, 9, 2]), seen.numbered_from(0));
+    assert_eq!(database.of_pair(0, 2).map(FoundBioseq::length), Some(179));
+    assert!(database.of_pair(0, 0).is_none());
+    assert!(database.of_pair(0, 3).is_none());
+    assert!(!FoundIds::of(None, FoundShown::default().numbered_from(0)).any());
+}

@@ -316,7 +316,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             parsed_taxonomy: &taxa.parsed_taxonomy,
             loads: &database.reported.loads,
             found: crate::report::blast_xml::FoundHits {
-                query_bioseqs: database.seen,
+                query_bioseqs: run.seen,
                 protein: false,
             },
         },
@@ -324,6 +324,10 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             records: run.subjects,
             length: &subject_length,
             protein: false,
+            found: crate::report::blast_xml::FoundHits {
+                query_bioseqs: run.seen,
+                protein: false,
+            },
         },
     };
     let mut cache = SubjectNameCache::new(&subjects);
@@ -502,7 +506,14 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                         let plus = hit.query_frame > 0;
                         // The HSP's frame is read in its own record: a later record of a
                         // joined `Hit` keeps its length (the `Hit`'s is the first record's).
-                        let own_record_length = subjects.length(hit.s_idx as usize);
+                        // A sequence that the scope finds as a query is read in that query's
+                        // Bioseq, whose rows these are (`found`): NCBI's frame of a minus
+                        // strand counts from that Bioseq's end, as the tables'
+                        // (`query_bioseq::ncbi_frame`).
+                        let own_record_length = match found {
+                            Some(found) => SubjectPos::try_from(found.length())?,
+                            None => subjects.length(hit.s_idx as usize),
+                        };
                         hsps.hsp(&XmlHsp {
                             score: hit.raw_score,
                             bit_score: hit.bit_score,

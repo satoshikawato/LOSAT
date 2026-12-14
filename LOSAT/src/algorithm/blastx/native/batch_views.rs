@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 pub(super) struct Delivered<'a> {
     /// The run's searched queries and its input records (every record read, those that
     /// `-query_loc` skips among them: `input::scope_records`) of the batches delivered so far.
-    counts: std::cell::Cell<(usize, usize)>,
+    pub(super) counts: std::cell::Cell<(usize, usize)>,
     /// NCBI's error of a delivered batch (by the run's searched query of its first query), which
     /// the loop's take of the batch raises after its search strategy request (`BatchTake::take`):
     /// the set-up of a batch whose score block cannot load the `-matrix` of an ungapped search,
@@ -71,11 +71,12 @@ impl BatchTake<'_> {
             self.query_scopes,
             &self.scope_taken,
             queries,
-            queries_before,
+            (queries_before, input_before),
             self.strategy.is_some(),
             self.options,
             self.subjects,
             self.search_error,
+            self.subject_finds.as_ref(),
         )?;
         let inputs = queries.len() + queries[0].skipped.as_deref().map_or(0, <[_]>::len);
         self.delivered

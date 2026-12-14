@@ -72,7 +72,7 @@ fn run_of(argv: &[&str], query: &[u8], subject: &[u8]) -> (Result<(), String>, F
         subject,
         &argv,
         Some(true),
-        |queries, end, subjects| run::run(&argv, queries, end, subjects),
+        |queries, end, subjects, ids| run::run_with_ids(&argv, queries, end, subjects, ids),
     );
     store::release(query).unwrap();
     store::release(subject).unwrap();

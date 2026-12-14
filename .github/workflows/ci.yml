@@ -206,6 +206,9 @@ jobs:
       # Stage G runs pass a run root of the frozen prefix's length, which outputs get back as the prefix.
       - name: Frozen path prefix tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_frozen_paths.py'
+      # No NCBI counterpart: the classes of the multi-format differential driver (multi_format_diff.py).
+      - name: Multi-format differential tooling tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_multi_format_diff.py'
       - name: Drop-in corpus tooling tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_dropin_corpus.py'
       # No NCBI counterpart: the merge of the coverage shards of nightly.yml (a report).

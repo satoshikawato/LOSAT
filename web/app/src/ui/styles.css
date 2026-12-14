@@ -1437,6 +1437,9 @@ textarea {
   display: flex;
   flex: 1 0 100%;
   flex-wrap: wrap;
+  /* The height kept while a typed ID is looked up (CountsLine.vue, keptHeight) stays below the rows: stretched rows moved
+     the sentence down 10 px at 390 px. A line with no kept height has no room to give. */
+  align-content: flex-start;
   align-items: baseline;
   gap: 4px 10px;
 }

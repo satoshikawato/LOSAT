@@ -123,6 +123,11 @@ interface LineState {
   readonly loader: boolean;
   /** The left edge of the sentence's span, the loader included. */
   readonly span: number;
+  /**
+   * How far below the line's top edge the sentence's row starts (the flex item that holds the sentence, its links and
+   * "?"). Inside the row the loader can lower the words by a pixel, as it moves them right by its width (`words`).
+   */
+  readonly top: number;
   /** How far right of the span's left edge the words themselves start (their first line box): the loader's width. */
   readonly words: number;
   /** The line's bottom edge, where what follows it starts. */
@@ -145,13 +150,15 @@ function recordLine(): void {
     const range = document.createRange();
     range.selectNodeContents(text);
     const left = span.getBoundingClientRect().left;
+    const lineBox = line.getBoundingClientRect();
     const state: LineState = {
       text: span.textContent ?? '',
       place: line.querySelector(':scope > button') !== null,
       loader: span.querySelector('[data-testid="losat-loader"]') !== null,
       span: Math.round(left),
+      top: Math.round((span.parentElement ?? span).getBoundingClientRect().top - lineBox.top),
       words: Math.round((range.getClientRects()[0]?.left ?? left) - left),
-      bottom: Math.round(line.getBoundingClientRect().bottom),
+      bottom: Math.round(lineBox.bottom),
     };
     if (JSON.stringify(seen[seen.length - 1]) !== JSON.stringify(state)) seen.push(state);
   };
@@ -164,6 +171,7 @@ const lineStates = (page: Page): Promise<LineState[]> => page.evaluate(() => (gl
 function expectSteady(states: readonly LineState[]): void {
   const seen = JSON.stringify(states);
   expect(new Set(states.map((state) => state.span)).size, seen).toBe(1);
+  expect(new Set(states.map((state) => state.top)).size, seen).toBe(1);
   expect(new Set(states.map((state) => state.bottom)).size, seen).toBe(1);
   // The words shift only by the loader before them, for as long as it is there: one offset with it, one without.
   expect(new Set(states.filter((state) => state.loader).map((state) => state.words)).size, seen).toBeLessThanOrEqual(1);

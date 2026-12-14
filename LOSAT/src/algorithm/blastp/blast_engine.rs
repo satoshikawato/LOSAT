@@ -13501,10 +13501,14 @@ fn prefetch_call<'a>(
     // sequence that a dropped query's report cannot show, `refuse_dropped_hits`) is refused at its
     // reports, after NCBI's prefetch of it: its prefetch's posts go with the failure
     // (`ErrorAfterBatchReports::prefetch_posts`, line RG item X7-1r).
+    // The formats that these refusals fail alone (line RG item X7-2h), which fail alone once the
+    // prep leaves the call's outputs (below).
+    let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
     report_prep::refuse_unreportable(
         &prep,
         &rows_of,
         (&prefetched.shown_records, &prefetched.scoped_records),
+        &mut refusals,
     )
     .and_then(|()| {
         refuse_dropped_loads(
@@ -13532,6 +13536,8 @@ fn prefetch_call<'a>(
         posts.append(&mut prefetched.posts);
         crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
     })?;
+    let refused_alone = refusals.into_alone();
+    crate::report::query_bioseq::apply_alone(&mut outputs.formats, refused_alone)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
     // deltablast's prefetch of the batch comes before its reports: its posts are written here
     // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its

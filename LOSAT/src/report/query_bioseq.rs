@@ -1346,6 +1346,74 @@ impl FormatRefusals for [crate::api::local_blast::FormatRefusal] {
     }
 }
 
+/// The refusals of a call's formats where the walks of [`per_format`] run while the call's
+/// `FormatOutput`s are borrowed shared (blastp's `report_prep::ReportPrep`): each format's
+/// `FormatRefusal` as the call has it, and the errors of the formats that fail alone in these
+/// walks, held until the caller gives them to their `FormatRefusal::check` ([`Self::into_alone`],
+/// [`apply_alone`]). Nothing is allocated unless a format fails alone.
+pub(crate) struct HeldRefusals<'f, 'o> {
+    formats: &'f [crate::api::local_blast::FormatOutput<'o>],
+    alone: Vec<Option<anyhow::Error>>,
+}
+
+impl<'f, 'o> HeldRefusals<'f, 'o> {
+    /// The refusals of `formats`, none held.
+    pub(crate) fn of(formats: &'f [crate::api::local_blast::FormatOutput<'o>]) -> Self {
+        Self {
+            formats,
+            alone: Vec::new(),
+        }
+    }
+
+    /// The errors of the formats that failed alone here, by position (empty where none did).
+    pub(crate) fn into_alone(self) -> Vec<Option<anyhow::Error>> {
+        self.alone
+    }
+}
+
+impl FormatRefusals for HeldRefusals<'_, '_> {
+    fn len(&self) -> usize {
+        self.formats.len()
+    }
+    fn refused(&self, format: usize) -> bool {
+        self.formats[format].refusal.refused()
+            || self.alone.get(format).is_some_and(Option::is_some)
+    }
+    fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
+        use crate::api::local_blast::FormatRefusal;
+        if self.refused(format) {
+            return Ok(false);
+        }
+        // The format's own contract (`FormatRefusal::check`), whose `Refused` is held here.
+        let mut refusal = match self.formats[format].refusal {
+            FormatRefusal::FailsAlone => FormatRefusal::FailsAlone,
+            _ => FormatRefusal::FailsCall,
+        };
+        let written = refusal.check(checked)?;
+        if let FormatRefusal::Refused(error) = refusal {
+            if self.alone.is_empty() {
+                self.alone.resize_with(self.formats.len(), || None);
+            }
+            self.alone[format] = Some(error);
+        }
+        Ok(written)
+    }
+}
+
+/// [`HeldRefusals::into_alone`]'s errors given to the `FormatRefusal::check` of their formats of
+/// `formats` (each fails alone: `Refused`).
+pub(crate) fn apply_alone(
+    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+    alone: Vec<Option<anyhow::Error>>,
+) -> anyhow::Result<()> {
+    for (format, error) in formats.iter_mut().zip(alone) {
+        if let Some(error) = error {
+            format.refusal.check(Err(error))?;
+        }
+    }
+    Ok(())
+}
+
 /// Which formats of the call a walk of [`per_format`] stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FormatWalk {

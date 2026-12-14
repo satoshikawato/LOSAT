@@ -12,7 +12,7 @@ use crate::ncbi_app::Diag;
 use crate::report::serial::asn_types::{Post, ReadError};
 use crate::report::serial::pssm::{PssmWithParameters, SeqData, SeqEntry};
 use crate::seqdb::alias::{AbsentFiles, OutputFolder};
-use crate::seqdb::SearchPath;
+use crate::seqdb::{SearchPath, SeqType};
 use crate::seqid::{BlastDefline, DeflineSet};
 use crate::utils::os_bytes::{path_from_bytes, path_of_bytes};
 use crate::writedb::alias_file::{self, AliasError, FilterType, CLOCK_ERROR};
@@ -636,11 +636,11 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
 // working directory for `db`, `b` for `b/db` and, on Unix, for `b\db`, the named one for a
 // rooted name; also where a directory of `BLASTDB` is that folder) LOSAT removes as NCBI does.
 // The folders are read only where the found path's spelling does not place the database there
-// (a find through a directory of `BLASTDB` or of the registry's entry,
-// `OutputFolder::holds_found`).
+// (a find through a directory of `BLASTDB` or of the registry's entry, `OutputFolder::outside`).
 // Of a database found elsewhere, a folder of `BLASTDB` or of the registry's entry that the
-// command line did not name, LOSAT removes only the files in the output's folder (volumes that
-// its alias file names there, which NCBI removes too) and keeps the others; the line is written
+// command line did not name, LOSAT removes only the volumes and alias files in the output's
+// folder (volumes that its alias file names there, which NCBI removes too) and keeps the others,
+// each volume as one entry (`OutputFolder::split`); the line is written
 // when a file was removed, as NCBI writes it. The RPS and LMDB files are removed by the name as
 // given, as NCBI removes them (`b\db.rps` in the working directory on Unix). The files kept are
 // absent to the run's later look-ups of the name, as they are to NCBI's run
@@ -673,27 +673,26 @@ fn delete_makeprofile_db(
         }
     }
     let whole_path = || SearchPath::from_environment(settings.blastdb.as_deref());
-    let (removed, kept) = match blast_db_files(name, true, &whole_path) {
-        None => (Vec::new(), AbsentFiles::default()),
-        Some((found, files)) => {
-            let mut output = OutputFolder::of(name);
-            if output.holds_found(&found) {
-                (files?, AbsentFiles::default())
-            } else {
-                // N-new-1 of #2082's review: a database that LOSAT cannot list stops the run
-                // before anything of it is removed; one found outside the output's folder is not
-                // this run's to remove, so the refusal says where it is.
-                output.split(files.map_err(|error| match error {
+    let ((volumes, alias_files), kept) = match blast_db_files(name, true, &whole_path) {
+        None => Default::default(),
+        Some((found, files)) => match OutputFolder::outside(name, &found) {
+            None => (files?, AbsentFiles::default()),
+            // N-new-1 of #2082's review: a database that LOSAT cannot list stops the run before
+            // anything of it is removed; one found outside the output's folder is not this run's
+            // to remove, so the refusal says where it is.
+            Some(mut output) => output.split(
+                files.map_err(|error| match error {
                     WriteDbError::Other(text) => WriteDbError::Other(format!(
                         "{text} (it is in a folder of BLASTDB or of the registry's [BLAST] \
                          BLASTDB: building under another name leaves it as it is)"
                     )),
                     error => error,
-                })?)
-            }
-        }
+                })?,
+                SeqType::Protein,
+            ),
+        },
     };
-    let deleted = remove_blast_db(name, true, &removed);
+    let deleted = remove_blast_db(name, true, &volumes, &alias_files);
     Ok((deleted, kept))
 }
 

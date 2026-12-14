@@ -1890,12 +1890,12 @@ fn the_lmdb_name_is_joined_to_the_volume_s_directory_as_ncbi_joins_it() {
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
-/// makeprofiledb's removal splits the files of a database found outside the output's folder by
-/// folder (`OutputFolder::split`): every spelling of one folder is that folder (`.` inside it, a
-/// `..` back into it, and on Unix a symbolic link to it), another folder is not, and a folder
-/// that does not exist is none. The output's folder is that of the name as NCBI's look-up spells
-/// it (`FixDelimiters`): on Unix the folder `a` of the name `a\db` too, not the folder holding a
-/// file named `a\db`.
+/// makeprofiledb's removal splits the volumes and alias files of a database found outside the
+/// output's folder by folder (`OutputFolder::split`): every spelling of one folder is that folder
+/// (`.` inside it, a `..` back into it, and on Unix a symbolic link to it), another folder is
+/// not, and a folder that does not exist is none. The output's folder is that of the name as
+/// NCBI's look-up spells it (`FixDelimiters`): on Unix the folder `a` of the name `a\db` too, not
+/// the folder holding a file named `a\db`.
 #[test]
 fn the_output_folder_takes_every_spelling_of_the_folder() {
     let dir = crate::utils::test_dir::TempDir::unique("losat-2082-folders");
@@ -1904,12 +1904,16 @@ fn the_output_folder_takes_every_spelling_of_the_folder() {
     std::fs::create_dir_all(&b).unwrap();
     let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
     let removes = |file: PathBuf, out: &str| {
-        let (removed, _) = super::OutputFolder::of(out.as_bytes()).split(vec![text(file).into()]);
-        !removed.is_empty()
+        let ((volumes, alias_files), _) = super::OutputFolder::of(out.as_bytes()).split(
+            (vec![text(file.clone()).into()], vec![text(file).into()]),
+            SeqType::Protein,
+        );
+        assert_eq!(volumes.len(), alias_files.len());
+        !volumes.is_empty()
     };
     let out = text(a.join("db"));
     for same in [
-        a.join("db.00.pin"),
+        a.join("db.00"),
         a.join(".").join("db.pal"),
         b.join("..").join("a").join("x"),
     ] {
@@ -1934,10 +1938,12 @@ fn the_output_folder_takes_every_spelling_of_the_folder() {
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
-/// The split reads each folder once, however many files lie there, and keeps the files outside
-/// the output's folder as entries that every spelling of their folder finds
-/// (`AbsentFiles::contains`), a file of another name or of another folder not; a file whose folder
-/// does not exist is not kept.
+/// The split reads each folder once, however many volumes and alias files lie there, and keeps
+/// those outside the output's folder as one entry each, which every spelling of their folder
+/// finds (`AbsentFiles::contains`): a volume's entry finds the files that NCBI's removal names for
+/// it (its name, the molecule's letter and one of `VOLUME_EXTENSIONS`), no other file; an alias
+/// file's entry finds that file. A volume or alias file whose folder does not exist is not kept,
+/// and no files at all find nothing.
 #[test]
 fn the_split_reads_each_folder_once_and_keeps_the_others() {
     let dir = crate::utils::test_dir::TempDir::unique("losat-2082-split");
@@ -1945,45 +1951,64 @@ fn the_split_reads_each_folder_once_and_keeps_the_others() {
     std::fs::create_dir_all(&a).unwrap();
     std::fs::create_dir_all(&b).unwrap();
     let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
+    let bytes = |paths: &[PathBuf]| -> Vec<Vec<u8>> {
+        paths
+            .iter()
+            .map(|path| text(path.clone()).into_bytes())
+            .collect()
+    };
     let mut output = super::OutputFolder::of(text(a.join("db")).as_bytes());
-    let files: Vec<Vec<u8>> = [
-        a.join("db.00.pin"),
-        b.join("db.pin"),
-        a.join("db.00.psq"),
-        b.join("db.psq"),
-        dir.join("c").join("db.pal"),
-        b.join("db.pal"),
-    ]
-    .map(|file| text(file).into_bytes())
-    .into_iter()
-    .collect();
-    let (removed, kept) = output.split(files);
+    let volumes = [
+        a.join("db.00"),
+        b.join("db"),
+        a.join("db.01"),
+        dir.join("c").join("db"),
+    ];
+    let alias_files = [b.join("x.pal"), a.join("db.pal")];
+    let (removed, kept) = output.split((bytes(&volumes), bytes(&alias_files)), SeqType::Protein);
     assert_eq!(
         removed,
-        [a.join("db.00.pin"), a.join("db.00.psq")].map(|file| text(file).into_bytes())
+        (
+            bytes(&[a.join("db.00"), a.join("db.01")]),
+            bytes(&[a.join("db.pal")])
+        )
     );
     assert_eq!(output.ids.0.len(), 3, "{:?}", output.ids.0);
-    assert_eq!(kept.0.len(), 3, "{kept:?}");
-    for held in [b.join("db.pin"), a.join("..").join("b").join("db.pal")] {
+    assert_eq!(kept.0.len(), 2, "{kept:?}");
+    for held in [
+        b.join("db.pin"),
+        b.join("db.phr"),
+        a.join("..").join("b").join("db.psq"),
+        b.join("x.pal"),
+    ] {
         assert!(kept.contains(&held), "{held:?}");
     }
     for other in [
-        b.join("db.phr"),
+        b.join("db.nin"),
+        b.join("db.00.pin"),
+        b.join("db.pxx"),
+        b.join("db.p"),
+        b.join("dbx.pin"),
+        b.join("x.pin"),
         a.join("db.pin"),
-        dir.join("c").join("db.pal"),
+        a.join("x.pal"),
+        dir.join("c").join("db.pin"),
     ] {
         assert!(!kept.contains(&other), "{other:?}");
     }
+    assert!(!super::AbsentFiles::default().contains(&b.join("db.pin")));
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
-/// The look-up says by its spelling alone that it found a name in the output's folder where that
-/// folder is the working directory's (`Found::in_name_folder`): a relative name in the working
-/// directory's entry of the search path, also for a name with a `\` on Unix, and a rooted name.
-/// A name found in a directory of `BLASTDB`, or along a path whose first directory is not the
-/// process's working directory, is not; then the removal reads the folders
-/// (`OutputFolder::holds_found`), else it reads none. (The working directory is the folder's
-/// name without symbolic links, as `getcwd` gives it.)
+/// The removal tells by the found path's spelling alone, compared byte by byte, that the look-up
+/// found a name in the output's folder where it names the name relative to the working directory
+/// of the search path (`Found::spelled_as`): a relative name in the working directory's entry, also
+/// one with a `\` on Unix, and a rooted name; then it neither builds nor reads the output's
+/// folder (`OutputFolder::outside` is `None` here although the test's folders are not the
+/// process's). A name found in a directory of `BLASTDB`, and one found along a working directory
+/// whose name `fix_delimiters` changes (`c\d`), are not placed by spelling: then the removal reads
+/// the folders. (The working directory is the folder's name without symbolic links, as `getcwd`
+/// gives it.)
 #[cfg(unix)]
 #[test]
 fn a_name_found_in_the_working_directory_is_placed_by_its_spelling() {
@@ -1995,10 +2020,10 @@ fn a_name_found_in_the_working_directory_is_placed_by_its_spelling() {
         std::fs::write(folder.join("db.pin"), b"").unwrap();
     }
     let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
-    let found = |search: super::SearchPath, name: &str| {
+    let find = |search: super::SearchPath, name: &str, cwd_reads: bool| {
         super::SearchPath::find_db(
             &|| search.clone(),
-            &|| true,
+            &|| cwd_reads,
             super::fix_delimiters(name.as_bytes()),
             SeqType::Protein,
         )
@@ -2006,41 +2031,45 @@ fn a_name_found_in_the_working_directory_is_placed_by_its_spelling() {
     };
     let blastdb_os = blastdb.clone().into_os_string();
     let blastdb_os = Some(blastdb_os.as_os_str());
-    let own = || super::SearchPath::build(&cwd, blastdb_os, None, true);
-    let in_cwd = found(own(), "b/db");
+    let path = || super::SearchPath::new(&cwd, blastdb_os, None);
+    let in_cwd = find(path(), "b/db", true);
     assert_eq!(in_cwd.path, text(cwd.join("b").join("db")).into_bytes());
-    assert!(in_cwd.in_name_folder);
-    let mut output = super::OutputFolder::of(b"b/db");
-    assert!(output.holds_found(&in_cwd));
-    assert!(output.ids.0.is_empty(), "{:?}", output.ids.0);
-    assert_eq!(found(own(), "b\\db"), in_cwd);
+    assert_eq!(in_cwd.search, Some(path()));
+    assert!(in_cwd.spelled_as(b"b/db"));
+    assert!(super::OutputFolder::outside(b"b/db", &in_cwd).is_none());
+    assert_eq!(find(path(), "b\\db", true), in_cwd);
+    assert!(in_cwd.spelled_as(b"b\\db"));
+    assert!(!in_cwd.spelled_as(b"b/dc"));
+    assert!(!in_cwd.spelled_as(b"db"));
     let rooted = text(blastdb.join("e").join("db"));
+    let there = find(path(), &rooted, true);
     assert_eq!(
-        found(own(), &rooted),
+        there,
         super::Found {
             path: rooted.clone().into_bytes(),
-            in_name_folder: true
+            search: None
         }
     );
+    assert!(there.spelled_as(rooted.as_bytes()));
+    let along = find(path(), &rooted, false);
+    assert_eq!(along.path, there.path);
+    assert!(along.spelled_as(rooted.as_bytes()));
 
-    let through_blastdb = found(own(), "e/db");
+    let through_blastdb = find(path(), "e/db", true);
     assert_eq!(
         through_blastdb.path,
         text(blastdb.join("e").join("db")).into_bytes()
     );
-    assert!(!through_blastdb.in_name_folder);
-    let not_own = found(super::SearchPath::new(&cwd, blastdb_os, None), "b/db");
-    assert_eq!(not_own.path, in_cwd.path);
-    assert!(!not_own.in_name_folder);
+    assert!(!through_blastdb.spelled_as(b"e/db"));
     // A working directory named `c\d` is not the folder `c/d` that the look-up reads.
     let odd = dir.join("c\\d");
     std::fs::create_dir_all(&odd).unwrap();
     std::fs::create_dir_all(dir.join("c").join("d").join("b")).unwrap();
     std::fs::write(dir.join("c").join("d").join("b").join("db.pin"), b"").unwrap();
-    let elsewhere = found(super::SearchPath::build(&odd, None, None, true), "b/db");
+    let elsewhere = find(super::SearchPath::new(&odd, None, None), "b/db", true);
     assert_eq!(
         elsewhere.path,
         text(dir.join("c").join("d").join("b").join("db")).into_bytes()
     );
-    assert!(!elsewhere.in_name_folder);
+    assert!(!elsewhere.spelled_as(b"b/db"));
 }

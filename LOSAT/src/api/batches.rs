@@ -237,7 +237,9 @@ pub struct Batches<'a> {
 /// line (by default 10,000 letters for BLASTP, 20,000 for TBLASTN, 10,002 for BLASTX and TBLASTX,
 /// and for BLASTN a size that follows the extensions of the batch before), so the records of the
 /// batches, one after the other, are those of `run_collect` with a tabular format: the same HSPs,
-/// statistics and diagnostics.
+/// statistics and diagnostics, except that a later call does not see the queries of the calls
+/// before, so it refuses a `-subject` record found as one of them (`-parse_deflines`, line RG-XT
+/// item X7-6).
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the

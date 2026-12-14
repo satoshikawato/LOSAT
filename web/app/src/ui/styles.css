@@ -261,7 +261,7 @@ select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(0, 111, 174, 0.25);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
   background: var(--bg);
 }
 
@@ -414,21 +414,6 @@ input[type='radio'] {
 
   .losat-loader-pen {
     stroke-dasharray: none;
-  }
-
-  button,
-  input[type='text'],
-  input[type='search'],
-  select,
-  textarea,
-  .dropzone,
-  .pick-row,
-  .table-row {
-    transition: none;
-  }
-
-  button:active:not(:disabled, [aria-disabled='true']) {
-    transform: none;
   }
 }
 
@@ -1021,8 +1006,7 @@ details > summary {
   min-width: 0;
 }
 
-.source[data-status='indexing'],
-.source-status {
+.source[data-status='indexing'] {
   font-variant-numeric: tabular-nums;
 }
 
@@ -1222,7 +1206,7 @@ details > summary {
   position: absolute;
   top: 0;
   bottom: 0;
-  background: rgba(0, 111, 174, 0.4);
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
   border: 1px solid var(--accent);
   box-sizing: border-box;
 }
@@ -1580,7 +1564,7 @@ details > summary {
   color: #fff;
   font-weight: 700;
   padding: 8px 18px;
-  box-shadow: 0 1px 2px rgba(0, 111, 174, 0.3);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 .primary-action:hover:not(:disabled, [aria-disabled='true']),
@@ -2524,15 +2508,6 @@ pre.range-text > .output-chunk {
     min-height: 40px;
   }
 
-  button.link {
-    min-height: 24px;
-  }
-
-  /* The "?" stays a 24 px circle instead of taking button's 40 px min-height. */
-  .help-toggle {
-    min-height: 0;
-  }
-
   .parameter-form .param-check-head {
     align-items: flex-start;
   }
@@ -2547,14 +2522,14 @@ pre.range-text > .output-chunk {
     min-height: 0;
   }
 
-  /* The results' tabs share their rows; wrapped tabs keep their natural width instead of stretching. */
+  /* The results' tabs share their rows. */
   .tabs,
   .program-tabs {
     display: flex;
   }
 
   .tabs button {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     padding: 6px 10px;
   }
 
@@ -2844,8 +2819,6 @@ body {
 
 .replace-dialog::backdrop {
   background: rgb(0 0 0 / 0.35);
-  overflow: hidden;
-  overscroll-behavior: contain;
 }
 
 .replace-dialog h3 {
@@ -3116,4 +3089,23 @@ body {
   flex: 0 1 auto;
   min-width: 0;
   max-width: calc(100% - 30px);
+}
+
+/* Reduced motion: no transitions and no press scale. Last in the file, so that it outranks every rule
+   above of the same specificity (`.dropzone`, `.pick-row` and `.table-row` set their own transition). */
+@media (prefers-reduced-motion: reduce) {
+  button,
+  input[type='text'],
+  input[type='search'],
+  select,
+  textarea,
+  .dropzone,
+  .pick-row,
+  .table-row {
+    transition: none;
+  }
+
+  button:active:not(:disabled, [aria-disabled='true']) {
+    transform: none;
+  }
 }

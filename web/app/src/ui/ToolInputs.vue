@@ -12,7 +12,6 @@ import type { ToolDraft, ToolDraftState } from '../application/tool-draft';
 import { stageBlockParameter, toToolParameterField } from '../domain/tools';
 import type { SavedCountsEntry } from '../ports/counts';
 import type { FormModel } from './form-model';
-import OptionName from './OptionName.vue';
 import ParameterField from './ParameterField.vue';
 import ToolCountsPicker from './ToolCountsPicker.vue';
 import ToolFastaInputs from './ToolFastaInputs.vue';
@@ -26,7 +25,6 @@ const props = defineProps<{
 }>();
 
 const dragging = ref(false);
-const hasCounts = computed(() => props.sessionCounts.length > 0 || props.savedCounts.length > 0);
 
 const infmtField = computed(() => {
   const param = stageBlockParameter(props.state.description, props.state.stage, '-infmt');
@@ -53,16 +51,9 @@ function onDrop(event: DragEvent): void {
 
     <template v-if="state.stage === 'convert'">
       <div class="param-row">
-        <component
-          :is="hasCounts ? 'label' : 'span'"
-          :id="hasCounts ? undefined : 'wm-convert-label'"
-          :for="hasCounts ? 'wm-convert-select' : undefined"
-          class="param-label"
-        >
-          Counts file <OptionName class="flag" name="-in" />
-        </component>
         <ToolCountsPicker
           prefix="convert"
+          flag="-in"
           :source="state.convertSource"
           :session-counts="sessionCounts"
           :saved-counts="savedCounts"
@@ -85,16 +76,9 @@ function onDrop(event: DragEvent): void {
   <fieldset v-if="state.stage === 'mask'" class="search-block" data-testid="wm-counts-block">
     <legend>Counts</legend>
     <div class="param-row">
-      <component
-        :is="hasCounts ? 'label' : 'span'"
-        :id="hasCounts ? undefined : 'wm-ustat-label'"
-        :for="hasCounts ? 'wm-ustat-select' : undefined"
-        class="param-label"
-      >
-        Counts file <OptionName class="flag" name="-ustat" />
-      </component>
       <ToolCountsPicker
         prefix="ustat"
+        flag="-ustat"
         :source="state.ustatSource"
         :session-counts="sessionCounts"
         :saved-counts="savedCounts"

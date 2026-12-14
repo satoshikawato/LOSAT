@@ -52,10 +52,14 @@ function update(change: Partial<RegionText>): void {
   props.draft.setRegion(props.role, { ...current, ...change });
 }
 
-/** The 1-based position under the pointer. */
+/**
+ * The 1-based position under the pointer. It is measured inside the bar's border, in the box that the selection's
+ * left and width (percentages) are drawn in, so the selection starts and ends under the pointer.
+ */
 function position(event: PointerEvent): number {
-  const rect = bar.value!.getBoundingClientRect();
-  const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / Math.max(1, rect.width)));
+  const element = bar.value!;
+  const inside = event.clientX - element.getBoundingClientRect().left - element.clientLeft;
+  const fraction = Math.min(1, Math.max(0, inside / Math.max(1, element.clientWidth)));
   return 1 + fraction * (props.record.length - 1);
 }
 

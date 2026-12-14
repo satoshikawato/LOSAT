@@ -1,14 +1,18 @@
 <script setup lang="ts">
-// Shared counts-file picker row used by WindowMasker Convert (-in) and Mask (-ustat).
+// Shared counts-file picker row used by WindowMasker Convert (-in) and Mask (-ustat): the row's name and its control.
+// The name labels the select when there is one; else it names the "Choose file…" button with the button's own words,
+// so that no label points to a control that is not there.
 import { computed, ref } from 'vue';
 import type { SessionCountsEntry } from '../application/coordinator';
 import type { ToolCountsChoice } from '../application/tool-draft';
 import { COUNTS_HOST, countsName } from '../domain/counts';
 import type { SavedCountsEntry } from '../ports/counts';
 import { formatBytes } from './format';
+import OptionName from './OptionName.vue';
 
 const props = defineProps<{
   prefix: 'convert' | 'ustat';
+  flag: '-in' | '-ustat';
   source: ToolCountsChoice;
   sessionCounts: readonly SessionCountsEntry[];
   savedCounts: readonly SavedCountsEntry[];
@@ -54,6 +58,8 @@ function onFileChange(event: Event): void {
 </script>
 
 <template>
+  <label v-if="hasCounts" class="param-label" :for="`wm-${prefix}-select`">Counts file <OptionName class="flag" :name="flag" /></label>
+  <span v-else :id="`wm-${prefix}-label`" class="param-label">Counts file <OptionName class="flag" :name="flag" /></span>
   <div class="param-control wm-counts-pick">
     <span v-if="hasCounts" class="select-clip">
       <select

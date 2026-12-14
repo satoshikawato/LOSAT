@@ -254,36 +254,54 @@ fn scans_find_a_hit_in_the_backbone_cells_past_the_cut() {
 }
 
 #[test]
-fn scan_cells_read_the_bits_and_cells_of_the_checked_reads() {
-    // `XScanCells::cell` on every word the mask allows equals `x_presence_bit` then `x_hit_cell`,
-    // on NCBI's sizes and on a presence vector shorter, or longer, than the backbone's entries.
-    let lookup = make_poly_a_lookup();
+fn scans_read_the_bits_and_cells_of_the_checked_reads() {
+    // The scans' read of a word (`x_scan_words`) on every word the mask allows equals
+    // `x_presence_bit` then `x_hit_cell`, on NCBI's sizes and on a presence vector shorter, or
+    // longer, than the backbone's entries. Each cell holds its own index as its one hit, so the
+    // hit a word gives names the cell read.
+    let mut lookup = make_poly_a_lookup();
+    for (index, cell) in lookup.backbone.iter_mut().enumerate() {
+        cell.num_used = 1;
+        cell.entries[0] = index as i32;
+    }
     let mut pv = lookup.pv.clone();
     for (w, bits) in pv.iter_mut().enumerate() {
         *bits |= 0x8000_0001u32.rotate_left(w as u32);
     }
-    let backbone = &lookup.backbone[..];
-    let full = backbone.len() >> PV_ARRAY_BTS;
+    let backbone_len = lookup.backbone.len();
+    let full = backbone_len >> PV_ARRAY_BTS;
     let mut longer = pv.clone();
     longer.resize(pv.len() + 3, u32::MAX);
     // The bits past the backbone (a broken table: `x_hit_cell` panics on them) stay clear.
     for (w, bits) in longer.iter_mut().enumerate() {
         for b in 0..PV_WORD_BITS {
-            if w * PV_WORD_BITS + b >= backbone.len() {
+            if w * PV_WORD_BITS + b >= backbone_len {
                 *bits &= !(1u32 << b);
             }
         }
     }
     let shorter = longer[..full / 2].to_vec();
     assert!(longer.len() > full && shorter.len() < full);
-    for pv in [&longer[..], &shorter[..]] {
-        let cells = XScanCells::new(pv, backbone);
+    for pv in [longer, shorter] {
+        lookup.pv = pv;
         for index in 0..=lookup.mask as usize {
-            let want = x_presence_bit(pv, index).then(|| x_hit_cell(backbone, index));
-            let got = cells.cell(index);
-            assert!(
-                want.map(std::ptr::from_ref) == got.map(std::ptr::from_ref),
-                "word {index}"
+            let want = x_presence_bit(&lookup.pv, index)
+                .then(|| x_hit_cell(&lookup.backbone, index).entries[0] as u32);
+            let subject = word_of_index(&lookup, index);
+            let seq_ranges = [(0, subject.len() as i32)];
+            let mut pairs = vec![OffsetPair::default(); 4];
+            let mut range = [0, 0, 0];
+            let hits =
+                s_blast_aa_scan_subject(&lookup, &subject, &seq_ranges, &mut pairs, 4, &mut range);
+            assert_eq!((hits == 1).then_some(pairs[0].q_off), want, "word {index}");
+            let mut pairs = vec![OffsetPair::default(); 4];
+            let mut range = [0, 0, 0];
+            let hits =
+                s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 4, &mut range);
+            assert_eq!(
+                (hits == 1).then_some(pairs[0].q_off),
+                want,
+                "word {index}, one range"
             );
         }
     }

@@ -172,27 +172,10 @@ impl<'a, C> XScanCells<'a, C> {
             backbone,
         }
     }
-
-    /// The cell of the word `index` where its presence bit is set (`x_presence_bit`, then
-    /// `x_hit_cell`).
-    #[inline(always)]
-    fn cell(&self, index: usize) -> Option<&'a C> {
-        let w = index >> PV_ARRAY_BTS;
-        if w < self.pv.len() {
-            // `pv` has `n` entries, so the compiler drops this index check.
-            if self.pv[w] & (1u32 << (index & PV_ARRAY_MASK)) == 0 {
-                return None;
-            }
-            // SAFETY: `cells` is `backbone[..32 n]` (`new`) and `pv` has `n` entries, so
-            // `w = index >> 5 < n` (checked above) gives `index < 32 (w + 1) <= 32 n`.
-            Some(unsafe { self.cells.get_unchecked(index) })
-        } else {
-            x_cell_past_cut(self.pv_all, self.backbone, index)
-        }
-    }
 }
 
-/// `XScanCells::cell` of a word past the cut, out of the scans' loops.
+/// The cell of a word past `XScanCells`'s cut where its presence bit is set (`x_presence_bit`,
+/// then `x_hit_cell`), out of the scans' loops.
 #[cold]
 #[inline(never)]
 fn x_cell_past_cut<'a, C>(pv: &[u32], backbone: &'a [C], index: usize) -> Option<&'a C> {
@@ -215,7 +198,10 @@ fn x_cell_past_cut<'a, C>(pv: &[u32], backbone: &'a [C], index: usize) -> Option
 /// any slice, so it takes the overflow branch and fails the cursor check there (a stop, as a
 /// cursor past the overflow array), never the space test, whose early return would make the
 /// caller scan the same word again.
-#[inline(always)]
+///
+/// Out of line: inside its callers' range loops the register allocator kept the loop's table
+/// pointers on the stack.
+#[inline(never)]
 fn x_scan_words(
     lookup: &BlastAaLookupTable,
     cells: &XScanCells<'_, BackboneCell>,
@@ -229,7 +215,9 @@ fn x_scan_words(
     let overflow = &lookup.overflow[..];
     let free_len = free.len();
     let mut rest = free;
-    for (k, &ch) in letters.iter().enumerate() {
+    // An index loop: the word's offset `s_first + k` is formed only on a hit.
+    for k in 0..letters.len() {
+        let ch = letters[k];
         // Advance the lookup index incrementally with the next residue (`ComputeTableIndexIncremental`).
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:85-87
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:121-127
@@ -237,8 +225,22 @@ fn x_scan_words(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:89-93
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57
-        let Some(cell) = cells.cell(index) else {
-            continue;
+        // A word of entry `w < n` reads its bit and its cell without a further check (`XScanCells`);
+        // a word without its bit goes straight to the next word.
+        let w = index >> PV_ARRAY_BTS;
+        let cell = if w < cells.pv.len() {
+            // `pv` has `n` entries, so the compiler drops this index check.
+            if cells.pv[w] & (1u32 << (index & PV_ARRAY_MASK)) == 0 {
+                continue;
+            }
+            // SAFETY: `cells.cells` is `backbone[..32 n]` (`XScanCells::new`) and `pv` has `n`
+            // entries, so `w = index >> 5 < n` (checked above) gives `index < 32 (w + 1) <= 32 n`.
+            unsafe { cells.cells.get_unchecked(index) }
+        } else {
+            match x_cell_past_cut(cells.pv_all, cells.backbone, index) {
+                Some(cell) => cell,
+                None => continue,
+            }
         };
         let s = s_first + k;
         // NCBI BlastOffsetPair uses Uint4 offsets.

@@ -25,6 +25,7 @@ import {
   removedColumn,
   runOutputs,
   storedOutputOf,
+  tickedTags,
 } from '../../src/domain/output-format';
 
 const argv = (...words: string[]) => ['blastn', '-query', 'q.fa', '-subject', 's.fa', ...words];
@@ -273,5 +274,30 @@ describe('movedColumn and removedColumn', () => {
     expect(removedColumn(['qseqid', 'sseqid', 'qseqid'], 2)).toEqual(['qseqid', 'sseqid']);
     expect(removedColumn(['qseqid', 'sseqid', 'qseqid'], 0)).toEqual(['sseqid', 'qseqid']);
     expect(movedColumn(['qseqid', 'sseqid', 'qseqid'], 0, 1)).toEqual(['sseqid', 'qseqid', 'qseqid']);
+  });
+});
+
+// The Tags of 17 in the Outputs (OutputsView's toggleTag); PR #2072 review round 1 B L3 and round 2 L3.
+describe('tickedTags', () => {
+  it.each(['17 SR SQ', '17 SQ SR'])('give a run its own value %s again when one of its tags is unticked and ticked again', (own) => {
+    const words = outfmtWords(own)!;
+    for (const name of words.tags) {
+      const unticked = tickedTags(words.tags, name, false, words.tags);
+      expect(unticked).toEqual(words.tags.filter((tag) => tag !== name));
+      const value = outfmtValue({ ...words, tags: tickedTags(unticked, name, true, words.tags) });
+      // The run's own output, served as written (one step on the Command: line), not one made by blast_formatter.
+      expect(value).toBe(own);
+      expect(storedOutputOf(argv('-outfmt', own), value)).toBe(CUSTOM_OUTPUT);
+    }
+  });
+
+  it('put a tag that the run did not ask for after its own, in the order ticked', () => {
+    expect(tickedTags(tickedTags([], 'SR', true, []), 'SQ', true, [])).toEqual(['SR', 'SQ']);
+    expect(tickedTags(tickedTags([], 'SQ', true, []), 'SR', true, [])).toEqual(['SQ', 'SR']);
+    expect(tickedTags(['SR'], 'SQ', true, ['SR'])).toEqual(['SR', 'SQ']);
+    expect(tickedTags([], 'SQ', true, ['SR'])).toEqual(['SQ']);
+    expect(tickedTags(['SQ'], 'SR', true, ['SR'])).toEqual(['SR', 'SQ']);
+    expect(tickedTags(['SR', 'SQ'], 'SR', true, ['SR'])).toEqual(['SR', 'SQ']);
+    expect(tickedTags(['SR', 'SQ'], 'SQ', false, ['SR'])).toEqual(['SR']);
   });
 });

@@ -18,7 +18,7 @@ import { formatChoices } from '../application/format-choices';
 import { OutputReader, OutputSaver } from '../application/outputs';
 import { archiveOf, failedOutput, keptOutputOf } from '../application/run-kept';
 import { fromText } from '../domain/input-parts';
-import { archiveOutput, isBinaryFormat, outfmtChoices, outfmtValue, outfmtWords, storedOutputOf, type OutfmtWords } from '../domain/output-format';
+import { archiveOutput, isBinaryFormat, outfmtChoices, outfmtValue, outfmtWords, storedOutputOf, tickedTags, type OutfmtWords } from '../domain/output-format';
 import { outfmtSpecifiers } from '../domain/tools';
 import ColumnPicker from './ColumnPicker.vue';
 import CommandText from './CommandText.vue';
@@ -72,10 +72,11 @@ const configure = computed(() => (archiveOf(props.run) === undefined ? outfmtCho
 function change(next: Partial<OutfmtWords>): void {
   if (words.value !== undefined) edited.value = { ...words.value, ...next };
 }
-/** SAM's tags with `name` ticked or not, in the order the user gave them: a ticked tag goes last (PR-2 review round 1, B L3). */
+/** SAM's tags of the run's own -outfmt value (the `own` choice, `formatChoices`), in its order. */
+const ownTags = computed(() => outfmtWords(choices.value.find((option) => option.own)?.value ?? '')?.tags ?? []);
+/** SAM's tags with `name` ticked or not (`tickedTags`): the run's own tags in their place in its value, others in the order ticked. */
 function toggleTag(name: string, ticked: boolean): void {
-  const tags = words.value?.tags ?? [];
-  change({ tags: ticked ? (tags.includes(name) ? tags : [...tags, name]) : tags.filter((tag) => tag !== name) });
+  change({ tags: tickedTags(words.value?.tags ?? [], name, ticked, ownTags.value) });
 }
 
 /** blast_formatter's description: the columns and tags it takes, and the command of a format not made yet. */

@@ -24,7 +24,8 @@ function keptChoice(run: RunView, output: RunOutput): FormatChoice {
 /**
  * The formats of a run, the run's own -outfmt value first: for a run that keeps its archive (`archiveOf`, a lost one
  * included: its formats say why they cannot be made), every format of its program, the own value in place of the number
- * that it is (an own `5` is not offered twice); for any other run (a failed run) the outputs that it kept.
+ * that it is (an own `5` is not offered twice); for any other run (a failed run, or a run whose engine wrote no archive:
+ * line WUX's D-33-1, 2026-12-09) the outputs that it kept.
  */
 export function formatChoices(run: RunView): readonly FormatChoice[] {
   if (archiveOf(run) === undefined) {

@@ -169,6 +169,17 @@ export function removedColumn(columns: readonly string[], at: number): readonly 
   return columns.filter((_, index) => index !== at);
 }
 
+/**
+ * SAM's tags `tags` with `name` ticked or not. The words of the run's own value (`own`, the tags of its -outfmt) keep their
+ * place in that value, so the tags that the run asked for, ticked again, give its own value, the output it wrote, served as
+ * written (own `17 SR SQ`: SR unticked and ticked again is `17 SR SQ`, not `17 SQ SR`); a tag that the run did not ask for
+ * goes after them, in the order ticked (PR #2072 review round 1 B L3, round 2 L3).
+ */
+export function tickedTags(tags: readonly string[], name: string, ticked: boolean, own: readonly string[]): readonly string[] {
+  const next = ticked ? (tags.includes(name) ? tags : [...tags, name]) : tags.filter((tag) => tag !== name);
+  return [...own.filter((tag) => next.includes(tag)), ...next.filter((tag) => !own.includes(tag))];
+}
+
 /** The -outfmt value of chosen words (`outfmtWords`): the number, then `delim=` and the columns, or SAM's tags. */
 export function outfmtValue(words: OutfmtWords): string {
   const delimiter = words.delimiter === '' ? [] : [`${DELIMITER_KEY}${words.delimiter}`];
@@ -244,7 +255,7 @@ export type ArchiveOutput = typeof CUSTOM_OUTPUT | typeof ARCHIVE_STREAM;
  * Where a run of `argv` keeps its archive, the BLAST archive (outfmt 11) from which the other formats are made: its own
  * output where the argv asks for -outfmt 11 (the engine writes it once), else the archive that every search writes
  * beside its outputs (stream 13, docs/web/abi_v2.md §5). The one rule of where the archive is: the data layer opens it
- * (`openRun`), the fake engine writes it by it, and `archiveOf` (application/results.ts) reads it by it.
+ * (`openRun`), the fake engine writes it by it, and `archiveOf` (application/run-kept.ts) reads it by it.
  */
 export function archiveOutput(argv: readonly string[]): ArchiveOutput {
   return outputNumber(argv, CUSTOM_OUTPUT) === ARCHIVE_FORMAT ? CUSTOM_OUTPUT : ARCHIVE_STREAM;

@@ -3347,6 +3347,49 @@ test('a made format: Download shows its progress, Cancel ends it, a second Downl
   expect(steps[1]![steps[1]!.indexOf('-outfmt') + 1]).toBe('17 SR SQ');
 });
 
+// PR #2072 review round 2 L3: a tag of the run's own -outfmt 17, unticked and ticked again, goes back to its place in the
+// run's own value, in either order: the output that the run wrote, served as written (one step on the Command: line).
+test("a tag of the run's own -outfmt 17, ticked again, gives the run's own output", async ({ page }) => {
+  test.skip(!ENGINE_WRITES_ARCHIVE, "Tags are offered for a run that keeps its archive: with the browser's engine after WUX-3 W1");
+  await openSearch(page);
+  const owns = ['17 SR SQ', '17 SQ SR'];
+  for (const [index, own] of owns.entries()) {
+    const run = index + 1;
+    if (run > 1) await page.getByTestId('tab-search').click();
+    await program(page, 'blastn');
+    await paste(page, 'query', `>q1 first query\n${A}\n`);
+    await paste(page, 'subject', `>s1 first subject\n${S1}\n`);
+    await openParameters(page);
+    await page.getByTestId('param-extra').fill(`-outfmt '${own}'`);
+    await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+    await submit(page);
+    await waitStatus(page, run, 'completed');
+  }
+  const output = page.getByTestId('result-output');
+  const notMade = page.getByTestId('outputs-not-made');
+  const outfmts = async () =>
+    ((await page.getByTestId('result-command').textContent()) ?? '')
+      .trim()
+      .split(' && ')
+      .map((step) => parseShellWords(step))
+      .map((words) => words[words.indexOf('-outfmt') + 1]);
+  for (const [index, own] of owns.entries()) {
+    const run = index + 1;
+    await chooseRun(page, run);
+    await page.getByTestId('results-view-outputs').click();
+    await expect(page.getByTestId('output-format')).toHaveValue('own');
+    await expect(output).toHaveAttribute('data-shown', `${run}:${own}`);
+    // The run's first tag: the one that, ticked again last, went after the other before this fix.
+    const tag = page.getByRole('group', { name: 'Tags' }).getByTestId(`output-tag-${own.split(' ')[1]}`);
+    await tag.uncheck();
+    await expect(notMade).toBeVisible();
+    await tag.check();
+    await expect(output).toHaveAttribute('data-shown', `${run}:${own}`);
+    await expect(notMade).toHaveCount(0);
+    await expect.poll(outfmts).toEqual([own]);
+  }
+});
+
 // On a phone's width, the output of a long -outfmt (fields, and one long delim= token) wraps in its tab, its command,
 // Download and "Download All": no horizontal scrolling (W10).
 test("the output of a long -outfmt fits a phone's width", async ({ page }) => {

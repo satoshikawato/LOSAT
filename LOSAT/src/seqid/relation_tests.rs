@@ -150,6 +150,26 @@ fn a_record_find_holds_the_queries_that_find_the_record_as_it_does() {
     );
     assert!(one("lcl|query_4").finds_as(&generated, find));
     assert!(!one("lcl|Query_3").finds_as(&generated, find));
+    // A weak find that the weak keys alone make (superset only: a `pir` accession that packs,
+    // which `weak_match_holds` refuses) holds its query as weakly, as a true weak find does.
+    let packed = reported("pir|AB12|", None);
+    let pir = QueryIndex::of_shown([(0, &id("pir||AB12"))]);
+    let find = QueryFinds::Index(&pir)
+        .record_found(&packed)
+        .expect("a find");
+    assert_eq!(
+        find,
+        RecordFound {
+            found: Found::Query {
+                item: 0,
+                weak: true
+            },
+            own: true
+        }
+    );
+    assert!(!weak_match_holds(&id("pir|AB12|"), &id("pir||AB12")));
+    assert!(one("pir||AB12").finds_as(&packed, find));
+    assert!(!one("pir||AB13").finds_as(&packed, find));
 }
 
 // The generated ids of queries read without `-parse_deflines` (`lcl|Query_N` in any letter case,

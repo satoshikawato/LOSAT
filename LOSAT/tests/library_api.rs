@@ -1671,6 +1671,64 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
     assert_eq!(error.to_string(), refusal.to_string(), "qid [6, 0, 7]");
 }
 
+/// Line RG-XT item X7-2h step 4: BLASTN's and TBLASTX's calls of several formats decide a
+/// database record found as a query (by its own id, `lcl|kco2`, or weakly, `pir||KCW91002`) format
+/// by format (`query_bioseq::per_format`), as the call of each format alone does: each format of
+/// BLASTN's `[0, 6, 7, 17]` and `[6, 7, 18]` and TBLASTX's `[0, 6, 7]` and `[5, 6]` writes the
+/// bytes of its call alone, which are the command line's (SAM but for its `@PG` command line).
+#[test]
+fn blastn_and_tblastx_calls_of_several_formats_decide_a_find_as_each_format_alone() {
+    let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
+    let cases: [(Program, &[&[&str]]); 2] = [
+        (
+            Program::Blastn,
+            &[&["0", "6", "7", "17"], &["6", "7", "18"]],
+        ),
+        (Program::Tblastx, &[&["0", "6", "7"], &["5", "6"]]),
+    ];
+    for (program, sets) in cases {
+        for query in [
+            "db_search/kb12c/qnn_own_lcl_2.fna",
+            "db_search/kb12c/qnn_weak_pir_2.fna",
+        ] {
+            let case = DatabaseCase {
+                program,
+                query,
+                db: "db_search/kb12c/kcn",
+                options,
+            };
+            let context = format!("{program} {query} -db {}", case.db);
+            let (_, records, search) = case.read();
+            let (db, query_name) = (engine_tests(case.db), engine_tests(case.query));
+            let inputs = Inputs::database(&records, &db).named(&query_name, "ignored");
+            let collect = |formats: &[&str]| {
+                run_collect(&search, inputs, formats)
+                    .unwrap_or_else(|error| panic!("{context} {formats:?}: {error}"))
+            };
+            for &formats in sets {
+                let outcome = collect(formats);
+                assert_eq!(
+                    outcome.reports.len(),
+                    formats.len(),
+                    "{context} {formats:?}"
+                );
+                for (report, &outfmt) in outcome.reports.iter().zip(formats) {
+                    let alone = collect(&[outfmt]).reports.remove(0).bytes;
+                    assert!(
+                        !alone.is_empty() && report.bytes == alone,
+                        "{context} {formats:?}: -outfmt {outfmt}\n--- api\n{}\n--- alone\n{}",
+                        String::from_utf8_lossy(&report.bytes),
+                        String::from_utf8_lossy(&alone)
+                    );
+                    if outfmt != "17" {
+                        assert!(alone == case.cli(outfmt), "{context} -outfmt {outfmt}: cli");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The variable that runs [`run_batches_later_batch_finds_child`] in its child process.
 const LATER_BATCH_CHILD: &str = "LOSAT_TEST_LATER_BATCH_CHILD";
 

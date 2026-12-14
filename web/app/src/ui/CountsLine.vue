@@ -6,7 +6,7 @@
 // Delete. Nothing is sent before "Download" is pressed. The rest waits behind "?"
 // (stop-describing-ui). A download that ends or fails is told to a screen reader, and a button that
 // leaves with the focus on it hands the focus to the taxonomy ID box (WA2-AX-04).
-import { computed, onBeforeUnmount, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, ref, watch } from 'vue';
 import type { CountsLoader } from '../application/counts';
 import { COUNTS_FILE, COUNTS_HOST } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
@@ -63,6 +63,7 @@ const offered = computed<Offer | undefined>(() => {
  * keeps that button's place, hidden, so that the sentence after it stays where it was; a line whose last answer had no
  * button there (a saved copy, a download) keeps none, and so does a new line, which has drawn no answer (after a page
  * load, or the first digit in an empty box): the button the answer brings then appears once (review r2 N2 of #2023).
+ * The line's height is kept the same way (keptHeight).
  */
 const lastOffered = ref<Offer | undefined>(undefined);
 watch(
@@ -74,6 +75,25 @@ watch(
 );
 /** The button drawn before the sentence: the state's own once looked up, else the kept place (or none while busy). */
 const button = computed<Offer | undefined>(() => (lookedUp.value ? offered.value : busy.value ? undefined : lastOffered.value));
+/**
+ * The height of the line's last drawn answer, as the browser lays it out (a ResizeObserver, where there is one). While
+ * the next ID is looked up the line keeps it as its least height, as it keeps the button's place: the look-up's words are
+ * shorter than an answer's, and where the answer wraps (at 390 px "Downloads wmasker.obinary for 96 from" and
+ * "ftp.ncbi.nlm.nih.gov" are two rows, the look-up's words one) the form below the line rose 21 px at each digit typed
+ * and fell back at its answer (round 3 of #2023, 2026-12-14). A new line has drawn no answer and keeps none.
+ */
+const lastHeight = ref<number | undefined>(undefined);
+const keptHeight = computed(() => (lookedUp.value || busy.value ? undefined : lastHeight.value));
+let sizes: ResizeObserver | undefined;
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined' || root.value === null) return;
+  // The content box, as min-height sets it.
+  sizes = new ResizeObserver(([entry]) => {
+    if (entry !== undefined && lookedUp.value) lastHeight.value = entry.contentRect.height;
+  });
+  sizes.observe(root.value);
+});
+onBeforeUnmount(() => sizes?.disconnect());
 /**
  * The inline link action after the sentence, if any; drives `<wbr>` and the button choice together. A download that was
  * stopped keeps its progress until it has read back what it saved, without Cancel: there is nothing left to cancel.
@@ -161,7 +181,7 @@ onUpdated(() => {
 </script>
 
 <template>
-  <div ref="root" class="counts-line" data-testid="counts-line">
+  <div ref="root" class="counts-line" data-testid="counts-line" :style="keptHeight === undefined ? undefined : { minHeight: `${keptHeight}px` }">
     <button
       v-if="button === 'download'"
       type="button"

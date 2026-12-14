@@ -248,6 +248,22 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
   expect(typed.slice(1).every((state) => state.place)).toBe(true);
   expect(typed.slice(2).map((state) => state.text)).toContain(LOOKING);
   expectSteady(typed.slice(1));
+  // At 390 px an answer's words wrap to two rows and the look-up's take one: the line keeps the height of its last answer
+  // while the next digit is looked up, so that the form below it does not rise and fall at each digit (round 3 of #2023).
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await field.fill('');
+  await expect(page.getByTestId('counts-line')).toHaveCount(0);
+  // IDs that this page has not looked up yet (an ID is looked up once).
+  await field.pressSequentially('1');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 1 from ftp.ncbi.nlm.nih.gov');
+  await page.evaluate(recordLine);
+  await field.pressSequentially('0090');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 10090 from ftp.ncbi.nlm.nih.gov');
+  const narrow = await lineStates(page);
+  expect(narrow.map((state) => state.text)).toContain(LOOKING);
+  expectSteady(narrow);
+  await page.setViewportSize(wide);
   await field.fill('562');
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
 

@@ -222,6 +222,14 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
   await expect(dialog).not.toBeVisible();
   await expect(page.getByTestId('tool-save-taxid-button')).toBeFocused();
 
+  // The dialog opens on Cancel, the choice that keeps the saved counts: Enter cancels too.
+  await page.getByTestId('tool-save-taxid-button').click();
+  await expect(dialog).toBeVisible();
+  await expect(page.getByTestId('replace-counts-cancel')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByTestId('tool-save-taxid-button')).toBeFocused();
+
   // Save again and confirm Replace.
   await page.getByTestId('tool-save-taxid-button').click();
   await expect(dialog).toBeVisible();
@@ -305,6 +313,8 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
   const convertOption = page.locator('[data-testid="wm-convert-select"] option[value="saved:562"]');
   await expect(convertOption).toHaveCount(1);
   await expect(convertOption).toContainText('windowmasker/562/wmasker.obinary (made in this browser,');
+  // With counts to pick, "Counts file" names the select.
+  await expect(page.getByTestId('wm-convert-select')).toHaveAccessibleName(/^Counts file\s*-in$/);
   expect(site.away).toEqual([]);
 });
 

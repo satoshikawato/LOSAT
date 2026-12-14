@@ -341,6 +341,25 @@ function writeSyntheticFasta(filePath: string, targetBytes: number): number {
 
 // --- UI behavior (runs in both FakeEngine and real engine builds) --------------------------
 
+// With no counts in the session or the browser there is no select: "Counts file" then names the
+// "Choose file…" button, and no label of the panel points to a control that is not there.
+test('with no counts to pick, "Counts file" names Choose file, and every label of the panel names a control', async ({ page }) => {
+  await openWindowMasker(page);
+  for (const [stage, prefix, flag] of [
+    ['convert', 'convert', '-in'],
+    ['mask', 'ustat', '-ustat'],
+  ] as const) {
+    await selectWmStage(page, stage);
+    await expect(page.getByTestId(`wm-${prefix}-select`)).toHaveCount(0);
+    await expect(page.getByTestId(`wm-${prefix}-choose`)).toHaveAccessibleName(new RegExp(`^Choose file… Counts file\\s*${flag}$`));
+    const orphans = await page
+      .getByTestId('wm-panel')
+      .locator('label[for]')
+      .evaluateAll((labels) => labels.map((label) => label.getAttribute('for')!).filter((id) => document.getElementById(id) === null));
+    expect(orphans, stage).toEqual([]);
+  }
+});
+
 test('WindowMasker tab: stages, -xmlhelp option filtering, -out default, BLASTN shortcut, duplicate refusal, and Back history', async ({
   page,
 }) => {

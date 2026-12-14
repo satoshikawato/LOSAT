@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { checked, described, openParameters, openSearch, openToolTab, pickRun, program, waitStatus } from './support/search';
+import { checked, described, openFiles, openParameters, openSearch, openToolTab, pickRun, program, waitStatus } from './support/search';
 import { test } from './support/test';
 
 const WIDTHS = [320, 330, 340, 350, 359, 360, 390, 768, 1280] as const;
@@ -419,3 +419,47 @@ test('at 320, 390 and 768 px the WindowMasker row checkbox shares a line with it
   await attachCountsFixture(page);
   await checkWmCheckboxAtNarrowWidths(page, 'BLASTN Counts file');
 });
+
+/** The boxes of the visible elements that `selector` matches. */
+async function targets(page: Page, selector: string): Promise<{ name: string; width: number; height: number }[]> {
+  return page.locator(selector).evaluateAll((elements) =>
+    elements
+      .map((element) => ({ element, box: element.getBoundingClientRect() }))
+      .filter(({ box }) => box.width > 0 && box.height > 0)
+      .map(({ element, box }) => ({ name: (element.textContent ?? '').trim().slice(0, 40), width: box.width, height: box.height })),
+  );
+}
+
+// WCAG 2.2 SC 2.5.8 (Target Size, Minimum): the "?" is a 24 px circle and the small text controls are
+// 24 px high at every width. Above 800 px the "?" was 20 px, and the source cards' "First lines" and
+// "Records" were as high as their text.
+for (const width of [390, 1280] as const) {
+  test(`at ${width} px each "?" is a 24 px circle and the small text controls are at least 24 px high`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openSearch(page);
+    // Two files: their cards' "First lines" and "Records", and the "Several query inputs" choice.
+    await openFiles(page, 'query', [
+      { name: 'q1.fa', text: '>q1\nACGTACGTACGTAAACCCGGGTTT\n' },
+      { name: 'q2.fa', text: '>q2\nACGTACGTACGTAAACCCGGGTTA\n' },
+    ]);
+    await openParameters(page);
+    const help = await targets(page, '.help-toggle');
+    expect(help.length).toBeGreaterThan(5);
+    for (const toggle of help) expect([toggle.width, toggle.height], toggle.name).toEqual([24, 24]);
+    const small = {
+      'button.link': await targets(page, 'button.link'),
+      '.mode label': await targets(page, '.mode label'),
+      '.subject-source-option': await targets(page, '.subject-source-option'),
+      'details > summary': await targets(page, 'details > summary'),
+    };
+    for (const [selector, found] of Object.entries(small)) {
+      expect(found.length, selector).toBeGreaterThan(0);
+      for (const target of found) expect(target.height, `${selector} ${target.name}`).toBeGreaterThanOrEqual(24);
+    }
+    await openToolTab(page, 'blast-formatter');
+    const formatArchive = await targets(page, '[data-testid="bf-panel"] .bf-radio-option');
+    expect(formatArchive.length).toBe(3);
+    for (const option of formatArchive) expect(option.height, option.name).toBeGreaterThanOrEqual(24);
+    for (const toggle of await targets(page, '[data-testid="bf-panel"] .help-toggle')) expect([toggle.width, toggle.height], toggle.name).toEqual([24, 24]);
+  });
+}

@@ -176,6 +176,15 @@ async function assertLayoutAndHelpTips(page: Page, viewport: { width: number; he
   expect(report.orphanedTips, `orphaned ? help tips at ${viewport.width}px`).toEqual([]);
 }
 
+// The pasted archive is shown in the monospace face of the page's other code (`--mono` was not
+// defined, so the box took the page's Inter).
+test('a pasted ASN.1 archive is shown in a monospace face', async ({ page }) => {
+  await openFormatArchive(page);
+  await page.getByTestId('bf-source-paste').check();
+  const family = await page.getByTestId('bf-archive-paste').evaluate((element) => getComputedStyle(element).fontFamily);
+  expect(family).toMatch(/^ui-monospace,/);
+});
+
 test('Format Archive tab layout, -xmlhelp options, responsive viewports and -rid refusal', async ({ page }) => {
   const external = trackNet(page);
   await openFormatArchive(page);

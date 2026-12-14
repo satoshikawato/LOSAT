@@ -12,6 +12,7 @@ import { COMPOSITION_MODES, MATRICES, PROTEIN_GAP_COSTS, PROTEIN_WORD_SIZES } fr
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
 import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
+import { accent, expectAccent, rgba } from './support/colour';
 import { focused } from './support/live';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
@@ -320,6 +321,40 @@ test('cancel a running search; the next one runs', async ({ page }) => {
   await chooseRun(page, 2);
   await page.getByTestId('results-view-details').click();
   await expect(page.getByTestId('run-record')).toHaveAttribute('data-subject-retained', 'false');
+});
+
+// Numbers shown in columns or that change in place keep the width of each figure (tabular figures):
+// the records' lengths line up, and the Example line's sizes do not shift.
+test("the records' lengths and the Example line use figures of one width", async ({ page }) => {
+  await openFiles(page, 'query', [{ name: 'q.fa', text: '>q1\nACGT\n>q2\nACGTACGTACGT\n' }]);
+  await showRecords(page, 'query');
+  for (const element of [page.getByTestId('example-line'), page.getByTestId('query-source-0').locator('.record-length').first()]) {
+    expect(await element.evaluate((node) => getComputedStyle(node).fontVariantNumeric)).toBe('tabular-nums');
+  }
+});
+
+// The bar has a 1 px frame and the selection is drawn inside it: the pointer is measured inside the
+// frame too, so the selection starts under the pointer (it began about 1 px to the right of it).
+test("a drag on the region bar starts the selection under the pointer, in the accent colour", async ({ page }) => {
+  await program(page, 'blastn');
+  await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTT\n');
+  await paste(page, 'subject', `>s1\n${'ACGTACGTAC'.repeat(1000)}\n`);
+  const bar = page.getByTestId('subject-region-bar');
+  await bar.scrollIntoViewIfNeeded();
+  const inner = await bar.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return { left: box.left + element.clientLeft, width: element.clientWidth, y: box.top + box.height / 2 };
+  });
+  const from = inner.left + 3;
+  await page.mouse.move(from, inner.y);
+  await page.mouse.down();
+  await page.mouse.move(from + inner.width / 2, inner.y, { steps: 5 });
+  await page.mouse.up();
+  const selection = bar.locator('.region-selection');
+  const left = await selection.evaluate((element) => element.getBoundingClientRect().left);
+  expect(Math.abs(left - from)).toBeLessThanOrEqual(0.5);
+  const fill = await selection.evaluate((element) => getComputedStyle(element).backgroundColor);
+  expectAccent(await rgba(page, fill), await accent(page), 0.4, 'selection');
 });
 
 test('the region of a role with one record: the drag, the fields, the limits and the argv', async ({ page }) => {

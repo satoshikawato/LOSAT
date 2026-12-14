@@ -8,6 +8,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { accent, expectAccent, rgba } from './support/colour';
 import { focused } from './support/live';
 import { chooseRun, openParameters, openSearch, paste, program, submit, waitStatus } from './support/search';
 
@@ -434,4 +435,67 @@ test('in forced colours, the selected mode, tabs and rows are marked in the syst
   const blastn = await marks(mode('blastn'));
   expect(blastn.fill).not.toBe(highlight);
   expect(blastn.top).not.toBe(highlight);
+  // The "?" keeps a frame of the text colour (forced colours take its accent fill away).
+  const text = await systemColour(page, 'CanvasText');
+  const frames = await page
+    .locator('.help-toggle')
+    .evaluateAll((elements) => elements.filter((element) => element.getClientRects().length > 0).map((element) => `${getComputedStyle(element).borderTopStyle} ${getComputedStyle(element).borderTopColor}`));
+  expect(frames.length).toBeGreaterThan(0);
+  expect(new Set(frames)).toEqual(new Set([`solid ${text}`]));
+});
+
+test("in forced colours, the Graphic Summary's score key keeps the colours of its bars", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await threeSubjects(page);
+  const swatches = page.getByTestId('graphic-summary').locator('.graphic-swatch');
+  expect(await swatches.count()).toBeGreaterThan(0);
+  for (const adjust of await swatches.evaluateAll((elements) => elements.map((element) => getComputedStyle(element).forcedColorAdjust))) expect(adjust).toBe('none');
+});
+
+/** The transition durations of the visible elements that `selector` matches. */
+async function transitionDurations(page: Page, selector: string): Promise<string[]> {
+  return page
+    .locator(selector)
+    .evaluateAll((elements) => elements.filter((element) => element.getClientRects().length > 0).map((element) => getComputedStyle(element).transitionDuration));
+}
+
+// Reduced motion (WCAG 2.3.3): no control or row fades or moves. The rule is the last of styles.css, so
+// it also wins over the rules of the same weight that give the drop zones and the rows their own
+// transitions.
+test('with reduced motion, the controls, the drop zones and the rows have no transitions', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await threeSubjects(page);
+  const still = /^0s(, 0s)*$/;
+  for (const selector of ['.table-row', 'button']) {
+    const durations = await transitionDurations(page, selector);
+    expect(durations.length, selector).toBeGreaterThan(0);
+    for (const duration of durations) expect(duration, selector).toMatch(still);
+  }
+  await page.getByTestId('tab-search').click();
+  for (const selector of ['.dropzone', 'textarea', 'select', "input[type='text']", 'button']) {
+    const durations = await transitionDurations(page, selector);
+    expect(durations.length, selector).toBeGreaterThan(0);
+    for (const duration of durations) expect(duration, selector).toMatch(still);
+  }
+  // Without the preference, the same controls keep their transitions.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const selector of ['.dropzone', 'textarea']) for (const duration of await transitionDurations(page, selector)) expect(duration, selector).not.toMatch(still);
+});
+
+test('the page asks for light form controls and scroll bars, whatever the system\'s colour scheme', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await openSearch(page);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light');
+});
+
+// The focus ring of a text box and the Run button's shadow are mixed from the accent, so they follow it.
+test('the focus ring of a text box and the shadow of Run are drawn in the accent colour', async ({ page }) => {
+  await openSearch(page);
+  const accentColour = await accent(page);
+  await page.getByTestId('job-title').focus();
+  await transitionsEnded(page);
+  const shadowColour = (testid: string) =>
+    page.getByTestId(testid).evaluate((element) => getComputedStyle(element).boxShadow.match(/(rgba?|color)\([^)]*\)/)![0]);
+  expectAccent(await rgba(page, await shadowColour('job-title')), accentColour, 0.25, 'focus ring');
+  expectAccent(await rgba(page, await shadowColour('run-losat')), accentColour, 0.3, 'Run');
 });

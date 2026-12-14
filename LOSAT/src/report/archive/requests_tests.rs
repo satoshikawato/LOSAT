@@ -228,3 +228,37 @@ fn a_cut_first_query_gives_the_required_interval() {
     let cut_required = requests.with_batch(&cut_queries, Some(cut), |r| r.required);
     assert_eq!(cut_required, Some((4, 6)));
 }
+
+/// `with_found` keeps the found queries' Bioseqs of the records the scope finds (the query's own
+/// molecule, no interval), by subject index; a number that names no query is skipped, and a run
+/// with no find holds none (no allocation).
+#[test]
+fn the_found_queries_bioseqs_stand_by_subject_index() {
+    let subjects = [
+        FastaRecord::new("Subject_1", b"s0", b"MKV"),
+        FastaRecord::new("Subject_2", b"s1", b"MKA"),
+    ];
+    let queries = [
+        FastaRecord::new("Query_1", b"q0", b"MKT"),
+        FastaRecord::new("Query_2", b"q1", b"MKG"),
+    ];
+    let none = RunRequests::new(PROTEIN, Some(&subjects[..]));
+    none.with_batch(&queries[..1], None, |request| {
+        assert!(request.found_subjects.is_empty());
+    });
+    let found = RunRequests::new(PROTEIN, Some(&subjects[..]))
+        .with_found(&[(0, 1), (1, 7)], |item| queries.get(item));
+    for batch in [&queries[..1], &queries[..2]] {
+        found.with_batch(batch, None, |request| {
+            let [(subject, bioseq)] = request.found_subjects else {
+                panic!("{} found", request.found_subjects.len());
+            };
+            assert_eq!(
+                (*subject, bioseq.title, bioseq.letters),
+                (0, &b"q1"[..], &b"MKG"[..])
+            );
+            assert!(bioseq.seq_loc.is_none() && bioseq.protein);
+            assert_eq!(request.subjects.len(), 2);
+        });
+    }
+}

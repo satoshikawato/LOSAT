@@ -80,6 +80,10 @@ pub struct RequestInputs<'a> {
     /// subject, as NCBI's archive writer finds them in its scope (`db_subject::archive_listed`);
     /// `ArchiveListing::own`: each its own, as the search strategy lists them.
     pub listed_subjects: &'a crate::report::db_subject::ArchiveListing,
+    /// The subjects (indices of `subjects`, ascending) that NCBI's scope finds as a query: the
+    /// archive writes that query's Bioseq in the place of the Bioseq it lists for them
+    /// (`write_subject`); empty (the usual run) when no subject is found.
+    pub found_subjects: &'a [(u32, BioseqInput<'a>)],
     /// `RequiredStart` and `RequiredEnd` (0-based) of a `-query_loc` that is not the first
     /// query's whole length.
     pub required: Option<(i32, i32)>,
@@ -594,7 +598,20 @@ impl RequestSource for BatchRequest<'_> {
     /// A subject of the command line (`BioseqInput`), whose parts do not nest.
     fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize, _: &mut dyn FnMut(&mut E)) {
         let listed = self.batch.listed_subjects.listed(index);
-        write_bioseq(enc, &self.batch.subjects[listed]);
+        let found = self.batch.found_subjects;
+        // The record that the archive lists is the one NCBI's scope finds by its id: where that
+        // is a query, the query's Bioseq stands in the slot (`RunRequests::with_found`).
+        let query = if found.is_empty() {
+            None
+        } else {
+            found
+                .binary_search_by_key(&(listed as u32), |&(subject, _)| subject)
+                .ok()
+        };
+        match query {
+            Some(at) => write_bioseq(enc, &found[at].1),
+            None => write_bioseq(enc, &self.batch.subjects[listed]),
+        }
     }
 
     /// The command line's parameters with what the handle holds (`sets`), applied onto them as
@@ -813,6 +830,7 @@ pub(super) fn encode_strategy_request(
         // The strategy's subjects are the subject factory's records as read: each its own.
         let batch = &RequestInputs {
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+            found_subjects: &[],
             ..*batch
         };
         let source = BatchRequest {

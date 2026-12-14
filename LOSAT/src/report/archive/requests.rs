@@ -125,7 +125,8 @@ pub(crate) struct RequestPolicy {
 
 /// The requests of a run's query batches (or of the batches of one call that writes their
 /// archives): the policy, the `-subject` records as the Bioseqs that every request holds (made
-/// once; `None` for `-db`), the record that the archive lists in each one's place (`with_listing`)
+/// once; `None` for `-db`), the record that the archive lists in each one's place (`with_listing`),
+/// the found queries' Bioseqs in the places of the records the scope finds as queries (`with_found`)
 /// and the PSSM of a PSSM query (`with_pssm_query`).
 pub(crate) struct RunRequests<'a> {
     policy: RequestPolicy,
@@ -133,6 +134,10 @@ pub(crate) struct RunRequests<'a> {
     /// The run's `db_subject::archive_listed` of the `-subject` records, which the archive writes
     /// (`with_listing`); each record its own for the search strategy and for `-db`.
     listed: &'a crate::report::db_subject::ArchiveListing,
+    /// The found queries' Bioseqs for the archive's slots of the `-subject` records that the scope
+    /// finds as a query (`with_found`): the found records only, by subject index ascending; empty
+    /// (no allocation) in an ordinary run.
+    found: Vec<(u32, BioseqInput<'a>)>,
     /// The PSSM that every request holds in place of the batch's queries (`with_pssm_query`).
     pssm: Option<Arc<PssmWithParameters>>,
 }
@@ -144,6 +149,7 @@ impl<'a> RunRequests<'a> {
         RunRequests {
             policy,
             listed: crate::report::db_subject::ArchiveListing::own(),
+            found: Vec::new(),
             subjects: subjects
                 .unwrap_or_default()
                 .iter()
@@ -163,6 +169,35 @@ impl<'a> RunRequests<'a> {
         listing: &'a crate::report::db_subject::ArchiveListing,
     ) -> Self {
         self.listed = listing;
+        self
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+    /// The requests of the archive of a run whose `-subject` records the scope finds as queries
+    /// (`archived`: `SubjectFinds::archived`, resolved for the run's first batch): the archive
+    /// writes the found query's Bioseq in each such record's place, as NCBI's scope gives it for
+    /// the record's id. `query(item)` is the record of the query numbered `item` in the batch's scope (it
+    /// outlives the requests); its Bioseq has the query's own molecule and no `-query_loc`
+    /// interval. Every batch's archive of the run lists the same ones.
+    #[cfg_attr(not(test), allow(dead_code))] // the programs' archives call it from X7-6c step 2
+    pub(crate) fn with_found<R: RequestRecord + 'a>(
+        mut self,
+        archived: &[(u32, usize)],
+        query: impl Fn(usize) -> Option<&'a R>,
+    ) -> Self {
+        self.found = archived
+            .iter()
+            .filter_map(|&(subject, item)| {
+                let record = query(item)?;
+                Some((
+                    subject,
+                    BioseqInput {
+                        seq_loc: None,
+                        ..record.bioseq(self.policy.query_protein)
+                    },
+                ))
+            })
+            .collect();
         self
     }
 
@@ -192,6 +227,7 @@ impl<'a> RunRequests<'a> {
                 queries: RequestQueries::Pssm(pssm),
                 subjects: &self.subjects,
                 listed_subjects: self.listed,
+                found_subjects: &self.found,
                 required: None,
                 lcase_masks: &[],
             });
@@ -224,6 +260,7 @@ impl<'a> RunRequests<'a> {
             queries: RequestQueries::Bioseqs(&query_inputs),
             subjects: &self.subjects,
             listed_subjects: self.listed,
+            found_subjects: &self.found,
             required,
             lcase_masks: &lcase_masks,
         })

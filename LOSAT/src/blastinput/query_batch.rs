@@ -1154,6 +1154,11 @@ pub(crate) struct SubjectFinds {
     /// run's first batch's): the queries whose letters a report reads in a record's place
     /// (`queries`).
     queries: Vec<usize>,
+    /// The finds whose query's Bioseq the run's `-subject` archive writes in the record's place
+    /// (`archived`): the record's subject index (ascending) and the query's number, the finds of
+    /// one query by the Seq-align id that NCBI surely takes. Empty (no allocation) in an ordinary
+    /// run and where the archive writes no find.
+    archived: Vec<(u32, usize)>,
 }
 
 impl SubjectFinds {
@@ -1168,7 +1173,10 @@ impl SubjectFinds {
     ///    sequence (`relation::mapper_synonyms` of their Seq-align ids, as
     ///    `serial::seqalign::subject_remap_stop`): NCBI stops with `eBadAlignment` in every format;
     /// 2. a find by the Seq-align id where the run writes the `-subject` archive
-    ///    (`FoundWriter::SubjectArchive`), in which NCBI writes the found query's Bioseq;
+    ///    (`FoundWriter::SubjectArchive`), in which NCBI writes the found query's Bioseq: unless
+    ///    the program's archive writes it (`FoundWriters::finds_of`, no PSSM made of the found
+    ///    query's letters) and the find is of one numbered query that NCBI's exact rule surely
+    ///    takes (`query_bioseq::holder_taken`), which `archived` keeps;
     /// 3. where a pairwise or query-anchored report of the run does not write such a find: a find
     ///    by the Seq-align id that it refuses (`FoundWriters::finds_of`), a find by the display id
     ///    whose title it does not write (`FoundWriters::describes_found`).
@@ -1214,6 +1222,8 @@ impl SubjectFinds {
             matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
         };
         let archive = reports(&|writer| matches!(writer, FoundWriter::SubjectArchive));
+        let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All
+            && !writers.search_reads.reads();
         let refuses_own = reports(&|writer| {
             pairwise(writer) && writers.finds_of(writer) == WrittenFinds::Refused
         });
@@ -1261,13 +1271,24 @@ impl SubjectFinds {
             }
             .unwrap_or(&ids[met])
             .clone();
+            // An archive that writes the find (`archived`): one numbered query, taken by NCBI's
+            // exact rule.
+            let archived = own
+                && archive
+                && writes_archive
+                && item.is_some()
+                && crate::report::query_bioseq::holder_taken(
+                    found.is_some_and(|find| find.found.weak()),
+                    subject.alignment_id(),
+                    query,
+                );
             let refused = unseen
                 || item.is_some_and(|item| item >= read.start)
                 || (mapper
                     && query.is_some_and(|query| {
                         crate::seqid::relation::mapper_synonyms(subject.alignment_id(), &query.best)
                     }))
-                || (own && (archive || refuses_own))
+                || (own && ((archive && !archived) || refuses_own))
                 || (!own && refuses_display);
             if refused {
                 // A find of several queries or of none numbered is the first query's; of one
@@ -1285,6 +1306,9 @@ impl SubjectFinds {
             resolved.finds.push(index);
             resolved.named.push(named);
             resolved.queries.extend(item);
+            if let Some(item) = item.filter(|_| archived) {
+                resolved.archived.push((index, item));
+            }
         }
         match refusal {
             None => Ok(resolved),
@@ -1309,6 +1333,13 @@ impl SubjectFinds {
         &self.queries
     }
 
+    /// The finds whose found query's Bioseq the `-subject` archive writes in the record's place:
+    /// (the record's subject index, ascending; the query's number in the batch's scope).
+    #[cfg_attr(not(test), allow(dead_code))] // read by `RunRequests::with_found` from X7-6c step 2
+    pub(crate) fn archived(&self) -> &[(u32, usize)] {
+        &self.archived
+    }
+
     /// The Seq-id that LOSAT's refusals of the found record `subject` (its subject index) name
     /// (`report::query_bioseq::Named::Record`); `None` for a record not found.
     pub(crate) fn named(&self, subject: u32) -> Option<&crate::seqid::ParsedSeqId> {
@@ -1329,6 +1360,7 @@ impl SubjectFinds {
                 finds: vec![0],
                 named: vec![named.clone()],
                 queries: Vec::new(),
+                archived: Vec::new(),
             },
             None => Self::default(),
         }

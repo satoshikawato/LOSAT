@@ -619,6 +619,7 @@ fn an_archive_of_a_dbsize_of_minus_two_to_the_63_writes_its_digits() {
                 queries: writer::RequestQueries::Bioseqs(&[]),
                 subjects: &[],
                 listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+                found_subjects: &[],
                 required: None,
                 lcase_masks: &[],
             },
@@ -757,6 +758,7 @@ fn the_posts_of_an_archive_s_replaced_bytes_are_dropped_after_it_or_kept_where_i
             queries: writer::RequestQueries::Bioseqs(&queries),
             subjects: &[],
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+            found_subjects: &[],
             required: None,
             lcase_masks: &[],
         },
@@ -870,6 +872,7 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
             queries: writer::RequestQueries::Bioseqs(&queries),
             subjects: &[],
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+            found_subjects: &[],
             required: None,
             lcase_masks: &[],
         },
@@ -1004,6 +1007,7 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
             queries: writer::RequestQueries::Bioseqs(&queries),
             subjects: &[],
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+            found_subjects: &[],
             required: None,
             lcase_masks: &[],
         },
@@ -1127,6 +1131,7 @@ fn a_psiblast_round_writes_its_step_and_composition_mode() {
                 queries: writer::RequestQueries::Bioseqs(&[]),
                 subjects: &[],
                 listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+                found_subjects: &[],
                 required: None,
                 lcase_masks: &[],
             },
@@ -1201,6 +1206,7 @@ fn a_later_deltablast_round_leaves_the_messages_for_the_error_archive() {
                 queries: writer::RequestQueries::Bioseqs(&[]),
                 subjects: &[],
                 listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+                found_subjects: &[],
                 required: None,
                 lcase_masks: &[],
             },
@@ -1548,6 +1554,7 @@ fn a_failed_write_of_a_round_s_archive_passes_its_bytes_in_small_steps() {
             queries: writer::RequestQueries::Bioseqs(&[]),
             subjects: &[],
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+            found_subjects: &[],
             required: None,
             lcase_masks: &[],
         },
@@ -1604,4 +1611,93 @@ fn a_failed_write_of_a_round_s_archive_passes_its_bytes_in_small_steps() {
     assert!(archive.len() > 4 * bound, "{} bytes", archive.len());
     assert!(aligns.most <= bound, "held {} > {bound}", aligns.most);
     assert!(pass.most <= bound, "the pass held {} > {bound}", pass.most);
+}
+
+/// The archive of a `-subject` search writes the Bioseq of every subject record in its slot, and
+/// where the scope finds a record as a query (`RunRequests::with_found`) that query's Bioseq in
+/// that slot (line RG-XT item X7-6c); with none found the archive is the one of the records' own,
+/// byte for byte, in every batch of the run.
+#[test]
+fn a_found_subject_slot_holds_the_found_querys_bioseq() {
+    use crate::blastinput::fasta_reader::FastaRecord;
+    use crate::report::archive::requests::{RequestPolicy, RunRequests};
+    let policy = RequestPolicy {
+        query_protein: true,
+        subject_protein: true,
+        lcase: None,
+    };
+    let subjects = [
+        FastaRecord::new("Subject_1", b"sub zero", b"MKVL"),
+        FastaRecord::new("Subject_2", b"sub one", b"MKVA"),
+        FastaRecord::new("Subject_3", b"sub two", b"MKVG"),
+    ];
+    let queries = [
+        FastaRecord::new("Query_1", b"query zero", b"MKVA"),
+        FastaRecord::new("Query_2", b"query one", b"MKVT"),
+    ];
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "blastp",
+            service: "plain",
+            algorithm: Vec::new(),
+            database: None,
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    struct NoAligns;
+    impl AlignSource for NoAligns {
+        fn write<E: crate::report::serial::encoder::Encoder>(
+            &mut self,
+            _enc: &mut E,
+            _flush: &mut dyn FnMut(&mut E),
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    let written = |requests: &RunRequests<'_>, batch: &[FastaRecord]| {
+        requests.with_batch(batch, None, |request| {
+            let batch = BatchArchive {
+                request: *request,
+                masks: &[],
+                ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
+                search_space: 0,
+                length_adjustment: 0,
+                searched_space: None,
+                round: None,
+            };
+            let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
+            write_archive(&handle, &batch, &mut NoAligns, &mut sink, &mut diagnostics).unwrap();
+            String::from_utf8(sink).unwrap()
+        })
+    };
+    let own = written(
+        &RunRequests::new(policy, Some(&subjects[..])),
+        &queries[..1],
+    );
+    for title in ["sub zero", "sub one", "sub two"] {
+        assert!(own.contains(title), "{own}");
+    }
+    // Record 1 is found as the second query: its slot holds that query, the others their own;
+    // the query's slot among the queries is untouched, and a later batch's archive lists it too.
+    let found = RunRequests::new(policy, Some(&subjects[..]))
+        .with_found(&[(1, 1)], |item| queries.get(item));
+    for batch in [&queries[..1], &queries[..2]] {
+        let text = written(&found, batch);
+        let at = |title: &str| {
+            text.find(title)
+                .unwrap_or_else(|| panic!("{title}: {text}"))
+        };
+        assert!(!text.contains("sub one"), "{text}");
+        assert!(
+            text[at("sub zero")..at("sub two")].contains("query one"),
+            "{text}"
+        );
+    }
+    // No find: the archive is the records' own.
+    let none =
+        RunRequests::new(policy, Some(&subjects[..])).with_found(&[], |item| queries.get(item));
+    assert_eq!(written(&none, &queries[..1]), own);
 }

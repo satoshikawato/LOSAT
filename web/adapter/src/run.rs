@@ -3527,6 +3527,29 @@ mod tests {
             if rounds {
                 stderr.extend_from_slice(ncbi_in_losat_words(ARCHIVE_ROUND_2_ERR).as_bytes());
             }
+            // A title with a byte that is not ASCII: NCBI's archive writes it and posts its
+            // `Bad char`, which the archive adds to stream 3 (D-W1a-4): the standard error of the
+            // CLI's `-outfmt 11` of the argv, whose 0, 6 and 7 add nothing here (no frozen NCBI
+            // `-outfmt 11` of these inputs; the bytes that are not UTF-8 compared as bytes).
+            let undecodable = [&query, &subject].iter().any(|bytes| {
+                bytes
+                    .split(|b| *b == b'\n')
+                    .any(|line| line.starts_with(b">") && !line.is_ascii())
+            });
+            if undecodable {
+                let mut own_11 = words.clone();
+                let at = own_11.iter().position(|word| *word == "-outfmt").unwrap();
+                own_11[at + 1] = "11";
+                let own_11 = try_registered_streams(&own_11, &query, &subject)
+                    .unwrap_or_else(|error| panic!("{id}: -outfmt 11: {error}"));
+                let post = own_11.get(&STREAM_DIAGNOSTICS).cloned().unwrap_or_default();
+                assert!(
+                    post.starts_with(b"Error: (803.7) ["),
+                    "{id}: {}",
+                    text(&post)
+                );
+                stderr.extend_from_slice(&post);
+            }
             assert_eq!(
                 discarded(&streams).contains(&STREAM_ARCHIVE),
                 rounds,
@@ -3536,7 +3559,12 @@ mod tests {
                 .get(&STREAM_DIAGNOSTICS)
                 .cloned()
                 .unwrap_or_default();
-            assert_eq!(text(&diagnostics), text(&stderr), "{id}: stream 3");
+            assert!(
+                diagnostics == stderr,
+                "{id}: stream 3\n{}\nexpected\n{}",
+                text(&diagnostics),
+                text(&stderr)
+            );
             let frozen = outfmt_0
                 .get(&argv[..argv.len() - 2])
                 .filter(|_| outfmt != "0");

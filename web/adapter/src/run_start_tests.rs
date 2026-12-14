@@ -124,6 +124,11 @@ fn stream_text(streams: &BTreeMap<u32, Vec<u8>>, stream: u32) -> String {
     String::from_utf8(streams.get(&stream).cloned().unwrap_or_default()).unwrap()
 }
 
+/// Bytes as text, so that a failed comparison prints readable text.
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 /// The files of the run (`STREAM_RUN_FILES`), by name, or `None` when the run gave none.
 fn run_files(streams: &BTreeMap<u32, Vec<u8>>) -> Option<Vec<(String, String)>> {
     streams.get(&STREAM_RUN_FILES).map(|archive| {
@@ -152,7 +157,16 @@ fn messages_place(streams: &BTreeMap<u32, Vec<u8>>) -> Option<u32> {
 /// Where `text` is in the run's `streams`: on stream 3, in the file of `-logfile` (stream 8), or
 /// nowhere (`PLACE_NOWHERE`); never in both.
 fn place_of(streams: &BTreeMap<u32, Vec<u8>>, text: &str) -> u32 {
-    let on_3 = stream_text(streams, STREAM_DIAGNOSTICS).contains(text);
+    let holds = |bytes: &[u8]| {
+        bytes
+            .windows(text.len())
+            .any(|piece| piece == text.as_bytes())
+    };
+    // Stream 3 as bytes: it may hold the bytes of a title that are not UTF-8 (NCBI's post of the
+    // archive's `Bad char`).
+    let on_3 = streams
+        .get(&STREAM_DIAGNOSTICS)
+        .is_some_and(|bytes| holds(bytes));
     let in_file =
         run_files(streams).is_some_and(|files| files.iter().any(|(_, bytes)| bytes.contains(text)));
     match (on_3, in_file) {
@@ -2446,7 +2460,40 @@ fn the_error_of_an_output_that_fails_alone_is_where_its_signal_says() {
                 [(6, STREAM_DIAGNOSTICS), (7, STREAM_DIAGNOSTICS)],
                 "{label}"
             );
-            let on_3 = stream_text(&streams, STREAM_DIAGNOSTICS);
+            // The archive (stream 13) of the title: NCBI's archive writes it and posts its
+            // `Bad char` (the CLI's `-outfmt 11` of the argv, the first part of its standard error,
+            // before the tabular formats' refusal), which is what the archive adds to the standard
+            // error of the run: after the rest of stream 3, as what 6 and 7 add, also where the
+            // run's messages go to the file of `-logfile`, and nowhere where they go nowhere (line
+            // WUX's WUX-3 W1a, D-42-1 and D-W1a-4, 2026-12-15).
+            let (result, own_11) = run_on(&[&words[..], &["-outfmt", "11"]].concat(), &query, &bad);
+            result.unwrap();
+            let own_11 = own_11.get(&STREAM_DIAGNOSTICS).cloned().unwrap_or_default();
+            let cut = own_11
+                .windows(refusal.len())
+                .position(|piece| piece == refusal.as_bytes())
+                .unwrap();
+            let post = &own_11[..cut - "Error: ".len()];
+            assert!(
+                post.starts_with(b"Error: (803.7) ["),
+                "{label}: {}",
+                text(post)
+            );
+            assert!(streams
+                .get(&STREAM_ARCHIVE)
+                .is_some_and(|archive| !archive.is_empty()));
+            let mut on_3 = streams
+                .get(&STREAM_DIAGNOSTICS)
+                .cloned()
+                .unwrap_or_default();
+            match messages {
+                PLACE_NOWHERE => assert!(!on_3.ends_with(post), "{label}"),
+                _ => {
+                    assert!(on_3.ends_with(post), "{label}: {}", text(&on_3));
+                    on_3.truncate(on_3.len() - post.len());
+                }
+            }
+            let on_3 = String::from_utf8(on_3).unwrap();
             assert_eq!(on_3.matches(refusal).count(), 1, "{label}");
             // Where the run's messages go elsewhere, stream 3 holds the refusal alone.
             if messages_place(&streams) != Some(STREAM_DIAGNOSTICS) {
@@ -2674,5 +2721,113 @@ fn range_recorder_faults_when_hit_list_count_mismatches_parts() {
     assert_eq!(
         extra.fault.as_deref(),
         Some("3 hit lists for 1 parts of the search")
+    );
+}
+
+/// The streams of `words` on `query` and `subject`, and those of the same argv with its own
+/// `-outfmt 11` (the CLI's `losat <argv> -outfmt 11`, whose archive is stream 4).
+type Pair = (BTreeMap<u32, Vec<u8>>, BTreeMap<u32, Vec<u8>>);
+fn with_own_11(words: &[&str], query: &[u8], subject: &[u8]) -> (Pair, Result<(), String>) {
+    let (result, streams) = run_on(words, query, subject);
+    result.unwrap();
+    let own_11 = [words, &["-outfmt", "11"][..]].concat();
+    let (result, cli) = run_on(&own_11, query, subject);
+    assert!(
+        !cli.contains_key(&STREAM_ARCHIVE),
+        "{own_11:?}: its archive is stream 4"
+    );
+    ((streams, cli), result)
+}
+
+/// Asserts that the archive of `words` (stream 13) is the CLI's `-outfmt 11` of the argv, byte
+/// for byte, and returns both runs' streams.
+fn archive_is_the_cli_s(words: &[&str], query: &[u8], subject: &[u8]) -> Pair {
+    let ((streams, cli), result) = with_own_11(words, query, subject);
+    result.unwrap();
+    let archive = streams.get(&STREAM_ARCHIVE).cloned().unwrap_or_default();
+    assert!(archive.starts_with(b"Blast4-archive ::= {"), "{words:?}");
+    assert!(
+        cli.get(&4) == Some(&archive),
+        "{words:?}\n{}",
+        text(&archive)
+    );
+    (streams, cli)
+}
+
+// Line WUX's WUX-3 W1a (DESIGN §7 Adapter): every run that searches writes one archive (stream 13),
+// the CLI's `losat <argv> -outfmt 11`: the same argv's stream 4 with its own `-outfmt 11`, byte for
+// byte, for each program, with `-num_alignments 3` (blastp: the archive in the search of 6 and 7,
+// no search of its own), with the options of format 0 whose warnings the archive saves among its
+// messages (`-line_length`, `-sorthits`, `-sorthsps`), and for psiblast's rounds.
+#[test]
+fn the_archive_of_a_run_is_the_cli_s_outfmt_11_of_its_argv() {
+    for (program, query, subject) in SEARCHES {
+        archive_is_the_cli_s(&argv(program, &[]), &input(query), &input(subject));
+    }
+    let (query, subject) = (input("arch_bp_q.faa"), input("arch_bp_s.faa"));
+    let searches = |words: &[&str]| {
+        let (program, command, requested) = parse_run(words).unwrap();
+        search_groups(&outputs(program, &requested), &command).len()
+    };
+    let three = argv("blastp", &["-num_alignments", "3"]);
+    assert_eq!(
+        searches(&three),
+        2,
+        "{three:?}: 0, then 6, 7 and the archive"
+    );
+    archive_is_the_cli_s(&three, &query, &subject);
+    for option in [
+        ["-line_length", "80"],
+        ["-sorthits", "1"],
+        ["-sorthsps", "1"],
+    ] {
+        let words = argv("blastp", &option);
+        let (_, cli) = archive_is_the_cli_s(&words, &query, &subject);
+        // The archive's messages hold the run's warnings of the option (NCBI's saved posts).
+        let archive = text(&cli[&4]);
+        assert!(archive.contains("messages {"), "{words:?}: {archive}");
+    }
+    let one_round = [
+        "psiblast",
+        "-query",
+        "q",
+        "-subject",
+        "s",
+        "-num_iterations",
+        "1",
+    ];
+    archive_is_the_cli_s(&one_round, &query, &subject);
+}
+
+// psiblast's rounds with `-subject` (line WUX's WUX-3 W1a, D-42-1): NCBI's archive of round 2, a
+// PSSM search, ends with its error (`ARCHIVE_ROUND_2_ERR` of `run::tests`), so the archive is
+// discarded and its error is the CLI's `-outfmt 11` error of the argv; the PSSM file of `-out_pssm`
+// is the one the CLI's run of the argv writes, whatever the archive does: the run's own search writes
+// it, as on dev (the archive's search writes no file of the run).
+#[test]
+fn psiblast_rounds_write_the_cli_s_pssm_and_the_archive_s_error() {
+    let (query, subject) = (input("arch_bp_q.faa"), input("arch_bp_s.faa"));
+    let words = [
+        "psiblast",
+        "-query",
+        "q",
+        "-subject",
+        "s",
+        "-num_iterations",
+        "3",
+        "-out_pssm",
+        "r.pssm",
+    ];
+    let ((streams, cli), result) = with_own_11(&words, &query, &subject);
+    let error = result.unwrap_err();
+    assert_eq!(signals(&streams), [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)]);
+    let on_3 = text(&streams[&STREAM_DIAGNOSTICS]);
+    assert!(on_3.ends_with(&error), "{on_3}\n{error}");
+    let pssm = |streams: &BTreeMap<u32, Vec<u8>>| run_files(streams).unwrap_or_default();
+    assert!(!pssm(&streams).is_empty());
+    assert_eq!(
+        pssm(&streams),
+        pssm(&cli),
+        "the PSSM file of the CLI's -outfmt 11"
     );
 }

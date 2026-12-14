@@ -4612,8 +4612,9 @@ fn the_subject_archive_writes_no_find() {
         archive.finds_of(&FoundWriter::SubjectArchive),
         WrittenFinds::Refused
     );
-    // Beside the Seq-annots, which write every find: no longer every report.
-    assert!(writers(vec![FoundWriter::Annots]).writes_found());
+    // Beside the Seq-annots, which show every find: no longer every report. (BLASTX's rows read no
+    // found query, `rows_read_found`, so its Seq-annots write none either.)
+    assert!(!writers(vec![FoundWriter::Annots]).writes_found());
     assert!(writers(vec![FoundWriter::Annots]).shows_shown());
     let both = writers(vec![FoundWriter::Annots, FoundWriter::SubjectArchive]);
     assert!(!both.writes_found());

@@ -176,13 +176,13 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.92.0
-          targets: wasm32-wasip1
+          targets: wasm32-wasip1, wasm32-wasip1-threads
           components: clippy
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -233,6 +233,12 @@ jobs:
       - name: WASI command line without ABI v1 (clippy)
         working-directory: LOSAT
         run: cargo clippy --locked --bin losat --target wasm32-wasip1 --no-default-features --features no-web-abi-v1 -- -D warnings
+      # The threaded Web engine (feature `wasm-threads`, the reactor losat-web-threads.wasm) compiles
+      # items that no other clippy run here or in ci.yml compiles (lib.rs `wasm_guard_cells`, whose
+      # lint error reached dev on 2026-12-11 unseen); the losat-gates skill runs the same command.
+      - name: Threaded Wasm library (clippy)
+        working-directory: LOSAT
+        run: cargo clippy --locked --lib --target wasm32-wasip1-threads --features wasm-threads -- -D warnings
 
   # The engine adapter (web/adapter) over five jobs that run side by side: the build identity
   # with the certified engine builds (plan TD-6) and the index-scan property tests (TD-8) here;

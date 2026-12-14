@@ -1330,9 +1330,9 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
         ends[0].0
     };
     // A retrieval by ids alone that no volume can yield reads no sequence and looks no name up
-    // (R-D35r2b N1, WQA DECISIONS 198): an ordinal id of a version 5 volume, a PIG of a database
-    // without the IPG index.
-    for entry in ["gnl|BL_ORD_ID|0", "gnl|PIG|3"] {
+    // (R-D35r2b N1, WQA DECISIONS 198): an ordinal id of a version 5 volume (`1`: the tag `0`
+    // stays text, no ordinal id), a PIG of a database without the IPG index.
+    for entry in ["gnl|BL_ORD_ID|1", "gnl|PIG|3"] {
         let label = format!("blastdbcmd -entry {entry}");
         let status = ends_alike(&[&blastdbcmd[..], &["-entry", entry]].concat(), &label);
         assert_ne!(status, Some(0), "{label}");
@@ -1342,11 +1342,11 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
     // name up (blastdbcmd.cpp:409-436). One id that a volume can yield makes the run look names
     // up.
     let batch = [&blastdbcmd[..], &["-entry_batch", "ids.txt"]].concat();
-    fs::write(dir.join("ids.txt"), "gnl|BL_ORD_ID|0\n").unwrap();
-    let label = "blastdbcmd -entry_batch gnl|BL_ORD_ID|0";
+    fs::write(dir.join("ids.txt"), "gnl|BL_ORD_ID|1\n").unwrap();
+    let label = "blastdbcmd -entry_batch gnl|BL_ORD_ID|1";
     assert_ne!(ends_alike(&batch, label), Some(0), "{label}");
-    fs::write(dir.join("ids.txt"), "gnl|BL_ORD_ID|0\nP69905\n").unwrap();
-    refused(&batch, "blastdbcmd -entry_batch gnl|BL_ORD_ID|0 P69905");
+    fs::write(dir.join("ids.txt"), "gnl|BL_ORD_ID|1\nP69905\n").unwrap();
+    refused(&batch, "blastdbcmd -entry_batch gnl|BL_ORD_ID|1 P69905");
     // blastdbcheck checks each database that its walk of a directory finds as it checks its `-db`,
     // the lookup of taxid 9606 among the checks (R-D35r2b H1, WQA DECISIONS 198); a directory
     // without a database is walked and nothing looked up.

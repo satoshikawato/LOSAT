@@ -1376,7 +1376,9 @@ impl EntryKinds {
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:183-210
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:870-893
-/// Records the ISAM kinds that looking up `id` in `blastdbcmd` may consult.
+/// Records the ISAM kinds that looking up `id` in `blastdbcmd` may consult. An id whose
+/// simplification throws records none of its own (`gnl|BL_ORD_ID|0`, whose tag `0` stays text:
+/// a version 4 lookup stops at it, a version 5 one skips it; NCBI 2.17.0, line WQA D35).
 fn note_entry_id(kinds: &mut EntryKinds, id: &[u8]) {
     if numeric_target(id).is_some() {
         kinds.gi = true;

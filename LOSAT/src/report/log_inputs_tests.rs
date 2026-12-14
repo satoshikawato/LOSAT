@@ -2607,8 +2607,11 @@ fn blastdbcmd_looks_for_the_taxonomy_files_where_its_mode_reads_them() {
 // that its ids find (blastdbcmd.cpp:375-485; `taxdb.bti` opens at the first lookup,
 // seqdbtax.cpp:217-220), so a `-logfile` named like `taxdb.bti` is refused where a volume can
 // yield one id of the batch, and not where none can (an ordinal id of a version 5 volume, no id).
-// The reading of the database waits for the batch (`EntryReach::Batch`), which the check reads
-// only for a `-logfile` that names a taxonomy file.
+// `gnl|BL_ORD_ID|0` is no ordinal id: its tag `0` stays text (`CObject_id::SetStrOrId`,
+// Object_id.cpp:187-198), a version 4 lookup stops at it (`CObject_id::GetId()`) and a version 5
+// one skips it, so it yields nothing on either (NCBI 2.17.0 traces, I-D35f). The reading of the
+// database waits for the batch (`EntryReach::Batch`), which the check reads only for a `-logfile`
+// that names a taxonomy file.
 #[test]
 fn blastdbcmd_entry_batch_looks_names_up_where_a_volume_yields_one_of_its_ids() {
     let dir = fresh_dir("d35-entry-batch-taxonomy");
@@ -2620,10 +2623,12 @@ fn blastdbcmd_entry_batch_looks_names_up_where_a_volume_yields_one_of_its_ids() 
         )
     };
     for (db, ids, refuses) in [
+        ("g", "gnl|BL_ORD_ID|1\n", false),
         ("g", "gnl|BL_ORD_ID|0\n", false),
         ("g", "", false),
-        ("g", "gnl|BL_ORD_ID|0\nn3\n", true),
-        ("g4", "gnl|BL_ORD_ID|0\n", true),
+        ("g", "gnl|BL_ORD_ID|1\nP20106\n", true),
+        ("g4", "gnl|BL_ORD_ID|1\n", true),
+        ("g4", "gnl|BL_ORD_ID|0\n", false),
     ] {
         std::fs::write(&batch, ids).unwrap();
         assert_eq!(

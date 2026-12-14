@@ -58,8 +58,12 @@ function update(change: Partial<RegionText>): void {
  */
 function position(event: PointerEvent): number {
   const element = bar.value!;
-  const inside = event.clientX - element.getBoundingClientRect().left - element.clientLeft;
-  const fraction = Math.min(1, Math.max(0, inside / Math.max(1, element.clientWidth)));
+  // The box's own widths, not clientLeft and clientWidth, which are rounded to whole pixels.
+  const box = element.getBoundingClientRect();
+  const style = getComputedStyle(element);
+  const borderLeft = parseFloat(style.borderLeftWidth);
+  const width = box.width - borderLeft - parseFloat(style.borderRightWidth);
+  const fraction = Math.min(1, Math.max(0, (event.clientX - box.left - borderLeft) / Math.max(1, width)));
   return 1 + fraction * (props.record.length - 1);
 }
 

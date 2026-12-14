@@ -8,6 +8,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { SCORE_BINS } from '../../src/domain/plot-scale';
 import { accent, expectAccent, rgba } from './support/colour';
 import { focused } from './support/live';
 import { chooseRun, openParameters, openSearch, paste, program, submit, waitStatus } from './support/search';
@@ -444,12 +445,26 @@ test('in forced colours, the selected mode, tabs and rows are marked in the syst
   expect(new Set(frames)).toEqual(new Set([`solid ${text}`]));
 });
 
-test("in forced colours, the Graphic Summary's score key keeps the colours of its bars", async ({ page }) => {
+// Forced colours would paint the keys' swatches in the page's colour; they keep the colours of the bars
+// and lines that they name (in every engine: WebKit has no forced colours, so its swatches keep them anyway).
+test("in forced colours, the score key of the Graphic Summary and the key of the Dot Plot keep the colours of their marks", async ({ page }) => {
   await page.emulateMedia({ forcedColors: 'active' });
   await threeSubjects(page);
-  const swatches = page.getByTestId('graphic-summary').locator('.graphic-swatch');
-  expect(await swatches.count()).toBeGreaterThan(0);
-  for (const adjust of await swatches.evaluateAll((elements) => elements.map((element) => getComputedStyle(element).forcedColorAdjust))) expect(adjust).toBe('none');
+  const bins = await page
+    .getByTestId('graphic-legend')
+    .locator('.graphic-legend-item')
+    .evaluateAll((items) => items.map((item) => ({ bin: Number(item.getAttribute('data-bin')), fill: getComputedStyle(item.querySelector('.graphic-swatch')!).backgroundColor })));
+  expect(bins.map(({ bin }) => bin)).toEqual(SCORE_BINS.map((_, bin) => bin));
+  for (const { bin, fill } of bins) expect(await rgba(page, fill), SCORE_BINS[bin]!.label).toEqual(await rgba(page, SCORE_BINS[bin]!.color));
+  // The Dot Plot is drawn once its section comes near the screen.
+  await page.getByTestId('results-dotplot').scrollIntoViewIfNeeded();
+  const dotPlot = page.getByTestId('dotplot');
+  await expect(dotPlot).toBeVisible();
+  const lines = await dotPlot
+    .locator('.plot-legend .plot-swatch:not(.plot-swatch-selected)')
+    .evaluateAll((swatches) => swatches.map((swatch) => ({ fill: getComputedStyle(swatch).backgroundColor, given: (swatch as HTMLElement).style.backgroundColor })));
+  expect(lines.length).toBeGreaterThan(2);
+  for (const { fill, given } of lines) expect(await rgba(page, fill)).toEqual(await rgba(page, given));
 });
 
 /** The transition durations of the visible elements that `selector` matches. */

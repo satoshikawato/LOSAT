@@ -334,25 +334,39 @@ test("the records' numbers and the Example line use figures of one width", async
 });
 
 // The bar has a 1 px frame and the selection is drawn inside it: the pointer is measured inside the
-// frame too, so the selection starts under the pointer (it began about 1 px to the right of it).
-test("a drag on the region bar starts the selection under the pointer, in the accent colour", async ({ page }) => {
+// frame too, in the frame's exact width, so the selection starts and ends under the pointer. Measured on
+// the whole box, it began about 1 px to the right of the pointer; measured in the frame's width rounded to
+// whole pixels, on a bar whose width is not a whole number of pixels (as on a zoomed page), its far end
+// was off by up to 0.5 px, here 10 letters.
+test("a drag on the region bar selects the letters under the pointer, in the accent colour", async ({ page }) => {
   await program(page, 'blastn');
   await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTT\n');
-  await paste(page, 'subject', `>s1\n${'ACGTACGTAC'.repeat(1000)}\n`);
+  const length = 10_000;
+  await paste(page, 'subject', `>s1\n${'ACGTACGTAC'.repeat(length / 10)}\n`);
   const bar = page.getByTestId('subject-region-bar');
   await bar.scrollIntoViewIfNeeded();
+  await bar.evaluate((element) => {
+    element.style.width = '400.4px';
+  });
   const inner = await bar.evaluate((element) => {
     const box = element.getBoundingClientRect();
-    return { left: box.left + element.clientLeft, width: element.clientWidth, y: box.top + box.height / 2 };
+    const style = getComputedStyle(element);
+    const border = parseFloat(style.borderLeftWidth);
+    return { left: box.left + border, width: box.width - border - parseFloat(style.borderRightWidth), y: box.top + box.height / 2 };
   });
-  const from = inner.left + 3;
+  // Firefox and WebKit give the pointer whole pixels: the drag goes between whole pixels.
+  const from = Math.ceil(inner.left) + 3;
+  const to = Math.floor(inner.left + inner.width) - 3;
   await page.mouse.move(from, inner.y);
   await page.mouse.down();
-  await page.mouse.move(from + inner.width / 2, inner.y, { steps: 5 });
+  await page.mouse.move(to, inner.y, { steps: 5 });
   await page.mouse.up();
   const selection = bar.locator('.region-selection');
   const left = await selection.evaluate((element) => element.getBoundingClientRect().left);
   expect(Math.abs(left - from)).toBeLessThanOrEqual(0.5);
+  const letter = Math.round(1 + ((to - inner.left) / inner.width) * (length - 1));
+  const stop = Number(await page.getByTestId('subject-region-stop').inputValue());
+  expect(Math.abs(stop - letter), `To ${stop}, the letter under the pointer ${letter}`).toBeLessThanOrEqual(1);
   const fill = await selection.evaluate((element) => getComputedStyle(element).backgroundColor);
   expectAccent(await rgba(page, fill), await accent(page), 0.4, 'selection');
 });

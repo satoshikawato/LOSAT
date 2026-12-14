@@ -232,7 +232,6 @@ button.link:hover:not(:disabled, [aria-disabled='true']) {
 
 code {
   font-family: var(--mono);
-  font-size: 0.92em;
 }
 
 a {
@@ -1183,11 +1182,12 @@ details > summary {
   background: var(--panel);
 }
 
+/* A choice is at least 24 px high (WCAG 2.5.8): a shorter one grows to 24 px with its line in the middle;
+   its radio, words and wrapping stay those of a block of text. */
 .mode label {
   display: block;
-  box-sizing: border-box;
   min-height: 24px;
-  padding-block: 2px;
+  align-content: center;
 }
 
 .region-bar {
@@ -2721,11 +2721,6 @@ body {
 .wm-command-line {
   font-size: 0.9em;
   overflow-wrap: anywhere;
-}
-
-.wm-command-line code {
-  font-family: var(--mono);
-  font-size: 1em;
 }
 
 .wm-counts-pick,

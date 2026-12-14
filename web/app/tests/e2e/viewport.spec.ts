@@ -456,6 +456,21 @@ for (const width of [390, 1280] as const) {
       expect(found.length, selector).toBeGreaterThan(0);
       for (const target of found) expect(target.height, `${selector} ${target.name}`).toBeGreaterThanOrEqual(24);
     }
+    // A choice of "Several query inputs" grows to 24 px only when its line is lower (at 1280 px: 21.3 px
+    // to 24); a line of 24 px or more keeps its height (at 390 px: 28.3 px).
+    const choices = await page.locator('.mode label').evaluateAll((labels) =>
+      labels.map((label) => {
+        const element = label as HTMLElement;
+        const height = element.getBoundingClientRect().height;
+        element.style.minHeight = '0px';
+        element.style.paddingBlock = '0px';
+        const line = element.getBoundingClientRect().height;
+        element.style.minHeight = '';
+        element.style.paddingBlock = '';
+        return { name: (element.textContent ?? '').trim().slice(0, 40), height, line };
+      }),
+    );
+    for (const choice of choices) expect(choice.height, choice.name).toBeCloseTo(Math.max(24, choice.line), 1);
     await openToolTab(page, 'blast-formatter');
     const formatArchive = await targets(page, '[data-testid="bf-panel"] .bf-radio-option');
     expect(formatArchive.length).toBe(3);

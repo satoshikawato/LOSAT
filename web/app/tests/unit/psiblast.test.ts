@@ -1,9 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from 'losat';
 import type { EngineRunRequest, RunOutputSink } from 'losat/ports';
+import type { Attention, AttentionState } from '../../src/application/attention';
 import { Coordinator, isToolRun } from '../../src/application/coordinator';
+import type { CountsLoader, CountsState } from '../../src/application/counts';
 import { holdsInputs, SearchDraft } from '../../src/application/draft';
+import type { ExampleLoader, ExamplesState } from '../../src/application/examples';
 import { ResultsBrowser } from '../../src/application/results';
+import { Store } from '../../src/application/store';
+import type { SubjectDatabase } from '../../src/application/subject-database';
 import { buildArgv } from '../../src/domain/argv';
 import { assembleSearchDirectory } from '../../src/domain/blast-db';
 import { hspTable } from '../../src/domain/hsp-table';
@@ -12,8 +17,10 @@ import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import SearchPanel from '../../src/ui/SearchPanel.vue';
 import { runEnd } from './support/run-end';
 import { NodeInflater } from './support/node-inflater';
+import { inputValue, renderHtml } from './support/ssr';
 
 function makeHarness() {
   const store = new MemoryBlockStore();
@@ -69,6 +76,19 @@ async function submitFileQuery(draft: SearchDraft, coordinator: Coordinator, see
   await runEnd(coordinator, runId);
   expect(seenRequests[0]!.query).toBeUndefined();
   return runId;
+}
+
+/** The props of a Search panel drawn for this draft, with nothing saved, fetched or kept awake. */
+function searchPanelProps(draft: SearchDraft): Record<string, unknown> {
+  const attentionState: AttentionState = { keepAwake: false, wakeLock: 'unsupported', handheld: false, active: false, busy: false };
+  return {
+    draft,
+    examples: { state: new Store<ExamplesState>({ saved: {} }), refresh: () => undefined } as unknown as ExampleLoader,
+    counts: { state: new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, list: [] }) } as unknown as CountsLoader,
+    subjectDatabase: { state: new Store({ phase: 'idle' }) } as unknown as SubjectDatabase,
+    attention: { state: new Store<AttentionState>(attentionState), setKeepAwake: () => undefined } as unknown as Attention,
+    attentionState,
+  };
 }
 
 describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', () => {
@@ -132,7 +152,7 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     expect(table.round[0]).toBe(2);
   });
 
-  it('submits psiblast with -in_msa, -num_iterations, -out_pssm, -out_ascii_pssm and opens query-file results cleanly', async () => {
+  it('submits psiblast with -in_msa, -num_iterations, -out_pssm, -out_ascii_pssm in the order of the form and opens query-file results cleanly', async () => {
     const { draft, coordinator, results, seenRequests } = makeHarness();
     draft.setProgram('psiblast');
     draft.setQuerySource('msa');
@@ -140,20 +160,45 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     draft.setQueryFile(msa);
     draft.setMsaMasterIdx('2');
     draft.setPaste('subject', '>s1\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQ\n');
+    draft.setField('-max_hsps', '3');
     draft.setField('-num_iterations', '2');
     draft.setField('-out_pssm', 'out.asn');
     draft.setField('-out_ascii_pssm', 'out.ascii');
     draft.setField('-save_pssm_after_last_round', true);
+    draft.setField('-comp_based_stats', '0');
+    draft.setField('-evalue', '1e-4');
     expect(holdsInputs(draft.state.get())).toBe(true);
     const runId = await submitFileQuery(draft, coordinator, seenRequests);
+    // The command line lists the form's options in the form's order: -num_iterations after the
+    // General and Scoring options and before the other PSI-BLAST options, also with Iterations
+    // drawn in Task Selection (B-6).
+    expect(seenRequests[0]!.argv).toEqual([
+      'psiblast',
+      '-in_msa',
+      'align.aln',
+      '-subject',
+      expect.stringMatching(/\.subject\.fa$/),
+      '-evalue',
+      '1e-4',
+      '-comp_based_stats',
+      '0',
+      '-num_iterations',
+      '2',
+      '-out_pssm',
+      'out.asn',
+      '-out_ascii_pssm',
+      'out.ascii',
+      '-save_pssm_after_last_round',
+      '-max_hsps',
+      '3',
+      '-msa_master_idx',
+      '2',
+    ]);
 
     const run = coordinator.state.get().runs.find((r) => r.snapshot.runId === runId);
     expect(run?.status).toBe('completed');
     expect(seenRequests).toHaveLength(1);
     expect(seenRequests[0]!.files?.map((f) => f.name)).toEqual(['align.aln']);
-    expect(seenRequests[0]!.argv).toEqual(
-      expect.arrayContaining(['psiblast', '-in_msa', 'align.aln', '-msa_master_idx', '2', '-num_iterations', '2', '-out_pssm', 'out.asn', '-out_ascii_pssm', 'out.ascii', '-save_pssm_after_last_round']),
-    );
     if (run && !isToolRun(run)) {
       expect(run.snapshot.queryFile).toEqual({ flag: '-in_msa', name: 'align.aln', size: msa.size });
       expect(run.record.runFiles?.map((f) => [f.name, f.option])).toEqual([
@@ -177,6 +222,41 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     draft.selectProteinAlgorithm('blastp-fast');
     expect(draft.state.get().program).toBe('blastp');
     expect(draft.state.get().values.blastp['-task']).toBe('blastp-fast');
+  });
+
+  it('shows Iterations (-num_iterations) once, in Task Selection under the Algorithm radios, and not in Algorithm parameters or its count (B-6)', async () => {
+    const { draft } = makeHarness();
+    draft.setProgram('psiblast');
+    await vi.waitFor(() => expect(draft.state.get().description?.program).toBe('psiblast'));
+    const render = () => renderHtml(SearchPanel, searchPanelProps(draft));
+    const taskSelection = (html: string) => /<fieldset\b[^>]*data-testid="program-selection"[^>]*>[\s\S]*?<\/fieldset>/.exec(html)![0];
+    const iterationsRows = (html: string) => html.match(/data-testid="param-num_iterations"/g)?.length ?? 0;
+
+    // Shown at once, after the Algorithm radios, while Algorithm parameters is closed.
+    let html = await render();
+    const selection = taskSelection(html);
+    expect(selection.indexOf('data-testid="param-task-psiblast"')).toBeLessThan(selection.indexOf('data-testid="param-num_iterations"'));
+    expect(inputValue(selection, 'param-num_iterations')).toBe('1');
+    expect(/<button\b[^>]*data-testid="algorithm-parameters-toggle"[^>]*>/.exec(html)![0]).toContain('aria-expanded="false"');
+    expect(html).not.toContain('data-testid="parameter-form"');
+    expect(iterationsRows(html)).toBe(1);
+
+    // Set, its row is marked; Algorithm parameters counts no change and stays closed.
+    draft.setField('-num_iterations', '3');
+    html = await render();
+    expect(inputValue(taskSelection(html), 'param-num_iterations')).toBe('3');
+    expect(taskSelection(html)).toContain('changed-mark');
+    expect(html).not.toContain('data-testid="algorithm-parameters-changed"');
+    expect(html).not.toContain('data-testid="parameter-form"');
+    expect(draft.parameters()).toContainEqual(['-num_iterations', '3']);
+
+    // With an Algorithm parameter set, Algorithm parameters is open with "(1 changed)", its PSI-BLAST Parameters without Iterations.
+    draft.setField('-evalue', '1e-4');
+    html = await render();
+    expect(html).toContain('data-testid="parameter-form"');
+    expect(html).toContain('(1 changed)');
+    expect(html).toContain('data-testid="param-inclusion_ethresh"');
+    expect(iterationsRows(html)).toBe(1);
   });
 
   it('resets incompatible querySource when switching programs and supports tblastn -in_pssm', async () => {

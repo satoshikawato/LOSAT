@@ -1315,3 +1315,118 @@ fn makeprofiledb_keeps_a_database_that_only_blastdb_or_the_registry_finds() {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1359-1360,1865-1876
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// makeprofiledb of two volumes (`-max_smp_vol 2` of two profiles, 40 residues) where the working
+/// directory holds the volumes `db.00` and `db.01` of an old profile database `db` (version 4 or
+/// 5) and the folder of `BLASTDB` holds its alias file, whose `DBLIST` names those volumes from
+/// the root (makeprofiledb 2.17.0, probe of 2026-12-14, line WQA-LOG item D41-OA, cases A4 and
+/// A5). NCBI finds `db` in the folder of `BLASTDB`, removes the alias file there and the volume
+/// files in the working directory, writes "Deleted existing BLAST database with identical name.",
+/// builds the new volumes and their alias file in the working directory and ends with exit status
+/// 0. LOSAT removes the files in the output's folder, as NCBI does, and gives NCBI's bytes and
+/// files there; it keeps the alias file in the folder of `BLASTDB` (PD-LOSAT-NCBI-DEFECTS
+/// exception #2082), which its open of the new alias file does not read.
+#[cfg(target_os = "linux")]
+#[test]
+fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds() {
+    let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
+    let db_files = |dir: &Path| -> Vec<String> {
+        let mut files: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("db."))
+            .collect();
+        files.sort();
+        files
+    };
+    let volumes = |extensions: &[&str]| -> Vec<String> {
+        ["00", "01"]
+            .into_iter()
+            .flat_map(|vol| extensions.iter().map(move |ext| format!("db.{vol}.{ext}")))
+            .collect()
+    };
+    let v5 = [
+        "aux", "freq", "loo", "pdb", "phr", "pin", "pos", "pot", "psq", "ptf", "pto", "rps",
+    ];
+    let v4 = [
+        "aux", "freq", "loo", "phr", "pin", "psd", "psi", "psq", "rps",
+    ];
+    let args = ["-in", "l.lst", "-out", "db", "-max_smp_vol", "2"];
+    for (version, old_files) in [("4", &v4[..]), ("5", &v5[..])] {
+        let case = format!("A{version}");
+        let dir = reset_fixture_dir(&format!("split-a{version}"));
+        let blastdb = dir.join("b");
+        fs::create_dir(&blastdb).unwrap();
+        fs::write(dir.join("l.lst"), b"in/c1.smp\nin/c2.smp\n").unwrap();
+        // The old database, built in the working directory; its alias file moved to `b`, its
+        // `DBLIST` naming the volumes in the working directory from the root.
+        let old = command(losat, &dir)
+            .arg("makeprofiledb")
+            .args(args)
+            .args(["-blastdb_version", version, "-title", "old"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(old.status.code(), Some(0), "{case}: {old:?}");
+        let mut made = volumes(old_files);
+        made.push("db.pal".to_string());
+        assert_eq!(db_files(&dir), made, "{case}");
+        let text = fs::read_to_string(dir.join("db.pal")).unwrap();
+        let folder = dir.to_str().unwrap();
+        let rooted = format!("DBLIST \"{folder}/db.00\" \"{folder}/db.01\" ");
+        let alias: String = text
+            .split_inclusive('\n')
+            .map(|line| {
+                if line.starts_with("DBLIST") {
+                    format!("{rooted}\n")
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        assert!(alias.contains(&rooted), "{case}: {text}");
+        fs::write(blastdb.join("db.pal"), &alias).unwrap();
+        fs::remove_file(dir.join("db.pal")).unwrap();
+
+        let output = command(losat, &dir)
+            .env("BLASTDB", &blastdb)
+            .arg("makeprofiledb")
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (
+                Some(0),
+                "Deleted existing BLAST database with identical name.\n".to_string(),
+                "Created protein BLAST (alias) database db with 2 sequences\n".to_string(),
+            ),
+            "{case}"
+        );
+        let mut made = volumes(&v5);
+        made.push("db.pal".to_string());
+        assert_eq!(db_files(&dir), made, "{case}");
+        let new = fs::read_to_string(dir.join("db.pal")).unwrap();
+        assert_eq!(
+            new.find("TITLE ").map(|at| &new[at..]),
+            Some("TITLE l.lst\nDBLIST \"db.00\" \"db.01\" \nNSEQ 2\nLENGTH 40\n"),
+            "{case}"
+        );
+        // NCBI removes it: PD-LOSAT-NCBI-DEFECTS exception #2082.
+        assert_eq!(db_files(&blastdb), ["db.pal"], "{case}");
+        assert!(
+            fs::read_to_string(blastdb.join("db.pal")).unwrap() == alias,
+            "{case}: the alias file in the folder of BLASTDB changed"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

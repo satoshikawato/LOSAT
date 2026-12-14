@@ -2818,3 +2818,87 @@ fn the_in_place_sort_takes_no_scratch_from_the_pool() {
     );
     assert_eq!(x_sort_test_fields(&in_place), x_sort_test_fields(&stable));
 }
+
+// Line RG-XT item X7-6, fix round F4 of #1991 (review RR3-b, N1 and N3): of the batches that the
+// loop takes out of a store in a run with `-subject` finds, it keeps the records whose ids the
+// scope relates to a `-subject` record (`IdScope::collision` not `None`: own, a generated
+// record's, weak, weak by the weak keys alone, several queries of one record), reads the others
+// as records without ids and stops at the records without Seq-ids (`TakenFindRecords`);
+// `kept_before` gives the records of the batches before a batch: every one, where a writer keeps
+// them all, else those that a run with finds keeps, else none.
+#[test]
+fn a_run_with_subject_finds_keeps_the_related_records_of_the_batches_taken() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let read = |text: &[u8]| {
+        let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+        read_all(&mut FastaInputSource::from_bytes(text, config), &mut |_| Ok(())).unwrap()
+    };
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", false, letters, std::iter::empty()));
+    let scope = IdScope::new();
+    let subjects = read(b">lcl|kco1 s\nTTTT\n>gb|KCW91004| s\nTTTT\n>pir|AB12| s\nTTTT\n");
+    for subject in &subjects {
+        scope.add_record(&subject.believed().unwrap().ids, mark(b"TTTT"), "subject");
+    }
+    // A record whose id is generated (`lcl|Subject_1`), which the reader adds without a mark.
+    let generated = read(b">lcl|Subject_1 s\nTTTT\n");
+    scope.add_record(&generated[0].believed().unwrap().ids, None, "subject");
+    let mut first = read(
+        b">lcl|kco1 own\nACGT\n>lcl|qa none\nACGT\n>gb|KCW91004.1| weak\nACGT\n\
+          >gb|KCW91004.2| several\nACGT\n>pir||AB12 superset\nACGT\n>lcl|Subject_1 generated\nACGT\n",
+    );
+    // A record without Seq-ids (`FastaRecord::believed`).
+    first.insert(2, FastaRecord::new("Query_3".to_string(), b"q", b"ACGT"));
+    let second = read(b">lcl|qb none\nACGT\n");
+    for record in first.iter().chain(&second) {
+        if let Some(believed) = record.believed() {
+            scope.add_record(&believed.ids, mark(b"ACGT"), "query");
+        }
+    }
+    let mut taken = TakenFindRecords::default();
+    taken.note(&first, 0, &scope);
+    taken.note(&second, first.len(), &scope);
+    assert_eq!(taken.end, 8);
+    assert_eq!(taken.unbelieved, [2]);
+    let input = first.iter().chain(&second).collect::<Vec<_>>();
+    // `Some(None)`: read as a record without ids.
+    let read_as = |kept: KeptBefore<'_>, item: usize| {
+        kept.get(item).map(|before| match before {
+            Before::Record(record) => Some(record.local_id.clone()),
+            Before::Unrelated => None,
+        })
+    };
+    let local_id = |item: usize| Some(Some(input[item].local_id.clone()));
+    let none = x_query_stream::Kept::default();
+    let related = kept_before(&none, &taken, 8);
+    assert!(matches!(related, KeptBefore::Related(_)));
+    let expected = [
+        local_id(0),
+        Some(None),
+        None,
+        local_id(3),
+        local_id(4),
+        local_id(5),
+        local_id(6),
+        Some(None),
+        None,
+    ];
+    for (item, expected) in expected.into_iter().enumerate() {
+        assert_eq!(read_as(related, item), expected, "record {item}");
+    }
+    // Nothing kept for a batch that the noted batches do not end at, nor for the first batch.
+    assert!(matches!(kept_before(&none, &taken, 7), KeptBefore::Nothing));
+    assert!(matches!(
+        kept_before(&none, &TakenFindRecords::default(), 0),
+        KeptBefore::Nothing
+    ));
+    // A writer that keeps every record of the batches before: every one, whatever its ids.
+    let mut every = x_query_stream::Kept::default();
+    every.searched = first.clone();
+    let all = kept_before(&every, &taken, first.len());
+    assert!(matches!(all, KeptBefore::Every(_)));
+    for item in 0..first.len() {
+        assert_eq!(read_as(all, item), local_id(item), "record {item}");
+    }
+    assert_eq!(read_as(all, first.len()), None);
+}

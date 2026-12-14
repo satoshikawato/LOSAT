@@ -200,3 +200,33 @@ fn parts_store_keeps_repeated_earlier_records_across_batches() {
     assert!(found[1].is_none());
     assert_eq!(found[2].as_ref(), Some(&expected[2]));
 }
+
+// Line RG-XT item X7-6, fix round F4 of #1991 (review RR3-b, N3): a batch that the loop holds
+// alone drops its records' letters after their encoding, with the switch, but those of the records
+// at the positions `keep` (the queries that `-subject` records are found as,
+// `SubjectFindRun::kept_letters`); a shared batch drops none.
+#[test]
+fn a_held_batch_keeps_the_letters_of_the_positions_kept_alone() {
+    let (records, _) = store();
+    let batch = &records[..3];
+    for keep in [&[][..], &[1], &[0, 2]] {
+        let mut held = batch.to_vec();
+        BatchQueries::Held(&mut held, keep).after_encoding();
+        for (at, (record, original)) in held.iter().zip(batch).enumerate() {
+            let letters = if !on() || keep.contains(&at) {
+                &original.sequence[..]
+            } else {
+                &[]
+            };
+            assert_eq!(record.sequence, letters, "keep {keep:?}, record {at}");
+            assert_eq!(record.local_id, original.local_id, "keep {keep:?}, record {at}");
+        }
+    }
+    let mut shared = BatchQueries::Shared(batch);
+    shared.after_encoding();
+    assert!(shared
+        .records()
+        .iter()
+        .zip(&records)
+        .all(|(record, original)| record.sequence == original.sequence));
+}

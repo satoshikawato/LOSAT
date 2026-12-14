@@ -5469,10 +5469,14 @@ mod each_format_alone {
         let writers = call(vec![FoundWriter::Pairwise, FoundWriter::Anchored]);
         let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
         let calls = std::cell::RefCell::new(Vec::new());
-        let stays = per_format(&writers, &mut refusals[..], |_: &FoundWriters<'_>, which| {
-            calls.borrow_mut().push(which);
-            Err::<usize, _>(anyhow::anyhow!("refuses"))
-        });
+        let stays = per_format(
+            &writers,
+            &mut refusals[..],
+            |_: &FoundWriters<'_>, which| {
+                calls.borrow_mut().push(which);
+                Err::<usize, _>(anyhow::anyhow!("refuses"))
+            },
+        );
         assert_eq!(stays.unwrap(), 0);
         assert!(refusals.iter().all(FormatRefusal::refused));
         assert_eq!(

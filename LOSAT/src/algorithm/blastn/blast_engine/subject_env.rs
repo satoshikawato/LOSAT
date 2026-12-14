@@ -266,13 +266,14 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
     });
     let evalue_threshold = crate::algorithm::blastn::coordination::determine_evalue(args);
     let subject_besthit = args.subject_besthit;
-    // EXPERIMENT (LOSAT_X_QGROUPPAR): whether the gapped stages of a subject searched on this
-    // thread may run per query on the pool (x_qgroup_par.rs). Not on the diagnostic paths, which
-    // print in the loop's order, and not while the pool searches subjects in parallel
-    // (`use_parallel`; several subjects one at a time under LOSAT_X_BNFEWSUBJ take it).
-    let x_qgroup_batch = !UNGAPPED
+    // EXPERIMENT (LOSAT_X_QGROUPPAR): whether the gapped stages of a subject may run per query on
+    // the pool (x_qgroup_par.rs). Not on the diagnostic paths, which print in the loop's order.
+    // EXPERIMENT (LOSAT_X_BNQGANY): also while the pool searches subjects in parallel
+    // (`use_parallel`), where the threads that are idle or wait in a join take the per-query jobs;
+    // with `LOSAT_X_BNQGANY=0` only a subject searched on this thread (one subject, or several one
+    // at a time under LOSAT_X_BNFEWSUBJ).
+    let x_qgroup_base = !UNGAPPED
         && x_qgroup_par::on()
-        && !use_parallel
         && parallel_pool.enabled()
         && num_threads > 1
         && !verbose
@@ -282,6 +283,10 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
         && debug_window.is_none()
         && std::env::var_os("LOSAT_DEBUG_COORDS").is_none()
         && std::env::var_os("LOSAT_DEBUG_COORDS_START").is_none();
+    let x_qgroup_batch = x_qgroup_base && (!use_parallel || x_qgroup_par::any());
+    if x_qgroup_base && x_qgroup_par::any() {
+        crate::utils::xreach::x_reach!("LOSAT_X_BNQGANY", use_parallel);
+    }
     if x_qgroup_par::on() && !x_qgroup_batch {
         crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", false);
     }

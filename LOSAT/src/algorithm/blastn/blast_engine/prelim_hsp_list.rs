@@ -99,7 +99,8 @@ pub(super) fn ungapped_hsp_list(
 /// The initial hits of one subject chunk of a gapped search, sorted by score for the gapped loop
 /// or grouped by query for its query group tasks, and counted: returns `(x_counts, x_order,
 /// total_ungapped)`, where `x_counts` (the hits of each query) is `Some` when the hits are grouped
-/// by query (LOSAT_X_QGROUPPAR on, the owner's serial call), and `x_order` (the order of the tasks)
+/// by query (LOSAT_X_QGROUPPAR on: the owner's serial call, and with LOSAT_X_BNQGANY a chunk task
+/// on the pool too), and `x_order` (the order of the tasks)
 /// is `Some` only when the loop then runs per query (`x_qgroup_par::plan`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1692
@@ -129,8 +130,14 @@ pub(super) fn sort_ungapped_hits_for_gapped(
     // EXPERIMENT (LOSAT_X_QGROUPPAR): with the stage run per query, each query's hits are
     // taken in the order the seed stage saved them and sorted by the task (the comparator and
     // the sort are those below, so each query's hits come in the relative order the batch's
-    // sort gives them).
-    let x_counts = (x_qgroup_batch && reuse_prelim_hits).then(|| {
+    // sort gives them). EXPERIMENT (LOSAT_X_BNQGANY): also in a chunk task of a long subject
+    // (`reuse_prelim_hits` false), where the threads that are idle or wait in a join take the
+    // per-query jobs.
+    let x_grouped = x_qgroup_batch && (reuse_prelim_hits || x_qgroup_par::any());
+    if x_grouped && !reuse_prelim_hits {
+        crate::utils::xreach::x_reach!("LOSAT_X_BNQGANY", true);
+    }
+    let x_counts = x_grouped.then(|| {
         x_qgroup_par::counts(
             ungapped_hits
                 .iter()

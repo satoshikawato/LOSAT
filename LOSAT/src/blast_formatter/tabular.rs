@@ -1077,10 +1077,12 @@ fn subject_finds(
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-938
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:2130-2138
 /// What NCBI's scope finds for `id`, whose own keys are `own` ([`OwnKeys::of`]), among Bioseqs
 /// that `CScope::AddBioseq` added one by one (`index`: the request's query Bioseqs, or its
 /// `-subject` Bioseqs): of the Bioseqs that hold the id's own handle the first added
-/// (`x_FindBestTSE`: every added Bioseq's ids are resolved from its add, and the blob order of
+/// (`x_FindBestTSE`: every added Bioseq's ids are resolved from its add, `x_AttachTSE` indexing
+/// each of them, so that a lookup's history never decides, and the blob order of
 /// the static TSEs is the order of the adds, `x_IsBetter`), whether the others are equal to it or
 /// not (`ScopeIndex::finds_first_added_own`); where the keys find several, the holder of the
 /// handle or the better handle (`AddedHandles::finds`). `added` is made by the first lookup that

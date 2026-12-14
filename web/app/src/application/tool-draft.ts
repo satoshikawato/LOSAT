@@ -99,7 +99,7 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
     if (flag === '-sformat' && (stage === 'mk_counts' || stage === 'convert') && !outEdited[stage]) {
       nextOutNames = {
         ...outNames,
-        [stage]: defaultCountsOutName(typeof value === 'string' && value !== '' ? value : undefined),
+        [stage]: defaultCountsOutName(typeof value === 'string' ? value : undefined),
       };
     }
     this.set({

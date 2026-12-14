@@ -643,6 +643,9 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
     searches: 'protein subjects',
     ...PROGRAM_INPUTS.psiblast,
     sections: [
+      // The number of iterations decides what PSI-BLAST does, so it sits in Task Selection under the
+      // Algorithm radios, not in the closed "Algorithm parameters" (one round is an ordinary BLASTP search).
+      { title: 'Task Selection', placement: 'program', fields: [{ flag: '-num_iterations', label: 'Iterations', ...integer }] },
       { title: 'General Parameters', placement: 'algorithm', fields: [maxTargetSeqs, evalue, wordSize, cullingLimit] },
       {
         title: 'Scoring Parameters',
@@ -655,7 +658,6 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
         title: 'PSI-BLAST Parameters',
         placement: 'algorithm',
         fields: [
-          { flag: '-num_iterations', label: 'Iterations', ...integer },
           { flag: '-inclusion_ethresh', label: 'PSI-BLAST threshold', ...decimal },
           { flag: '-pseudocount', label: 'Pseudocount constant', ...integer },
           { flag: '-gap_trigger', label: 'Gap trigger', ...decimal },

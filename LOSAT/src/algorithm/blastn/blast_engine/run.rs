@@ -9856,11 +9856,9 @@ fn run_in_pool(
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
     let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
-    // The run's subjects as each report takes them (`ReportSubjects`).
+    // The run's subjects as each report takes them (`ReportSubjects`), with the queries found
+    // (`SubjectFindRun::archive_found`; none for a call that writes no batch).
     macro_rules! report_subjects {
-        () => {
-            report_subjects!(Default::default())
-        };
         ($found:expr) => {
             ReportSubjects {
                 source,
@@ -9909,7 +9907,7 @@ fn run_in_pool(
         return write_batch_reports(
             &args,
             x_query_stream::ReportQueries::default(),
-            report_subjects!(),
+            report_subjects!(Default::default()),
             &ReportRanges {
                 queries: query_input,
                 subjects: subject_ranges,
@@ -10153,14 +10151,11 @@ fn run_in_pool(
                 // EXPERIMENT (LOSAT_X_RPTSTREAM): the reports of the batches before were
                 // written when the loop took them.
                 let before = |outputs: &mut ReportOutputs<'_>| {
+                    let call = queries.before(&kept, start);
                     write_before_failed_batch(
                         &args,
-                        queries.before(&kept, start),
-                        report_subjects!(subject_finds.archive_found(
-                            queries,
-                            queries.before(&kept, start),
-                            &kept
-                        )),
+                        call,
+                        report_subjects!(subject_finds.archive_found(queries, call, &kept)),
                         &report_ranges,
                         outputs,
                         &output_formats,
@@ -11139,14 +11134,11 @@ fn run_in_pool(
             streamed_unsearched.clear();
             streamed_unsearched.resize(count, !batch.searched);
             stream.write(outputs, count, false, |outputs, written| {
+                let call = batch_records.report_queries(input_start);
                 write_reports(
                     &args,
-                    batch_records.report_queries(input_start),
-                    report_subjects!(subject_finds.archive_found(
-                        queries,
-                        batch_records.report_queries(input_start),
-                        &kept
-                    )),
+                    call,
+                    report_subjects!(subject_finds.archive_found(queries, call, &kept)),
                     &batch_ranges,
                     outputs,
                     &output_formats,
@@ -11267,7 +11259,7 @@ fn run_in_pool(
         write_reports(
             &args,
             x_query_stream::ReportQueries::default(),
-            report_subjects!(),
+            report_subjects!(Default::default()),
             &report_ranges,
             outputs,
             &output_formats,

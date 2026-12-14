@@ -1620,6 +1620,30 @@ describe('OpfsCountsStore', () => {
     expect(opfs.has(['562'])).toBe(false);
   });
 
+  it('deletes an interrupted made copy on a look-up only once the session keeps its data here, and never where it falls back', async () => {
+    // A look-up can come before the session's check of the storage (saved-store.ts): it waits for the verdict to delete.
+    for (const keeps of [true, false]) {
+      const opfs = new MemoryOpfs();
+      let verdict!: (keeps: boolean) => void;
+      const kept = new Promise<boolean>((resolve) => (verdict = resolve));
+      const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, undefined, undefined, kept);
+      const token = (await store.beginCounts(562, { made: madeMeta(4), size: 1000, from: 0 }))!;
+      await store.appendCounts(token, bytesOf(400, 3));
+      await store.closeCounts(token);
+      let read: unknown = 'waiting';
+      const reading = store.readCounts(562).then((saved) => (read = saved));
+      const listing = store.listCounts();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(read).toBe('waiting');
+      expect(opfs.has(['562'])).toBe(true);
+      verdict(keeps);
+      await reading;
+      expect(read).toBeUndefined();
+      expect(await listing).toEqual([]);
+      expect(opfs.has(['562'])).toBe(!keeps);
+    }
+  });
+
   it('lists every complete copy (downloaded and made) and skips partials and interrupted made copies', async () => {
     const { opfs, store } = await make();
     // Complete download for 9606.

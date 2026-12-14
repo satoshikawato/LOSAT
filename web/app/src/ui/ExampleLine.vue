@@ -2,7 +2,8 @@
 // "Example" under the mode tabs (line WF-2, docs/web/fetch_design.md §9): a button per set of the
 // mode, each with its in-place sentence: what pressing it sends ("Downloads 8.0 MB from
 // ftp.ncbi.nlm.nih.gov"), or the copy saved in this browser with "Save to folder…" (or
-// "Download", line WF-3) and Delete, or the download's progress with Cancel. The rest waits
+// "Download", line WF-3) and Delete, or the download's progress with Cancel; until the storage
+// has looked the set up, that it opens the saved copy. The rest waits
 // behind "?" (stop-describing-ui). A set that loads, or that cannot, is told to a screen reader
 // (WA2-AX-03), and a button that cannot be pressed for a while is marked aria-disabled, so that it
 // keeps the focus (WA2-AX-04).
@@ -46,6 +47,13 @@ function querySources(sources: readonly string[]): string {
   return ` ${sources.length === 1 ? 'Query' : 'Queries'}: ${sources.join('; ')}.`;
 }
 
+/**
+ * Whether the storage has answered the look-up of the set's saved copy (null: none). Until it has, the sentence says that
+ * it opens the saved copy: drawn as "nothing saved", a saved set read "Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov"
+ * without Delete for as long as the browser took to open its storage after a page load, as the counts line did.
+ */
+const lookedUp = (set: ExampleSet) => state.value.saved[set.id] !== undefined;
+
 /** The sentence beside a set's button. */
 function sentence(set: ExampleSet): string {
   const progress = load.value?.id === set.id ? load.value.progress : undefined;
@@ -69,6 +77,7 @@ function sentence(set: ExampleSet): string {
     const version = copy.version ?? `saved ${new Date(copy.savedAt).toISOString().slice(0, 10)}`;
     return `Saved in this browser (${version}, ${formatBytes(copy.bytes)})`;
   }
+  if (!lookedUp(set)) return 'Opening the saved copy…';
   return `Downloads ${formatBytes(set.downloadBytes)} from ${exampleHost(set)}`;
 }
 
@@ -135,7 +144,7 @@ function remove(set: ExampleSet): void {
           >
             {{ set.label }}
           </button>
-          <span class="hint" :data-testid="`example-${set.id}-note`"><LosatLoader v-if="busy(set)" />{{ sentence(set) }}</span>
+          <span class="hint" :data-testid="`example-${set.id}-note`"><LosatLoader v-if="busy(set) || !lookedUp(set)" />{{ sentence(set) }}</span>
           <button
             v-if="busy(set)"
             type="button"

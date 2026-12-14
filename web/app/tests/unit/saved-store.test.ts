@@ -1,8 +1,8 @@
 // The stores of saved copies open once the working session has reached the storage, not after the check of its own
-// directory (line WUX, 2026-12-09: in Firefox on a busy machine the counts line waited up to 5.4 s for the whole start,
-// up to 2.8 s of it for that check). They give no answer that the session's start could still contradict: a look-up
-// that finds nothing answers at once, a look-up that finds a copy and every change wait for the check, and a session
-// that falls back answers them from the store that keeps nothing.
+// directory (line WUX, 2026-12-09: in Firefox on a busy machine the counts line waited for the whole start, up to 2.8 s
+// of it for that check). They give no answer that the session's start could still contradict: a look-up that finds
+// nothing answers at once, a look-up that finds a copy and every change wait for the check, and a session that falls
+// back answers them from the store that keeps nothing and changes nothing in the storage.
 import { describe, expect, it } from 'vitest';
 import { savedStore, type SavedStoreSession } from '../../src/infra/data/saved-store';
 
@@ -173,6 +173,23 @@ describe('the stores of saved copies while the session starts', () => {
     await turns();
     expect(saved.settled).toBe(true);
     expect(await saved.value!.read(562)).toBeUndefined();
+  });
+
+  it('tells the store it opens when the check has ended, and whether the session keeps its data there', async () => {
+    // The counts' look-up deletes an interrupted made copy (counts-store.ts): it waits for this, so that no look-up
+    // changes the storage before the check, and none does in a session that falls back to memory.
+    for (const [verdict, keeps] of [[{}, true], [{ fallbackReason: 'the browser storage of this site failed when LOSAT used it' }, false]] as const) {
+      const { steps, reached, session } = start();
+      let kept: Promise<boolean> | undefined;
+      reached.resolve(true);
+      await savedStore(steps, async (given) => ((kept = given), opened().store), none, METHODS, LOOKUPS);
+      const told = track(kept!);
+      await turns();
+      expect(told.settled).toBe(false);
+      session.resolve(verdict);
+      await turns();
+      expect(told).toEqual({ settled: true, value: keeps });
+    }
   });
 
   it('answers every call with the error of a session that did not start', async () => {

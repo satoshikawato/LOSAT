@@ -112,10 +112,12 @@ const note = (page: Page) => page.getByTestId('counts-note');
 
 /**
  * Waits for the page's storage to open (the storage status) and returns where it keeps files ("opfs", or "memory"). The
- * line looks up the saved counts only once the storage has opened: until the look-up answers it says "Opening the saved
- * counts…" with no button. A loaded browser can take more than the 5 s of an expect to open its storage after a page
- * load (Firefox at load ~30: up to 5.4 s), so a step that reads the line after a load waits for the storage first, with
- * no limit of its own.
+ * line looks up the saved counts once the session has reached the storage, before the storage status shows: a look-up
+ * that finds nothing answers then, one that finds a copy once the session's check of the storage has ended, which the
+ * status follows (saved-store.ts). Until the look-up answers, the line says "Opening the saved counts…" with no button.
+ * A loaded browser can take more than the 5 s of an expect to open its storage after a page load (Firefox at load
+ * 28-52: the storage status 0.5 to 27 s after the navigation, line WUX, 2026-12-09), so a step that reads the line after
+ * a load waits for the storage first, with no limit of its own.
  */
 async function storageOpened(page: Page): Promise<string | null> {
   return page.getByTestId('storage-status').getAttribute('data-backend');
@@ -167,6 +169,29 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
   await shoot(section, '02-not-downloaded', browserName);
   expect(site.away).toEqual([]);
   expect(site.ranges).toEqual([]);
+
+  // Typed digit by digit, each digit is an ID that the line looks up: until the storage answers, Download keeps its
+  // place, hidden, so the sentence stays where it is (review r1 L5 of #2023, 2026-12-14).
+  const field = page.getByTestId(`param-${FLAG}-taxid`);
+  await field.fill('');
+  await expect(page.getByTestId('counts-line')).toHaveCount(0);
+  await page.evaluate(() => {
+    const seen: [string, number][] = [];
+    (globalThis as unknown as { __places: [string, number][] }).__places = seen;
+    new MutationObserver(() => {
+      const element = document.querySelector('[data-testid="counts-note"]');
+      if (element === null) return;
+      const text = element.textContent ?? '';
+      if (seen[seen.length - 1]?.[0] !== text) seen.push([text, Math.round(element.getBoundingClientRect().left)]);
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  await field.pressSequentially('9606');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 9606 from ftp.ncbi.nlm.nih.gov');
+  const places = await page.evaluate(() => (globalThis as unknown as { __places: [string, number][] }).__places);
+  expect(places.map(([text]) => text)).toContain('Opening the saved counts…');
+  expect(new Set(places.map(([, left]) => left)), JSON.stringify(places)).toEqual(new Set([places[0]![1]]));
+  await field.fill('562');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
 
   // The box takes digits only; an ID of 0 is not one.
   await page.getByTestId(`param-${FLAG}-taxid`).fill('5a6x2');
@@ -344,8 +369,8 @@ const STORAGE_GATE = 'losat-e2e-storage-gate';
  * Holds the site's storage closed in the Data worker until openStorage: every `getDirectory()` it asks for, the session's
  * first, waits for a message on STORAGE_GATE. The session takes its lock, which the engine's describe and the reading of
  * a source wait for (DATA_WORKER_NEEDS), but neither reaches the storage nor starts, and the stores of saved copies stay
- * unopened: the browser opening the storage is the wait of a loaded Firefox (wmflake D2: the lock <= 16 ms, the first
- * `getDirectory()` up to 2.5 s). The worker is served with that wait in front of it, as private-window.spec.ts serves a
+ * unopened: the browser opening the storage is the wait of a loaded Firefox (measured for #2010, line WUX,
+ * 2026-12-09: the lock took at most 16 ms, the first `getDirectory()` up to 2.5 s). The worker is served with that wait in front of it, as private-window.spec.ts serves a
  * refused storage. Holding the Web Locks instead held the describe of a build with the engine (Web CI's browser-engine
  * jobs, 2026-12-09): its form never came.
  */
@@ -386,9 +411,9 @@ const notesSeen = (page: Page): Promise<string[]> =>
   page.evaluate(() => (globalThis as unknown as { __countsNotes: string[] }).__countsNotes);
 
 // Review r1 L3 of #2010 (line WUX, 2026-12-09): the line drew a copy that had not been looked up yet as "nothing saved"
-// ("Downloads …" and Download) for as long as the browser took to open its storage after a page load (up to 5.4 s in
-// Firefox on a busy machine). Typed before the storage opens, the ID's line says that it opens the saved counts, offers
-// no button, and then shows what is saved, with no wrong sentence in between.
+// ("Downloads …" and Download) for as long as the browser took to open its storage after a page load (Firefox on a busy
+// machine, load 28-52: a median of 1.4 s, up to 18 s). Typed before the storage opens, the ID's line says that it opens
+// the saved counts, offers no button, and then shows what is saved, with no wrong sentence in between.
 test('an ID typed before the storage opens: the line opens the saved counts, and never shows a saved copy as missing', async ({ page, browserName }) => {
   const site = await stubSite(page);
   await openBlastn(page);
@@ -413,9 +438,9 @@ test('an ID typed before the storage opens: the line opens the saved counts, and
   await openParameters(page);
   await typeTaxid(page);
   await expect(note(page)).toHaveText('Opening the saved counts…');
-  // The storage has not opened: no storage status yet, so the ID was typed before it.
+  // The storage has not opened: no storage status yet, so the ID was typed before it. Download only keeps its place.
   await expect(page.getByTestId('storage-status')).toHaveCount(0);
-  await expect(page.getByTestId('counts-download')).toHaveCount(0);
+  await expect(page.getByTestId('counts-download')).toBeHidden();
   await expect(page.getByTestId('counts-continue')).toHaveCount(0);
   await expect(page.getByTestId('counts-delete')).toHaveCount(0);
   for (const width of [390, 1280]) {

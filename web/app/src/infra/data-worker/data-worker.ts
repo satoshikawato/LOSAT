@@ -21,19 +21,15 @@ import {
   type ToolControl,
 } from 'losat';
 import type { FileInflater, InputChecker, RecordScanner, WholeFileInflater } from 'losat/ports';
-import type { CountsStore } from '../../ports/counts';
-import type { ExampleStore } from '../../ports/example';
-import { DataService } from '../data/data-service';
 import { opfsCountsStore } from '../data/counts-store';
 import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
-import { savedStore } from '../data/saved-store';
 import { beginDataSession, type SessionLocks } from '../data/session';
 import { FakeInputChecker, FakeScanner } from '../fake/fake-fasta';
-import { COUNTS_STORE_LOOKUPS, COUNTS_STORE_METHODS, EXAMPLE_STORE_LOOKUPS, EXAMPLE_STORE_METHODS } from './methods';
 import type { RpcEndpoint } from './rpc';
 import { serveDataWorker } from './serve';
+import { sessionParts } from './session-parts';
 
 const token = crypto.randomUUID();
 const locks = 'locks' in navigator ? (navigator.locks as unknown as SessionLocks) : undefined;
@@ -89,68 +85,23 @@ if (ENGINE_ASSETS === null) {
 // The session's storage opens in the background (session.ts): a source is read once the session's lock is known, which
 // the page watches to learn that this worker ended, and the calls that need the storage, the saved Example sets or the
 // saved counts wait for them (serve.ts, DATA_WORKER_NEEDS in methods.ts). The stores of saved copies open once the
-// session has reached the storage, before the check of its own directory (saved-store.ts).
-const { lock, reached, session: started } = beginDataSession({ token, locks, opfs: opfsAccess });
-const data = new DataService({
-  session: started,
-  scanner,
-  inflater,
-  checker,
-  digest: sha256Hex,
-  newToken: () => crypto.randomUUID(),
-  estimate: estimateStorage,
-});
+// session has reached the storage, before the check of its own directory (session-parts.ts, saved-store.ts).
+const parts = sessionParts(
+  beginDataSession({ token, locks, opfs: opfsAccess }),
+  { scanner, inflater, checker, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
+  {
+    examples: () => opfsExampleStore(heldLocks()),
+    counts: (kept) => opfsCountsStore(heldLocks(), estimateStorage, kept),
+  },
+);
 
 /** The session's Web Locks, which a session that reached the storage holds (savedStore opens a store only then). */
 function heldLocks(): SessionLocks {
   if (locks === undefined) throw new Error('this browser has no Web Locks API');
   return locks;
 }
-const session = { reached, session: started };
 
-/**
- * Saved Example sets last only where the session's data does (OPFS, under Web Locks); elsewhere
- * nothing is kept and each tab downloads again.
- */
-const noExamples: ExampleStore = {
-  readExample: async () => undefined,
-  saveExample: async () => undefined,
-  deleteExample: async () => undefined,
-};
-const examples: Promise<ExampleStore> = savedStore(
-  session,
-  (): Promise<ExampleStore> => opfsExampleStore(heldLocks()),
-  noExamples,
-  EXAMPLE_STORE_METHODS,
-  EXAMPLE_STORE_LOOKUPS,
-);
-
-/** Saved WindowMasker counts last where the saved Example sets do; elsewhere each tab keeps its own download. */
-const noCounts: CountsStore = {
-  readCounts: async () => undefined,
-  listCounts: async () => [],
-  beginCounts: async () => undefined,
-  appendCounts: async () => undefined,
-  finishCounts: () => Promise.reject(new Error('this browser keeps no counts')),
-  closeCounts: async () => undefined,
-  deleteCounts: async () => undefined,
-};
-const counts: Promise<CountsStore> = savedStore(
-  session,
-  (): Promise<CountsStore> => opfsCountsStore(heldLocks(), estimateStorage),
-  noCounts,
-  COUNTS_STORE_METHODS,
-  COUNTS_STORE_LOOKUPS,
-);
-
-serveDataWorker(self as unknown as RpcEndpoint, {
-  data,
-  lock,
-  examples,
-  counts,
-  whole,
-  control,
-});
+serveDataWorker(self as unknown as RpcEndpoint, { ...parts, whole, control });
 
 async function estimateStorage(): Promise<{ usage: number; quota: number } | undefined> {
   if (typeof navigator.storage?.estimate !== 'function') return undefined;

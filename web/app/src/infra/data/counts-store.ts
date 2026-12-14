@@ -60,6 +60,11 @@ export class OpfsCountsStore implements CountsStore {
     private readonly now: () => number = () => Date.now(),
     /** The browser's estimate for the site (`navigator.storage.estimate`), read before a made copy is written. */
     private readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>,
+    /**
+     * Whether the working session keeps its data here (saved-store.ts, `kept`): a look-up can come before the session's
+     * check of the storage, and deletes an interrupted made copy only once this is true.
+     */
+    private readonly kept: Promise<boolean> = Promise.resolve(true),
   ) {}
 
   async readCounts(taxid: number): Promise<SavedCounts | undefined> {
@@ -72,9 +77,11 @@ export class OpfsCountsStore implements CountsStore {
     }
     let copy = await readCopy(directory, taxid);
     if (copy === undefined) return undefined;
-    // An interrupted made copy cannot be continued: delete it once no writer holds the ID's lock.
+    // An interrupted made copy cannot be continued: delete it once no writer holds the ID's lock, and once the session
+    // keeps its data here: a session that falls back to memory deletes nothing (saved-store.ts).
     const incompleteMade = (entry: CountsCopy): boolean => entry.made !== undefined && !entry.complete;
     if (incompleteMade(copy)) {
+      if (!(await this.kept)) return undefined;
       let release: (() => void) | undefined;
       try {
         release = await this.acquire(taxid, true);
@@ -307,11 +314,12 @@ export class OpfsCountsStore implements CountsStore {
 export async function opfsCountsStore(
   locks: SessionLocks,
   estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>,
+  kept?: Promise<boolean>,
 ): Promise<OpfsCountsStore> {
   const storage = (globalThis.navigator as Navigator | undefined)?.storage;
   if (typeof storage?.getDirectory !== 'function') throw new Error('this browser has no Origin Private File System');
   const root = await (await storage.getDirectory()).getDirectoryHandle(COUNTS_DIRECTORY, { create: true });
-  return new OpfsCountsStore(root, locks, undefined, undefined, estimate);
+  return new OpfsCountsStore(root, locks, undefined, undefined, estimate, kept);
 }
 
 function metaOf(taxid: number, start: CountsStart, savedBytes: number, complete: boolean, savedAt: number): CountsCopy {
@@ -321,7 +329,7 @@ function metaOf(taxid: number, start: CountsStart, savedBytes: number, complete:
   return { taxid, url: start.url, lastModified: start.lastModified, size: start.size, savedBytes, complete, savedAt };
 }
 
-/** Closes the handles, then lets the lock go; a close that throws leaves no other handle open and the lock held. */
+/** Closes the handles, then lets the lock go, also when a close throws: its error comes once the rest are done. */
 function closeAndRelease(handles: readonly (SyncAccessHandle | undefined)[], release: () => void): void {
   const [first, ...rest] = handles;
   try {

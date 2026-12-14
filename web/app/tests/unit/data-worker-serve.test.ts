@@ -8,7 +8,6 @@ import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import type { FastaReader } from 'losat/domain';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { DataService } from '../../src/infra/data/data-service';
 import {
   beginDataSession,
   REFUSED_REASON,
@@ -20,13 +19,10 @@ import {
   type SessionLocks,
 } from '../../src/infra/data/session';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
-import { savedStore } from '../../src/infra/data/saved-store';
 import {
-  COUNTS_STORE_LOOKUPS,
   COUNTS_STORE_METHODS,
   DATA_WORKER_METHODS,
   DATA_WORKER_NEEDS,
-  EXAMPLE_STORE_LOOKUPS,
   EXAMPLE_STORE_METHODS,
   type DataWorkerApi,
   type DataWorkerNeed,
@@ -34,6 +30,7 @@ import {
 } from '../../src/infra/data-worker/methods';
 import { rpcClient, type RpcEndpoint } from '../../src/infra/data-worker/rpc';
 import { serveDataWorker, type DataWorkerParts } from '../../src/infra/data-worker/serve';
+import { NO_COUNTS, NO_EXAMPLES, sessionParts } from '../../src/infra/data-worker/session-parts';
 import type { CountsStore } from '../../src/ports/counts';
 import type { ExampleStore } from '../../src/ports/example';
 import { NodeInflater } from './support/node-inflater';
@@ -114,40 +111,14 @@ function slowOpfs(root: Promise<void>) {
   return { opfs, store, created, opened };
 }
 
-const noExamples: ExampleStore = {
-  readExample: async () => undefined,
-  saveExample: async () => undefined,
-  deleteExample: async () => undefined,
-};
-
-const noCounts: CountsStore = {
-  readCounts: async () => undefined,
-  listCounts: async () => [],
-  beginCounts: async () => undefined,
-  appendCounts: async () => undefined,
-  finishCounts: () => Promise.reject(new Error('this browser keeps no counts')),
-  closeCounts: async () => undefined,
-  deleteCounts: async () => undefined,
-};
-
 /**
- * A Data worker as data-worker.ts composes it, on a session that starts as `start` does, and the page's client of it.
- * `stores` are what examples/ and windowmasker/ open as, once the session has reached the storage (none by default).
+ * A Data worker as data-worker.ts composes it (sessionParts), on a session that starts as `start` does, and the page's
+ * client of it. `stores` are what examples/ and windowmasker/ open as, once the session has reached the storage (stores
+ * that keep nothing by default).
  */
-function connect(
-  { session, lock, reached }: DataSessionStart,
-  stores: { readonly examples?: ExampleStore; readonly counts?: CountsStore } = {},
-) {
+function connect(start: DataSessionStart, stores: { readonly examples?: ExampleStore; readonly counts?: CountsStore } = {}) {
   let token = 0;
   const [page, worker] = pair();
-  const data = new DataService({
-    session,
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
   const described: string[] = [];
   const control = {
     describe: async (program: string) => {
@@ -158,20 +129,18 @@ function connect(
     start: async () => ({}),
     validate: async () => ({}),
   } as unknown as DataWorkerParts['control'];
-  serveDataWorker(worker, {
-    data,
-    lock,
-    examples: savedStore(
-      { reached, session },
-      async () => stores.examples ?? noExamples,
-      noExamples,
-      EXAMPLE_STORE_METHODS,
-      EXAMPLE_STORE_LOOKUPS,
-    ),
-    counts: savedStore({ reached, session }, async () => stores.counts ?? noCounts, noCounts, COUNTS_STORE_METHODS, COUNTS_STORE_LOOKUPS),
-    whole: { inflateFile: async (file) => file },
-    control,
-  });
+  const parts = sessionParts(
+    start,
+    {
+      scanner: new FakeScanner(),
+      inflater: new NodeInflater(),
+      checker: new FakeInputChecker(),
+      digest: sha256Hex,
+      newToken: () => `token-${++token}`,
+    },
+    { examples: async () => stores.examples ?? NO_EXAMPLES, counts: async () => stores.counts ?? NO_COUNTS },
+  );
+  serveDataWorker(worker, { ...parts, whole: { inflateFile: async (file) => file }, control });
   const client = rpcClient<DataWorkerApi>(page, DATA_WORKER_METHODS);
   // The sink of a run, as gateway.ts makes it: its messages go to the worker beside the calls.
   const sink = (runId: string) => ({
@@ -432,8 +401,8 @@ describe('the Data worker while the storage opens', () => {
   });
 
   it('answers a look-up of the saved counts or Example sets that finds nothing before the check of the session\'s directory, and keeps one that finds a copy until it', async () => {
-    // In Firefox on a busy machine the counts line waited up to 5.4 s for the whole start, up to 2.8 s of it for the
-    // check of tmp/<token>/ (line WUX, 2026-12-09). The stores open once tmp/ has, and answer what that check cannot change.
+    // In Firefox on a busy machine the counts line waited for the whole start, up to 2.8 s of it for the check of
+    // tmp/<token>/ (line WUX, 2026-12-09). The stores open once tmp/ has, and answer what that check cannot change.
     const checked = deferred();
     const store = new MemoryBlockStore();
     const opfs: OpfsAccess = {
@@ -446,7 +415,7 @@ describe('the Data worker while the storage opens', () => {
     const partial = { taxid: 562, url: 'https://ftp.ncbi.nlm.nih.gov/blast/windowmasker_files/562/wmasker.obinary', lastModified: '', size: 9, savedBytes: 4, complete: false, savedAt: 0 };
     const begun: number[] = [];
     const counts: CountsStore = {
-      ...noCounts,
+      ...NO_COUNTS,
       readCounts: async (taxid) => (taxid === 562 ? { copy: partial, origin: 'downloaded' } : undefined),
       beginCounts: async (taxid) => (begun.push(taxid), `token-${taxid}`),
     };

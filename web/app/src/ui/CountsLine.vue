@@ -29,8 +29,10 @@ watch(
 const copy = computed(() => state.value.saved[props.taxid] ?? undefined);
 /**
  * Whether the storage has answered the look-up of this taxonomy ID (null: nothing saved). Until it has, the line says
- * that it opens the saved counts and offers no button: drawn as "nothing saved", it showed a saved copy as missing
- * for as long as the browser took to open its storage after a page load (Firefox on a busy machine: up to 5.4 s).
+ * that it opens the saved counts and offers no button: drawn as "nothing saved", it showed a saved copy as missing for
+ * as long as the browser took to open its storage after a page load (Firefox on a busy machine, load 28-52: a median of
+ * 1.4 s, up to 18 s; line WUX, 2026-12-09). Download keeps its place meanwhile, hidden: each digit typed is an ID of its
+ * own that is looked up, and the sentence stays where it is.
  */
 const lookedUp = computed(() => state.value.saved[props.taxid] !== undefined);
 /** The download of this taxonomy ID, or the failure of it. */
@@ -94,7 +96,7 @@ const sentence = computed(() => {
 });
 
 function press(): void {
-  if (!busy.value) props.counts.download(props.taxid);
+  if (!busy.value && lookedUp.value) props.counts.download(props.taxid);
 }
 
 // A download runs while its line is shown, as an Example set's load does while its mode is: another
@@ -133,8 +135,9 @@ onUpdated(() => {
 <template>
   <div ref="root" class="counts-line" data-testid="counts-line">
     <button
-      v-if="!busy && lookedUp && !saved && !partial"
+      v-if="!busy && !saved && !partial"
       type="button"
+      :class="{ 'counts-place': !lookedUp }"
       data-testid="counts-download"
       @click="press"
     >

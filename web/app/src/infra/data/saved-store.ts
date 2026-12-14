@@ -5,6 +5,10 @@
 // check has ended, a look-up that finds nothing answers at once, because a store that keeps nothing gives the same
 // answer; a look-up that finds a copy, or fails, and every change wait for the check, and a session that falls back
 // answers them from the store that keeps nothing. No answer is given that the session's start could still contradict.
+// Before the check, the storage changes only as reaching it does: opening a store creates its directory where there is
+// none, as reaching the storage creates tmp/. The one change a look-up makes, the counts' deletion of an interrupted
+// copy made in the browser (counts-store.ts, readCounts), waits for the check as well (`kept`), and a session that falls
+// back deletes nothing.
 import type { DataSession } from './session';
 
 /** The steps of the session's start that the stores follow (session.ts, DataSessionStart). */
@@ -18,13 +22,15 @@ export interface SavedStoreSession {
 type Method = (...args: never[]) => Promise<unknown>;
 
 /**
- * The store of saved copies of a session: `open()` once the session has reached the storage, `none` (a store that keeps
- * nothing) where it has not, where `open()` fails, or once the session falls back. `methods` are the store's methods;
- * `lookups` those of them that only read, whose answer where nothing is saved is undefined or no entries.
+ * The store of saved copies of a session: `open(kept)` once the session has reached the storage, `none` (a store that
+ * keeps nothing) where it has not, where `open` fails, or once the session falls back. `kept` settles when the check has
+ * ended: true where the session keeps its data in OPFS (its store answers from then on), false where it falls back.
+ * `methods` are the store's methods; `lookups` those of them that are asked before the check: they change nothing
+ * before `kept` is true, and their answer where nothing is saved is undefined or no entries.
  */
 export function savedStore<S extends { [K in M]: Method }, M extends keyof S & string>(
   start: SavedStoreSession,
-  open: () => Promise<S>,
+  open: (kept: Promise<boolean>) => Promise<S>,
   none: S,
   methods: readonly M[],
   lookups: readonly M[],
@@ -32,13 +38,16 @@ export function savedStore<S extends { [K in M]: Method }, M extends keyof S & s
   return start.reached.then(async (reached) => {
     // A session that did not reach the storage has fallen back; it settles at once, and a start that failed is the answer.
     if (!reached) return start.session.then(() => none);
+    const kept = start.session.then((session) => session.fallbackReason === undefined);
+    // A start that failed is the answer of the calls (`settled`), not an unhandled rejection.
+    kept.catch(() => undefined);
     let opened: S;
     try {
-      opened = await open();
+      opened = await open(kept);
     } catch {
       return start.session.then(() => none);
     }
-    const settled = start.session.then((session) => (session.fallbackReason === undefined ? opened : none));
+    const settled = kept.then((keeps) => (keeps ? opened : none));
     let final: S | undefined;
     settled.then(
       (store) => (final = store),

@@ -54,6 +54,20 @@ async function stubHosts(page: Page, body?: Buffer): Promise<string[]> {
   return away;
 }
 
+/** Records every text that the element `testId` has after each page load, read back by notesSeen. */
+async function recordNotes(page: Page, testId: string): Promise<void> {
+  await page.addInitScript((id) => {
+    const seen: string[] = [];
+    (globalThis as unknown as { __notes: string[] }).__notes = seen;
+    new MutationObserver(() => {
+      const text = document.querySelector(`[data-testid="${id}"]`)?.textContent ?? undefined;
+      if (text !== undefined && seen[seen.length - 1] !== text) seen.push(text);
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  }, testId);
+}
+
+const notesSeen = (page: Page): Promise<string[]> => page.evaluate(() => (globalThis as unknown as { __notes: string[] }).__notes);
+
 test('an Example downloads its set only when asked; the saved copy loads again without a request; Delete removes it', async ({
   page,
 }) => {
@@ -80,8 +94,14 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   }
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
 
+  // After a page load the line looks the saved copy up: until the storage answers, it says that it opens the saved copy,
+  // and it never reads as if nothing were saved ("Downloads 8.0 MB …" without Delete; review r1 M1 of #2023, 2026-12-14).
+  // A found copy waits for the session's check of the storage, which the storage status follows (saved-store.ts).
+  await recordNotes(page, 'example-refseq-16s-bacteria-note');
   await reload(page);
+  await page.getByTestId('storage-status').getAttribute('data-backend');
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
+  expect(await notesSeen(page)).toEqual(['Opening the saved copy…', 'Saved in this browser (2026-10-27, 111 bytes)']);
   await page.getByTestId('example-refseq-16s-bacteria').click();
   await settled(page, 'subject');
   await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna');

@@ -1576,8 +1576,6 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
             filtering_dbs: &[dir.join("f").to_str().unwrap()],
             strategy: None,
         },
-        "0",
-        false,
     );
     let has = |name: &str| crate::utils::test_dir::lists_file(&read, &dir.join(name));
     for name in ["v.naa", "f.nin", "f.nhr", "f.nsq"] {
@@ -1598,6 +1596,7 @@ fn strategy_and_archive_databases_are_refused() {
     for base in ["s", "o", "bn"] {
         write_volume_files(&dir, base, &["nin", "nhr", "nsq", "nni", "nnd"]);
     }
+    write_volume_files(&dir, "bx", &["pin", "phr", "psq", "pni", "pnd"]);
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let strategy =
         std::fs::read_to_string(manifest.join("tests/fixtures/strategy/import/ss/blastn.db.ss"))
@@ -1665,6 +1664,42 @@ fn strategy_and_archive_databases_are_refused() {
     for name in ["a.asn", "bn.nin", "bn.nsq", "bn.nni"] {
         assert!(web_reads(&pairwise, name), "Web {name}");
     }
+    // So does every other report that shows the subjects (WQA DECISIONS 186, the native open
+    // trace of a blastn archive): XML, the tabular ones, JSON and XML2 to a file, SAM and the
+    // organism report.
+    let with_out = |mut words: Vec<OsString>, out: &str| {
+        words.extend(["-out".into(), dir.join(out).into_os_string()]);
+        words
+    };
+    for outfmt in [
+        "5", "6", "7", "10", "13", "14", "15", "16", "17", "18", "20",
+    ] {
+        let shown = with_out(formatter(outfmt), "report");
+        for name in ["bn.nin", "bn.nsq", "bn.nhr", "bn.nni"] {
+            assert!(
+                refused("blast_formatter", &shown, &dir.join(name)),
+                "{outfmt} {name}"
+            );
+            assert!(web_reads(&shown, name), "Web {outfmt} {name}");
+        }
+    }
+    // JSON and XML2 on the standard output end with NCBI's error after the database opens.
+    for outfmt in ["13", "14"] {
+        let stdout = formatter(outfmt);
+        let mut dash = formatter(outfmt);
+        dash.extend(["-out".into(), "-".into()]);
+        for words in [&stdout, &dash] {
+            assert!(refused("blast_formatter", words, &dir.join("bn.nin")));
+            assert!(web_reads(words, "bn.nin"));
+            for name in ["bn.nsq", "bn.nhr", "bn.nni"] {
+                assert!(
+                    !refused("blast_formatter", words, &dir.join(name)),
+                    "{outfmt} {name}"
+                );
+                assert!(!web_reads(words, name), "Web {outfmt} {name}");
+            }
+        }
+    }
     // The Seq-align report opens the database without its sequences.
     let seqalign = formatter("8");
     assert!(refused("blast_formatter", &seqalign, &dir.join("bn.nin")));
@@ -1676,6 +1711,57 @@ fn strategy_and_archive_databases_are_refused() {
         assert!(!web_reads(&seqalign, name), "Web {name}");
     }
     assert!(web_reads(&seqalign, "bn.nin"));
+    // SAM and the organism report read what the archive's program lets them (WQA DECISIONS 187,
+    // the native open trace of each program's archive): SAM of a blastx archive ends the run
+    // before it opens the database (`sam_check`), and the organism report of a protein search
+    // reads the subjects' definition lines without their letters; a blastn archive's read both.
+    let blastx = std::fs::read_to_string(
+        manifest.join("tests/fixtures/archive_read/blastx_strand_plus.asn"),
+    )
+    .unwrap()
+    .replace("\"db/bx\"", &format!("\"{}\"", dir.join("bx").display()));
+    let blastx_path = dir.join("bx.asn");
+    std::fs::write(&blastx_path, blastx).unwrap();
+    let of_blastx = |outfmt: &str| -> Vec<OsString> {
+        vec![
+            "-archive".into(),
+            blastx_path.clone().into_os_string(),
+            "-outfmt".into(),
+            outfmt.into(),
+        ]
+    };
+    let web_index = |argv: &[OsString]| {
+        let (for_log, _) = crate::blast_formatter::read_files(argv);
+        for_log.iter().any(|file| file.ends_with(b"taxdb.bti"))
+    };
+    for (outfmt, read, unread) in [
+        ("0", &["bx.pin", "bx.phr", "bx.psq", "bx.pni"][..], &[][..]),
+        ("17", &[], &["bx.pin", "bx.phr", "bx.psq", "bx.pni"]),
+        ("18", &["bx.pin", "bx.phr", "bx.pni"], &["bx.psq"]),
+    ] {
+        let words = of_blastx(outfmt);
+        for name in read {
+            assert!(
+                refused("blast_formatter", &words, &dir.join(name)),
+                "bx {outfmt} {name}"
+            );
+            assert!(web_reads(&words, name), "Web bx {outfmt} {name}");
+        }
+        for name in unread {
+            assert!(
+                !refused("blast_formatter", &words, &dir.join(name)),
+                "bx {outfmt} {name}"
+            );
+            assert!(!web_reads(&words, name), "Web bx {outfmt} {name}");
+        }
+        assert!(web_reads(&words, "bx.asn"), "Web bx {outfmt}");
+        assert_eq!(
+            web_index(&words),
+            outfmt != "17",
+            "Web bx {outfmt} taxdb.bti"
+        );
+    }
+    assert!(web_index(&formatter("17")), "Web bn 17 taxdb.bti");
     // A format that the formatter refuses ends the run before it opens the database.
     for outfmt in ["19", "21"] {
         let refused_format = formatter(outfmt);
@@ -2277,6 +2363,415 @@ fn a_gi_file_out_that_cannot_be_made_reads_no_gi_file_in() {
     }
     assert!(!dir.join("o.bgl").exists(), "the check made -gi_file_out");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D35 (WQA DECISIONS 62, 186), as the native open trace shows it: blast_formatter's
+// reports of a database object look the database's subjects up in the taxonomy name database,
+// its formats 8, 9, 11 and 12 do not, and its report of a `-subject` object looks every taxid up for
+// the plural names and in the organism report (`-outfmt 18`, `organism.rs`); LOSAT Web's list (`tool_database_files`) reads the same use as the command
+// line (`db_use`). `taxdb.bti` is listed where the run looks for it, found or not.
+#[test]
+fn blast_formatter_looks_for_the_taxonomy_names_where_its_report_prints_them() {
+    let db = [(b"protdb/tfp".to_vec(), SeqType::Protein)];
+    let has_index = |files: &[Vec<u8>]| files.iter().any(|file| file.ends_with(b"taxdb.bti"));
+    for (fmt, database, every_taxid) in [
+        ("0", true, false),
+        ("4", true, false),
+        ("5", true, false),
+        ("6", true, false),
+        ("7", true, false),
+        ("10", true, false),
+        ("6 std sscinames", true, true),
+        // JSON and XML2 on the standard output: NCBI's error after the database opens.
+        ("13", false, false),
+        ("14", false, false),
+        ("15", true, false),
+        ("16", true, false),
+        ("17", true, false),
+        ("18", true, true),
+        ("20", true, false),
+        ("8", false, false),
+        ("9", false, false),
+        ("11", false, false),
+        ("12", false, false),
+    ] {
+        let words = ["-archive", "a.asn", "-outfmt", fmt];
+        let (run_use, lookups) = db_use("blast_formatter", &words);
+        let names = run_use.database_taxonomy() == TaxonomyRead::Names;
+        assert_eq!(names, database, "{fmt}");
+        assert_eq!(
+            lookups
+                .noted(run_use, TaxonomyRead::None)
+                .taxonomy_names(TaxonomyRead::None)
+                != TaxonomyRead::None,
+            every_taxid,
+            "{fmt}"
+        );
+        let with_db = tool_database_files("blast_formatter", &words, &db, run_use, lookups);
+        assert_eq!(
+            has_index(&with_db),
+            database || every_taxid,
+            "{fmt}, a database"
+        );
+        let without = tool_database_files("blast_formatter", &words, &[], run_use, lookups);
+        assert_eq!(has_index(&without), every_taxid, "{fmt}, no database");
+    }
+    // The default format is the pairwise report.
+    assert_eq!(
+        db_use("blast_formatter", &["-archive", "a.asn"])
+            .0
+            .database_taxonomy(),
+        TaxonomyRead::Names
+    );
+    // JSON and XML2 to a file read the subjects.
+    for fmt in ["13", "14"] {
+        let words = ["-archive", "a.asn", "-outfmt", fmt, "-out", "x"];
+        assert_eq!(
+            db_use("blast_formatter", &words).0.database_taxonomy(),
+            TaxonomyRead::Names,
+            "{fmt}"
+        );
+    }
+}
+
+// Line WQA D35: deltablast's domain database (`-rpsdb`) is not a database whose subjects are
+// looked up in the taxonomy name database (the native open trace of `-subject ... -outfmt 6`
+// touches no taxonomy file); its `-db` is, and its reports that look every taxid up are.
+#[test]
+fn deltablast_s_domain_database_looks_for_no_taxonomy_names() {
+    assert_eq!(
+        DbUse::CDD_DELTA_SEARCH.database_taxonomy(),
+        TaxonomyRead::None
+    );
+    assert_eq!(
+        DbUse::of_program("deltablast").database_taxonomy(),
+        TaxonomyRead::Names
+    );
+    let subject = ["-subject", "s.faa", "-rpsdb", "cdd"];
+    // The organism report reads the names; the plural names of subjects without a taxid the
+    // index alone (WQA DECISIONS 190).
+    for (fmt, read) in [
+        ("6", TaxonomyRead::None),
+        ("18", TaxonomyRead::Names),
+        ("6 std sscinames", TaxonomyRead::Index),
+    ] {
+        let words = [&subject[..], &["-outfmt", fmt]].concat();
+        let (run_use, lookups) = db_use("deltablast", &words);
+        let run_use = lookups.noted(run_use, TaxonomyRead::None);
+        assert_eq!(run_use.taxonomy_names(TaxonomyRead::None), read, "{fmt}");
+    }
+}
+
+// Line WQA D35 (WQA DECISIONS 190 (d)): LOSAT's opening of BLASTN's `-filtering_db` looks for the
+// taxonomy name database's index alone (its repeat search looks no name up), so a `-subject` run
+// with it lists `taxdb.bti` and not the `taxdb.btd` beside it, unless its report reads the names.
+#[test]
+fn the_filtering_database_looks_for_the_taxonomy_index_alone() {
+    assert_eq!(DbUse::REPEATS.database_taxonomy(), TaxonomyRead::Index);
+    for (fmt, read) in [
+        ("6", TaxonomyRead::Index),
+        ("6 std sscinames", TaxonomyRead::Index),
+        ("18", TaxonomyRead::Names),
+    ] {
+        let words = ["-subject", "s", "-filtering_db", "r", "-outfmt", fmt];
+        let (run_use, lookups) = db_use("blastn", &words);
+        let database = DbUse::REPEATS.database_taxonomy();
+        let run_use = lookups.noted(run_use, database);
+        assert_eq!(run_use.taxonomy_names(database), read, "{fmt}");
+    }
+}
+
+// Line WQA D35 (P4-CAUSE fix 1): a report's `-outfmt` is read for its taxonomy lookups only
+// where it decides, a run whose databases do not look for the taxonomy names; one whose databases
+// do looks for them whatever its report, and its use is left as the options made it.
+#[test]
+fn report_lookups_are_noted_only_where_no_database_looks_for_the_names() {
+    use TaxonomyRead::{Index, Names};
+    for (program, input) in [
+        ("blastp", "-subject"),
+        ("blastn", "-subject"),
+        ("deltablast", "-subject"),
+        ("blast_formatter", "-archive"),
+    ] {
+        for (fmt, read) in [("6 std sscinames", Index), ("18", Names)] {
+            let words = [input, "s", "-outfmt", fmt];
+            let (run_use, lookups) = db_use(program, &words);
+            let none = TaxonomyRead::None;
+            assert_eq!(run_use.taxonomy_names(none), none, "{program} {fmt}");
+            let alone = lookups.noted(run_use, none);
+            assert_eq!(alone.taxonomy_names(none), read, "{program} {fmt}");
+            // `-filtering_db` reads the index alone: the report still decides the names.
+            let filtered = lookups.noted(run_use, Index);
+            assert_eq!(filtered.taxonomy_names(Index), read, "{program} {fmt}");
+            // A database that reads the names leaves nothing to the report.
+            assert_eq!(lookups.noted(run_use, Names), run_use, "{program} {fmt}");
+            assert_eq!(run_use.taxonomy_names(Names), Names, "{program} {fmt}");
+        }
+    }
+    // A report that looks no taxid up leaves the use as it is, a run without `-outfmt` too.
+    for words in [
+        &["-subject", "s", "-outfmt", "6"][..],
+        &["-subject", "s"][..],
+    ] {
+        let (run_use, lookups) = db_use("blastp", words);
+        assert_eq!(
+            lookups.noted(run_use, TaxonomyRead::None),
+            run_use,
+            "{words:?}"
+        );
+    }
+}
+
+// Line WQA D35 (WQA DECISIONS 187, R-D35r1a M1): blastdbcmd looks the taxonomy's names up where its
+// mode prints them (`-tax_info`; the FASTA and Bioseq formatters and `%L %B %K %S %C %N` of its
+// retrieval), not for `-info`, `-metadata`, a format without them nor a run without a mode (NCBI's
+// "Must specify query type"). Its own `-taxids` and `-taxidlist` are widened with
+// `taxonomy4blast.sqlite3` whatever its `-outfmt` (`x_InitBlastDB_TaxIdList`), unless
+// `-no_taxid_expansion`.
+#[test]
+fn blastdbcmd_looks_for_the_taxonomy_files_where_its_mode_reads_them() {
+    for (words, names, tree) in [
+        (&["-db", "d", "-info"][..], false, false),
+        (&["-db", "d", "-metadata"], false, false),
+        (&["-db", "d", "-tax_info"], true, false),
+        (&["-db", "d"], false, false),
+        (&["-db", "d", "-entry", "all"], true, false),
+        (&["-db", "d", "-entry", "all", "-outfmt", "%f"], true, false),
+        (&["-db", "d", "-entry", "all", "-outfmt", "%b"], true, false),
+        (
+            &["-db", "d", "-entry", "all", "-outfmt", "%a"],
+            false,
+            false,
+        ),
+        (
+            &["-db", "d", "-entry", "all", "-outfmt", "%a %T %X"],
+            false,
+            false,
+        ),
+        (
+            &["-db", "d", "-entry", "all", "-outfmt", "%a %S"],
+            true,
+            false,
+        ),
+        (&["-db", "d", "-entry", "all", "-outfmt", "%L"], true, false),
+        (&["-db", "d", "-entry", "all", "-outfmt", "%N"], true, false),
+        (
+            &["-db", "d", "-taxids", "9606", "-outfmt", "%a"],
+            false,
+            true,
+        ),
+        (&["-db", "d", "-taxids", "9606"], true, true),
+        (
+            &["-db", "d", "-taxidlist", "t.txt", "-outfmt", "%T"],
+            false,
+            true,
+        ),
+        (
+            &["-db", "d", "-taxids", "9606", "-no_taxid_expansion"],
+            true,
+            false,
+        ),
+        (
+            &[
+                "-db",
+                "d",
+                "-taxids",
+                "9606",
+                "-outfmt",
+                "%a",
+                "-no_taxid_expansion",
+            ],
+            false,
+            false,
+        ),
+    ] {
+        let (run_use, _) = db_use("blastdbcmd", words);
+        assert_eq!(
+            run_use.database_taxonomy() == TaxonomyRead::Names,
+            names,
+            "{words:?}"
+        );
+        assert_eq!(run_use.reads_taxonomy_tree(), tree, "{words:?}");
+        assert_eq!(
+            run_use.reads_taxonomy_files(TaxonomyRead::None),
+            tree,
+            "{words:?}"
+        );
+    }
+    // A directory walk opens no database's taxonomy names.
+    let (list, _) = db_use("blastdbcmd", &["-list", ".", "-list_outfmt", "%f %t"]);
+    assert_eq!(list.walked().database_taxonomy(), TaxonomyRead::None);
+}
+
+// Line WQA D35 (I-D35e4): `blastdbcmd -entry_batch` looks up the taxonomy names of the sequences
+// that its ids find (blastdbcmd.cpp:375-485; `taxdb.bti` opens at the first lookup,
+// seqdbtax.cpp:217-220), so a `-logfile` named like `taxdb.bti` is refused where a volume can
+// yield one id of the batch, and not where none can (an ordinal id of a version 5 volume, no id).
+// `gnl|BL_ORD_ID|0` is no ordinal id: its tag `0` stays text (`CObject_id::SetStrOrId`,
+// Object_id.cpp:187-198), a version 4 lookup stops at it (`CObject_id::GetId()`) and a version 5
+// one skips it, so it yields nothing on either (NCBI 2.17.0 traces, I-D35f). The reading of the
+// database waits for the batch (`EntryReach::Batch`), which the check reads only for a `-logfile`
+// that names a taxonomy file.
+#[test]
+fn blastdbcmd_entry_batch_looks_names_up_where_a_volume_yields_one_of_its_ids() {
+    let dir = fresh_dir("d35-entry-batch-taxonomy");
+    let batch = dir.join("ids.txt");
+    let batch_words = |db: &str| {
+        db_words(
+            &idlist_fixtures().join(db),
+            &["-entry_batch", batch.to_str().unwrap()],
+        )
+    };
+    for (db, ids, refuses) in [
+        ("g", "gnl|BL_ORD_ID|1\n", false),
+        ("g", "gnl|BL_ORD_ID|0\n", false),
+        ("g", "", false),
+        ("g", "gnl|BL_ORD_ID|1\nP20106\n", true),
+        ("g4", "gnl|BL_ORD_ID|1\n", true),
+        ("g4", "gnl|BL_ORD_ID|0\n", false),
+    ] {
+        std::fs::write(&batch, ids).unwrap();
+        assert_eq!(
+            refused(
+                "blastdbcmd",
+                &batch_words(db),
+                std::path::Path::new("taxdb.bti")
+            ),
+            refuses,
+            "{db} {ids:?}"
+        );
+    }
+    let g = idlist_fixtures().join("g");
+    let words = batch_words("g");
+    let (run_use, _) = db_use("blastdbcmd", &words[..]);
+    let search_path = SearchPath::from_environment(None);
+    let read = SeqDb::read_paths(
+        g.as_os_str().as_encoded_bytes(),
+        SeqType::Protein,
+        &search_path,
+        run_use,
+    );
+    assert_eq!(read.reach, EntryReach::Batch);
+    let mut inputs = RunInputs::new(run_use);
+    inputs.databases.push(g.into_os_string());
+    let log = |path: PathBuf| [LogTarget::new(path)];
+    let unread = |_: usize| -> bool { panic!("the batch was read") };
+    assert!(!names_taxonomy_file(
+        &log(dir.join("run.log")),
+        &search_path,
+        &inputs,
+        &mut [true],
+        &[0],
+        unread,
+    ));
+    let taxdb = std::env::current_dir().unwrap().join("taxdb.bti");
+    let mut reads = 0;
+    for reaches in [false, true] {
+        let named = names_taxonomy_file(
+            &log(taxdb.clone()),
+            &search_path,
+            &inputs,
+            &mut [true],
+            &[0],
+            |at| {
+                assert_eq!(at, 0);
+                reads += 1;
+                reaches
+            },
+        );
+        assert_eq!(named, reaches);
+    }
+    assert_eq!(reads, 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D35 (WQA DECISIONS 187, R-D35r1a M2): a search whose JSON or XML2 report goes to the
+// standard output ends at NCBI's XInclude error before it runs (`UseXInclude`), so it looks no
+// taxonomy name up; its own taxonomy filter is made before (`taxonomy4blast.sqlite3`).
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_looks_no_taxonomy_name_up() {
+    for program in [
+        "blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast",
+    ] {
+        for (fmt, out, names) in [
+            ("13", None, false),
+            ("14", None, false),
+            ("13", Some("-"), false),
+            ("14", Some("-"), false),
+            ("13", Some("x"), true),
+            ("14", Some("x"), true),
+            ("6", None, true),
+            ("15", None, true),
+        ] {
+            let mut words = vec!["-db", "d", "-taxids", "9606", "-outfmt", fmt];
+            words.extend(out.map(|out| ["-out", out]).into_iter().flatten());
+            let (run_use, lookups) = db_use(program, &words);
+            let database = run_use.database_taxonomy();
+            let run_use = lookups.noted(run_use, database);
+            assert_eq!(
+                run_use.taxonomy_names(database) == TaxonomyRead::Names,
+                names,
+                "{program} {words:?}"
+            );
+            assert!(run_use.reads_taxonomy_tree(), "{program} {words:?}");
+            assert!(
+                run_use.reads_taxonomy_files(TaxonomyRead::None),
+                "{program} {words:?}"
+            );
+        }
+    }
+}
+
+// Line WQA D35 (WQA DECISIONS 187, R-D35r1a L1): a search widens its own taxonomy filter with
+// `taxonomy4blast.sqlite3` where NCBI's database arguments make the filter: under `-db`
+// (`CBlastDatabaseArgs::ExtractAlgorithmOptions`), which an imported strategy reads only when the
+// command line gives `-db` or `-subject`; not `blastdb_aliastool -taxidlist`.
+#[test]
+fn a_search_widens_its_own_taxids_under_db_alone() {
+    for (program, words, tree) in [
+        ("blastp", &["-db", "d", "-taxids", "9606"][..], true),
+        (
+            "blastp",
+            &["-db", "d", "-negative_taxidlist", "t.txt"],
+            true,
+        ),
+        (
+            "blastn",
+            &["-db", "d", "-taxidlist", "t.txt", "-outfmt", "6"],
+            true,
+        ),
+        (
+            "blastp",
+            &["-db", "d", "-taxids", "9606", "-no_taxid_expansion"],
+            false,
+        ),
+        ("blastp", &["-db", "d"], false),
+        (
+            "blastp",
+            &["-import_search_strategy", "s.asn", "-taxids", "9606"],
+            false,
+        ),
+        (
+            "blastp",
+            &[
+                "-import_search_strategy",
+                "s.asn",
+                "-db",
+                "d",
+                "-taxids",
+                "9606",
+            ],
+            true,
+        ),
+        (
+            "blastdb_aliastool",
+            &["-db", "d", "-taxidlist", "t.txt", "-out", "x"],
+            false,
+        ),
+    ] {
+        let (run_use, _) = db_use(program, words);
+        assert_eq!(run_use.reads_taxonomy_tree(), tree, "{program} {words:?}");
+    }
 }
 
 // PD-LOSAT-NCBI-DEFECTS #2047: a super header whose number of index volumes NCBI's text-mode read

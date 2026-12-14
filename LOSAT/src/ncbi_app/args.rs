@@ -1224,11 +1224,12 @@ pub(crate) fn scan_argv<S: AsRef<OsStr>>(
 }
 
 /// Like [`scan_argv`], also passing each recognized option's [`Kind`] so callers can identify
-/// `Kind::InputFile` options across every program without duplicating option lists.
-pub(crate) fn scan_argv_kinds<S: AsRef<OsStr>>(
+/// `Kind::InputFile` options across every program without duplicating option lists. Each value
+/// borrows from `words`, so a caller can keep it.
+pub(crate) fn scan_argv_kinds<'w, S: AsRef<OsStr>>(
     program: &str,
-    words: &[S],
-    mut visit: impl FnMut(&'static str, Kind, Option<&OsStr>),
+    words: &'w [S],
+    mut visit: impl FnMut(&'static str, Kind, Option<&'w OsStr>),
 ) {
     let Some(arguments) = arguments(program) else {
         return;

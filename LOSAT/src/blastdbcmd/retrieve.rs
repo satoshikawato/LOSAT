@@ -1050,6 +1050,10 @@ pub(crate) struct OutputReads {
     pub(crate) masks: bool,
     /// Letters that `-mask_sequence_with` masks: the FASTA formatter, `%s`.
     pub(crate) masked_letters: bool,
+    /// The names of each sequence's taxids, looked up in NCBI's taxonomy name database: the FASTA
+    /// and Bioseq formatters (`GetBioseq`), a specifier that looks them up
+    /// (`FormatSpec::looks_up_taxonomy`, `%L %B %K %S %C %N`).
+    pub(crate) tax_names: bool,
 }
 
 impl OutputReads {
@@ -1060,6 +1064,7 @@ impl OutputReads {
         lengths: false,
         masks: false,
         masked_letters: true,
+        tax_names: true,
     };
 
     /// What the request of the `-outfmt` value `given` reads; nothing for a format the request
@@ -1071,6 +1076,7 @@ impl OutputReads {
             lengths: false,
             masks: false,
             masked_letters: false,
+            tax_names: false,
         };
         match requested_output(given) {
             Ok((_, OutputKind::Fasta)) => Self::FASTA,
@@ -1085,6 +1091,7 @@ impl OutputReads {
                     lengths: spec.writes_lengths(),
                     masks: first_mask_specifier(&text).is_some(),
                     masked_letters: spec.writes_letters(),
+                    tax_names: spec.looks_up_taxonomy(),
                 },
                 Err(_) => nothing,
             },
@@ -1369,7 +1376,9 @@ impl EntryKinds {
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:183-210
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:870-893
-/// Records the ISAM kinds that looking up `id` in `blastdbcmd` may consult.
+/// Records the ISAM kinds that looking up `id` in `blastdbcmd` may consult. An id whose
+/// simplification throws records none of its own (`gnl|BL_ORD_ID|0`, whose tag `0` stays text:
+/// a version 4 lookup stops at it, a version 5 one skips it; NCBI 2.17.0, line WQA D35).
 fn note_entry_id(kinds: &mut EntryKinds, id: &[u8]) {
     if numeric_target(id).is_some() {
         kinds.gi = true;

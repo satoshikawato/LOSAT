@@ -6,7 +6,7 @@ import type { EngineGateway, ToolEngine } from 'losat/ports';
 import { CUSTOM_OUTPUT } from 'losat/domain';
 import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
-import { Availability } from './application/availability';
+import { Availability, SUPPORT_STATUS } from './application/availability';
 import { BlastFormatterDraft } from './application/blast-formatter-draft';
 import { Coordinator } from './application/coordinator';
 import { SearchDraft } from './application/draft';
@@ -29,9 +29,6 @@ import { BrowserFileDownloader } from './infra/browser/example-downloader';
 import { browserPage } from './infra/browser/page';
 import { browserDownloader, browserFileSaver } from './infra/browser/platform';
 import { startDataWorker } from './infra/data-worker/gateway';
-
-/** The support table, as the page names it when it could not be loaded (Availability.partMissing). */
-const SUPPORT_TABLE_PART = 'The support status of runs';
 
 export interface App {
   readonly coordinator: Coordinator;
@@ -181,11 +178,11 @@ export function createApp(options: AppOptions = {}): App {
     verification: () =>
       import('./verification-table').then(
         (module) => {
-          availability.partLoaded(SUPPORT_TABLE_PART);
+          availability.partLoaded(SUPPORT_STATUS);
           return module.VERIFICATION_TABLE;
         },
         (error: unknown) => {
-          availability.partMissing(SUPPORT_TABLE_PART, 'results show without it');
+          availability.partMissing(SUPPORT_STATUS);
           throw error;
         },
       ),

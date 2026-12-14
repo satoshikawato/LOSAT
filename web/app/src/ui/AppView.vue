@@ -14,9 +14,10 @@ import {
   watchEffect,
   type Component,
   type Ref,
+  type VNodeArrayChildren,
 } from 'vue';
 import { holdsResults, type Attention } from '../application/attention';
-import { withRemedy, type Availability } from '../application/availability';
+import { withRemedy, type Availability, type PagePart } from '../application/availability';
 import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
 import type { Coordinator, MadeDatabase, MaskDataHandover, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { SearchDraft } from '../application/draft';
@@ -75,19 +76,23 @@ const TOOL_TABS = [
  * A tab's panel whose code loads apart from the page's first code: once, on its first use or after the page's first
  * paint (warmUp below). A tab opened while its code still loads says so in its panel's place once it has waited 0.4 s,
  * as "Loading the engine…" does (SearchPanel). A panel that could not be loaded is said once on the page, as "The <tab>
- * tab", with the remedy (Availability.partMissing).
+ * tab", with the remedy (Availability.partMissing); its place is then empty, also when it had shown its loading line.
  */
 function lazyPanel<T extends Component>(tab: MainTab, loader: () => Promise<{ default: T }>) {
   const label = [...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label;
-  const part = `The ${label} tab`;
-  // The panel's place (its id, role and label, which the tab points to), with only the line.
-  const loadingComponent = defineComponent({
-    inheritAttrs: false,
-    setup: (_props, { attrs }) => () =>
-      h('div', { id: attrs['id'], role: attrs['role'], 'aria-labelledby': attrs['aria-labelledby'] }, [
-        h('p', { class: 'muted', role: 'status', 'data-testid': 'part-loading' }, [h(LosatLoader), `Loading the ${label} tab…`]),
-      ]),
-  });
+  const part: PagePart = { name: `The ${label} tab` };
+  // The panel's place (its id, role and label, which the tab points to), with `content` only.
+  const place = (content: () => VNodeArrayChildren) =>
+    defineComponent({
+      inheritAttrs: false,
+      setup: (_props, { attrs }) => () =>
+        h('div', { id: attrs['id'], role: attrs['role'], 'aria-labelledby': attrs['aria-labelledby'] }, content()),
+    });
+  const loadingComponent = place(() => [
+    h('p', { class: 'muted', role: 'status', 'data-testid': 'part-loading' }, [h(LosatLoader), `Loading the ${label} tab…`]),
+  ]);
+  // Empty: the notice above the tabs says that the tab could not be loaded, and what to do.
+  const errorComponent = place(() => []);
   const failed = ref(false);
   let loading: Promise<T> | undefined;
   const load = (): Promise<T> =>
@@ -99,7 +104,7 @@ function lazyPanel<T extends Component>(tab: MainTab, loader: () => Promise<{ de
         throw error;
       },
     ));
-  return { component: defineAsyncComponent({ loader: load, loadingComponent, delay: 400 }), failed, load };
+  return { component: defineAsyncComponent({ loader: load, loadingComponent, errorComponent, delay: 400 }), failed, load };
 }
 const resultsLazy = lazyPanel('results', () => import('./ResultsPanel.vue'));
 const ResultsPanel = resultsLazy.component;

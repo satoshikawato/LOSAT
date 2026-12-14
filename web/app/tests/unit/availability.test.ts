@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex, UnavailableError } from 'losat';
 import { isFileReadError, isUnavailable, type ProgramDescription, type StartResult } from 'losat/ports';
-import { Availability, failureSentence, unavailableOf, withRemedy } from '../../src/application/availability';
+import { Availability, failureSentence, SUPPORT_STATUS, unavailableOf, withRemedy } from '../../src/application/availability';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
 import { SearchDraft, type DraftSource } from '../../src/application/draft';
 import { ExampleLoader } from '../../src/application/examples';
@@ -556,22 +556,22 @@ describe('a part of the page whose code could not be loaded', () => {
   it('is said once, until it loads, apart from what of LOSAT is unavailable', async () => {
     const { draft } = setup({ index: true });
     const availability = new Availability({ draft, dataWorkerEnded: never });
-    availability.partMissing('The makeblastdb tab');
-    availability.partMissing('The Results tab');
-    availability.partMissing('The makeblastdb tab');
+    availability.partMissing({ name: 'The makeblastdb tab' });
+    availability.partMissing({ name: 'The Results tab' });
+    availability.partMissing({ name: 'The makeblastdb tab' });
     expect(availability.state.get()).toEqual({ missingPart: 'The makeblastdb tab could not be loaded.' });
     draft.setPaste('query', '>q\nACGT\n');
     await draft.idle();
     // An Example reads `problem` only: a missing tab does not refuse it.
     expect(availability.state.get()).toEqual({ problem: SERIAL, missingPart: 'The makeblastdb tab could not be loaded.' });
     draft.removeSource('query', 'paste');
-    availability.partLoaded('The makeblastdb tab');
+    availability.partLoaded({ name: 'The makeblastdb tab' });
     expect(availability.state.get()).toEqual({ missingPart: 'The Results tab could not be loaded.' });
-    availability.partLoaded('The Results tab');
-    // A part that the rest works without says so.
-    availability.partMissing('The support status of runs', 'results show without it');
+    availability.partLoaded({ name: 'The Results tab' });
+    // A part that the rest works without says so: the support status, which the page loads with SUPPORT_STATUS (composition.ts).
+    availability.partMissing(SUPPORT_STATUS);
     expect(availability.state.get()).toEqual({ missingPart: 'The support status of runs could not be loaded; results show without it.' });
-    availability.partLoaded('The support status of runs');
+    availability.partLoaded(SUPPORT_STATUS);
     expect(availability.state.get()).toEqual({});
   });
 });

@@ -18,7 +18,7 @@ import {
   toolTakesValue,
   toToolParameterField,
 } from '../domain/tools';
-import { announce } from './announcer';
+import { announceMessages } from './announcer';
 import { maskingFormModel, MS_REFUSAL_ID } from './form-model';
 import OptionName from './OptionName.vue';
 import ParameterField from './ParameterField.vue';
@@ -92,14 +92,7 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
   if (first !== undefined) emit('submitted', first);
 }
 
-// immediate: a message set while the panel's code was still loading (AppView's lazyPanel) is said once it is in the page.
-watch(
-  () => state.value.message,
-  (message) => {
-    if (message !== undefined) announce(message.text, message.kind === 'error' ? 'alert' : 'status');
-  },
-  { immediate: true },
-);
+announceMessages(() => state.value.message);
 </script>
 
 <template>

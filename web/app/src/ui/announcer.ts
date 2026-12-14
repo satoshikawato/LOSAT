@@ -6,7 +6,7 @@
 // Texts told in one turn of the event loop are told together; each is the screen's words. A text
 // leaves its region 10 s after it was told, so that a screen reader that reads the page to its
 // end later does not read an old one.
-import { shallowRef, type ShallowRef } from 'vue';
+import { shallowRef, watch, type ShallowRef } from 'vue';
 
 export type Politeness = 'status' | 'alert';
 
@@ -43,4 +43,25 @@ export function announce(text: string, politeness: Politeness = 'status'): void 
       clearing[kind] = setTimeout(() => (told[kind].value = { key: told[kind].value.key + 1, text: '' }), KEEP_MS);
     }
   });
+}
+
+/** A form's message: what a press of Run LOSAT did, or why it could not. */
+export interface FormMessage {
+  readonly kind: 'info' | 'error';
+  readonly text: string;
+}
+
+/**
+ * Tells a form's message each time it changes, an error as an alert, and the one it holds when the form goes into the
+ * page: the code of the tool tabs loads after the page's first paint (AppView's lazyPanel), and their drafts can hold a
+ * message before, as one handed over from the Results tab.
+ */
+export function announceMessages(message: () => FormMessage | undefined): void {
+  watch(
+    message,
+    (now) => {
+      if (now !== undefined) announce(now.text, now.kind === 'error' ? 'alert' : 'status');
+    },
+    { immediate: true },
+  );
 }

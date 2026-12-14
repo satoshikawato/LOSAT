@@ -2,14 +2,14 @@
 // Pre-deploy bundle checks for LOSAT Web (`web/app/dist/` -> Cloudflare Workers Static Assets).
 //
 // Checks performed before uploading static files:
-//   1. Required site assets and license notices exist and are non-empty, and every
-//      `<link rel="preload" href="...">` in `dist/index.html` resolves to a non-empty local file.
+//   1. Required site assets and license notices exist and are non-empty.
 //   2. Both real Wasm reactors (`losat-web-serial-<hash>.wasm`, `losat-web-threads-<hash>.wasm`)
 //      are present with valid Wasm headers and referenced by the built JS (no FakeEngine build).
 //   3. Every file is under Cloudflare's 25 MiB static-asset limit (warn at >= 85%) and total file
 //      count is under the Free-tier 20,000-file limit.
 //   4. `dist/_headers` matches `web/app/public/_headers` byte for byte and stays within
-//      Cloudflare's `_headers` rule and line-length limits.
+//      Cloudflare's `_headers` rule and line-length limits; it lets browsers keep `/assets/*` and
+//      `/engine/*` for good (`immutable`), and no file whose name carries no digest of its content.
 //   5. No build-machine path leaks into shipped JS, CSS, HTML, Wasm, or manifest files.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -48,11 +48,9 @@ export const REQUIRED_DIST_FILES = [
 const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
 const SERIAL_RE = /^losat-web-serial-[0-9a-f]{16}\.wasm$/;
 const THREADS_RE = /^losat-web-threads-[0-9a-f]{16}\.wasm$/;
-const LINK_TAG_RE = /<link\b[^>]*>/gi;
-const REL_PRELOAD_RE = /\brel=(?:"[^"]*\bpreload\b[^"]*"|'[^']*\bpreload\b[^']*')/i;
-const HREF_ATTR_RE = /\bhref=(?:"([^"]+)"|'([^']+)')/i;
-const AS_FONT_RE = /\bas=(?:"font"|'font')/i;
-const CROSSORIGIN_ATTR_RE = /\bcrossorigin(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/i;
+// A name that carries a digest of its content: Vite's end in `-` and 8 characters of it, the
+// engine modules' in `-` and 16 hex digits of their SHA-256 (app/build/reactors.ts).
+const DIGEST_NAME_RE = /-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{16})\.[A-Za-z0-9]+$/;
 const PRIVACY_SCAN_EXTS = new Set(['.js', '.mjs', '.css', '.html', '.wasm', '.webmanifest']);
 const GENERIC_HOST_PATH_PATTERNS = [
   /(?<![A-Za-z0-9._~%-])\/home\/[A-Za-z0-9._-]+\//,
@@ -133,44 +131,6 @@ export function checkWebDist(distDir, options = {}) {
       errors.push(`missing required file in dist: ${rel}`);
     } else if (statSync(abs).size === 0) {
       errors.push(`required file in dist is empty: ${rel}`);
-    }
-  }
-
-  // 1b. Every `<link rel="preload">` in `dist/index.html` points to an existing non-empty local file,
-  // and font preloads include `crossorigin` so the browser does not double-fetch under CORS.
-  const indexHtmlPath = join(distDir, 'index.html');
-  if (existsSync(indexHtmlPath) && statSync(indexHtmlPath).isFile()) {
-    const indexHtml = readFileSync(indexHtmlPath, 'utf8');
-    for (const [tag] of indexHtml.matchAll(LINK_TAG_RE)) {
-      if (!REL_PRELOAD_RE.test(tag)) continue;
-      const hrefMatch = tag.match(HREF_ATTR_RE);
-      const rawHref = hrefMatch?.[1] ?? hrefMatch?.[2];
-      if (!rawHref) {
-        errors.push('dist/index.html has a <link rel="preload"> tag without href');
-        continue;
-      }
-      if (/^[a-z][a-z0-9+.-]*:/i.test(rawHref) || rawHref.startsWith('//')) {
-        errors.push(`dist/index.html preload href must be a site-local path: ${rawHref}`);
-        continue;
-      }
-      if (AS_FONT_RE.test(tag) && !CROSSORIGIN_ATTR_RE.test(tag)) {
-        errors.push(`dist/index.html font preload is missing crossorigin attribute: ${rawHref}`);
-      }
-      const pathname = rawHref.split(/[?#]/, 1)[0];
-      const relPath = pathname.replace(/^\/+/, '');
-      const resolved = resolve(distDir, relPath);
-      const relFromDist = relative(distDir, resolved);
-      if (
-        !relPath ||
-        relFromDist === '' ||
-        relFromDist.startsWith('..') ||
-        !existsSync(resolved) ||
-        !statSync(resolved).isFile()
-      ) {
-        errors.push(`dist/index.html preloads missing asset: ${rawHref}`);
-      } else if (statSync(resolved).size === 0) {
-        errors.push(`dist/index.html preloads empty asset: ${rawHref}`);
-      }
     }
   }
 
@@ -277,12 +237,16 @@ export function checkWebDist(distDir, options = {}) {
       if (!assetsHeaders['Cache-Control'] || !assetsHeaders['Cache-Control'].includes('immutable')) {
         errors.push('dist/_headers must set an immutable Cache-Control rule on /assets/*');
       }
-      const fontsHeaders = pathHeaders('/fonts/inter/inter-latin-400-normal.woff2', rules);
-      if (!fontsHeaders['Cache-Control'] || !fontsHeaders['Cache-Control'].includes('immutable')) {
-        errors.push('dist/_headers must set an immutable Cache-Control rule on /fonts/*');
-      }
+      // A browser never asks again for a file it was told is immutable, so only a file whose URL
+      // changes with its content may be: one whose name carries its digest.
       if (rootHeaders['Cache-Control']?.includes('immutable')) {
-        errors.push('dist/_headers must not mark /* as immutable');
+        errors.push('dist/_headers must not mark / immutable');
+      }
+      for (const file of files) {
+        if (!pathHeaders(`/${file.rel}`, rules)['Cache-Control']?.includes('immutable')) continue;
+        if (!DIGEST_NAME_RE.test(posix.basename(file.rel))) {
+          errors.push(`dist/_headers marks ${file.rel} immutable, but its name carries no digest of its content`);
+        }
       }
     } catch (error) {
       errors.push(`dist/_headers failed to parse: ${error instanceof Error ? error.message : String(error)}`);

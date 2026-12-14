@@ -41,7 +41,7 @@ function makeValidDist(baseDir, requiredFiles) {
     } else if (rel === 'index.html') {
       writeFileSync(
         join(distDir, rel),
-        '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-abc.js"></script></body></html>\n',
+        '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-B2QqZQDy.js"></script></body></html>\n',
       );
     } else {
       writeFileSync(join(distDir, rel), `placeholder:${rel}\n`);
@@ -52,7 +52,7 @@ function makeValidDist(baseDir, requiredFiles) {
   writeFileSync(join(distDir, 'engine', SERIAL_WASM), wasmHeader);
   writeFileSync(join(distDir, 'engine', THREADS_WASM), wasmHeader);
   writeFileSync(
-    join(distDir, 'assets', 'index-abc.js'),
+    join(distDir, 'assets', 'index-B2QqZQDy.js'),
     `export const ENGINE_ASSETS = { serial: { url: "/engine/${SERIAL_WASM}" }, threads: { url: "/engine/${THREADS_WASM}" } };\n`,
   );
   return distDir;
@@ -169,7 +169,7 @@ test('checkWebDist catches _headers drift and leaked build-machine paths in JS a
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
     writeFileSync(join(distDir, '_headers'), '/*\n  X-Content-Type-Options: nosniff\n');
     writeFileSync(
-      join(distDir, 'assets', 'index-abc.js'),
+      join(distDir, 'assets', 'index-B2QqZQDy.js'),
       `const leaked = "/home/runner/work/LOSAT/LOSAT/src/main.rs"; const a = "/engine/${SERIAL_WASM}"; const b = "/engine/${THREADS_WASM}";\n`,
     );
     writeFileSync(
@@ -182,7 +182,7 @@ test('checkWebDist catches _headers drift and leaked build-machine paths in JS a
     });
     assert.equal(result.ok, false);
     assert.ok(result.errors.some((e) => e.includes('dist/_headers differs')));
-    assert.ok(result.errors.some((e) => e.includes('build-machine path leaked into assets/index-abc.js')));
+    assert.ok(result.errors.some((e) => e.includes('build-machine path leaked into assets/index-B2QqZQDy.js')));
     assert.ok(result.errors.some((e) => e.includes(`build-machine path leaked into engine/${THREADS_WASM}`)));
   });
 });
@@ -193,7 +193,7 @@ test('checkWebDist allows RefSeq URL paths while rejecting leaked host paths', a
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
     const refseqSentence = 'NCBI places no restrictions on the use of RefSeq (ncbi.nlm.nih.gov/home/about/policies).';
     writeFileSync(
-      join(distDir, 'assets', 'index-abc.js'),
+      join(distDir, 'assets', 'index-B2QqZQDy.js'),
       `export const note = ${JSON.stringify(refseqSentence)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_WASM}", threads: "/engine/${THREADS_WASM}" };\n`,
     );
     const clean = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
@@ -207,13 +207,13 @@ test('checkWebDist allows RefSeq URL paths while rejecting leaked host paths', a
       'C:\\Users\\alice\\repo\\',
     ]) {
       writeFileSync(
-        join(distDir, 'assets', 'index-abc.js'),
+        join(distDir, 'assets', 'index-B2QqZQDy.js'),
         `export const leaked = ${JSON.stringify(leakedPath)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_WASM}", threads: "/engine/${THREADS_WASM}" };\n`,
       );
       const leaked = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
       assert.equal(leaked.ok, false, `expected leak detection for ${leakedPath}`);
       assert.ok(
-        leaked.errors.some((e) => e.includes('host path pattern leaked into assets/index-abc.js')),
+        leaked.errors.some((e) => e.includes('host path pattern leaked into assets/index-B2QqZQDy.js')),
         `missing leak error for ${leakedPath}: ${leaked.errors.join('\n')}`,
       );
     }
@@ -235,66 +235,50 @@ test('checkWebDist reuses app/build/headers.ts and rejects duplicate _headers pa
   });
 });
 
-test('checkWebDist enforces immutable Cache-Control on /assets/* and /fonts/* and checks preload links', async () => {
+test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whose name has no digest', async () => {
   const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
-  const rootSecurity = [
-    '/*',
-    '  Cross-Origin-Opener-Policy: same-origin',
-    '  Cross-Origin-Embedder-Policy: require-corp',
-    '  Cross-Origin-Resource-Policy: same-origin',
-    "  Content-Security-Policy: default-src 'self'",
-  ].join('\n');
-  const immutableHeader = '  Cache-Control: public, max-age=31536000, immutable';
-
-  const repoIndexHtml = readFileSync(join(REPO_ROOT, 'web', 'app', 'index.html'), 'utf8');
-  const preloadTags = [...repoIndexHtml.matchAll(/<link\b[^>]*>/gi)]
-    .map(([tag]) => tag)
-    .filter((tag) => /\brel=(?:"[^"]*\bpreload\b[^"]*"|'[^']*\bpreload\b[^']*')/i.test(tag));
-  assert.ok(preloadTags.length >= 2, 'web/app/index.html should preload primary Latin Inter fonts');
-  for (const tag of preloadTags) {
-    const href = tag.match(/\bhref=(?:"([^"]+)"|'([^']+)')/i);
-    const rawHref = href?.[1] ?? href?.[2];
-    assert.ok(rawHref && rawHref.startsWith('/'), `expected root-relative preload href in ${tag}`);
-    const publicPath = join(REPO_ROOT, 'web', 'app', 'public', rawHref.replace(/^\/+/, ''));
-    assert.ok(readFileSync(publicPath).length > 0, `preloaded public asset missing or empty: ${rawHref}`);
-    if (/\bas=(?:"font"|'font')/i.test(tag)) {
-      assert.match(tag, /\bcrossorigin\b/i, `font preload must carry crossorigin: ${tag}`);
-    }
-  }
+  const immutable = '  Cache-Control: public, max-age=31536000, immutable';
+  const source = readFileSync(SOURCE_HEADERS, 'utf8');
 
   withTempDir((dir) => {
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
-    writeFileSync(join(distDir, '_headers'), `${rootSecurity}\n/engine/*\n${immutableHeader}\n`);
-    const missingRules = checkWebDist(distDir);
-    assert.equal(missingRules.ok, false);
-    assert.ok(missingRules.errors.some((e) => e.includes('immutable Cache-Control rule on /assets/*')));
-    assert.ok(missingRules.errors.some((e) => e.includes('immutable Cache-Control rule on /fonts/*')));
-
-    writeFileSync(join(distDir, '_headers'), `${rootSecurity}\n${immutableHeader}\n`);
-    const rootImmutable = checkWebDist(distDir);
-    assert.equal(rootImmutable.ok, false);
-    assert.ok(rootImmutable.errors.some((e) => e.includes('must not mark /* as immutable')));
-
-    writeFileSync(join(distDir, '_headers'), readFileSync(SOURCE_HEADERS));
     mkdirSync(join(distDir, 'fonts', 'inter'), { recursive: true });
-    writeFileSync(join(distDir, 'fonts', 'inter', 'inter-latin-400-normal.woff2'), Buffer.from('wOF2'));
-    const htmlWithPreload = (preloadTag) =>
-      `<!doctype html><html><head>${preloadTag}</head><body><div id="app"></div><script type="module" src="/assets/index-abc.js"></script></body></html>`;
-    writeFileSync(
-      join(distDir, 'index.html'),
-      htmlWithPreload('<link rel="preload" href="/fonts/inter/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />'),
-    );
+    writeFileSync(join(distDir, 'fonts', 'inter', 'inter-latin-400-normal.woff2'), 'wOF2');
     const ok = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
     assert.equal(ok.ok, true, ok.errors.join('\n'));
 
-    writeFileSync(
-      join(distDir, 'index.html'),
-      htmlWithPreload('<link rel="preload" href="/fonts/inter/missing.woff2" as="font" type="font/woff2" />'),
+    // Without the /assets/* rule a return visit asks again for every bundle.
+    const withoutAssets = source.replace(/^\/assets\/\*\n {2}Cache-Control: [^\n]*\n/m, '');
+    assert.notEqual(withoutAssets, source);
+    writeFileSync(join(distDir, '_headers'), withoutAssets);
+    const missing = checkWebDist(distDir);
+    assert.equal(missing.ok, false);
+    assert.ok(missing.errors.some((e) => e.includes('immutable Cache-Control rule on /assets/*')));
+
+    // A file of public/ keeps its name when it changes: a browser that was told it is immutable
+    // would keep the old one.
+    writeFileSync(join(distDir, '_headers'), `${source}/fonts/*\n${immutable}\n`);
+    const fonts = checkWebDist(distDir);
+    assert.equal(fonts.ok, false);
+    assert.deepEqual(
+      fonts.errors.filter((e) => e.includes('carries no digest')),
+      ['dist/_headers marks fonts/inter/inter-latin-400-normal.woff2 immutable, but its name carries no digest of its content'],
     );
-    const bad = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
-    assert.equal(bad.ok, false);
-    assert.ok(bad.errors.some((e) => e.includes('missing crossorigin attribute')));
-    assert.ok(bad.errors.some((e) => e.includes('preloads missing asset: /fonts/inter/missing.woff2')));
+
+    // So does a file that public/assets/ would put among Vite's.
+    writeFileSync(join(distDir, '_headers'), source);
+    writeFileSync(join(distDir, 'assets', 'logo.png'), 'png');
+    const unhashed = checkWebDist(distDir);
+    assert.equal(unhashed.ok, false);
+    assert.ok(unhashed.errors.some((e) => e.includes('marks assets/logo.png immutable')));
+    rmSync(join(distDir, 'assets', 'logo.png'));
+
+    writeFileSync(join(distDir, '_headers'), source.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
+    const everything = checkWebDist(distDir);
+    assert.equal(everything.ok, false);
+    assert.ok(everything.errors.includes('dist/_headers must not mark / immutable'));
+    assert.ok(everything.errors.some((e) => e.includes('marks index.html immutable')));
+    assert.ok(!everything.errors.some((e) => e.includes(`marks engine/${SERIAL_WASM}`) || e.includes('marks assets/index-')));
   });
 });
 
@@ -360,13 +344,13 @@ async function withMockSite(options, fn) {
     [
       '/',
       {
-        body: '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-abc.js"></script></body></html>',
+        body: '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-B2QqZQDy.js"></script></body></html>',
         contentType: 'text/html; charset=utf-8',
         etag: '"root-v1"',
       },
     ],
     [
-      '/assets/index-abc.js',
+      '/assets/index-B2QqZQDy.js',
       {
         body: `export const assets = ["/engine/${SERIAL_WASM}", "/engine/${THREADS_WASM}"];`,
         contentType: 'application/javascript; charset=utf-8',

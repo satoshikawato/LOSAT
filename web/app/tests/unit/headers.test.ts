@@ -1,5 +1,10 @@
+import { readdirSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
+
+const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
 
 describe('_headers', () => {
   it('enables cross-origin isolation for every path', () => {
@@ -31,21 +36,32 @@ describe('_headers', () => {
     );
   });
 
-  it('lets browsers keep immutable engine modules, hashed assets, and static fonts, while HTML and metadata revalidate', () => {
+  it('lets browsers keep the engine modules and what Vite writes, whose names carry their digest, and nothing else', () => {
     for (const path of [
       '/engine/losat-web-threads-0123456789abcdef.wasm',
       '/assets/index-01234567.js',
       '/assets/index-01234567.css',
-      '/fonts/inter/inter-latin-400-normal.woff2',
     ]) {
       const headers = pathHeaders(path);
       expect(headers['Cache-Control']).toBe('public, max-age=31536000, immutable');
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
     }
 
-    expect(pathHeaders('/')['Cache-Control']).toBeUndefined();
-    expect(pathHeaders('/index.html')['Cache-Control']).toBeUndefined();
-    expect(pathHeaders('/manifest.webmanifest')['Cache-Control']).toBeUndefined();
+    for (const path of ['/', '/index.html', '/manifest.webmanifest', '/fonts/inter/inter-latin-400-normal.woff2']) {
+      const headers = pathHeaders(path);
+      expect(headers['Cache-Control']).toBeUndefined();
+      expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
+    }
+  });
+
+  it('keeps no file of public/ for good: the build copies them under the same names, so a changed file keeps its URL', () => {
+    const files = readdirSync(PUBLIC_DIR, { recursive: true, encoding: 'utf8' })
+      .filter((name) => statSync(join(PUBLIC_DIR, name)).isFile())
+      .map((name) => `/${name.split(sep).join('/')}`);
+    expect(files).toContain('/fonts/inter/inter-latin-400-normal.woff2');
+    for (const path of files) {
+      expect(pathHeaders(path)['Cache-Control'] ?? '', path).not.toContain('immutable');
+    }
   });
 
   it('applies the rules that match a path in file order: exact paths and prefixes before a final *', () => {

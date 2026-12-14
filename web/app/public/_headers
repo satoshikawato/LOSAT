@@ -6,15 +6,14 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
-# Vite's content-hashed JS and CSS bundles carry their digest in their file names, so a new
-# build has new URLs and a browser may keep these without revalidation.
+# What Vite writes (the JavaScript chunks, their CSS, the worker scripts): their file names
+# carry a digest of their content, so a new build has new URLs and a browser may keep these
+# for good. The files of public/ keep their names, so none of them may be served immutable
+# (tests/unit/headers.test.ts; web/tools/check_web_dist.mjs checks the built site).
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 # The engine modules (build/reactors.ts): their file names carry their SHA-256, so a new
 # build has new URLs and a browser may keep these for good. Chromium then keeps the code it
 # compiled from them too (web/packages/losat/src/infra/reactor/instance.ts, loadReactor).
 /engine/*
-  Cache-Control: public, max-age=31536000, immutable
-# Pinned static WOFF2 font subsets under public/fonts/.
-/fonts/*
   Cache-Control: public, max-age=31536000, immutable

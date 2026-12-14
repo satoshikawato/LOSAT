@@ -1,5 +1,4 @@
-- LOSAT Web: add `Cache-Control: public, max-age=31536000, immutable` for hashed `/assets/*` bundles
-  and static `/fonts/*` files in `web/app/public/_headers`, preload the primary Latin Inter WOFF2
-  weights (`400` and `600`, `crossorigin`) in `web/app/index.html`, and declare
-  `<meta name="color-scheme" content="light" />` so browser controls match the light theme before CSS
-  loads.
+- LOSAT Web: on a return visit the browser takes the page's JavaScript and style sheet from its
+  cache without asking the server again, since their file names change with every build
+  (`Cache-Control: immutable` on `/assets/*`); fonts and the other files that keep their names are
+  still checked with the server.

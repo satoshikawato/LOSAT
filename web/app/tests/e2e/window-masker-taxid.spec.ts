@@ -611,13 +611,15 @@ test('a site with no counts for the ID, and one that fails, are named and leave 
   await expect(page.getByTestId('counts-download')).toBeVisible();
   // The message belongs to the ID it was for and leaves with it: while the next ID is looked up, the line keeps the box
   // of its answer (the button's place and the sentence), not the message's row, so nothing moves at that answer
-  // (round 3 of #2023).
+  // (round 3 of #2023). Measured from the look-up on: the message leaves at the keystroke, with its ID (a browser can
+  // record the line once more before it).
   await page.evaluate(recordLine);
   await typeTaxid(page, TAXID);
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
   const retyped = await lineStates(page);
-  expect(retyped.map((state) => state.text)).toContain(LOOKING);
-  expectSteady(retyped);
+  const looking = retyped.findIndex((state) => state.text === LOOKING);
+  expect(looking, JSON.stringify(retyped)).toBeGreaterThanOrEqual(0);
+  expectSteady(retyped.slice(looking));
   site.status = 500;
   await page.getByTestId('counts-download').click();
   await expect(page.getByTestId('counts-error')).toHaveText('ftp.ncbi.nlm.nih.gov answered HTTP 500: try again in a moment.');

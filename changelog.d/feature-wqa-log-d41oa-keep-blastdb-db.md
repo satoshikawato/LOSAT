@@ -10,4 +10,4 @@
   In a working directory of 4095 bytes or more, which NCBI BLAST+ cannot read, the name is looked
   for as NCBI BLAST+ looks for it, in the directories of `BLASTDB` and of the registry's entry: a
   database found there in the output's folder (a name from the root, or `BLASTDB=.`) is removed,
-  with the deletion message, as NCBI BLAST+ removes it.
+  and the deletion message printed, as NCBI BLAST+ prints it.

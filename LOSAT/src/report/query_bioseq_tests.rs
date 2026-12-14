@@ -4590,13 +4590,14 @@ fn a_dropped_finds_refusals_name_the_cause_in_the_sequence() {
 }
 
 // Line RG-XT item X7-6 (DESIGN §3.4, probe p812): the archive of a `-subject` search, in which NCBI
-// writes the found query's Bioseq in the subject record's place, writes no find, as a report that
-// reads nothing of it.
+// writes the found query's Bioseq in the subject record's place, writes no find where the
+// program's archive has not landed (X7-6c: BLASTN until step 3), as a report that reads nothing of
+// it.
 #[test]
 fn the_subject_archive_writes_no_find() {
     use crate::blastinput::app::Program;
     let writers = |writers| FoundWriters {
-        program: Program::Blastp,
+        program: Program::Blastn,
         writers,
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
@@ -4937,6 +4938,7 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
     let own = ("lcl|kco1", "lcl|kco1");
     let display = ("gi|91008|lcl|kcd8", "lcl|kcd8");
     let blastp = (Program::Blastp, "BLASTP");
+    let blastn = (Program::Blastn, "BLASTN");
     let words = |text: &str, program| subject_find_refusal(&id(text), program).to_string();
     // Nothing differs (an ordinary run, whose ids differ): no find, no allocation.
     let none = resolve(
@@ -4970,9 +4972,10 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
             Ok((vec![4], Some(id(named)), None)),
             "{pair:?}"
         );
+        // The archive of a program that has not landed (X7-6c: BLASTN until step 3).
         assert_eq!(
-            resolve(pair, vec![FoundWriter::SubjectArchive], blastp),
-            Err(words(named, "BLASTP")),
+            resolve(pair, vec![FoundWriter::SubjectArchive], blastn),
+            Err(words(named, "BLASTN")),
             "{pair:?}"
         );
     }
@@ -4984,13 +4987,14 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
             "{program:?}"
         );
     }
-    // 2. The `-subject` archive refuses a find by the Seq-align id, and writes a display find.
+    // 2. The `-subject` archive of a program that has not landed refuses a find by the Seq-align
+    // id, and writes a display find (BLASTP's archive: `the_subject_archive_keeps_...`).
     assert_eq!(
-        resolve(own, vec![FoundWriter::SubjectArchive], blastp),
-        Err(words("lcl|kco1", "BLASTP"))
+        resolve(own, vec![FoundWriter::SubjectArchive], blastn),
+        Err(words("lcl|kco1", "BLASTN"))
     );
     assert_eq!(
-        resolve(display, vec![FoundWriter::SubjectArchive], blastp),
+        resolve(display, vec![FoundWriter::SubjectArchive], blastn),
         Ok((vec![4], Some(id("lcl|kcd8")), None))
     );
     // 3. A pairwise report that refuses the find (TBLASTX's), or that does not write the found

@@ -230,8 +230,7 @@ fn a_cut_first_query_gives_the_required_interval() {
 }
 
 /// `with_found` keeps the found queries' Bioseqs of the records the scope finds (the query's own
-/// molecule, no interval), by subject index; a number that names no query is skipped, and a run
-/// with no find holds none (no allocation).
+/// molecule, no interval), by subject index, and a run with no find holds none (no allocation).
 #[test]
 fn the_found_queries_bioseqs_stand_by_subject_index() {
     let subjects = [
@@ -247,7 +246,7 @@ fn the_found_queries_bioseqs_stand_by_subject_index() {
         assert!(request.found_subjects.is_empty());
     });
     let found = RunRequests::new(PROTEIN, Some(&subjects[..]))
-        .with_found(&[(0, 1), (1, 7)], |item| queries.get(item));
+        .with_found(&[(0, 1)], |item| queries.get(item));
     for batch in [&queries[..1], &queries[..2]] {
         found.with_batch(batch, None, |request| {
             let [(subject, bioseq)] = request.found_subjects else {

@@ -106,6 +106,42 @@ unsafe fn gather_scores8_reevaluate_avx2(
     out
 }
 
+/// Gather 16 BLOSUM62 scores using AVX2: `gather_scores8_reevaluate_avx2` at the pointers and
+/// 8 letters on, with one clamp per 16 bytes of each sequence instead of one per 8.
+///
+/// The index `(q<<5)|s` of each clamped pair is `s + 32 * q`: one `_mm_maddubs_epi16` of the
+/// interleaved bytes `(s, q)` with the bytes `(1, 32)` (at most 1023, so no saturation) in place
+/// of the shift and `or`, which keeps the instructions per 16 letters at those before the clamp.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn gather_scores16_reevaluate_avx2(
+    q_ptr: *const u8,
+    s_ptr: *const u8,
+    table: *const i32,
+) -> ([i32; 8], [i32; 8]) {
+    use std::arch::x86_64::*;
+
+    // Load 16 bytes from each sequence and clamp bytes >= 32 to 31, as
+    // `gather_scores8_reevaluate_avx2` does, so the gathers never index past the 32x32 table.
+    let cap31 = _mm_set1_epi8(31);
+    let q16 = _mm_min_epu8(_mm_loadu_si128(q_ptr as *const __m128i), cap31);
+    let s16 = _mm_min_epu8(_mm_loadu_si128(s_ptr as *const __m128i), cap31);
+
+    // Per 16-bit lane the bytes (1, 32): `s * 1 + q * 32` of each pair `(s, q)`.
+    let weights = _mm_set1_epi16(0x2001);
+    let idx0 = _mm256_cvtepu16_epi32(_mm_maddubs_epi16(_mm_unpacklo_epi8(s16, q16), weights));
+    let idx1 = _mm256_cvtepu16_epi32(_mm_maddubs_epi16(_mm_unpackhi_epi8(s16, q16), weights));
+
+    let v0 = _mm256_i32gather_epi32(table, idx0, 4);
+    let v1 = _mm256_i32gather_epi32(table, idx1, 4);
+
+    let mut out0 = [0i32; 8];
+    let mut out1 = [0i32; 8];
+    _mm256_storeu_si256(out0.as_mut_ptr() as *mut __m256i, v0);
+    _mm256_storeu_si256(out1.as_mut_ptr() as *mut __m256i, v1);
+    (out0, out1)
+}
+
 // ---------------------------------------------------------------------------
 // Reevaluation functions
 // ---------------------------------------------------------------------------
@@ -486,8 +522,7 @@ unsafe fn reevaluate_ungapped_hit_ncbi_translated_avx2(
         let q_ptr = query_raw.as_ptr().add(q_off_raw + idx);
         let s_ptr = subject_raw.as_ptr().add(s_off_raw + idx);
 
-        let scores0 = gather_scores8_reevaluate_avx2(q_ptr, s_ptr, table);
-        let scores1 = gather_scores8_reevaluate_avx2(q_ptr.add(8), s_ptr.add(8), table);
+        let (scores0, scores1) = gather_scores16_reevaluate_avx2(q_ptr, s_ptr, table);
 
         // Apply scores0[0..7] in order (strictly per-residue state machine)
         for k in 0..8usize {

@@ -194,12 +194,7 @@ fn make_lookup_with_bit_past_backbone() -> (BlastAaLookupTable, Vec<u8>) {
         "the bit must lie in the presence vector"
     );
     lookup.pv[index >> PV_ARRAY_BTS] |= 1u32 << (index & PV_ARRAY_MASK);
-    let charsize = lookup.charsize as usize;
-    let word_length = lookup.word_length as usize;
-    let letter_mask = (1usize << charsize) - 1;
-    let subject = (0..word_length)
-        .map(|i| ((index >> (charsize * (word_length - 1 - i))) & letter_mask) as u8)
-        .collect();
+    let subject = word_of_index(&lookup, index);
     (lookup, subject)
 }
 
@@ -220,4 +215,76 @@ fn scan_subject_one_range_stops_on_presence_bit_past_backbone() {
     let mut pairs = vec![OffsetPair::default(); 8];
     let mut range = [0, 0, 0];
     let _ = s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 8, &mut range);
+}
+
+/// The subject of one word: the letters of the lookup index `index`.
+fn word_of_index(lookup: &BlastAaLookupTable, index: usize) -> Vec<u8> {
+    let charsize = lookup.charsize as usize;
+    let word_length = lookup.word_length as usize;
+    let letter_mask = (1usize << charsize) - 1;
+    (0..word_length)
+        .map(|i| ((index >> (charsize * (word_length - 1 - i))) & letter_mask) as u8)
+        .collect()
+}
+
+#[test]
+fn scans_find_a_hit_in_the_backbone_cells_past_the_cut() {
+    // The last cell of the backbone: past the whole presence-vector entries `XScanCells` reads
+    // without a check where the backbone is not a multiple of 32 cells (NCBI's 28,540 for words
+    // of 3), so its word takes the checked reads out of the loop and must still be a hit.
+    let mut lookup = make_poly_a_lookup();
+    let index = lookup.backbone.len() - 1;
+    let cut = lookup.pv.len().min(lookup.backbone.len() / PV_WORD_BITS) * PV_WORD_BITS;
+    assert!(index >= cut, "the test word must lie past the cut");
+    lookup.pv[index >> PV_ARRAY_BTS] |= 1u32 << (index & PV_ARRAY_MASK);
+    lookup.backbone[index].num_used = 1;
+    lookup.backbone[index].entries[0] = 2;
+    let subject = word_of_index(&lookup, index);
+
+    let seq_ranges = [(0, subject.len() as i32)];
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 0];
+    let hits = s_blast_aa_scan_subject(&lookup, &subject, &seq_ranges, &mut pairs, 8, &mut range);
+    assert_eq!((hits, pairs[0].q_off, pairs[0].s_off), (1, 2, 0));
+
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 0];
+    let hits = s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 8, &mut range);
+    assert_eq!((hits, pairs[0].q_off, pairs[0].s_off), (1, 2, 0));
+}
+
+#[test]
+fn scan_cells_read_the_bits_and_cells_of_the_checked_reads() {
+    // `XScanCells::cell` on every word the mask allows equals `x_presence_bit` then `x_hit_cell`,
+    // on NCBI's sizes and on a presence vector shorter, or longer, than the backbone's entries.
+    let lookup = make_poly_a_lookup();
+    let mut pv = lookup.pv.clone();
+    for (w, bits) in pv.iter_mut().enumerate() {
+        *bits |= 0x8000_0001u32.rotate_left(w as u32);
+    }
+    let backbone = &lookup.backbone[..];
+    let full = backbone.len() >> PV_ARRAY_BTS;
+    let mut longer = pv.clone();
+    longer.resize(pv.len() + 3, u32::MAX);
+    // The bits past the backbone (a broken table: `x_hit_cell` panics on them) stay clear.
+    for (w, bits) in longer.iter_mut().enumerate() {
+        for b in 0..PV_WORD_BITS {
+            if w * PV_WORD_BITS + b >= backbone.len() {
+                *bits &= !(1u32 << b);
+            }
+        }
+    }
+    let shorter = longer[..full / 2].to_vec();
+    assert!(longer.len() > full && shorter.len() < full);
+    for pv in [&longer[..], &shorter[..]] {
+        let cells = XScanCells::new(pv, backbone);
+        for index in 0..=lookup.mask as usize {
+            let want = x_presence_bit(pv, index).then(|| x_hit_cell(backbone, index));
+            let got = cells.cell(index);
+            assert!(
+                want.map(std::ptr::from_ref) == got.map(std::ptr::from_ref),
+                "word {index}"
+            );
+        }
+    }
 }

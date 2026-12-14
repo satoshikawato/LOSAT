@@ -172,6 +172,12 @@ export interface DataSessionEnv {
    * from the lock's release that the worker ended (gateway.ts), so it must have it before it relies on an answer.
    */
   readonly lockKnown?: (lock: string | undefined) => void;
+  /**
+   * Told once, before the check of the session's own directory (`OpfsAccess.open`), whether the session reached the site's
+   * storage: true once it holds its lock and has opened tmp/ (`space()`), false once it keeps its data in memory without
+   * having reached it. The saved Example sets and counts open then (saved-store.ts).
+   */
+  readonly reachedKnown?: (reached: boolean) => void;
 }
 
 export interface DataSession {
@@ -189,21 +195,32 @@ export interface DataSession {
   readonly cleanup: Promise<CleanupState>;
 }
 
-/** A session's start (beginDataSession): its lock's step and the session. */
+/** A session's start (beginDataSession): its lock's step, the step that reaches the storage, and the session. */
 export interface DataSessionStart {
   /** The lock's name once held, or undefined once the session holds none (DataSessionEnv.lockKnown) or failed to start. */
   readonly lock: Promise<string | undefined>;
+  /** Whether the session reached the site's storage, before the check of its own directory (DataSessionEnv.reachedKnown). */
+  readonly reached: Promise<boolean>;
   readonly session: Promise<DataSession>;
 }
 
-/** startDataSession, with its lock's step as a promise of its own, before the storage (the Data worker's serve.ts). */
-export function beginDataSession(env: Omit<DataSessionEnv, 'lockKnown'>): DataSessionStart {
+/**
+ * startDataSession, with its lock's step and the step that reaches the storage as promises of their own, before the
+ * storage is checked (the Data worker's serve.ts and saved-store.ts).
+ */
+export function beginDataSession(env: Omit<DataSessionEnv, 'lockKnown' | 'reachedKnown'>): DataSessionStart {
   let known!: (lock: string | undefined) => void;
   const lock = new Promise<string | undefined>((resolve) => (known = resolve));
-  const session = startDataSession({ ...env, lockKnown: known });
-  // A start that failed before its lock was known (not reachable today: startDataSession catches its failures) holds none.
-  session.catch(() => known(undefined));
-  return { lock, session };
+  let reachedKnown!: (reached: boolean) => void;
+  const reached = new Promise<boolean>((resolve) => (reachedKnown = resolve));
+  const session = startDataSession({ ...env, lockKnown: known, reachedKnown });
+  // A start that failed before these steps were known (not reachable today: startDataSession catches its failures) holds
+  // no lock and did not reach the storage.
+  session.catch(() => {
+    known(undefined);
+    reachedKnown(false);
+  });
+  return { lock, reached, session };
 }
 
 /**
@@ -218,6 +235,7 @@ export async function startDataSession(env: DataSessionEnv): Promise<DataSession
   const { locks, token } = env;
   if (locks === undefined) {
     env.lockKnown?.(undefined);
+    env.reachedKnown?.(false);
     const missing = new StorageUnsupportedError('this browser has no Web Locks API');
     return memorySession(
       { reason: UNSUPPORTED_REASON, error: detail(missing) },
@@ -228,6 +246,7 @@ export async function startDataSession(env: DataSessionEnv): Promise<DataSession
     await holdSessionLock(locks, token);
   } catch (error) {
     env.lockKnown?.(undefined);
+    env.reachedKnown?.(false);
     // Refused (StorageRefusedError), as space() can be; any other failure leaves the storage untried.
     // Either way no other tab was asked, so nothing is said of them: the page said "the browser could
     // not tell whether other tabs still use it" where the browser had refused this site's storage
@@ -240,8 +259,10 @@ export async function startDataSession(env: DataSessionEnv): Promise<DataSession
   try {
     space = await env.opfs.space();
   } catch (error) {
+    env.reachedKnown?.(false);
     return memorySession(fallbackOf(error, UNOPENED_REASON), STORAGE_UNREACHED, lock);
   }
+  env.reachedKnown?.(true);
   const reclaim = () =>
     reclaimAbandonedSessions(readable(space), locks, token).then(
       (removedSessions): CleanupState => ({ state: 'done', removedSessions }),

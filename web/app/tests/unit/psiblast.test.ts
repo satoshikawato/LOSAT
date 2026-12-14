@@ -83,8 +83,8 @@ function searchPanelProps(draft: SearchDraft): Record<string, unknown> {
   const attentionState: AttentionState = { keepAwake: false, wakeLock: 'unsupported', handheld: false, active: false, busy: false };
   return {
     draft,
-    examples: { state: new Store<ExamplesState>({ saved: {} }), refresh: () => undefined } as unknown as ExampleLoader,
-    counts: { state: new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, list: [] }) } as unknown as CountsLoader,
+    examples: { state: new Store<ExamplesState>({ saved: {}, deleting: {} }), refresh: () => undefined } as unknown as ExampleLoader,
+    counts: { state: new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [] }) } as unknown as CountsLoader,
     subjectDatabase: { state: new Store({ phase: 'idle' }) } as unknown as SubjectDatabase,
     attention: { state: new Store<AttentionState>(attentionState), setKeepAwake: () => undefined } as unknown as Attention,
     attentionState,

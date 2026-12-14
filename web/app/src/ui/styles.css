@@ -623,6 +623,8 @@ input[type='radio'] {
 .example-sets li {
   display: flex;
   flex-wrap: wrap;
+  /* The height a row keeps while its Delete runs (ExampleLine.vue, keptHeight) stays below its rows, as in .counts-line. */
+  align-content: flex-start;
   align-items: baseline;
   gap: 4px 10px;
 }
@@ -1437,6 +1439,9 @@ textarea {
   display: flex;
   flex: 1 0 100%;
   flex-wrap: wrap;
+  /* The height kept while a typed ID is looked up (CountsLine.vue, keptHeight) stays below the rows: stretched rows moved
+     the sentence down 10 px at 390 px. A line with no kept height has no room to give. */
+  align-content: flex-start;
   align-items: baseline;
   gap: 4px 10px;
 }
@@ -1445,6 +1450,13 @@ textarea {
 .counts-line > .muted {
   flex-basis: 100%;
   margin: 0;
+}
+
+/* While the storage looks a typed ID up, the button of the line's last answer (Download or Continue) is not offered but
+   keeps its place, so that the sentence after it does not move as each digit is typed (CountsLine.vue, kept; the line
+   keeps its height too, keptHeight). Hidden, it can be neither pressed nor focused. */
+.counts-line > .counts-place {
+  visibility: hidden;
 }
 
 .file-missing {

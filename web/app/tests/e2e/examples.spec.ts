@@ -54,16 +54,22 @@ async function stubHosts(page: Page, body?: Buffer): Promise<string[]> {
   return away;
 }
 
+/**
+ * Records every text that the element `id` has (globalThis.__notes), read back by notesSeen: from now on in the page
+ * (page.evaluate), or after each page load (recordNotes).
+ */
+function noteRecorder(id: string): void {
+  const seen: string[] = [];
+  (globalThis as unknown as { __notes: string[] }).__notes = seen;
+  new MutationObserver(() => {
+    const text = document.querySelector(`[data-testid="${id}"]`)?.textContent ?? undefined;
+    if (text !== undefined && seen[seen.length - 1] !== text) seen.push(text);
+  }).observe(document, { subtree: true, childList: true, characterData: true });
+}
+
 /** Records every text that the element `testId` has after each page load, read back by notesSeen. */
 async function recordNotes(page: Page, testId: string): Promise<void> {
-  await page.addInitScript((id) => {
-    const seen: string[] = [];
-    (globalThis as unknown as { __notes: string[] }).__notes = seen;
-    new MutationObserver(() => {
-      const text = document.querySelector(`[data-testid="${id}"]`)?.textContent ?? undefined;
-      if (text !== undefined && seen[seen.length - 1] !== text) seen.push(text);
-    }).observe(document, { subtree: true, childList: true, characterData: true });
-  }, testId);
+  await page.addInitScript(noteRecorder, testId);
 }
 
 const notesSeen = (page: Page): Promise<string[]> => page.evaluate(() => (globalThis as unknown as { __notes: string[] }).__notes);
@@ -81,12 +87,18 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   await page.getByTestId('query-input').fill('>old\nACGT\n');
   expect(away).toEqual([]);
 
+  // Pressed with nothing saved, the set is looked up again before it downloads: the line says that it looks for a saved
+  // copy, never that it opens one (dev said "Opening the saved copy…"; round 3 of #2023).
+  await page.evaluate(noteRecorder, 'example-refseq-16s-bacteria-note');
   await page.getByTestId('example-refseq-16s-bacteria').click();
   await expect(page.getByTestId('query-input')).toHaveValue(exampleQuery(SIXTEEN_S, 'blastn'));
   await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna');
   await settled(page, 'subject');
   await expect(page.getByTestId('subject-source-0-summary')).toHaveText('2 records · 40 nt');
   expect(away).toEqual([SIXTEEN_S.url]);
+  const pressed = await notesSeen(page);
+  expect(pressed, JSON.stringify(pressed)).toContain('Looking for a saved copy…');
+  expect(pressed, JSON.stringify(pressed)).not.toContain('Opening the saved copy…');
   if (backend !== 'opfs') {
     // Nothing lasts without OPFS: the sentence stays, and the next load downloads again.
     await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
@@ -104,10 +116,12 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
   // The texts as they are: the size and its unit are joined by a no-break space, which toHaveText reads as a space.
   expect(await notesSeen(page)).toEqual(['Looking for a saved copy…', 'Saved in this browser (2026-10-27, 111\u00a0bytes)']);
+  // Pressed with the copy known to be saved, the line says that it opens it.
   await page.getByTestId('example-refseq-16s-bacteria').click();
   await settled(page, 'subject');
   await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna');
   expect(away).toEqual([SIXTEEN_S.url]);
+  expect((await notesSeen(page)).slice(2)).toContain('Opening the saved copy…');
 
   await page.getByTestId('example-refseq-16s-bacteria-delete').click();
   await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');

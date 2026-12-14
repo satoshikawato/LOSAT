@@ -6,3 +6,6 @@
   Each Example set's line likewise says "Looking for a saved copy…" until this browser's storage has
   looked the set up, also when nothing is saved; a saved set read "Downloads 8.0 MB from
   ftp.ncbi.nlm.nih.gov" without Delete meanwhile.
+  Pressing Download, or an Example set, with nothing saved likewise says "Looking for saved counts…"
+  (or "Looking for a saved copy…") while the storage is checked again; before, it said "Opening the
+  saved counts…" (or "Opening the saved copy…"), which is now said only of a copy that is there.

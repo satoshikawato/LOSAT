@@ -9,6 +9,7 @@ use super::super::super::{
 };
 use super::*;
 use crate::algorithm::blastn::disc_lookup::DiscWordType;
+use crate::algorithm::blastn::lookup::x_dc_csr::RING;
 use crate::algorithm::blastn::lookup::{
     build_disc_mb_lookup, build_two_stage_lookup, reverse_complement, TwoStageLookup,
 };
@@ -2701,4 +2702,265 @@ fn the_hoisted_csr_scan_gives_the_seeds_and_stops_of_the_csr_scan() {
         seeds_n > 100_000 && stops_in_runs > 1000,
         "{seeds_n} seeds, {stops_in_runs} stops inside runs"
     );
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
+/// `scan_strip_disc_csr` as it was before its words went through `x_csr_words` in blocks
+/// (origin/dev b86a9f5e6c): the scan's closure pushes each word with hits into the ring itself,
+/// and the ring's `push` calls the emit for the word `RING` places back; a piece's scan stops
+/// after the push whose emit stopped the cut, and its ring is flushed only when it goes on.
+fn csr_scan_per_word<O: SeedOut, const PIECE: bool>(
+    x: &Inputs<'_>,
+    disc: &DiscTemplates,
+    csr: &Csr,
+    job: &StripJob,
+    from: Resume,
+    out: &mut O,
+    hoist: bool,
+) -> Option<Resume> {
+    let two_stage = x.two_stage;
+    let pv_view = two_stage.x_pv_view();
+    let s_range = job.s_range;
+    let hoist_ctx = hoist.then(|| (DcPairs::new(x, s_range), x.query_context_index.x_view()));
+    let kind = choose_disc_scan_subject(disc.template_type, disc.two_templates);
+    let cut = Cut::new(&from);
+    let start = from.s;
+    let mut emit = |(s_off, index): (i32, u32)| {
+        if hoist_ctx.is_none() && !two_stage.has_hits(u64::from(index)) {
+            return;
+        }
+        let kmer_start = s_off as usize;
+        let mut run = csr.run(index as usize);
+        if PIECE {
+            match cut.fit(run, out) {
+                Ok(fit) => run = fit,
+                Err((skip, rest)) => {
+                    cut.run_cold(kmer_start, skip, rest, out, |q_off_1, out| {
+                        seed_of_pair(x, q_off_1 as usize - 1, kmer_start, s_range, out)
+                    });
+                    return;
+                }
+            }
+        }
+        if let Some((pairs, form)) = hoist_ctx {
+            pairs.run(form, run, kmer_start, out);
+        } else {
+            x_csr_run_ref(x, run, kmer_start, s_range, out);
+        }
+    };
+    let mut ring: Ring<'_, (i32, u32)> = Ring::new(csr);
+    disc_word_scan_subject_until(
+        kind,
+        x.search_seq_packed,
+        disc.template_type,
+        disc.second_template_type,
+        disc.template_length as i32,
+        [start as i32, job.end as i32],
+        &mut |s_off, index, _index2| {
+            if !pv_view.has_hits(u64::from(index)) {
+                return true;
+            }
+            let left = ring.push((s_off, index), |w| w.1 as usize, &mut emit);
+            !PIECE || !left || cut.go()
+        },
+    );
+    if !PIECE || cut.go() {
+        ring.flush(&mut emit);
+    }
+    cut.stop.get()
+}
+
+/// The subject offsets of the words with hits (presence bit set) of the scan of `start ..= end`.
+fn csr_hit_words(x: &Inputs<'_>, disc: &DiscTemplates, start: usize, end: usize) -> Vec<usize> {
+    let pv_view = x.two_stage.x_pv_view();
+    let mut words = Vec::new();
+    disc_word_scan_subject_until(
+        choose_disc_scan_subject(disc.template_type, disc.two_templates),
+        x.search_seq_packed,
+        disc.template_type,
+        disc.second_template_type,
+        disc.template_length as i32,
+        [start as i32, end as i32],
+        &mut |s_off, index, _index2| {
+            if pv_view.has_hits(u64::from(index)) {
+                words.push(s_off as usize);
+            }
+            true
+        },
+    );
+    words
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
+// `scan_strip_disc_csr`, whose words go through the ring and the emit in blocks of `CSR_BLOCK`
+// (`x_csr_words`), against the scan that pushed each word into the ring itself
+// (`csr_scan_per_word`), with the hoisted emit and the reference (`LOSAT_X_DCEMITHOIST=0`'s), on
+// a CSR table (templates of lengths 18 and 21): strips with no word with hits (an empty range, and
+// a range of words without hits), with fewer words than a block, a block exactly, a block and
+// one, many blocks, and ending mid-block; whole (the same seeds in the same order) and in pieces of
+// 1, 2, 3, 7 and 50 seeds (LOSAT_X_SEEDPIECE's cut; each piece's seeds and stop), whose stops fall
+// in the middle of a full block, at a block's last word, in the end's last block and in the flush.
+#[test]
+fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
+    let mut rng = Lcg(0xE317_0003);
+    let q_len = 560_000;
+    let c = make_case_with(&mut rng, 1000, q_len);
+    let plus: Vec<u8> = c.ctx_seqs[0].iter().map(|&b| b"ACGT"[b as usize]).collect();
+    let minus = reverse_complement(&plus);
+    let mut subject = Vec::new();
+    while subject.len() < 12_000 {
+        let src = if rng.below(2) == 0 { &plus } else { &minus };
+        let len = 30 + rng.below(600) as usize;
+        let at = match rng.below(4) {
+            0 => rng.below(2000) as usize,
+            _ => rng.below((q_len - len) as u64) as usize,
+        };
+        for &b in &src[at..(at + len).min(q_len)] {
+            subject.push(if rng.below(100) < 6 {
+                b"ACGT"[rng.below(4) as usize]
+            } else {
+                b
+            });
+        }
+        // a stretch of the subject no query word matches (few words with hits)
+        if rng.below(4) == 0 {
+            subject.extend(std::iter::repeat_n(b'A', 40 + rng.below(200) as usize));
+        }
+    }
+    let s_len = subject.len();
+    let packed = encode_subject_ncbi2na_packed(&subject);
+    let whole = vec![(0i32, s_len as i32)];
+    // (the stops seen: in a full block's middle, at a full block's last word, in the end's last
+    // block, in the flush; and the strips' word counts seen)
+    let mut stops = [0usize; 4];
+    let mut counts = std::collections::BTreeSet::new();
+    for (word_type, template_length) in
+        [(DiscWordType::Optimal, 18usize), (DiscWordType::Coding, 21)]
+    {
+        let lookup = build_disc_mb_lookup(
+            &ctx_refs(&c),
+            &c.offsets,
+            11,
+            template_length,
+            word_type,
+            &c.masks,
+            c.concat.len(),
+        );
+        let disc = lookup.disc().expect("a discontiguous table");
+        let Some(csr) = disc.x_csr() else {
+            assert_eq!(
+                std::env::var("LOSAT_X_DCCSR").as_deref(),
+                Ok("0"),
+                "no CSR table"
+            );
+            return;
+        };
+        let x = Inputs {
+            search_seq_packed: &packed,
+            s_len,
+            subject_seq_ranges: &whole,
+            ..inputs(&c, &lookup, 0, 40)
+        };
+        let full = plan_strips(&whole, s_len, template_length, template_length, 1, false, 1);
+        assert_eq!(full.len(), 1);
+        let full = full[0];
+        let hits = csr_hit_words(&x, disc, full.start, full.end);
+        assert!(hits.len() > 2000, "{} words with hits", hits.len());
+        // strips `a ..= b` by the number of their words with hits
+        // (an empty range, and four words)
+        let mut jobs = vec![
+            full,
+            StripJob {
+                start: full.start + 10,
+                end: full.start + 9,
+                ..full
+            },
+            StripJob {
+                end: full.start + 3,
+                ..full
+            },
+        ];
+        for want in [0usize, 1, 5, 31, 32, 33, 63, 64, 65, 96, 100, 1000] {
+            for _ in 0..4 {
+                let k = rng.below((hits.len() - want) as u64) as usize;
+                let a = if k == 0 { full.start } else { hits[k - 1] + 1 };
+                let b = if want == 0 {
+                    // the words between two words with hits
+                    if hits[k] == a {
+                        continue;
+                    }
+                    hits[k] - 1
+                } else {
+                    let (last, next) = (hits[k + want - 1], hits[k + want]);
+                    last + rng.below((next - last) as u64) as usize
+                };
+                jobs.push(StripJob {
+                    start: a,
+                    end: b,
+                    ..full
+                });
+            }
+        }
+        for (j, job) in jobs.iter().enumerate() {
+            let words = if job.start > job.end {
+                Vec::new()
+            } else {
+                csr_hit_words(&x, disc, job.start, job.end)
+            };
+            counts.insert(words.len().min(2 * CSR_BLOCK + 2));
+            for hoist in [true, false] {
+                let at = format!("template {template_length} job {j} {job:?} hoist {hoist}");
+                let from = Resume::at(job.start);
+                let mut want: Vec<Seed> = Vec::new();
+                let r = csr_scan_per_word::<_, false>(&x, disc, csr, job, from, &mut want, hoist);
+                assert_eq!(r, None, "{at}");
+                let mut got: Vec<Seed> = Vec::new();
+                let r = scan_strip_disc_csr::<_, false>(&x, disc, csr, job, from, &mut got, hoist);
+                assert_eq!(r, None, "{at}");
+                assert_eq!(got, want, "{at}");
+                for limit in [1usize, 2, 3, 7, 50] {
+                    let want = hoist_pieces(limit, job.start, |from, out| {
+                        csr_scan_per_word::<_, true>(&x, disc, csr, job, from, out, hoist)
+                    });
+                    let got = hoist_pieces(limit, job.start, |from, out| {
+                        scan_strip_disc_csr::<_, true>(&x, disc, csr, job, from, out, hoist)
+                    });
+                    assert_eq!(got, want, "{at} pieces of {limit}");
+                    // where each stop fell in the blocks of its piece's words
+                    let mut from = job.start;
+                    for (_, stop) in &got {
+                        let Some(stop) = stop else { break };
+                        let piece = &words[words.partition_point(|&s| s < from)..];
+                        let w = piece.len();
+                        let jth = piece.partition_point(|&s| s < stop.s);
+                        let push = jth + RING;
+                        stops[if push >= w {
+                            3
+                        } else if push >= w / CSR_BLOCK * CSR_BLOCK {
+                            2
+                        } else if push % CSR_BLOCK == CSR_BLOCK - 1 {
+                            1
+                        } else {
+                            0
+                        }] += 1;
+                        from = stop.s;
+                    }
+                }
+            }
+        }
+    }
+    for n in [
+        0,
+        1,
+        CSR_BLOCK - 1,
+        CSR_BLOCK,
+        CSR_BLOCK + 1,
+        2 * CSR_BLOCK + 2,
+    ] {
+        assert!(
+            counts.contains(&n),
+            "no strip of {n} words with hits: {counts:?}"
+        );
+    }
+    assert!(stops.iter().all(|&n| n > 0), "stops {stops:?}");
 }

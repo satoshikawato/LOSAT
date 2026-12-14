@@ -51,3 +51,11 @@ letters is kept in the repository; the commit is the one that added the files.
   four subjects of the same letters whose definition lines hold `lcl|Subject_<n>` after a `gi`, `gnl` or `ref` id (the fourth
   untitled); the nucleotide letters are the first 140 bases of `pd_sub_q.fna`, the origin of the 62 protein letters is not
   recorded; rows `pd.lcl.{blastp,blastn}.{5,15,16}`.
+- `pd_subjid_q.fna`, `pd_subjid_q.faa`, `pd_subjid_sq.fna`, `pd_subjid_pq.faa`, `pd_subjid_n.fna`, `pd_subjid_p.faa`,
+  `pd_subjid_x.faa`, `pd_subjid_lcl_n.fna`, `pd_subjid_lcl_p.faa`, `pd_subjid_lcl_x.faa` (2026-12-09): the queries
+  `../../blast_formatter/in/q.fa` and `../../blast_formatter/in/ps.faa` (`pd_subjid_q.fna`, `pd_subjid_q.faa`); the letters
+  of `../../blast_formatter/in/s.fa` titled `sq1 nucleotide query` (`pd_subjid_sq.fna`); the first 80 residues of the
+  longest stretch without a stop codon of its translations in the three forward frames, titled `pq1 protein query one`
+  (`pd_subjid_pq.faa`); one subject each, titled `s1 subject one`, whose ids are `gi|123456|lcl|Subject_1` (or
+  `gi|123456|lcl|s1` in the `lcl` files) and whose letters are those of `s.fa` (`.fna`), of `ps.faa` (`_p.faa`) or of
+  `pd_subjid_pq.faa` (`_x.faa`); rows `pd.subjid.*`. Written by a probe script that is not in the repository.

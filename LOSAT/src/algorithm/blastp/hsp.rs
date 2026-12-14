@@ -1040,20 +1040,8 @@ impl BlastCompoHeap {
     }
 
     /// Whether `more` insertions can fill the heap to its cutoff (`filled_to_cutoff`): the bound
-    /// that the window redo's look ahead uses (`x_redo_par::x_end_above`). No NCBI counterpart.
-    #[cfg_attr(
-        all(
-            not(test),
-            not(all(
-                feature = "parallel",
-                any(not(target_arch = "wasm32"), feature = "wasm-threads")
-            ))
-        ),
-        expect(
-            dead_code,
-            reason = "used only with `parallel` threads (x_redo_par) and by unit tests"
-        )
-    )]
+    /// that the window redos' look ahead uses (`x_redo_par::x_end_above`, and psiblast's
+    /// `pssm_search::redo1::windows`). No NCBI counterpart.
     pub(crate) fn may_fill(&self, more: usize) -> bool {
         self.x_ends_early && self.n.saturating_add(more) >= self.heap_threshold
     }

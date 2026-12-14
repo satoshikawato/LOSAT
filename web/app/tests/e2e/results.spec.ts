@@ -1610,6 +1610,58 @@ test('many queries; view filters change the view, not the search; the notices te
   await expect(page.getByTestId('filter-problem')).toHaveCount(0);
   await expect(subjectRows(page)).toHaveCount(Number(subjects));
   expect(await noticeKinds(page)).toEqual([]);
+  // Leaving a box applies nothing: the boxes apply on Filter, Enter and Reset only. Reset from a
+  // box that holds a value that is not a number draws no message, not even for a moment.
+  await page.getByTestId('filter-evalue').fill('abc');
+  await page.getByTestId('filter-evalue').press('Tab');
+  await expect(page.getByTestId('filter-evalue')).not.toBeFocused();
+  await expect(page.getByTestId('filter-problem')).toHaveCount(0);
+  await expect(subjectRows(page)).toHaveCount(Number(subjects));
+  await page.evaluate(() => {
+    const seen = window as unknown as { filterProblems: number };
+    seen.filterProblems = 0;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof Element && (node.matches('[data-testid="filter-problem"]') || node.querySelector('[data-testid="filter-problem"]'))) {
+            seen.filterProblems += 1;
+          }
+        }
+      }
+    }).observe(document.body, { subtree: true, childList: true });
+  });
+  await page.getByTestId('filter-evalue').focus();
+  await page.getByTestId('filter-clear').click();
+  await expect(page.getByTestId('filter-evalue')).toHaveValue('');
+  expect(await page.evaluate(() => (window as unknown as { filterProblems: number }).filterProblems)).toBe(0);
+  // Text typed and not applied stays in its box while another filter changes ("With hits only",
+  // the query filter), and Filter or Enter applies it.
+  await page.getByTestId('filter-subject').fill('s1');
+  await page.getByTestId('filter-evalue').fill('1000');
+  await page.getByTestId('filter-hits-only').check();
+  await expect(page.getByTestId('query-count')).toHaveText('113 of 150 queries');
+  await expect(page.getByTestId('filter-subject')).toHaveValue('s1');
+  await expect(page.getByTestId('filter-evalue')).toHaveValue('1000');
+  await expect(subjectRows(page)).toHaveCount(Number(subjects));
+  await page.getByTestId('filter-apply').click();
+  await expect(subjectRows(page)).toHaveCount(1);
+  await expect(subjectRows(page).locator('[data-field="sseqid"]')).toHaveText('s1');
+  await expect(page.getByTestId('filter-hits-only')).toBeChecked();
+  await page.getByTestId('filter-bits').fill('5000');
+  await page.getByTestId('query-filter').fill('rec1');
+  await expect(page.getByTestId('query-count')).toHaveText(/^\d+ of 150 queries$/);
+  await expect(page.getByTestId('filter-bits')).toHaveValue('5000');
+  await expect(page.getByTestId('filter-subject')).toHaveValue('s1');
+  await expect(subjectRows(page)).toHaveCount(1);
+  await page.getByTestId('filter-bits').press('Enter');
+  await expect(filteredOut).toHaveCount(1);
+  await page.getByTestId('filter-clear').click();
+  await page.getByTestId('filter-hits-only').uncheck();
+  await page.getByTestId('query-filter').fill('');
+  await expect(page.getByTestId('query-count')).toHaveText('150 of 150 queries');
+  await expect(page.getByTestId('query-row-0')).toHaveAttribute('aria-pressed', 'true');
+  await expect(subjectRows(page)).toHaveCount(Number(subjects));
+  expect(await noticeKinds(page)).toEqual([]);
   // None of this was a search.
   await expect(page.getByTestId('results-run').locator('option:not([disabled])')).toHaveCount(1);
   await expect(page.getByTestId('run-1-option')).toHaveAttribute('data-status', 'completed');

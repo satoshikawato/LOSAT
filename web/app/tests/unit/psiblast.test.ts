@@ -223,7 +223,7 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     expect(taskSelection(html)).toContain('changed-mark');
     expect(html).not.toContain('data-testid="algorithm-parameters-changed"');
     expect(html).not.toContain('data-testid="parameter-form"');
-    expect(draft.previewArgv().join(' ')).toContain('-num_iterations 3');
+    expect(draft.parameters()).toContainEqual(['-num_iterations', '3']);
 
     // With an Algorithm parameter set, Algorithm parameters is open with "(1 changed)", its PSI-BLAST Parameters without Iterations.
     draft.setField('-evalue', '1e-4');

@@ -5124,14 +5124,24 @@ impl HspScratch {
             ds.first_minus,
         );
         let aln = AlnMap::new_in(&self.denseg, &mut self.map)?;
-        let ends = |row: usize| {
-            (
-                aln.seq_start(row) as usize + 1,
-                aln.seq_stop(row) as usize + 1,
-            )
-        };
-        Ok((aln.align_lengths().0 as usize, ends(0), ends(1)))
+        Ok((
+            aln.align_lengths().0 as usize,
+            one_based_ends(&aln, 0),
+            one_based_ends(&aln, 1),
+        ))
     }
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
+/// The 1-based first and last positions of `row` (`GetSeqStart` and `GetSeqStop` plus 1) in
+/// NCBI's unsigned `TSeqPos` arithmetic: a row of length 0 at position 0 ends at
+/// `seq_stop` = start + 0 - 1, which wraps (`AlnMap::seq_stop`), and its end plus 1 wraps back
+/// to 0 as NCBI's does, never an overflow.
+fn one_based_ends(aln: &AlnMap<'_>, row: usize) -> (usize, usize) {
+    (
+        (aln.seq_start(row) as usize).wrapping_add(1),
+        (aln.seq_stop(row) as usize).wrapping_add(1),
+    )
 }
 
 /// The validated core of one HSP (`align` / `ds`) shared by pre-pass validation and
@@ -5395,12 +5405,7 @@ fn hsp_core<'s>(
     );
     let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map).map_err(ReadStop::Unsupported)?;
     let (length, gaps, gap_opens) = aln.align_lengths();
-    let ends = |row: usize| {
-        (
-            aln.seq_start(row) as usize + 1,
-            aln.seq_stop(row) as usize + 1,
-        )
-    };
+    let ends = |row: usize| one_based_ends(&aln, row);
     let ((q_start, q_end), (s_start, s_end), frames) = match translated {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
         // The searches' coordinates of a translated row: its record's nucleotides, from the high

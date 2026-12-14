@@ -985,10 +985,13 @@ fn run_app(
     run_files: &RunFiles,
     command_line: bool,
 ) -> i32 {
-    // The files that the run opens by name, which end when the run ends (`OpenFiles`).
+    // The files that the run opens by name, which end when the run ends (`OpenFiles`), with the
+    // run's command line (`OpenFiles::cmdline_args`): the process's, or LOSAT Web's words.
     let files = OpenFiles::new(run_files);
     let files = if command_line {
         files.of_command_line()
+    } else if matches!(run_files, RunFiles::Receiver(_)) {
+        files.with_words(tool.program, words)
     } else {
         files
     };

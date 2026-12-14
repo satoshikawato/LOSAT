@@ -107,19 +107,18 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
         vec![vec![1], vec![2], vec![0]]
     );
     // The rule's options: the archive keeps its own search beside a second round (its PSSM is
-    // made of the first format's reads), and after the pairwise format 0 with `-line_length`
-    // (its handler's warnings are not the archive's), but joins outfmt 6 with `-line_length`.
+    // made of the first format's reads), and joins the pairwise format 0 as outfmt 6 with
+    // `-line_length` (it saves the handler's lines of `-outfmt 11` alone, Q-PSIARCH-H=A).
     let rounds = command(Program::Psiblast, &["-num_iterations", "2"]);
     assert_eq!(search_groups(&rounds, &[6, 11]), vec![vec![0], vec![1]]);
     let line_length = command(Program::Psiblast, &["-line_length", "80"]);
-    assert_eq!(
-        search_groups(&line_length, &[0, 11]),
-        vec![vec![0], vec![1]]
-    );
-    assert_eq!(
-        search_groups(&line_length, &[6, 11]),
-        joined(vec![vec![0, 1]], vec![vec![0], vec![1]])
-    );
+    for first in [0, 6] {
+        assert_eq!(
+            search_groups(&line_length, &[first, 11]),
+            joined(vec![vec![0, 1]], vec![vec![0], vec![1]]),
+            "-line_length 80, [{first}, 11]"
+        );
+    }
     // BLASTP's lists are not cut: one search.
     let blastp = command(Program::Blastp, &[]);
     assert_eq!(search_groups(&blastp, &[6, 11, 5]), vec![vec![0, 1, 2]]);
@@ -330,11 +329,12 @@ fn each_report_is_its_formats_alone(
     }
 }
 
-// The rule of LOSAT_X_PSIARCH (`BlastpArgs::archive_joins`) on each side: the archive after the
-// pairwise format 0 with `-line_length` or `-sorthits` keeps its own search, whose handler writes
-// the option's warning for formats above 4, which format 0's does not, to the diagnostics and the
-// archive's messages (review rvP1a H1), and joins outfmt 6 there; at two rounds it keeps its own
-// search (its round 2 is made of its own reads, M1). Each report is the one of its format alone.
+// The rule of LOSAT_X_PSIARCH (`BlastpArgs::archive_joins`) on each side: the archive alone
+// writes the handler's warning of `-line_length` or `-sorthits` for formats above 4, which format
+// 0's handler does not, to the diagnostics and its messages (review rvP1a H1); after format 0 or
+// outfmt 6 it joins their search at one round and saves that warning as alone
+// (`HandlerLines`, Q-PSIARCH-H=A); at two rounds it keeps its own search (its round 2 is made of
+// its own reads, M1). Each report is the one of its format alone.
 #[test]
 fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_formats() {
     let query_name = "tests/fasta/psiblast/ps5_pk.faa";
@@ -802,8 +802,16 @@ fn each_html_report_of_a_call_of_several_formats_is_its_report_alone() {
 /// The query and subject inputs of a search of `program` whose queries post on read (hyphens,
 /// a protein query's digits: `tests/fasta/outfmt11`).
 fn queries_that_post(program: Program) -> (Search, Vec<FastaRecord>, Vec<FastaRecord>) {
+    queries_that_post_with(program, &[])
+}
+
+/// `queries_that_post` of a search with the options `options` (psiblast: blastp's files).
+fn queries_that_post_with(
+    program: Program,
+    options: &[&str],
+) -> (Search, Vec<FastaRecord>, Vec<FastaRecord>) {
     let (query, subject) = match program {
-        Program::Blastp => ("arch_bp_warn.faa", "arch_bp_s.faa"),
+        Program::Blastp | Program::Psiblast => ("arch_bp_warn.faa", "arch_bp_s.faa"),
         Program::Blastn => ("arch_tbx_warn.fna", "arch_tbx_s.fna"),
         Program::Blastx => ("arch_tbx_warn.fna", "arch_bx_s.faa"),
         Program::Tblastn => ("arch_bp_warn.faa", "arch_tbn_s.fna"),
@@ -816,7 +824,7 @@ fn queries_that_post(program: Program) -> (Search, Vec<FastaRecord>, Vec<FastaRe
         ))
         .unwrap()
     };
-    let search = validate(program, &[]).unwrap();
+    let search = validate(program, options).unwrap();
     let (queries, subjects) =
         crate::api::read_inputs(&search, &read(query), &read(subject)).unwrap();
     assert!(
@@ -942,5 +950,344 @@ fn blastp_archive_beside_other_formats_keeps_its_queries_messages() {
             outcome.reports.last().unwrap().bytes == alone,
             "{formats:?}: the archive"
         );
+    }
+}
+
+/// The formatting handler's options and the warning that each writes for the formats it does not
+/// apply to (blast_args.cpp:2947-2989): above 4 for `-line_length` and `-sorthits`, other than 0
+/// for `-sorthsps`.
+const HANDLER_WARNINGS: [(&[&str], &[u8]); 3] = [
+    (&["-line_length", "80"], b"-line_length is not applicable"),
+    (
+        &["-sorthits", "1"],
+        b"-sorthits is ignored for output formats > 4",
+    ),
+    (
+        &["-sorthsps", "1"],
+        b"-sorthsps is ignored for output formats != 0",
+    ),
+];
+
+/// The times `warning` is in `bytes` read without their line breaks (the ASN.1 text of an
+/// archive breaks a long string before a space).
+fn times_unbroken(bytes: &[u8], warning: &[u8]) -> usize {
+    let unbroken: Vec<u8> = bytes
+        .iter()
+        .copied()
+        .filter(|&byte| byte != b'\n')
+        .collect();
+    unbroken
+        .windows(warning.len())
+        .filter(|&window| window == warning)
+        .count()
+}
+
+/// The archive of a call of the formats of each list in `lists` (the archive last) is the
+/// archive of `-outfmt 11` alone, which writes `warning` and saves it once, and the call's other
+/// reports and diagnostics are those of the list without the archive: the cases that differ are
+/// added to `failed`, so that a run shows every case.
+fn each_archive_keeps_the_handlers_lines(
+    search: &Search,
+    inputs: Inputs<'_>,
+    warning: &[u8],
+    lists: &[&[&str]],
+    case: &str,
+    failed: &mut Vec<String>,
+) {
+    let alone = run_collect(search, inputs, &["11"]).unwrap();
+    assert_eq!(
+        times_unbroken(&alone.reports[0].bytes, warning),
+        1,
+        "{case}: the archive alone saves the handler's warning once"
+    );
+    assert!(
+        times_unbroken(&alone.diagnostics, warning) > 0,
+        "{case}: the archive alone writes the handler's warning"
+    );
+    for &formats in lists {
+        let (archive, others) = formats.split_last().unwrap();
+        assert_eq!(*archive, "11");
+        let before = run_collect(search, inputs, others).unwrap();
+        let all = run_collect(search, inputs, formats).unwrap();
+        if all.reports.last().unwrap().bytes != alone.reports[0].bytes {
+            failed.push(format!("{case} {formats:?}: the archive"));
+        }
+        for (report, earlier) in all.reports.iter().zip(&before.reports) {
+            if report.bytes != earlier.bytes {
+                failed.push(format!("{case} {formats:?}: -outfmt {}", report.outfmt));
+            }
+        }
+        if all.diagnostics != before.diagnostics {
+            failed.push(format!("{case} {formats:?}: the diagnostics"));
+        }
+    }
+}
+
+// WUX-3 M7: the formatting handler writes the lines of the run's first format (NCBI's single
+// `-outfmt`); the archive of a call of several formats saves the lines of `-outfmt 11` alone
+// (`HandlerLines::saved`), once, whichever format comes first: format 0 writes no warning for
+// these options, format 5 the archive's.
+#[test]
+fn an_archive_after_other_formats_saves_the_handlers_lines_of_the_archive_alone() {
+    let mut failed = Vec::new();
+    for program in [
+        Program::Blastn,
+        Program::Blastp,
+        Program::Psiblast,
+        Program::Blastx,
+        Program::Tblastn,
+        Program::Tblastx,
+    ] {
+        for (options, warning) in HANDLER_WARNINGS {
+            let (search, queries, subjects) = queries_that_post_with(program, options);
+            let inputs = Inputs::new(&queries, &subjects);
+            each_archive_keeps_the_handlers_lines(
+                &search,
+                inputs,
+                warning,
+                &[&["0", "6", "7", "11"], &["5", "0", "6", "7", "11"]],
+                &format!("{program:?} {options:?}"),
+                &mut failed,
+            );
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+// Formats of two searches: `-num_alignments 3` gives format 0 a hit list of its own
+// (`search_groups`: `[[6, 7, 11], [0]]`), and psiblast's format 18 keeps the search's lists with
+// the archive. The first search's first format writes the lines that the archive alone writes.
+#[test]
+fn an_archive_in_a_search_of_its_own_keeps_the_handlers_lines() {
+    let mut failed = Vec::new();
+    for (options, warning) in HANDLER_WARNINGS {
+        let two_lists: Vec<&str> = options
+            .iter()
+            .chain(&["-num_alignments", "3"])
+            .copied()
+            .collect();
+        for program in [
+            Program::Blastp,
+            Program::Blastx,
+            Program::Tblastn,
+            Program::Tblastx,
+        ] {
+            let (search, queries, subjects) = queries_that_post_with(program, &two_lists);
+            each_archive_keeps_the_handlers_lines(
+                &search,
+                Inputs::new(&queries, &subjects),
+                warning,
+                &[&["0", "6", "7", "11"]],
+                &format!("{program:?} {two_lists:?}"),
+                &mut failed,
+            );
+        }
+        let (search, queries, subjects) = queries_that_post_with(Program::Psiblast, options);
+        each_archive_keeps_the_handlers_lines(
+            &search,
+            Inputs::new(&queries, &subjects),
+            warning,
+            &[&["18", "0", "6", "7", "11"]],
+            &format!("psiblast {options:?}"),
+            &mut failed,
+        );
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The reports and the diagnostics of one search of `formats` in their order: one `run_local`
+/// call, as LOSAT Web's adapter makes for a group of its grouping, which writes the argv's format
+/// first (`web/adapter/src/run.rs`, `search_groups`), where `run` writes the tabular formats'
+/// search first (`search_groups`).
+fn one_search(
+    search: &Search,
+    inputs: Inputs<'_>,
+    formats: &[&str],
+) -> anyhow::Result<(Vec<Vec<u8>>, Vec<u8>)> {
+    let mut diagnostics: Vec<u8> = Vec::new();
+    let mut reports: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+    let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
+    let mut log = start.take_log();
+    let (_, threads) = searches(search, inputs, formats, &start, &mut log)?;
+    with_run_pool(threads, search.program().name(), || {
+        let command = start.command();
+        let mut sink = log.sink(&mut diagnostics, true);
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: formats
+                .iter()
+                .zip(reports.iter_mut())
+                .map(|(outfmt, report)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                    sink: OutputSink::Writer(report),
+                })
+                .collect(),
+            diagnostics: &mut sink,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        };
+        run_local(command, inputs, &mut outputs, &mut start).map(|_| ())
+    })?;
+    log.end()?;
+    Ok((reports, diagnostics))
+}
+
+// Q-PSIARCH-H=A (the Owner's answer of 2026-12-10): psiblast's archive after a first format 0 to 4
+// joins its search at one round with each formatting option whose handler warnings differ by
+// format, and saves the handler's lines of `-outfmt 11` alone (`HandlerLines`): the archive is the
+// one of `-outfmt 11` alone, and the other reports and the diagnostics are those of the formats
+// without the archive. `-num_descriptions` gives formats 0 to 4 a hit list size of their own (5:
+// 250, the archive 500), so `run` searches the archive with the tabular formats (`search_groups`);
+// where the sizes are one (500), a search that writes a format 0 to 4 first (LOSAT Web's order)
+// takes the archive in. `LOSAT_X_PSIARCH=0` keeps the archive's own search (the test holds there:
+// the groups follow the switch's state, and one search of two cuts is refused).
+#[test]
+fn psiblast_archive_after_formats_0_to_4_joins_and_saves_the_handlers_lines_of_its_own() {
+    let joins = crate::utils::xswitch::on("LOSAT_X_PSIARCH");
+    let firsts = ["0", "1", "2", "3", "4"];
+    let numbers = |formats: &[&str]| -> Vec<i32> {
+        formats
+            .iter()
+            .map(|outfmt| outfmt.parse().unwrap())
+            .collect()
+    };
+    let mut failed = Vec::new();
+    for (options, warning) in HANDLER_WARNINGS {
+        let (search, queries, subjects) = queries_that_post_with(Program::Psiblast, options);
+        let inputs = Inputs::new(&queries, &subjects);
+        let command = search.command_alone(inputs).unwrap();
+        for first in firsts {
+            let lists: [&[&str]; 2] = [&[first, "11"], &[first, "6", "7", "11"]];
+            for formats in lists {
+                let all: Vec<usize> = (0..formats.len()).collect();
+                let apart = vec![all[..formats.len() - 1].to_vec(), vec![formats.len() - 1]];
+                assert_eq!(
+                    search_groups(&command, &numbers(formats)),
+                    if joins { vec![all] } else { apart },
+                    "{options:?} {formats:?}: one search"
+                );
+            }
+            each_archive_keeps_the_handlers_lines(
+                &search,
+                inputs,
+                warning,
+                &lists,
+                &format!("{options:?} after {first}"),
+                &mut failed,
+            );
+        }
+    }
+    // `run`'s searches of [first, 6, 7, 11] (the tabular formats first): format `first`'s own
+    // where its hit list size is its own, else one; the archive joins the tabular formats.
+    let warning = b"-num_descriptions is ignored for output formats > 4";
+    for (descriptions, size_of_its_own) in [("5", true), ("500", false)] {
+        let options = ["-num_descriptions", descriptions];
+        let (search, queries, subjects) = queries_that_post_with(Program::Psiblast, &options);
+        let inputs = Inputs::new(&queries, &subjects);
+        let command = search.command_alone(inputs).unwrap();
+        for first in firsts {
+            let lists: [&[&str]; 1] = [&[first, "6", "7", "11"]];
+            let groups = match (size_of_its_own, joins) {
+                (true, true) => vec![vec![1, 2, 3], vec![0]],
+                (true, false) => vec![vec![1, 2], vec![3], vec![0]],
+                (false, true) => vec![vec![1, 2, 3, 0]],
+                (false, false) => vec![vec![1, 2, 0], vec![3]],
+            };
+            assert_eq!(
+                search_groups(&command, &numbers(lists[0])),
+                groups,
+                "{options:?} {:?}",
+                lists[0]
+            );
+            each_archive_keeps_the_handlers_lines(
+                &search,
+                inputs,
+                warning,
+                &lists,
+                &format!("{options:?} after {first}"),
+                &mut failed,
+            );
+            // One search that writes format `first` first.
+            let formats = [first, "11"];
+            let one = one_search(&search, inputs, &formats);
+            if size_of_its_own {
+                let error = one.err().map(|e| format!("{e:#}")).unwrap_or_default();
+                assert!(
+                    error.contains("different hit list sizes"),
+                    "{options:?} {formats:?}: {error}"
+                );
+                continue;
+            }
+            if !joins {
+                let error = one.err().map(|e| format!("{e:#}")).unwrap_or_default();
+                assert!(
+                    error.contains("cut the hit lists differently"),
+                    "=0 {options:?} {formats:?}: {error}"
+                );
+                continue;
+            }
+            let (reports, diagnostics) = one.unwrap();
+            let alone = |outfmt: &str| run_collect(&search, inputs, &[outfmt]).unwrap();
+            let archive = alone("11");
+            let pairwise = alone(first);
+            if reports[1] != archive.reports[0].bytes {
+                failed.push(format!("{options:?} one search {formats:?}: the archive"));
+            }
+            if reports[0] != pairwise.reports[0].bytes {
+                failed.push(format!(
+                    "{options:?} one search {formats:?}: -outfmt {first}"
+                ));
+            }
+            if diagnostics != pairwise.diagnostics {
+                failed.push(format!(
+                    "{options:?} one search {formats:?}: the diagnostics"
+                ));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+// A `-phi_pattern` search with rounds runs the formatting handler again before round 1
+// (`PhiRounds::handler`): the archive after format 18 saves the lines of the archive alone, and
+// formats whose handler lines differ (0 and 6 with `-line_length`) resolve to different search
+// options, as the second handler's lines are those of the run's first format. The case of the
+// row `db.phi.b.mts3.it2.6`.
+#[test]
+fn psiblast_pattern_rounds_keep_the_handlers_lines_of_the_archive_alone() {
+    let query_name = "tests/fasta/psiblast/tk.faa";
+    let pattern = std::fs::read("tests/fixtures/phi/ploop.pat").unwrap();
+    for (options, archive_beside) in [(&[][..], true), (&["-line_length", "80"], false)] {
+        let options: Vec<&str> = options
+            .iter()
+            .chain(&["-num_iterations", "2", "-max_target_seqs", "3"])
+            .copied()
+            .collect();
+        let search = validate(Program::Psiblast, &options).unwrap();
+        let (queries, _) =
+            crate::api::read_inputs(&search, &std::fs::read(query_name).unwrap(), b"").unwrap();
+        let inputs = Inputs::database(&queries, "tests/db_search/paja")
+            .named(query_name, "ignored")
+            .phi_pattern(&pattern);
+        if archive_beside {
+            let alone = run_collect(&search, inputs, &["11"]).unwrap();
+            let both = run_collect(&search, inputs, &["18", "11"]).unwrap();
+            assert!(
+                both.reports[1].bytes == alone.reports[0].bytes,
+                "{options:?} [18, 11]: the archive"
+            );
+        } else {
+            let error = run_collect(&search, inputs, &["0", "6"])
+                .err()
+                .map(|error| error.to_string())
+                .unwrap_or_default();
+            assert!(
+                error.contains("different search options"),
+                "{options:?} [0, 6]: {error}"
+            );
+        }
     }
 }

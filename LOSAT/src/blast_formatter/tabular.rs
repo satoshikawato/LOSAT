@@ -3652,7 +3652,7 @@ impl BioseqRecords {
             let title = bioseq.title().unwrap_or_default();
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
             let mut titles = made.then(|| bioseq_titles(bioseq, &ids));
-            // NCBI reference (2.17.0): c++/src/objtools/align_format/tabular.cpp:534-596
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596
             // The definition lines of the Bioseq's own `ASN1_BlastDefLine` user object, which the
             // formatters read (`CSeqDB::ExtractBlastDefline`) where they show the subject. The
             // tabular rows take them (`sall` ids, titles, taxid); the other reports' (outfmt 0 to

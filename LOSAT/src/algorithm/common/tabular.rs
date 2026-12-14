@@ -300,7 +300,7 @@ impl<'a> SubjectValues<'a> {
         self
     }
 
-    // NCBI reference (2.17.0): c++/src/objtools/align_format/tabular.cpp:534-596,853-860
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596,853-860
     /// These values of a request Bioseq that carries definition lines of its own (an
     /// `ASN1_BlastDefLine` user object) with the `sall` ids, titles and taxonomy of `other`, the
     /// values of those lines as a database sequence's (`x_SetSubjectIds`, `stitle`, `x_SetTaxInfo`

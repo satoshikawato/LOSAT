@@ -604,7 +604,7 @@ fn binary_header(descr: &[Seqdesc]) -> Result<Option<&[u8]>, BioseqDeflinesError
     Ok(None)
 }
 
-// NCBI reference (2.17.0): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1259
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1259
 /// `CSeqDB::ExtractBlastDefline` of the Bioseq `bioseq` of a request (`s_ExtractBlastDefline`):
 /// the octet strings of the first user descriptor of type string `ASN1_BlastDefLine` whose first
 /// field is an `oss`, joined (`s_OssToDefline`), decoded as a `Blast-def-line-set`. The
@@ -612,7 +612,8 @@ fn binary_header(descr: &[Seqdesc]) -> Result<Option<&[u8]>, BioseqDeflinesError
 /// the field's label is not checked and every octet string is read, not the first.
 /// `None` where the Bioseq has no such object; `Err` with LOSAT's reason where the octets are no
 /// set that LOSAT reads as NCBI does (a stream that NCBI's reader throws on, or a line or Seq-id
-/// stated as `NULL`).
+/// stated as `NULL`) or where NCBI crashes (an object without fields). Bytes after a whole set
+/// are not read (`CObjectIStreamAsnBinary` reads one object).
 pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, &'static str>> {
     let descr = bioseq.member(member::bioseq::DESCR.index());
     let Some(Value::List(descr)) = descr else {
@@ -635,8 +636,13 @@ pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, &'st
         let Some(Value::List(fields)) = object.member(member::user_object::DATA.index()) else {
             continue;
         };
+        // NCBI reads the first field of an object without fields past the end of its list
+        // (`usf.front()`; the `_ASSERT` is not in release builds): BLAST+ 2.17.0 crashes.
         let Some(field) = fields.first() else {
-            continue;
+            return Some(Err(
+                "whose ASN1_BlastDefLine user object has no field, which NCBI BLAST+ reads past \
+                 the end of its list",
+            ));
         };
         let Some(Value::Choice(index, data)) = field.member(member::user_field::DATA.index())
         else {

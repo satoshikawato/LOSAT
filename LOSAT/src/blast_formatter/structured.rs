@@ -2032,7 +2032,7 @@ fn bioseq_subject_names(
     if !written {
         return Ok((SubjectNames::of_unloaded(Vec::new()), len));
     }
-    // NCBI reference (2.17.0): c++/src/algo/blast/format/blastxml_format.cpp:559,705
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-396
     // The `Hit_id` and `Hit_def` of a Bioseq with definition lines of its own are theirs.
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
     match crate::writedb::deflines::request_deflines(bioseq.value().value) {

@@ -405,8 +405,8 @@ impl SubjectNames {
         }
     }
 
-    // NCBI reference (2.17.0): c++/src/algo/blast/format/blastxml_format.cpp:559,705
-    // NCBI reference (2.17.0): c++/src/algo/blast/format/blastxml2_format.cpp:365-388
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-396
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:360-389
     /// The names of a subject Bioseq of a request that carries definition lines of its own (an
     /// `ASN1_BlastDefLine` user object, `writedb::deflines::request_deflines`) with the Seq-ids
     /// `ids`: those of a database sequence of the same lines (`of_parsed`: `Hit_id`, `Hit_def`

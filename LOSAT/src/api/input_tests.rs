@@ -143,7 +143,13 @@ fn a_query_found_as_a_subject_keeps_the_ids_of_its_reading() {
     assert!(matches!(error, Error::Input(_)), "{error:?}");
     assert_eq!(error.to_string(), refusal);
     // The net: the records without the ids of their reading.
-    let check = |inputs: Inputs<'_>| crate::api::run::check_inputs(&search, inputs);
+    let check = |inputs: Inputs<'_>| {
+        crate::api::run::check_inputs(
+            &search,
+            inputs,
+            &[crate::blastinput::app::output_format::TABULAR],
+        )
+    };
     let lost = check(Inputs::new(&records.query, &records.subject)).unwrap_err();
     assert!(matches!(lost, Error::Input(_)), "{lost:?}");
     assert_eq!(lost.to_string(), refusal);
@@ -194,7 +200,11 @@ fn two_readings_refuse_what_one_reading_refuses() {
         let one = read_inputs(&search, query, subject).map(|_| ());
         let (queries, _) = read_inputs(&search, query, b"").unwrap();
         let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
-        let two = crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects));
+        let two = crate::api::run::check_inputs(
+            &search,
+            Inputs::new(&queries, &subjects),
+            &[crate::blastinput::app::output_format::TABULAR],
+        );
         assert_eq!(one.is_err(), refused, "{context}: {one:?}");
         assert_eq!(
             two.map_err(|error| error.to_string()),
@@ -220,7 +230,11 @@ fn a_cut_record_is_marked_with_its_whole_letters() {
         let context = String::from_utf8_lossy(subject);
         let one = read_inputs(&search, whole, subject).map(|_| ());
         let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
-        let two = crate::api::run::check_inputs(&search, Inputs::new(&cut, &subjects));
+        let two = crate::api::run::check_inputs(
+            &search,
+            Inputs::new(&cut, &subjects),
+            &[crate::blastinput::app::output_format::TABULAR],
+        );
         assert_eq!(one.is_err(), refused, "{context}: {one:?}");
         assert_eq!(
             two.map_err(|error| error.to_string()),

@@ -160,9 +160,9 @@ pub(super) fn encode_query_block(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:120-121
     // The buffer is the one BLASTNA copy of the query contexts; the searched block is the
     // buffer without its first and last sentinel, and a context is a slice of it.
-    // EXPERIMENT (LOSAT_X_QPREPPAR): with the switch on and a search pool of two or more threads
-    // the queries are encoded by the pool, each into its own part of the buffer; the buffer is
-    // the same (`x_query_prep_par.rs`).
+    // EXPERIMENT (LOSAT_X_QPREPPAR): with the switch on the queries are encoded each into its own
+    // part of the buffer, by the search pool when there is one (else on the caller, one after the
+    // other); the buffer is the same (`x_query_prep_par.rs`).
     // Diagnostic (LOSAT_TIMING): the batch's query encoding for the common line
     // (utils/xtiming.rs). No NCBI counterpart.
     let t_encode = crate::utils::xtiming::clock();

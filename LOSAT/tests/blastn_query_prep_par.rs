@@ -10,16 +10,15 @@
 //! query shorter than a triplet, one of 20 letters and one of 300 `N` followed by 400 letters) at
 //! 1 and 4 threads (`-dust no` and other scores: also 8 and 16), the searches without the switch
 //! and with it give the same bytes. The same holds with several query batches (`BATCH_SIZE`) and
-//! when a batch is split into query chunks (`CHUNK_SIZE`). That the steps run on the pool's threads
-//! is checked by the unit test `steps_run_on_the_pool_threads` in `x_query_prep_par.rs`; here the
-//! sides of the switch's decision (`LOSAT_X_REACH`) show that the pool path ran at 4 threads and
-//! not at one. That those bytes equal NCBI's is the business of the blastn fixtures.
+//! when a batch is split into query chunks (`CHUNK_SIZE`). The switch's maps run for every batch
+//! at every thread count (at one thread, with no pool, item by item on the caller), so one thread
+//! compares the new form with the serial code too. That the steps run on the pool's threads is
+//! checked by the unit test `steps_run_on_the_pool_threads` in `x_query_prep_par.rs`. That those
+//! bytes equal NCBI's is the business of the blastn fixtures.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-mod reach_support;
 
 /// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle), each
 /// `0`, the default before, unless the search sets it: every search here runs as it was written,
@@ -168,8 +167,8 @@ fn blastn(
 }
 
 /// For one task: the search without the switch at one thread, then off at 4 threads and on at 1
-/// and 4 threads, all with the same bytes and no standard error; the switch's own path runs only at
-/// 4 threads (the sides of its decision).
+/// and 4 threads, all with the same bytes and no standard error (the switch's maps run at both: on
+/// the caller at 1 thread, on the pool at 4).
 fn check_task(task: &str, extra: &[&str]) {
     let queries = Queries::new();
     let mut args = vec!["-task", task];
@@ -184,21 +183,18 @@ fn check_task(task: &str, extra: &[&str]) {
             assert!(report == expected, "{task} threads {threads}: off differs");
             assert_eq!(stderr, "", "{task} threads {threads}");
         }
-        let reach = reach_support::Reach::new("qpreppar");
-        let (report, stderr) = blastn(&queries, &args, threads, &[SWITCH, reach.var()]);
+        let (report, stderr) = blastn(&queries, &args, threads, &[SWITCH]);
         assert!(report == expected, "{task} threads {threads}: on differs");
         assert_eq!(stderr, "", "{task} threads {threads}");
-        let sides = reach.sides("LOSAT_X_QPREPPAR");
-        assert_eq!(sides.0, threads > 1, "{task} threads {threads}: {sides:?}");
     }
 }
 
 type Var = (&'static str, &'static str);
 
 /// The searches of `env` (`BATCH_SIZE` and `CHUNK_SIZE` values), megablast: the report without
-/// the switch at one thread, then off, and with the switch, at 4 threads, all the same bytes and no standard error. Returns whether the switch's own path ran (its decision's
-/// new side).
-fn check_env(env: &[Var]) -> bool {
+/// the switch at one thread, then off, and with the switch, at 1 and 4 threads, all the same bytes
+/// and no standard error.
+fn check_env(env: &[Var]) {
     let queries = Queries::new();
     let args = ["-task", "megablast"];
     let with = |extra: &[Var]| -> Vec<Var> { env.iter().chain(extra).copied().collect() };
@@ -208,30 +204,25 @@ fn check_env(env: &[Var]) -> bool {
     let (report, stderr) = blastn(&queries, &args, 4, &with(&[]));
     assert!(report == expected, "{env:?}: off differs");
     assert_eq!(stderr, "", "{env:?}");
-    let reach = reach_support::Reach::new("qpreppar-env");
-    let mut on: Vec<(&str, &str)> = with(&[SWITCH]);
-    on.push(reach.var());
-    let (report, stderr) = blastn(&queries, &args, 4, &on);
-    assert!(report == expected, "{env:?}: on differs");
-    assert_eq!(stderr, "", "{env:?}");
-    reach.sides("LOSAT_X_QPREPPAR").0
+    for threads in [1, 4] {
+        let (report, stderr) = blastn(&queries, &args, threads, &with(&[SWITCH]));
+        assert!(report == expected, "{env:?} threads {threads}: on differs");
+        assert_eq!(stderr, "", "{env:?} threads {threads}");
+    }
 }
 
 // Several batches (a batch size of 10,000 letters): each batch's steps run on the pool, and the
 // report is the same.
 #[test]
 fn batches_prepared_in_several_batches() {
-    assert!(check_env(&[("BATCH_SIZE", "10000")]));
+    check_env(&[("BATCH_SIZE", "10000")]);
 }
 
 // A batch that is split into query chunks (`CHUNK_SIZE` below the batch's letters): each part
 // of a split query is searched as a batch of its own.
 #[test]
 fn split_query_chunks_prepared_on_the_pool() {
-    assert!(check_env(&[
-        ("BATCH_SIZE", "1000000"),
-        ("CHUNK_SIZE", "7000")
-    ],));
+    check_env(&[("BATCH_SIZE", "1000000"), ("CHUNK_SIZE", "7000")]);
 }
 
 #[test]
@@ -266,7 +257,7 @@ fn lowercase_masking_and_dust_parameters() {
 }
 
 // `-dust no` and other scores (other ungapped Karlin blocks): the same bytes with the switch at 1,
-// 4, 8 and 16 threads, whose own path runs above one thread only. (There is no single-strand case:
+// 4, 8 and 16 threads. (There is no single-strand case:
 // `-strand plus` and `minus` build their buffer serially, `build_strand_query_blastna_buffer`,
 // whatever the switch says; its unit tests are in `blast_engine/run.rs`, the whole searches in
 // `tests/blastn_strand.rs`.)
@@ -302,15 +293,8 @@ fn dust_no_and_other_scores() {
     ] {
         let (expected, _) = blastn(&queries, args, 1, &[]);
         for threads in [1, 4, 8, 16] {
-            let reach = reach_support::Reach::new("qpreppar-scores");
-            let (report, _) = blastn(&queries, args, threads, &[SWITCH, reach.var()]);
+            let (report, _) = blastn(&queries, args, threads, &[SWITCH]);
             assert!(report == expected, "{args:?} threads {threads}: on differs");
-            let sides = reach.sides("LOSAT_X_QPREPPAR");
-            assert_eq!(
-                sides.0,
-                threads > 1,
-                "{args:?} threads {threads}: {sides:?}"
-            );
         }
     }
 }

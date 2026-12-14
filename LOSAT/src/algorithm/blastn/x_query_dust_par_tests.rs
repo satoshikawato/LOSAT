@@ -47,8 +47,8 @@ fn sequence(rng: &mut Rng) -> Vec<u8> {
 
 /// Parallel == serial on random sequences with low-complexity runs at 1, 2, 3 and 7 threads,
 /// with empty sequences and batches of one and of two. (That the masks are made on the pool
-/// is the business of `masks_are_made_on_the_pool_threads`; at 1 thread and for batches of
-/// one this test compares the serial map with itself.)
+/// is the business of `masks_are_made_on_the_pool_threads`; at 1 thread the map runs on the
+/// caller, query by query.)
 #[cfg(feature = "parallel")]
 #[test]
 fn pool_masks_equal_serial_masks() {
@@ -85,31 +85,14 @@ fn pool_masks_equal_serial_masks() {
     }
 }
 
-/// The parallel path acts only where a search pool of two or more threads is current.
-#[cfg(feature = "parallel")]
-#[test]
-fn only_a_search_pool_of_two_threads_acts() {
-    with_search_pool(1, "blastn", |pool| {
-        assert!(!on_pool(pool, 10));
-        Ok(())
-    })
-    .unwrap();
-    with_search_pool(3, "blastn", |pool| {
-        assert!(on_pool(pool, 10));
-        assert!(!on_pool(pool, 1));
-        assert!(!on_pool(pool, 0));
-        Ok(())
-    })
-    .unwrap();
-}
-
 /// With the switch on, the masks are made by the threads of the search pool, and by more than
 /// one of them: the probe that the parallel map calls once per query sees a rayon worker of
 /// a pool of three threads, and the queries are spread over at least two workers. (Each probe
 /// call waits until a second worker has called it (the first call that waits 10 s in vain
 /// ends all waiting), so that the spread does not depend on the scheduler; a serial map has
-/// no second worker, and fails after those 10 s.) With the
-/// switch off, or on a pool of one thread, or for one query, the probe is never called.
+/// no second worker, and fails after those 10 s.) One query is a map of one item on the pool; a
+/// search of one thread (no pool) runs the same map on the caller, query by query; with the
+/// switch off the probe is never called.
 #[cfg(feature = "parallel")]
 #[test]
 fn masks_are_made_on_the_pool_threads() {
@@ -161,30 +144,40 @@ fn masks_are_made_on_the_pool_threads() {
                 "workers {workers:?}"
             );
         }
-        // Not acted on: switch off, one query.
+        // Switch off: the serial map, no probe.
         calls.store(0, Ordering::SeqCst);
         assert_eq!(
             masks_with_probe(&refs[..], 20, 64, 1, pool, false, &probe),
             want
         );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        // One query: a map of one item, on the pool.
+        in_pool_of_three.store(0, Ordering::SeqCst);
         assert_eq!(
             masks_with_probe(&refs[..1], 20, 64, 1, pool, true, &probe),
             want[..1]
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(in_pool_of_three.load(Ordering::SeqCst), 1);
         Ok(())
     })
     .unwrap();
+    // One thread: no pool; the same map on the caller, every query, no rayon worker.
     with_search_pool(1, "blastn", |pool| {
         let calls = AtomicUsize::new(0);
+        let off_rayon = AtomicUsize::new(0);
         let probe = || {
             calls.fetch_add(1, Ordering::SeqCst);
+            if rayon::current_thread_index().is_none() {
+                off_rayon.fetch_add(1, Ordering::SeqCst);
+            }
         };
         assert_eq!(
             masks_with_probe(&refs[..], 20, 64, 1, pool, true, &probe),
             want
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(calls.load(Ordering::SeqCst), refs.len());
+        assert_eq!(off_rayon.load(Ordering::SeqCst), refs.len());
         Ok(())
     })
     .unwrap();

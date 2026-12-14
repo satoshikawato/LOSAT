@@ -1507,40 +1507,24 @@ fn a_call_of_several_formats_checks_a_subject_find_with_every_format() {
     }
 }
 
-/// Line RG-XT item X7-6, fix round F4 of #1991 (review RR3-c, R3c-1): a call of several formats
-/// refuses a `-subject` record found by its own id or weakly as a query only where it mixes the
-/// pairwise report or a query-anchored format (`-outfmt` 0 to 4) with BLAST XML, XML2 or JSON (5,
-/// 13 to 16), SAM (17), the archive (11) or a table whose fields read the found query's letters
-/// (BLASTP's default fields do, BLASTN's do not); otherwise it writes each format as the command
-/// line and a call of that format alone write it (`FoundWriters::shows_shown`, `writes_found`;
-/// docs/manual/src/refusals-edge-cases.md). The fixtures: BLASTP's and BLASTN's `lcl|kco1`, found
-/// by its own id (rows `db.x76.blastp.own_lcl.p2.*`, `db.x76.blastn.own_lcl.p2.*`), each format
-/// of which a call of it alone writes. Line RG-XT item X7-2h step 3: BLASTP's call decides the
-/// find format by format, so it writes each format of the mix too (BLASTN's until step 4 refuses).
+/// Line RG-XT item X7-6, fix round F4 of #1991 (review RR3-c, R3c-1), and item X7-2h step 3: a
+/// call of several formats decides a `-subject` record found by its own id as a query format by
+/// format (`query_bioseq::per_format`; docs/manual/src/refusals-edge-cases.md), so a call that
+/// mixes the pairwise report with BLAST XML or a table writes each format as the command line and
+/// a call of that format alone write it (it refused such a mix as a whole before step 3). The
+/// fixtures: BLASTP's and BLASTN's `lcl|kco1`, found by its own id (rows
+/// `db.x76.blastp.own_lcl.p2.*`, `db.x76.blastn.own_lcl.p2.*` of `tests/multi_format_diff.py`).
 #[test]
-fn a_call_of_several_formats_refuses_a_subject_find_only_where_its_formats_mix() {
+fn a_call_of_several_formats_writes_a_subject_find_as_each_format_alone() {
     let fixture = |name: &str| {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/db_search/x76")
             .join(name)
     };
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
-    let words = "a query and a subject record have the Seq-id lcl|kco1 under -parse_deflines";
-    for (program, query, subject, written, refused) in [
-        (
-            Program::Blastp,
-            "qpp_own_lcl_2.faa",
-            "kcp.fa",
-            &[&["6", "7"][..], &["0", "6"][..]][..],
-            None,
-        ),
-        (
-            Program::Blastn,
-            "qnn_own_lcl_2.fna",
-            "kcn.fa",
-            &[&["0", "6"][..]][..],
-            Some(["0", "5"]),
-        ),
+    for (program, query, subject) in [
+        (Program::Blastp, "qpp_own_lcl_2.faa", "kcp.fa"),
+        (Program::Blastn, "qnn_own_lcl_2.fna", "kcn.fa"),
     ] {
         let case = Case {
             program,
@@ -1564,13 +1548,13 @@ fn a_call_of_several_formats_refuses_a_subject_find_only_where_its_formats_mix()
             run_collect(&search, inputs, formats)
                 .unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"))
         };
-        for &written in written {
+        for written in [&["0", "6"][..], &["0", "6", "7"], &["5", "6"], &["0", "5"]] {
             let outcome = collect(written);
             for (at, &outfmt) in written.iter().enumerate() {
                 let alone = collect(&[outfmt]).reports.remove(0).bytes;
                 let (cli_bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
                 assert!(
-                    outcome.reports[at].bytes == alone && alone == cli_bytes,
+                    !alone.is_empty() && outcome.reports[at].bytes == alone && alone == cli_bytes,
                     "{program} {written:?}: -outfmt {outfmt}\n--- api\n{}\n--- alone\n{}\n--- cli\n{}",
                     String::from_utf8_lossy(&outcome.reports[at].bytes),
                     String::from_utf8_lossy(&alone),
@@ -1578,28 +1562,16 @@ fn a_call_of_several_formats_refuses_a_subject_find_only_where_its_formats_mix()
                 );
             }
         }
-        let Some(refused) = refused else {
-            continue;
-        };
-        for outfmt in refused {
-            assert!(!collect(&[outfmt]).reports[0].bytes.is_empty());
-        }
-        let error = run_collect(&search, inputs, &refused)
-            .err()
-            .unwrap_or_else(|| panic!("{program} {refused:?}: written"));
-        assert!(
-            error.to_string().contains(words),
-            "{program} {refused:?}: {error}"
-        );
     }
 }
 
 /// Line RG-XT item X7-2h step 3: BLASTP's call of several formats decides a record found as a
 /// query format by format, as the call of each format alone does (`query_bioseq::per_format`;
 /// docs/manual/src/refusals-edge-cases.md). A database or `-subject` record found by its own id
-/// (`lcl|kco1`) or weakly (`KCW91004.1`) is written in every mix of the pairwise report, XML and
-/// the tables, each format as its call alone and the command line write it (the rows
-/// `db.x76.blastp.*` of the differential driver, `tests/multi_format_diff.py`). A database record
+/// (`lcl|kco1`) or weakly (`gb|KCW91004.1`) is written in every mix of the pairwise report, XML and
+/// the tables, each format as its call alone and the command line write it (as the differential
+/// driver `tests/multi_format_diff.py` finds; a `-subject` record:
+/// `a_call_of_several_formats_writes_a_subject_find_as_each_format_alone`). A database record
 /// of the generated id of a query without `-parse_deflines` (`db_search/of1/qid`), which the
 /// pairwise report refuses alone and the tables write, fails the call with the pairwise report's
 /// own error, the command line's.
@@ -1660,33 +1632,6 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
         };
         check(&context, &collect, &|outfmt| case.cli(outfmt));
     }
-    let case = Case {
-        program: Program::Blastp,
-        query: "",
-        subject: "",
-        options,
-        formats: &[],
-    };
-    let query_path = PathBuf::from(engine_tests("db_search/x76/qpp_own_lcl_2.faa"));
-    let subject_path = PathBuf::from(engine_tests("db_search/x76/kcp.fa"));
-    let context = "blastp db_search/x76/qpp_own_lcl_2.faa -subject db_search/x76/kcp.fa";
-    let search = validate(Program::Blastp, options).unwrap();
-    let records = read_input_records(
-        &search,
-        &std::fs::read(&query_path).unwrap(),
-        &std::fs::read(&subject_path).unwrap(),
-    )
-    .unwrap();
-    let inputs = records
-        .inputs()
-        .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
-    let collect = |formats: &[&str]| {
-        run_collect(&search, inputs, formats)
-            .unwrap_or_else(|error| panic!("{context} {formats:?}: {error}"))
-    };
-    check(context, &collect, &|outfmt| {
-        cli(&case, &query_path, &subject_path, outfmt).0
-    });
     // The generated id `Query_1`, a record of the database: the pairwise report refuses it alone.
     let case = DatabaseCase {
         program: Program::Blastp,

@@ -6,6 +6,8 @@
   first object that is the order of the sequences and their ids in the archive, which LOSAT now
   follows, also for queries given as locations whose lookups go to the `-subject` sequences; at
   `-outfmt 11` the archive of such queries holds the `-subject` sequences that NCBI's lookups find
-  (where an earlier lookup found a sequence, that one first), as NCBI writes them. In a
+  (where an earlier lookup found a sequence, that one first, and for an id looked up before the
+  sequence found then), as NCBI writes them, also where a location's id names two `-subject`
+  sequences that an earlier location tells apart, which LOSAT refused before. In a
   later object of the archive NCBI's records come from memory that the object before freed, so its
   choice follows memory addresses: LOSAT refuses such an archive with that case named.

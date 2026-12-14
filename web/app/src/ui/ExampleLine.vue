@@ -7,10 +7,11 @@
 // behind "?" (stop-describing-ui). A set that loads, or that cannot, is told to a screen reader
 // (WA2-AX-03), and a button that cannot be pressed for a while is marked aria-disabled, so that it
 // keeps the focus (WA2-AX-04).
-import { computed, onBeforeUpdate, onUpdated, watch } from 'vue';
+import { computed, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
 import type { ProgramId } from 'losat/domain';
 import type { ExampleLoader } from '../application/examples';
 import { exampleById, exampleHost, exampleQuerySources, examplesFor, type ExampleId, type ExampleSet } from '../domain/examples';
+import { answerHeight } from './answer-box';
 import { announce } from './announcer';
 import { formatBytes } from './format';
 import HelpTip from './HelpTip.vue';
@@ -52,15 +53,25 @@ function querySources(sources: readonly string[]): string {
  * it looks for a saved copy, which is true whether one is found or not: drawn as "nothing saved", a saved set read
  * "Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov" without Delete for as long as the browser took to open its storage after a
  * page load, as the counts line did. Only the set's button comes before the sentence, and it always does, so no place is
- * kept meanwhile (CountsLine.vue, lastOffered): Save and Delete come after the words.
+ * kept meanwhile (CountsLine.vue, kept): Save and Delete come after the words.
  */
 const lookedUp = (set: ExampleSet) => state.value.saved[set.id] !== undefined;
+/**
+ * This tab's Delete of the set's copy runs: the copy in the state is the one before the Delete, which the line neither
+ * opens nor offers (Save, Delete) until the store has answered (review r3 L2 of #2023; dev said "Opening the saved copy…"
+ * of it when the set was pressed meanwhile).
+ */
+const deleting = (set: ExampleSet) => state.value.deleting[set.id] === true;
+/** The row shows the storage's answer for the set: looked up, and no Delete of it running. */
+const answered = (set: ExampleSet) => lookedUp(set) && !deleting(set);
 
 /**
  * The words of a look-up whose answer is not known yet: true whether a copy is found or not. "Opening the saved copy…" is
  * said only of a copy that the line knows is there: on dev, a set pressed with nothing saved said it too (round 3 of #2023).
  */
 const LOOKING = 'Looking for a saved copy…';
+/** The words while this tab's Delete removes the copy: the set pressed meanwhile waits for it (ExampleLoader.load). */
+const DELETING = 'Deleting the saved copy…';
 
 /** The sentence beside a set's button. */
 function sentence(set: ExampleSet): string {
@@ -72,15 +83,15 @@ function sentence(set: ExampleSet): string {
     case 'asking':
     case 'inflating':
       return 'Waiting for LOSAT…';
-    case 'reading':
-      // Only a copy known to be saved is opened; a set pressed with nothing saved is looked up again first.
-      return state.value.saved[set.id] ? 'Opening the saved copy…' : LOOKING;
     case 'downloading':
       if (progress.bytes === 0 && progress.total === undefined) return `Downloading from ${exampleHost(set)}…`;
       return `Downloading ${formatBytes(progress.bytes)}${progress.total === undefined ? '' : ` of ${formatBytes(progress.total)}`} from ${exampleHost(set)}…`;
     case 'saving':
       return 'Saving in this browser…';
   }
+  if (deleting(set)) return DELETING;
+  // Only a copy known to be saved is opened; a set pressed with nothing saved is looked up again first.
+  if (progress?.state === 'reading') return state.value.saved[set.id] ? 'Opening the saved copy…' : LOOKING;
   const copy = state.value.saved[set.id];
   if (copy) {
     const version = copy.version ?? `saved ${new Date(copy.savedAt).toISOString().slice(0, 10)}`;
@@ -95,6 +106,33 @@ const busy = (set: ExampleSet) => {
   return progress !== undefined && progress !== 'failed';
 };
 const copying = (set: ExampleSet) => state.value.copying === set.id || undefined;
+
+/**
+ * The height of each set's last drawn answer, kept as the row's least height while its Delete runs, as the counts line
+ * keeps its box (CountsLine.vue, kept): at 390 px a saved set's row ("Saved in this browser (…)", Save to folder…, Delete)
+ * wraps to two or three rows and "Deleting the saved copy…" takes one, so the rows below rose at the Delete and fell back
+ * at its answer. Taken as the row leaves its answer, before it is drawn again: the page still holds the answer.
+ */
+const rows: Partial<Record<ExampleId, HTMLElement>> = {};
+function keepRow(id: ExampleId, element: unknown): void {
+  if (element instanceof HTMLElement) rows[id] = element;
+  else delete rows[id];
+}
+const kept = ref<Partial<Record<ExampleId, number>>>({});
+watch(
+  () => sets.value.filter(answered).map((set) => set.id),
+  (now, before) => {
+    for (const set of sets.value) {
+      const row = rows[set.id];
+      if (before.includes(set.id) && !now.includes(set.id) && row !== undefined) kept.value = { ...kept.value, [set.id]: answerHeight(row) };
+    }
+  },
+);
+/** A row's least height: its last answer's while it waits for the next (none while busy: a load draws its own rows). */
+function keptHeight(set: ExampleSet): { minHeight: string } | undefined {
+  const height = answered(set) || busy(set) ? undefined : kept.value[set.id];
+  return height === undefined ? undefined : { minHeight: `${height}px` };
+}
 
 // A set put into the inputs, and a load that failed, are told (with the note on the set, if any).
 watch(
@@ -143,7 +181,14 @@ function remove(set: ExampleSet): void {
     <span class="example-title">Example</span>
     <div class="control-tip">
       <ul class="example-sets">
-        <li v-for="set in sets" :key="set.id" :data-testid="`example-${set.id}-row`" :data-example-set="set.id">
+        <li
+          v-for="set in sets"
+          :key="set.id"
+          :ref="(element) => keepRow(set.id, element)"
+          :style="keptHeight(set)"
+          :data-testid="`example-${set.id}-row`"
+          :data-example-set="set.id"
+        >
           <button
             :ref="(element) => keepButton(set.id, element)"
             type="button"
@@ -153,7 +198,7 @@ function remove(set: ExampleSet): void {
           >
             {{ set.label }}
           </button>
-          <span class="hint" :data-testid="`example-${set.id}-note`"><LosatLoader v-if="busy(set) || !lookedUp(set)" />{{ sentence(set) }}</span>
+          <span class="hint" :data-testid="`example-${set.id}-note`"><LosatLoader v-if="busy(set) || !answered(set)" />{{ sentence(set) }}</span>
           <button
             v-if="busy(set)"
             type="button"
@@ -163,7 +208,7 @@ function remove(set: ExampleSet): void {
           >
             Cancel
           </button>
-          <template v-else-if="state.saved[set.id]">
+          <template v-else-if="answered(set) && state.saved[set.id]">
             <button
               v-if="examples.copyTo"
               type="button"

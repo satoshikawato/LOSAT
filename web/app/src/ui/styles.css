@@ -623,6 +623,8 @@ input[type='radio'] {
 .example-sets li {
   display: flex;
   flex-wrap: wrap;
+  /* The height a row keeps while its Delete runs (ExampleLine.vue, keptHeight) stays below its rows, as in .counts-line. */
+  align-content: flex-start;
   align-items: baseline;
   gap: 4px 10px;
 }
@@ -1451,8 +1453,8 @@ textarea {
 }
 
 /* While the storage looks a typed ID up, the button of the line's last answer (Download or Continue) is not offered but
-   keeps its place, so that the sentence after it does not move as each digit is typed (CountsLine.vue, lastOffered; the
-   line keeps its height too, keptHeight). Hidden, it can be neither pressed nor focused. */
+   keeps its place, so that the sentence after it does not move as each digit is typed (CountsLine.vue, kept; the line
+   keeps its height too, keptHeight). Hidden, it can be neither pressed nor focused. */
 .counts-line > .counts-place {
   visibility: hidden;
 }

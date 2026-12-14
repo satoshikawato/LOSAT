@@ -6,10 +6,11 @@
 // Delete. Nothing is sent before "Download" is pressed. The rest waits behind "?"
 // (stop-describing-ui). A download that ends or fails is told to a screen reader, and a button that
 // leaves with the focus on it hands the focus to the taxonomy ID box (WA2-AX-04).
-import { computed, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
 import type { CountsLoader } from '../application/counts';
 import { COUNTS_FILE, COUNTS_HOST } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
+import { answerHeight } from './answer-box';
 import { announce } from './announcer';
 import { formatBytes } from './format';
 import HelpTip from './HelpTip.vue';
@@ -34,6 +35,13 @@ const copy = computed(() => state.value.saved[props.taxid] ?? undefined);
  * 1.4 s, up to 18 s; line WUX, 2026-12-09). Its words are true whether a copy is found or not.
  */
 const lookedUp = computed(() => state.value.saved[props.taxid] !== undefined);
+/**
+ * This tab's Delete of the ID's copy runs: the copy in the state is the one before the Delete, which the line neither
+ * opens nor offers until the store has answered (review r3 L2 of #2023; dev said "Opening the saved counts…" of it).
+ */
+const deleting = computed(() => state.value.deleting[props.taxid] === true);
+/** The line shows the storage's answer for the ID: looked up, and no Delete of it running. */
+const answered = computed(() => lookedUp.value && !deleting.value);
 /** The download of this taxonomy ID, or the failure of it. */
 const progress = computed(() => (state.value.load?.taxid === props.taxid ? state.value.load.progress : undefined));
 /** This tab's save of a browser-made copy for this taxonomy ID, while it writes. */
@@ -55,59 +63,35 @@ const saved = computed(() => (copy.value?.complete === true ? copy.value : undef
 type Offer = 'download' | 'continue';
 /** The button before the sentence of a state the storage has answered: Download (nothing saved), Continue (a part saved). */
 const offered = computed<Offer | undefined>(() => {
-  if (!lookedUp.value || busy.value || saved.value) return undefined;
+  if (!answered.value || busy.value || saved.value) return undefined;
   return partial.value ? 'continue' : 'download';
 });
 /**
- * The button of the line's last drawn answer. While the next ID is looked up (each digit typed is an ID of its own), it
- * keeps that button's place, hidden, so that the sentence after it stays where it was; a line whose last answer had no
- * button there (a saved copy, a download) keeps none, and so does a new line, which has drawn no answer (after a page
- * load, or the first digit in an empty box): the button the answer brings then appears once (review r2 N2 of #2023).
- * The line's height is kept the same way (keptHeight).
+ * The box of the line's last drawn answer: the button before its sentence and the line's height. While the line waits for
+ * its next answer (the next ID looked up, as each digit typed is an ID of its own, or a Delete), it keeps that box: the
+ * button's place, hidden, so that the sentence after it stays where it was, and the height, so that the form below it
+ * does not rise and fall (at 390 px "Downloads wmasker.obinary for 96 from" and "ftp.ncbi.nlm.nih.gov" are two rows, the
+ * look-up's words one; round 3 of #2023). A line whose last answer had no button there (a saved copy, a download) keeps
+ * none, and a new line, which has drawn no answer (after a page load, or the first digit in an empty box), keeps nothing:
+ * the button the answer brings then appears once (review r2 N2 of #2023). The box is taken when the line leaves its
+ * answer, before the line is drawn again (a watch runs before its component's render): the page still holds the answer,
+ * however soon the next keystroke comes after it (review r3 L1 of #2023).
  */
-const lastOffered = ref<Offer | undefined>(undefined);
-watch(
-  [lookedUp, offered],
-  ([answered, now]) => {
-    if (answered) lastOffered.value = now;
-  },
-  { immediate: true },
-);
-/** The button drawn before the sentence: the state's own once looked up, else the kept place (or none while busy). */
-const button = computed<Offer | undefined>(() => (lookedUp.value ? offered.value : busy.value ? undefined : lastOffered.value));
-/**
- * The height of the line's last drawn answer, as the browser lays it out (a ResizeObserver, where there is one). While
- * the next ID is looked up the line keeps it as its least height, as it keeps the button's place: the look-up's words are
- * shorter than an answer's, and where the answer wraps (at 390 px "Downloads wmasker.obinary for 96 from" and
- * "ftp.ncbi.nlm.nih.gov" are two rows, the look-up's words one) the form below the line rose 21 px at each digit typed
- * and fell back at its answer (round 3 of #2023, 2026-12-14). A new line has drawn no answer and keeps none. The answer
- * is the button and the sentence: a message under them (.error, .muted: a failed download, a refused Delete) belongs to
- * the ID it was for and leaves with it, so its row is not kept (it stood blank until the next ID's answer).
- */
-const lastHeight = ref<number | undefined>(undefined);
-const keptHeight = computed(() => (lookedUp.value || busy.value ? undefined : lastHeight.value));
-let sizes: ResizeObserver | undefined;
-onMounted(() => {
-  const line = root.value;
-  if (typeof ResizeObserver === 'undefined' || line === null) return;
-  sizes = new ResizeObserver(() => {
-    if (!lookedUp.value) return;
-    // From the line's top (it has no padding or border, so this is the content box min-height sets) to the bottom of
-    // its lowest row that is not a message.
-    const top = line.getBoundingClientRect().top;
-    const rows = [...line.children].filter((child) => !child.matches('.error, .muted'));
-    lastHeight.value = Math.max(0, ...rows.map((child) => child.getBoundingClientRect().bottom - top));
-  });
-  sizes.observe(line);
+const kept = ref<{ readonly button: Offer | undefined; readonly height: number } | undefined>(undefined);
+watch([answered, offered], ([now], [was, before]) => {
+  if (was && !now && root.value !== null) kept.value = { button: before, height: answerHeight(root.value) };
 });
-onBeforeUnmount(() => sizes?.disconnect());
+/** The button drawn before the sentence: the answer's own, else the kept place (none while busy). */
+const button = computed<Offer | undefined>(() => (answered.value ? offered.value : busy.value ? undefined : kept.value?.button));
+/** The line's least height while it waits for its next answer (none while busy: a download draws its own rows). */
+const keptHeight = computed(() => (answered.value || busy.value ? undefined : kept.value?.height));
 /**
  * The inline link action after the sentence, if any; drives `<wbr>` and the button choice together. A download that was
  * stopped keeps its progress until it has read back what it saved, without Cancel: there is nothing left to cancel.
  */
 const linkAction = computed<'cancel' | 'delete' | undefined>(() => {
   if (downloading.value) return state.value.load?.stopped === true ? undefined : 'cancel';
-  if (!busy.value && (saved.value || partial.value)) return 'delete';
+  if (!busy.value && answered.value && (saved.value || partial.value)) return 'delete';
   return undefined;
 });
 
@@ -123,19 +107,20 @@ const help = computed(
  * 3 of #2023).
  */
 const LOOKING = 'Looking for saved counts…';
+/** The words while this tab's Delete removes the copy: a download pressed meanwhile waits for it (CountsLoader.load). */
+const DELETING = 'Deleting the saved counts…';
 const sentence = computed(() => {
   if (saving.value !== undefined) {
     return `Saving the counts made by run ${saving.value.run}…`;
   }
   const now = progress.value;
-  switch (now?.state) {
-    case 'reading':
-      // Only a copy known to be saved (a part, for Continue) is opened; a Download with nothing saved looks the ID up again.
-      return copy.value ? 'Opening the saved counts…' : LOOKING;
-    case 'downloading':
-      if (now.bytes === 0 && now.total === undefined) return `Downloading from ${COUNTS_HOST}…`;
-      return `Downloading ${formatBytes(now.bytes)}${now.total === undefined ? '' : ` of ${formatBytes(now.total)}`} from ${COUNTS_HOST}…`;
+  if (now?.state === 'downloading') {
+    if (now.bytes === 0 && now.total === undefined) return `Downloading from ${COUNTS_HOST}…`;
+    return `Downloading ${formatBytes(now.bytes)}${now.total === undefined ? '' : ` of ${formatBytes(now.total)}`} from ${COUNTS_HOST}…`;
   }
+  if (deleting.value) return DELETING;
+  // Only a copy known to be saved (a part, for Continue) is opened; a Download with nothing saved looks the ID up again.
+  if (now?.state === 'reading') return copy.value ? 'Opening the saved counts…' : LOOKING;
   if (saved.value) {
     if (saved.value.made !== undefined) {
       const date = new Date(saved.value.made.madeAt).toISOString().slice(0, 10);
@@ -151,7 +136,7 @@ const sentence = computed(() => {
 });
 
 function press(): void {
-  if (!busy.value && lookedUp.value) props.counts.download(props.taxid);
+  if (!busy.value && answered.value) props.counts.download(props.taxid);
 }
 
 // A download runs while its line is shown, as an Example set's load does while its mode is: another
@@ -192,7 +177,7 @@ onUpdated(() => {
     <button
       v-if="button === 'download'"
       type="button"
-      :class="{ 'counts-place': !lookedUp }"
+      :class="{ 'counts-place': !answered }"
       data-testid="counts-download"
       @click="press"
     >
@@ -201,14 +186,14 @@ onUpdated(() => {
     <button
       v-else-if="button === 'continue'"
       type="button"
-      :class="{ 'counts-place': !lookedUp }"
+      :class="{ 'counts-place': !answered }"
       data-testid="counts-continue"
       @click="press"
     >
       Continue
     </button>
     <span class="hint-line">
-      <span class="hint" data-testid="counts-note"><LosatLoader v-if="busy || !lookedUp" />{{ sentence }}</span><wbr v-if="linkAction !== undefined" />
+      <span class="hint" data-testid="counts-note"><LosatLoader v-if="busy || !answered" />{{ sentence }}</span><wbr v-if="linkAction !== undefined" />
       <button v-if="linkAction === 'cancel'" type="button" class="link" data-testid="counts-cancel" @click="counts.cancel()">Cancel</button>
       <button v-else-if="linkAction === 'delete'" type="button" class="link" data-testid="counts-delete" @click="void counts.delete(taxid)">Delete</button>
       <HelpTip :id="`counts-${taxid}`" label="About the counts download" :text="help" />

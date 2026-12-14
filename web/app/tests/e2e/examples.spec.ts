@@ -14,6 +14,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { exampleById, exampleQuery } from '../../src/domain/examples';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { deletes, holdDeletes } from './support/delete-gate';
 import { reload } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
 import { openSearch, program, settled } from './support/search';
@@ -127,6 +128,44 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
   await expect(page.getByTestId('subject-source-0')).toHaveCount(0);
   await expect(page.getByTestId('example-refseq-16s-bacteria-delete')).toHaveCount(0);
+});
+
+// Review r3 L2 of #2023: a set pressed while its Delete ran said "Opening the saved copy…" of the copy being removed (dev
+// too), with Save and Delete still offered. While a Delete runs the row says so and offers neither; the set pressed
+// meanwhile waits for the Delete, then downloads again. At 390 px the saved set's row wraps: it keeps its height while the
+// Delete runs, so that the rows below do not rise at the Delete and fall back at its answer.
+test('a set pressed while its Delete runs waits for it, and never says that it opens the copy being removed', async ({ page }) => {
+  await holdDeletes(page);
+  const away = await stubHosts(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openSearch(page);
+  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'nothing is saved without OPFS');
+  const id = SIXTEEN_S.id;
+  const note = page.getByTestId(`example-${id}-note`);
+  const row = page.getByTestId(`example-${id}-row`);
+  await page.getByTestId(`example-${id}`).click();
+  await settled(page, 'subject');
+  await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
+  const answer = (await row.boundingBox())!.height;
+
+  await deletes(page, 'hold', id);
+  await page.evaluate(noteRecorder, `example-${id}-note`);
+  await page.getByTestId(`example-${id}-delete`).click();
+  await expect(note).toHaveText('Deleting the saved copy…');
+  await expect(page.getByTestId(`example-${id}-save`)).toHaveCount(0);
+  await expect(page.getByTestId(`example-${id}-delete`)).toHaveCount(0);
+  const deleting = (await row.boundingBox())!.height;
+  console.log(`the row at 390 px: ${answer} px with the saved copy, ${deleting} px while its Delete runs`);
+  expect(Math.abs(deleting - answer)).toBeLessThan(1);
+  await page.getByTestId(`example-${id}`).click();
+  await expect(page.getByTestId(`example-${id}-cancel`)).toBeVisible();
+  await expect(note).toHaveText('Deleting the saved copy…');
+  await deletes(page, 'release', id);
+  await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
+  const seen = await notesSeen(page);
+  expect(seen, JSON.stringify(seen)).not.toContain('Opening the saved copy…');
+  expect(seen.slice(seen.lastIndexOf('Deleting the saved copy…')), JSON.stringify(seen)).toContain('Looking for a saved copy…');
+  expect(away).toEqual([SIXTEEN_S.url, SIXTEEN_S.url]);
 });
 
 test('a failed download names the site and the status and leaves the boxes as they were', async ({ page }) => {

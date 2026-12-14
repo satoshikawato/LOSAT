@@ -1394,6 +1394,39 @@ describe('CountsLoader', () => {
     expect(draftState.has(562)).toBe(false);
   });
 
+  // Review r3 L2 of #2023: the copy in the state is the one before a Delete until the store answers, so the line needs to
+  // know that a Delete runs (it said "Opening the saved counts…" of the copy being removed, and offered Continue).
+  it('marks the ID as deleting from the Delete until the store answers; a refused Delete ends the mark in the change that tells why', async () => {
+    const { loader, store } = setup();
+    expect(await loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });
+    const remove = store.deleteCounts.bind(store);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    store.deleteCounts = async (taxid) => {
+      await held;
+      return remove(taxid);
+    };
+    const deletion = loader.delete(562);
+    expect(loader.state.get().deleting).toEqual({ 562: true });
+    expect(loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+    release();
+    await deletion;
+    expect(loader.state.get().deleting).toEqual({});
+    expect(loader.state.get().saved[562]).toBeNull();
+
+    // Refused (a run reads the copy): the line never says "Deleting the saved counts…" beside the refusal.
+    store.deleteCounts = remove;
+    expect(await loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });
+    store.inUse.add(562);
+    const seen: Array<{ readonly deleting: boolean; readonly refusal: boolean }> = [];
+    loader.state.subscribe((state) => seen.push({ deleting: state.deleting[562] === true, refusal: state.refusal?.taxid === 562 }));
+    await loader.delete(562);
+    expect(seen[0]).toEqual({ deleting: true, refusal: false });
+    expect(seen[seen.length - 1]).toEqual({ deleting: false, refusal: true });
+    expect(seen.filter((state) => state.deleting && state.refusal)).toEqual([]);
+    expect(loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+  });
+
   it('keeps the copy and says why when the storage cannot remove it, and the ID can be used again (no wait on itself)', async () => {
     const { loader, store } = setup();
     expect(await loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });

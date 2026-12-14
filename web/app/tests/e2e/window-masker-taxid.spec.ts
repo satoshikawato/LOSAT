@@ -18,6 +18,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { E2E_ORIGIN } from './support/origin';
+import { deletes, holdDeletes } from './support/delete-gate';
 import { reload } from './support/navigate';
 import { chooseRun, described, openFiles, openParameters, openSearch, program, storedOutputs, submit, task, waitStatus } from './support/search';
 
@@ -271,6 +272,34 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
   const narrow = await lineStates(page);
   expect(narrow.map((state) => state.text)).toContain(LOOKING);
   expectSteady(narrow);
+  // An answer and the next keystroke in one task, with no frame between them (a fast typist on a busy page): the line
+  // keeps the height of the answer that it drew, which a ResizeObserver, called once a frame, never measured (review r3
+  // L1 of #2023). The page types the "8" of 78 in the callback that sees the answer for 7.
+  await field.fill('');
+  await expect(page.getByTestId('counts-line')).toHaveCount(0);
+  await page.evaluate(recordLine);
+  await page.evaluate((box) => {
+    const answer = 'Downloads wmasker.obinary for 7 from ftp.ncbi.nlm.nih.gov';
+    const typist = new MutationObserver(() => {
+      if (document.querySelector('[data-testid="counts-note"]')?.textContent !== answer) return;
+      typist.disconnect();
+      const input = document.querySelector<HTMLInputElement>(`[data-testid="${box}"]`)!;
+      input.value = '78';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    typist.observe(document, { subtree: true, childList: true, characterData: true });
+  }, `param-${FLAG}-taxid`);
+  await field.pressSequentially('7');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 78 from ftp.ncbi.nlm.nih.gov');
+  const quick = await lineStates(page);
+  const words = quick.map((state) => state.text).filter((text, at, all) => at === 0 || all[at - 1] !== text);
+  expect(words, JSON.stringify(quick)).toEqual([
+    LOOKING,
+    'Downloads wmasker.obinary for 7 from ftp.ncbi.nlm.nih.gov',
+    LOOKING,
+    'Downloads wmasker.obinary for 78 from ftp.ncbi.nlm.nih.gov',
+  ]);
+  expectSteady(quick.slice(quick.findIndex((state) => state.text !== LOOKING)));
   await page.setViewportSize(wide);
   await field.fill('562');
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
@@ -557,8 +586,9 @@ test('an ID typed before the storage opens: the line looks for saved counts, and
   expect(site.ranges).toHaveLength(backend === 'opfs' ? 1 : 0);
 });
 
-test('Cancel stops the download and keeps what came', async ({ page }) => {
+test('Cancel stops the download and keeps what came; Delete removes it, and nothing opens it meanwhile', async ({ page }) => {
   const site = await stubSite(page);
+  await holdDeletes(page);
   await openBlastn(page);
   const backend = await storageOpened(page);
   await cutFirstDownload(page, site, 200_000);
@@ -568,11 +598,30 @@ test('Cancel stops the download and keeps what came', async ({ page }) => {
   site.gate = new Promise<void>((resolve) => (open = resolve));
   await page.getByTestId('counts-continue').click();
   await page.getByTestId('counts-cancel').click();
+  await page.evaluate(recordLine);
   open();
   await expect(note(page)).toHaveText(/^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/);
   await expect(page.getByTestId('counts-continue')).toBeVisible();
+  // While Delete removes the part, the line says so and offers neither Continue nor Delete: Continue keeps its place,
+  // hidden, and a press of it does nothing. Dev said "Opening the saved counts…" of the part being removed (review r3 L2
+  // of #2023).
+  const asked = site.ranges.length;
+  await deletes(page, 'hold', '562');
   await page.getByTestId('counts-delete').click();
+  await expect(note(page)).toHaveText('Deleting the saved counts…');
+  await expect(page.getByTestId('counts-delete')).toHaveCount(0);
+  await expect(page.getByTestId('counts-continue')).toBeHidden();
+  await page.getByTestId('counts-continue').dispatchEvent('click');
+  await expect(note(page)).toHaveText('Deleting the saved counts…');
+  await deletes(page, 'release', '562');
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
+  expect(site.ranges).toHaveLength(asked);
+  // Nothing moves from the part's line to the Delete's end; the answer's Download then takes Continue's place, as on dev.
+  const states = await lineStates(page);
+  const deleting = states.findIndex((state) => state.text === 'Deleting the saved counts…');
+  expect(states[deleting - 1]?.text, JSON.stringify(states)).toMatch(/^Downloaded /);
+  expect(states.map((state) => state.text)).not.toContain('Opening the saved counts…');
+  expectSteady(states.slice(deleting - 1, -1));
 });
 
 test('a file that changed on the site (another Last-Modified) is downloaded again from its first byte', async ({ page }) => {

@@ -180,7 +180,8 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    storage の表示に載せる」（§5）は、その表示が stop-describing-ui で外れた（`ncbi_ui_mapping.md` §4）ので、Example の行に置く。
    「Delete」は写しと、それから作った subject の source を外す（File が読めなくなる）。他のタブにも BroadcastChannel
    `losat-web:examples` で知らせ（中身は表の id だけ）、そのタブも同じ source を外す。削除の途中に同じ組を押すと、読み込みは削除の
-   後に始まる（消える写しを draft に渡さない）。保存中に Cancel しても写しは残るので、行は「Saved in this browser」になる。
+   後に始まる（消える写しを draft に渡さない）。削除の間、行は「Deleting the saved copy…」と言い、Save・Delete を出さず、削除前の
+   答えの高さを保つ。その間に押した組も消える写しを「Opening the saved copy…」とは言わない（#2023）。保存中に Cancel しても写しは残るので、行は「Saved in this browser」になる。
    他の説明は「?」の後ろ。
 7. **Example は両方の欄を置き換える**（EBI の「Use example sequence」と同じ）：query の欄に表の query、subject は組の写しだけ。
    他の source と範囲（subrange）は外れる。読み込みは 1 つずつで、別のボタン、Cancel、その組の無い mode への切り替え、失敗で
@@ -305,7 +306,9 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
      このタブが保存している間、BLASTN の Taxonomy ID 行は「Saving the counts made by run `<r>`…」を出し（Download・Delete・Cancel は出さない）、
      同じ ID への Download は NCBI へ問い合わせる前にその場で断る。一方、Cancel や別 ID への切替えで止めた取得がまだ終了処理を完了していない間に
      同じ ID の Download / Continue を押した場合は断らず、前の取得が ID を放すまで、保存済みの一部があれば「Opening the saved counts…」、無ければ「Looking for saved counts…」を表示して待ち、その後に取得を始める
-     （待っている間に Cancel された場合は要求を出さずに終える）。差し替えが始まると書いているタブ自身の `-ustat` / `-in` 選択一覧からも
+     （待っている間に Cancel された場合は要求を出さずに終える）。このタブの Delete が保存済みを消している間は、行は「Deleting the saved
+     counts…」と言い、Download・Continue・Delete を出さない（Continue の場所は隠して保ち、行の高さも保つ）。消えるコピーを
+     「Opening the saved counts…」とは言わない（#2023）。差し替えが始まると書いているタブ自身の `-ustat` / `-in` 選択一覧からも
      置き換え中のコピーを外し、完了後に新しいコピーを並べる。
      途中で途切れた作成コピー（`complete: false`）は再開せず、次の読み取り時に削除する。
    - 保存済み counts を読む run（`-window_masker_taxid` の検索、保存済みコピーを `-ustat`・`-in` に選んだ WindowMasker の run）は、

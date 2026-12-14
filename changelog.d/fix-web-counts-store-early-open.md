@@ -9,3 +9,7 @@
   Pressing Download, or an Example set, with nothing saved likewise says "Looking for saved counts…"
   (or "Looking for a saved copy…") while the storage is checked again; before, it said "Opening the
   saved counts…" (or "Opening the saved copy…"), which is now said only of a copy that is there.
+  While Delete removes a saved copy, its line says "Deleting the saved counts…" (or "Deleting the
+  saved copy…") and offers neither Continue, Save nor Delete; before, it went on offering them, and
+  pressing the set (or Continue) meanwhile said "Opening the saved counts…" (or "Opening the saved
+  copy…") of the copy being removed.

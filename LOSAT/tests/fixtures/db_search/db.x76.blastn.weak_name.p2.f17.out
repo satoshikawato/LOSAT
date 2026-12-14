@@ -1,0 +1,5 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:KCNAMEE	LN:960
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blastn -subject tests/db_search/x76/kcn.fa -query tests/db_search/x76/qnn_weak_name_2.fna -evalue 1e-10 -parse_deflines -outfmt 17 -num_threads 1 	PN:blastn
+kcb4	0	KCNAMEE	1	255	600M	*	0	0	*	*	AS:i:600	EV:f:0	NM:i:0	PI:f:100.00	BS:f:1109.11
+KCW91005.1	0	KCNAMEE	601	255	360M600H	*	0	0	*	*	AS:i:360	EV:f:0	NM:i:0	PI:f:100.00	BS:f:665.914

@@ -55,7 +55,7 @@ impl ReportSequences for AnchoredSequences<'_> {
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         matches!(self.names, SeqalignSubjects::Records { .. })
             && match (self.queries.get(q_idx), self.subjects.get(s_idx as usize)) {
-                (Some(query), Some(subject)) => subject_is_query_record(query, subject),
+                (Some(query), Some(subject)) => subject_is_query_record(query, subject, None),
                 _ => false,
             }
     }

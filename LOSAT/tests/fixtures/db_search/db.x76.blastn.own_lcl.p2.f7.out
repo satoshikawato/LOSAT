@@ -1,0 +1,8 @@
+# BLASTN 2.17.0+
+# Query: kco1 q own_lcl pos2
+# Database: User specified sequence set (Input: tests/db_search/x76/kcn.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+kco1	kcb0	100.000	600	0	0	1	600	1	600	0.0	1109
+kco1	kco1	100.000	360	0	0	601	960	1	360	0.0	665
+# BLAST processed 1 queries

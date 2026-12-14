@@ -1635,6 +1635,125 @@ fn set_row_met_places_each_met_mask_once_in_list_order() {
     assert_eq!(masks.row(0), None);
 }
 
+// Line RG-XT item X7-6 (step 2): a `-subject` record is the query's own Bioseq in the query's
+// section where NCBI's scope finds the query's own Bioseq for it (`FoundShown::of_with_own`),
+// whatever the records' ids; without a find (every caller today), where the query is one record
+// with it (`BelievedIds::shared`) and it has the query's id. The abort is asked of a shared query,
+// or, only where the run holds a find, of a query that reports its own Bioseq (`reports_own`,
+// which is not run otherwise).
+#[test]
+fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    use crate::seqid::id_scope::IdScope;
+    let read = |scope: &std::sync::Arc<IdScope>, query: bool| {
+        let config = if query {
+            ReaderConfig::query("BLASTN", false, false)
+        } else {
+            ReaderConfig::subject("BLASTN", false, false)
+        };
+        let fasta: &[u8] = b">gb|AB000001.1| t\nACGTACGT\n";
+        let mut source = FastaInputSource::from_bytes(fasta, config.with_parse_deflines(true));
+        source.set_id_scope(Some(scope.clone()));
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let scope = std::sync::Arc::new(IdScope::default());
+    let subjects = read(&scope, false);
+    let queries = read(&scope, true);
+    let (shared, subject) = (&queries[0], &subjects[0]);
+    // The same record read in another search: not shared.
+    let apart = read(&std::sync::Arc::new(IdScope::default()), true);
+    let apart = &apart[0];
+    assert!(shared.believed().unwrap().shared.is_some());
+    assert!(apart.believed().unwrap().shared.is_none());
+
+    assert!(subject_is_query_record(shared, subject, None));
+    assert!(!subject_is_query_record(apart, subject, None));
+    let record = QueryRecordRef {
+        believed: None,
+        local_id: "Query_1",
+        title: b"q",
+        length: 8,
+        letters: b"ACGTACGT",
+    };
+    let bioseq = crate::report::shown_bioseq::FoundBioseq::of_generated(record, false);
+    assert!(subject_is_query_record(
+        apart,
+        subject,
+        Some((&bioseq, true))
+    ));
+    assert!(!subject_is_query_record(
+        shared,
+        subject,
+        Some((&bioseq, false))
+    ));
+    // The flag as `FoundShown::of_with_own` gives it for the record (subject index 0): the scope
+    // of query 0 finds query 0's own Bioseq by the record's Seq-align id; that of query 1 (one
+    // scope of both, another id) finds query 0's, which is not its own.
+    let ids = subject.believed().unwrap();
+    let keys = crate::seqid::relation::ReportedKeys::of(&ids.best, None);
+    let other = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        crate::seqid::parse::parse_ids(b"gb|AB000009.1|", 0, &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect(),
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    let believed = [shared.believed().unwrap(), &other];
+    let query_record = |h: usize| {
+        believed.get(h).map(|believed| QueryRecordRef {
+            believed: Some(believed),
+            local_id: "",
+            title: b"t",
+            length: 8,
+            letters: b"ACGTACGT",
+        })
+    };
+    let mut own_ids = FoundShown::default();
+    for query in 0..2 {
+        own_ids
+            .note(
+                query,
+                0,
+                (&keys, &ids.best),
+                0..2,
+                0..2,
+                query_record,
+                false,
+            )
+            .unwrap();
+    }
+    let (bioseq, own) = own_ids.of_with_own(0, 0).unwrap();
+    assert!(own);
+    assert!(subject_is_query_record(apart, subject, Some((bioseq, own))));
+    let (bioseq, own) = own_ids.of_with_own(1, 0).unwrap();
+    assert!(!own);
+    assert!(!subject_is_query_record(
+        shared,
+        subject,
+        Some((bioseq, own))
+    ));
+
+    let asked = std::cell::Cell::new(0);
+    let reports_own = |answer: bool| {
+        asked.set(asked.get() + 1);
+        answer
+    };
+    assert!(subject_section_asked(shared, false, || {
+        reports_own(false)
+    }));
+    assert!(!subject_section_asked(apart, false, || {
+        reports_own(true)
+    }));
+    assert_eq!(asked.get(), 0, "no find: `reports_own` is not run");
+    assert!(subject_section_asked(apart, true, || { reports_own(true) }));
+    assert!(!subject_section_asked(apart, true, || {
+        reports_own(false)
+    }));
+    assert_eq!(asked.get(), 2);
+}
+
 // No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40):
 // `Denseg::set_pair`, `Denseg::reverse`, `HspAlnVec`, `Hsps::push_dense_seg`, `aln_mix::merge`,
 // and `RowString` keep exact 64-bit subject coordinates without u32 truncation or sentinel

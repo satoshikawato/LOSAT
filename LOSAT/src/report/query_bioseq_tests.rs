@@ -5462,23 +5462,23 @@ mod each_format_alone {
         assert_eq!(error.to_string(), "before");
     }
 
-    // Every format fails alone: none stays, the walk of the formats that stay is the empty one.
+    // Every format fails alone: none stays, nothing more is walked and the call writes no report,
+    // also where the refusal is one that no format's writers change (a walk of no writer fails).
     #[test]
     fn no_format_stays_where_every_format_fails_alone() {
         let writers = call(vec![FoundWriter::Pairwise, FoundWriter::Anchored]);
         let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
         let calls = std::cell::RefCell::new(Vec::new());
-        let stays = per_format(&writers, &mut refusals[..], |writers, which| {
+        let stays = per_format(&writers, &mut refusals[..], |_: &FoundWriters<'_>, which| {
             calls.borrow_mut().push(which);
-            if writers.writers.is_empty() {
-                Ok(0)
-            } else {
-                Err(anyhow::anyhow!("refuses"))
-            }
+            Err::<usize, _>(anyhow::anyhow!("refuses"))
         });
         assert_eq!(stays.unwrap(), 0);
         assert!(refusals.iter().all(FormatRefusal::refused));
-        assert_eq!(calls.borrow().last(), Some(&FormatWalk::Passing));
+        assert_eq!(
+            *calls.borrow(),
+            [FormatWalk::Live, FormatWalk::Alone(0), FormatWalk::Alone(1)]
+        );
         // One format: its error is the union's, no second walk of it.
         let writers = call(vec![FoundWriter::Pairwise]);
         let mut refusals = [FormatRefusal::FailsAlone];
@@ -5486,7 +5486,7 @@ mod each_format_alone {
         let stays = per_format(&writers, &mut refusals[..], walk(has_pairwise, &calls)).unwrap();
         assert_eq!(stays, 0);
         assert!(refusals[0].refused());
-        assert_eq!(*calls.borrow(), [FormatWalk::Live, FormatWalk::Passing]);
+        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
         let mut refusals = [FormatRefusal::FailsCall];
         let calls = std::cell::RefCell::new(Vec::new());
         let error =
@@ -5833,9 +5833,13 @@ mod each_format_alone {
         // The archive of a `-subject` search writes no find: an own and a weak find fail in its
         // sets and alone, and the other format passes alone.
         let both = call(vec![FoundWriter::Annots, FoundWriter::SubjectArchive]);
-        for id in ["gb|AAQ00001.1|", "gb|AAQ00001|"] {
+        // `refuse_id_of_a_query`'s words: an own id's and a weak id's.
+        for (id, words) in [
+            ("gb|AAQ00001.1|", "has the Seq-id of"),
+            ("gb|AAQ00001|", "can match weakly"),
+        ] {
             let refusal = checked(id, &both).unwrap_err();
-            assert!(refusal.contains("has the Seq-id of"), "{id}: {refusal}");
+            assert!(refusal.contains(words), "{id}: {refusal}");
             assert!(
                 checked(id, &both.view(|format| format == 0)).is_ok(),
                 "{id}"

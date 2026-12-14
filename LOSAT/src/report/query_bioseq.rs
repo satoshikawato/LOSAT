@@ -1373,9 +1373,11 @@ pub(crate) enum FormatWalk {
 ///    a call with one): `FormatRefusal::check` of its error, which fails the call
 ///    (`FailsCall`: the error of that format's command line alone) or the format only
 ///    (`FailsAlone`: dropped from now on).
-/// 4. `walk` of the formats that stay (possibly none) is returned, its notes being the ones
-///    their reports read. A union that fails where every format alone passes is an error of the
-///    call (a refusal, never other bytes).
+/// 4. `walk` of the formats that stay is returned, its notes being the ones their reports read;
+///    where none stays (every format failed alone), nothing is walked and `T::default()` is
+///    returned: the call writes no report, so a refusal that no format's writers change (one that
+///    each format alone met) does not fail it either. A union that fails where every format
+///    alone passes is an error of the call (a refusal, never other bytes).
 ///
 /// The walks only add finds to what the caller notes (the pairs of a query and a sequence), and a
 /// failed walk adds only what the formats that pass add too, so the walks of one call can share
@@ -1387,7 +1389,7 @@ pub(crate) enum FormatWalk {
         reason = "X7-2h steps 3 to 5 call it from the programs' pre-passes"
     )
 )]
-pub(crate) fn per_format<T, R: FormatRefusals + ?Sized>(
+pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
     writers: &FoundWriters<'_>,
     refusals: &mut R,
     mut walk: impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<T>,
@@ -1445,6 +1447,7 @@ pub(crate) fn per_format<T, R: FormatRefusals + ?Sized>(
     match union {
         // Every format passes alone and the union does not: an error of the call.
         Some(error) if !any_failed => Err(error),
+        _ if !stays.contains(&true) => Ok(T::default()),
         _ => walk(&writers.view(|format| stays[format]), FormatWalk::Passing),
     }
 }

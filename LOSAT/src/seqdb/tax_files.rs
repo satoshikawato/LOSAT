@@ -352,14 +352,15 @@ pub struct TaxOids {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:558-589
 /// All taxids with a key in the `.ntf` (`GetDBTaxIds`), in key order (`memcmp` of the LE bytes,
-/// i.e. unsorted as numbers).
+/// i.e. unsorted as numbers). Only the keys are read, as NCBI reads them: a value (an offset into
+/// the `.nto`) is never opened.
 pub fn get_db_tax_ids<R: ReadAt + ?Sized>(ntf: &Env<R>) -> Result<Vec<i32>, TaxError> {
     let db = ntf
         .open_db(b"taxid2offset")
         .map_err(TaxError::lookup)?
         .ok_or(TaxError::NoTaxInfo)?;
     let mut out = Vec::new();
-    ntf.for_each(&db, |k, _| {
+    ntf.for_each_key(&db, |k| {
         let a: [u8; 4] = k
             .try_into()
             .map_err(|_| format!("taxid2offset key of {} bytes, expected 4", k.len()))?;

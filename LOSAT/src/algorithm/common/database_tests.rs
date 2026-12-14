@@ -1178,6 +1178,32 @@ fn an_unreadable_header_stays_in_the_redo_stream_and_ends_the_traceback() {
     );
 }
 
+/// What `posts` writes as the run's writers write it (`Posts::write`): standard error's bytes
+/// without the BLAST archive, and with it those bytes and the messages (severity, text) that the
+/// archive saves.
+fn written(
+    posts: &crate::report::diag_log::Posts,
+) -> (Vec<u8>, Vec<u8>, Vec<crate::report::diag_log::Message>) {
+    use crate::report::archive::{ArchiveEncoding, ArchiveHandle, ArchiveRequest, OptionsHandle};
+    let mut shown = Vec::new();
+    posts.write(&mut shown, None).unwrap();
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "blastp",
+            service: "plain",
+            algorithm: Vec::new(),
+            database: Some(b"tc_dmg_p".to_vec()),
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    let mut archived = Vec::new();
+    posts.write(&mut archived, Some(&handle)).unwrap();
+    (shown, archived, handle.take_messages())
+}
+
 // RG-KB 9(b) review 1 (F1): NCBI BLAST+ 2.17.0 (`db.tchar.*.dmg.*`) posts the 803.7 of the
 // title of OID 0 (0xE9), which the batch's Seq-aligns read before OID 1, whose title tag it
 // cannot read, and then fails; a later read of OID 0 finds it in the cache of header records.
@@ -1219,14 +1245,15 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
         "{utf8}"
     );
     db.restart_header_reads();
+    let ncbi: &[u8] = b"Error: (803.7) [blastp] Blast-def-line-set.E.title\nBad char [0xE9] in \
+          string at byte 18\nd0 fam\xe9one\n";
     let mut posted = crate::report::diag_log::Posts::default();
-    posted.post(
-        crate::report::diag_log::ERROR,
-        b"Error: (803.7) [blastp] Blast-def-line-set.E.title\nBad char [0xE9] in string at byte \
-          18\nd0 fam\xe9one\n"
-            .to_vec(),
-    );
-    assert_eq!(failed.title_posts(&db, false, "BLASTP").unwrap(), posted);
+    posted.post(crate::report::diag_log::ERROR, ncbi.to_vec());
+    // The posts hold the read's replaced bytes (`Posts::replaced`), whose texts are made where
+    // they are written: what they write is NCBI's one post, with and without the archive.
+    let got = written(&failed.title_posts(&db, false, "BLASTP").unwrap());
+    assert_eq!(got.0, ncbi);
+    assert_eq!(got, written(&posted));
     assert!(db.replaced_titles());
     assert_eq!(
         failed.title_posts(&db, false, "BLASTP").unwrap(),

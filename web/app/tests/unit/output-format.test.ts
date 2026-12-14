@@ -180,9 +180,11 @@ describe('storedOutputOf', () => {
     [' 6 delim=;  qseqid  sseqid', '6 delim=; qseqid sseqid'],
     ['6 delimiter=; qseqid', '6 delim=; qseqid'],
     ['+06 qseqid', '6 qseqid'],
+    ['17 SR XX', '17 SR'],
     // The engine wrote the format alone: its own output is that format.
     ['5 qseqid', '5'],
     ['6 qseqid\tsseqid', '6'],
+    ['17 XX', '17'],
   ])('serves its own value %j for %j, which the engine reads the same', (own, value) => {
     expect(storedOutputOf(argv('-outfmt', own), value)).toBe(CUSTOM_OUTPUT);
   });
@@ -288,9 +290,10 @@ describe('outfmtWords and outfmtValue', () => {
     ['6 delim=, qseqid delim=,', read(6, ',', ['qseqid'])],
     ['6 delim=;  qseqid  sseqid ', read(6, ';', ['qseqid', 'sseqid'])],
     ['6 delim qseqid', read(6, '', ['delim', 'qseqid'])],
-    // SAM reads no delimiter, and a tag once; the formats that are not configured read no words.
+    // SAM reads no delimiter, a tag once and no other word; the formats that are not configured read no words.
     ['17 delim=, SR', read(17, '', [], ['SR'])],
     ['17 SR SR SQ', read(17, '', [], ['SR', 'SQ'])],
+    ['17 SQ XX SR', read(17, '', [], ['SQ', 'SR'])],
     ['5 qseqid', read(5, '', [])],
   ])('read %j as the engine does', (value, words) => {
     expect(outfmtWords(value)).toEqual(words);

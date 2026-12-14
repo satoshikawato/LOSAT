@@ -119,6 +119,8 @@ const COLUMN_FORMATS: ReadonlySet<number> = new Set([6, 7, 10, 20]);
 const DELIMITER_FORMATS: ReadonlySet<number> = new Set([6, 7, 10]);
 /** The format whose words are SAM's tags (`SQ`, `SR`). */
 const SAM_FORMAT = 17;
+/** The words that SAM reads (LOSAT/src/report/sam.rs `SamSpec`, NCBI's sam.cpp:84-104): exactly these; it ignores any other. */
+const SAM_TAGS: ReadonlySet<string> = new Set(['SQ', 'SR']);
 /** The keyword of a delimiter (BLAST+'s -outfmt help: it "must appear after the numeric output format specification"). */
 const DELIMITER_KEY = 'delim=';
 /** The start of the words after the number that the engine reads as a delimiter's token (`parse_formatting_string`). */
@@ -133,7 +135,7 @@ export interface OutfmtWords {
   readonly delimiter: string;
   /** The format specifiers in order (6, 7, 10, 20); none for the format's default (`std`). */
   readonly columns: readonly string[];
-  /** SAM's tags (17: `SQ`, `SR`), each once. */
+  /** SAM's tags (17: `SQ`, `SR`), each once, in their order. */
   readonly tags: readonly string[];
 }
 
@@ -147,11 +149,12 @@ export function outfmtChoices(number: number): { readonly columns: boolean; read
  * blast_args.cpp:2801-2851): without NCBI's white space at both ends, the number is the text before the first ' ' and
  * the words are the text after it. Where that text starts with `delim`, its first word is the delimiter's token (the text
  * after its `=`), which the engine takes out of the text wherever it is. Only 6, 7, 10, 17 and 20 keep their words
- * (CONFIGURABLE); SAM (17) reads no delimiter, and each of its tags once (report/sam.rs `SamSpec`). The words are split
- * at ' ' alone (report/tabular.rs `parse_fields`, `SamSpec`): an empty word, and a word with other white space in it
- * (`qseqid\tsseqid`), name nothing and are left out. A word that names no column the engine knows (`6 qseqid foo`) stays
- * where it is, as a column. Undefined where the value does not start with a number. The one reading of a value's words:
- * the Outputs' Columns, Delimiter and Tags show it, and `storedOutputOf` compares a run's own value by it.
+ * (CONFIGURABLE). The words are split at ' ' alone (report/tabular.rs `parse_fields`, report/sam.rs `SamSpec`): an empty
+ * word, and a word with other white space in it (`qseqid\tsseqid`), name nothing and are left out. SAM (17) reads no
+ * delimiter, and of its words only its tags (SAM_TAGS), each once. A word that names no column the engine knows
+ * (`6 qseqid foo`) stays where it is, as a column. Undefined where the value does not start with a number. The one
+ * reading of a value's words: the Outputs' Columns, Delimiter and Tags show it, and `storedOutputOf` compares a run's own
+ * value by it.
  */
 export function outfmtWords(value: string): OutfmtWords | undefined {
   const trimmed = value.replace(NCBI_SPACE, '');
@@ -168,7 +171,7 @@ export function outfmtWords(value: string): OutfmtWords | undefined {
     rest = rest.split(token).join('').replace(NCBI_SPACE, '');
   }
   const words = rest.split(' ').filter((word) => word !== '' && !SPACE_IN_WORD.test(word));
-  if (number === SAM_FORMAT) return { number, delimiter: '', columns: [], tags: [...new Set(words)] };
+  if (number === SAM_FORMAT) return { number, delimiter: '', columns: [], tags: [...new Set(words.filter((word) => SAM_TAGS.has(word)))] };
   return { number, delimiter, columns: words, tags: [] };
 }
 

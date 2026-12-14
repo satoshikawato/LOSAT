@@ -993,6 +993,89 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
     }
 }
 
+// Line RG-XT item X7-2h step 3: a call decides a record found as a query format by format
+// (`report_prep::refuse_unreportable`, `query_bioseq::HeldRefusals`). The generated id `Query_1`
+// of a query read without `-parse_deflines`, a record of the database `db_search/of1/qid`, is
+// refused by outfmt 0 alone and written by outfmt 6 and 7. Where outfmt 0 fails alone
+// (`FormatRefusal::FailsAlone`, LOSAT Web's setting), the call writes outfmt 6 and 7 as their
+// calls alone and outfmt 0 holds the error of its call alone.
+#[test]
+fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
+    use crate::api::local_blast::{run_local_database_blastp, FormatRefusal};
+    use crate::blastinput::ncbi_environment::ApplicationSettings;
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let query = manifest.join("tests/db_search/of1/qid_q1.fa");
+    let records = reader_records(&query, ReaderConfig::query("BLASTP", true, true));
+    let [query_name, database] =
+        [&query, &manifest.join("tests/db_search/of1/qid")].map(|path| path.display().to_string());
+    // The call of `formats` (outfmt, whether it fails alone): its result, each format's bytes
+    // and the error of each format that failed alone.
+    let search = |formats: &[(&str, bool)]| {
+        let argv = ["losat", "blastp", "-query", &query_name, "-db", &database];
+        let Commands::Blastp(args) = try_parse_from(argv).expect("argv").command else {
+            unreachable!("blastp's arguments")
+        };
+        let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+        let mut diagnostics = Vec::new();
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: formats
+                .iter()
+                .zip(sinks.iter_mut())
+                .map(|(&(outfmt, fails_alone), sink)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    refusal: if fails_alone {
+                        FormatRefusal::FailsAlone
+                    } else {
+                        FormatRefusal::FailsCall
+                    },
+                    sink: OutputSink::Writer(sink),
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        };
+        let result = run_local_database_blastp(
+            args,
+            &records,
+            &crate::api::QueryEnd::Input,
+            ApplicationSettings::default(),
+            &mut outputs,
+        );
+        let refused: Vec<Option<String>> = outputs
+            .formats
+            .iter_mut()
+            .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
+            .collect();
+        drop(outputs);
+        (result.map_err(|error| error.to_string()), sinks, refused)
+    };
+    let (six, seven) = (search(&[("6", false)]), search(&[("7", false)]));
+    assert!(six.0.is_ok() && !six.1[0].is_empty(), "outfmt 6 alone");
+    assert!(seven.0.is_ok() && !seven.1[0].is_empty(), "outfmt 7 alone");
+    let zero = search(&[("0", false)])
+        .0
+        .expect_err("outfmt 0 alone refuses");
+    let (result, sinks, refused) = search(&[("6", false), ("0", true), ("7", false)]);
+    assert_eq!(result, Ok(()), "the call");
+    assert_eq!(
+        refused,
+        [None, Some(zero), None],
+        "the formats that failed alone"
+    );
+    assert!(
+        sinks[0] == six.1[0],
+        "outfmt 6 as the call of outfmt 6 alone"
+    );
+    assert!(
+        sinks[2] == seven.1[0],
+        "outfmt 7 as the call of outfmt 7 alone"
+    );
+}
+
 /// A search of BLASTP's engine with psiblast's command line `argv` that writes the formats
 /// `formats` in one call, each to its own writer: the call's result and each format's bytes.
 fn search_formats(argv: &[&str], formats: &[&str]) -> (anyhow::Result<()>, Vec<Vec<u8>>) {

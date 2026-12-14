@@ -1683,7 +1683,10 @@ pub struct TabularNames {
     /// The texts of opening the database, when the lookups of the report opened it: NCBI writes
     /// them at the first lookup of the process.
     open: Vec<String>,
-    opened: std::cell::Cell<bool>,
+    /// Whether a lookup wrote the texts of opening. Atomic so that a `&TabularNames` is `Sync`
+    /// (a parallel writer shares it); a relaxed swap is enough: only the flag's own value is
+    /// read, no other memory is published through it (`open` is fixed before the report).
+    opened: std::sync::atomic::AtomicBool,
     /// What `GetTaxInfo` returned for each taxid (`None` when it threw), and the texts of its
     /// lookup, which every lookup of the taxid writes.
     answers: std::collections::HashMap<i32, (Option<crate::seqdb::taxdb::TaxNames>, Vec<String>)>,
@@ -1706,7 +1709,7 @@ impl TabularNames {
         let mut names = TabularNames {
             program: program.map(str::to_ascii_lowercase),
             open: Vec::new(),
-            opened: std::cell::Cell::new(false),
+            opened: std::sync::atomic::AtomicBool::new(false),
             answers: Default::default(),
             report: None,
         };
@@ -1772,7 +1775,7 @@ impl TabularNames {
         TabularNames {
             program: program.map(str::to_ascii_lowercase),
             open: Vec::new(),
-            opened: std::cell::Cell::new(false),
+            opened: std::sync::atomic::AtomicBool::new(false),
             answers: Default::default(),
             report: Some(db),
         }
@@ -1801,7 +1804,12 @@ impl TabularNames {
     /// order (the plural names' lookups, then the singular names'), the texts of opening before
     /// the first lookup of the report that has them.
     pub fn row_messages(&self, spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> Vec<u8> {
-        let lookups = Self::row_lookups(spec, taxonomy);
+        self.lookup_messages(&Self::row_lookups(spec, taxonomy))
+    }
+
+    /// The standard-error lines of the lookups `lookups` of one row (`row_lookups`), in their
+    /// order, the texts of opening before the first lookup of the report that has them.
+    pub fn lookup_messages(&self, lookups: &[i32]) -> Vec<u8> {
         let mut text = Vec::new();
         let mut push = |line: &str| {
             text.extend_from_slice(
@@ -1809,11 +1817,11 @@ impl TabularNames {
             );
             text.push(b'\n');
         };
-        if !lookups.is_empty() && !self.opened.replace(true) {
+        if !lookups.is_empty() && !self.opened.swap(true, std::sync::atomic::Ordering::Relaxed) {
             self.open.iter().for_each(|line| push(line));
         }
         for taxid in lookups {
-            if let Some((_, messages)) = self.answers.get(&taxid) {
+            if let Some((_, messages)) = self.answers.get(taxid) {
                 messages.iter().for_each(|line| push(line));
             }
         }

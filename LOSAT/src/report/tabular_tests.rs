@@ -480,7 +480,7 @@ fn taxonomy_names_get_ncbis_fillers() {
     let found = TabularNames {
         program: Some("blastp".into()),
         open: Vec::new(),
-        opened: std::cell::Cell::new(false),
+        opened: std::sync::atomic::AtomicBool::new(false),
         answers: [
             entry(9606, "Homo sapiens", "human", "primates", "Eukaryota"),
             entry(7777, "Quote \"x\", y; z", "", "-", "Eukaryota"),
@@ -529,7 +529,7 @@ fn row_messages_follow_the_lookups() {
     let names = TabularNames {
         program: Some("blastn".into()),
         open: vec!["open".into()],
-        opened: std::cell::Cell::new(false),
+        opened: std::sync::atomic::AtomicBool::new(false),
         answers: [
             (99990, (None, vec!["offset".into()])),
             (9606, (None, Vec::new())),

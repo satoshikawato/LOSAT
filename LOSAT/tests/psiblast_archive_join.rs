@@ -4,16 +4,18 @@
 //! psiblast's archive (outfmt 11) after a format that cuts a copy of the hit lists after the
 //! round's PSSM joins that format's search, which keeps the lists before the cut for it
 //! (`report_prep::UncutLists`), where the options' rule holds (one round, no PSSM file, no
-//! `-phi_pattern`, not `-subject` with a PSSM query, and after a first format 0 to 4 none of the
-//! formatting options whose warnings differ by format); with `LOSAT_X_PSIARCH=0`, and where the
-//! rule does not hold, the archive has a search of its own.
+//! `-phi_pattern`, not `-subject` with a PSSM query; after a pairwise first format too, with the
+//! formatting options whose handler warnings differ by format, as the archive saves those of
+//! `-outfmt 11` alone); with `LOSAT_X_PSIARCH=0`, and where the rule does not hold, the archive
+//! has a search of its own.
 //!
 //! The properties under test: the grouping follows the rule (so the joined search runs where it
 //! holds, `LOSAT_X_REACH` records its side), and every part of the call's outcome (the reports,
 //! the hit records, the rounds, the statistics, the diagnostics) is the same under both settings,
-//! on both sides of the rule (one round and three; `-line_length` after formats 0 and 6), where the
-//! cut drops subjects (`-max_target_seqs 2`: the archive holds more alignments than the table),
-//! and with a query whose reader posts the first format writes. The switch is read at each call,
+//! on both sides of the rule (one round and three), with `-line_length` after formats 0 and 6,
+//! `-sorthits` after format 2 and `-sorthsps` after format 4, where the cut drops subjects
+//! (`-max_target_seqs 2`: the archive holds more alignments than the table), and with a query
+//! whose reader posts the first format writes. The switch is read at each call,
 //! so each setting runs in a child process of this test binary (`child_outcomes`, as
 //! `run_local_blastp_blocks.rs` runs its settings): the suite's process never changes its
 //! environment.
@@ -36,12 +38,14 @@ const REACH_CALL: &str = "PSIARCH_REACH_CALL";
 const QUERY: &str = "tests/fasta/psiblast/ps5_pk.faa";
 const DATABASE: &str = "tests/db_search/paja";
 /// The options of the cases besides the rounds, and the formats searched with each.
-const CASE_OPTIONS: [(&[&str], &[&[&str]]); 2] = [
+const CASE_OPTIONS: [(&[&str], &[&[&str]]); 4] = [
     (
         &[],
         &[&["6", "11"], &["0", "6", "7", "11"], &["7", "11", "0"]],
     ),
     (&["-line_length", "80"], &[&["0", "11"], &["6", "11"]]),
+    (&["-sorthits", "1"], &[&["2", "11"]]),
+    (&["-sorthsps", "1"], &[&["4", "6", "11"]]),
 ];
 const ITERATIONS: [&str; 2] = ["1", "3"];
 /// The options whose grouping each child writes, with `CUT_LISTS` (`cuts<o>-<n>`).
@@ -277,10 +281,10 @@ fn the_archive_joining_a_search_changes_no_output() {
     // leave, so the archive keeps its own search.
     assert_eq!(cuts(&joined, 1, 0), after_uncut);
     assert_eq!(cuts(&joined, 1, 3), after_uncut);
-    // `-line_length`: joined after format 6, whose handler lines are the archive's; not after
-    // format 0, whose are not.
+    // `-line_length`: joined after format 6 and after format 0, whose handler lines are not the
+    // archive's (it saves those of `-outfmt 11` alone).
     assert_eq!(cuts(&joined, 2, 0), after_after);
-    assert_eq!(cuts(&joined, 2, 3), after_uncut);
+    assert_eq!(cuts(&joined, 2, 3), after_after);
     for (index, case) in cases().into_iter().enumerate() {
         let context = &case.context;
         for (report_index, outfmt) in case.formats.iter().enumerate() {

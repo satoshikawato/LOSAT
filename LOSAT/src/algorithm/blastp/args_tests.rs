@@ -651,86 +651,54 @@ fn the_apps_masks_and_cuts() {
 
 // LOSAT_X_PSIARCH: the archive (11) joins the search of the formats that cut a copy of the lists
 // after the round's PSSM where one of them comes before it, no organism report (18) is asked and
-// the rule says so of the first of them (`BlastpApp::search_cuts`, asked once and only there);
-// where it says no (as `=0`), each format's `list_cut`, as every call without such a format.
+// the rule says so (`BlastpApp::search_cuts`, asked once and only there); where it says no (as
+// `=0`), each format's `list_cut`, as every call without such a format.
 #[test]
 fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
     use ListCut::{AfterPssm as After, BeforePssm as Before, Uncut};
     let psiblast = BlastpApp::Psiblast;
-    // `(formats, joined, joined after a first format above 4 only)`.
-    let cases: &[(&[i32], &[ListCut], &[ListCut])] = &[
-        (&[6, 11], &[After, After], &[After, After]),
-        (&[0, 11], &[After, After], &[After, Uncut]),
-        (
-            &[0, 6, 7, 11],
-            &[After, After, After, After],
-            &[After, After, After, Uncut],
-        ),
-        (
-            &[0, 11, 6, 7],
-            &[After, After, After, After],
-            &[After, Uncut, After, After],
-        ),
-        (&[6, 0, 11], &[After, After, After], &[After, After, After]),
+    // `(formats, joined)`: after a pairwise format (0 to 4) as after a tabular one.
+    let cases: &[(&[i32], &[ListCut])] = &[
+        (&[6, 11], &[After, After]),
+        (&[0, 11], &[After, After]),
+        (&[4, 11], &[After, After]),
+        (&[0, 6, 7, 11], &[After, After, After, After]),
+        (&[0, 11, 6, 7], &[After, After, After, After]),
+        (&[6, 0, 11], &[After, After, After]),
         // The archive first: its own search, as the formats after it.
-        (&[11, 6], &[Uncut, After], &[Uncut, After]),
-        (
-            &[11, 0, 6, 7],
-            &[Uncut, After, After, After],
-            &[Uncut, After, After, After],
-        ),
+        (&[11, 6], &[Uncut, After]),
+        (&[11, 0, 6, 7], &[Uncut, After, After, After]),
         // Formats that cut before the PSSM: the archive does not join them.
-        (&[5, 11], &[Before, Uncut], &[Before, Uncut]),
-        (
-            &[5, 11, 6],
-            &[Before, Uncut, After],
-            &[Before, Uncut, After],
-        ),
-        (
-            &[5, 6, 11],
-            &[Before, After, After],
-            &[Before, After, After],
-        ),
+        (&[5, 11], &[Before, Uncut]),
+        (&[5, 11, 6], &[Before, Uncut, After]),
+        (&[5, 6, 11], &[Before, After, After]),
         // The organism report keeps the lists as the archive does: the two stay one search.
-        (&[6, 11, 18], &[After, Uncut, Uncut], &[After, Uncut, Uncut]),
-        (&[6, 18, 11], &[After, Uncut, Uncut], &[After, Uncut, Uncut]),
-        (&[11, 18], &[Uncut, Uncut], &[Uncut, Uncut]),
-        (&[11], &[Uncut], &[Uncut]),
-        (&[6], &[After], &[After]),
-        (&[], &[], &[]),
+        (&[6, 11, 18], &[After, Uncut, Uncut]),
+        (&[6, 18, 11], &[After, Uncut, Uncut]),
+        (&[11, 18], &[Uncut, Uncut]),
+        (&[11], &[Uncut]),
+        (&[6], &[After]),
+        (&[], &[]),
     ];
-    for &(numbers, joined, after_tabular) in cases {
-        let mut asked = Vec::new();
+    for &(numbers, joined) in cases {
+        let mut asked = 0;
         assert_eq!(
-            psiblast.search_cuts(numbers, |first| {
-                asked.push(first);
+            psiblast.search_cuts(numbers, || {
+                asked += 1;
                 true
             }),
             joined,
             "{numbers:?}"
         );
-        // Asked once, of the first format that cuts after the PSSM, where the archive follows it.
-        let expected: Vec<i32> = match joined
+        // Asked once, where the archive follows a format that cuts after the PSSM.
+        let follows = joined
             .iter()
             .zip(numbers)
-            .any(|(&cut, &number)| number == 11 && cut == After)
-        {
-            true => vec![numbers
-                .iter()
-                .copied()
-                .find(|&n| psiblast.list_cut(n) == After)
-                .unwrap()],
-            false => Vec::new(),
-        };
-        assert_eq!(asked, expected, "{numbers:?} asked");
-        assert_eq!(
-            psiblast.search_cuts(numbers, |first| first > 4),
-            after_tabular,
-            "{numbers:?} after a first format above 4"
-        );
+            .any(|(&cut, &number)| number == 11 && cut == After);
+        assert_eq!(asked, usize::from(follows), "{numbers:?} asked");
         let own: Vec<ListCut> = numbers.iter().map(|&n| psiblast.list_cut(n)).collect();
         assert_eq!(
-            psiblast.search_cuts(numbers, |_| false),
+            psiblast.search_cuts(numbers, || false),
             own,
             "{numbers:?} =0"
         );
@@ -739,29 +707,30 @@ fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
     // cut after the PSSM (its callers never let the archive join: `BlastpArgs::archive_joins`);
     // BLASTP's lists are never cut, so its archive is one search with the others anyway.
     assert_eq!(
-        BlastpApp::Rpsblast.search_cuts(&[6, 11], |_| true),
+        BlastpApp::Rpsblast.search_cuts(&[6, 11], || true),
         [After, After]
     );
     assert_eq!(
-        BlastpApp::Blastp.search_cuts(&[11, 6, 5], |_| true),
+        BlastpApp::Blastp.search_cuts(&[11, 6, 5], || true),
         [Uncut, Uncut, Uncut]
     );
 }
 
 // The options under which psiblast's archive joins the search of a format before it
 // (`BlastpArgs::archive_join_rule`, D-F1-1..3 of line WUX's item 2): one round without a PSSM
-// file and without `-phi_pattern`, not `-subject` with a PSSM query, and after a first format
-// 0 to 4 only without the formatting options whose warnings differ by format.
+// file and without `-phi_pattern`, and not `-subject` with a PSSM query. The formatting options
+// whose handler warnings differ by format are not a term (Q-PSIARCH-H=A, the Owner's answer of
+// 2026-12-10: the archive saves the warnings of `-outfmt 11` alone, `HandlerLines`).
 #[test]
 fn the_archive_joins_one_round_without_pssm_files_or_patterns() {
-    fn rule(extra: &[&str], first: i32) -> bool {
+    fn rule(extra: &[&str]) -> bool {
         let mut argv = vec!["losat", "psiblast"];
         argv.extend_from_slice(extra);
         let args = match crate::cli::try_parse_from(argv).unwrap().command {
             crate::cli::Commands::Psiblast(args) => args.into_blastp_args().unwrap(),
             command => panic!("not psiblast: {command:?}"),
         };
-        args.archive_join_rule(first)
+        args.archive_join_rule()
     }
     let db = ["-query", "q.faa", "-db", "d"];
     let subject = ["-query", "q.faa", "-subject", "s.faa"];
@@ -803,22 +772,22 @@ fn the_archive_joins_one_round_without_pssm_files_or_patterns() {
             false,
         ),
     ] {
-        assert_eq!(rule(&argv, 6), joins, "{argv:?}");
-        assert_eq!(rule(&argv, 0), joins, "{argv:?} after format 0");
+        assert_eq!(rule(&argv), joins, "{argv:?}");
     }
-    // The formatting handler's warnings that differ between formats 0 to 4 and the archive.
+    // The formatting handler's options whose warnings differ between formats 0 to 4 and the
+    // archive: one round joins with each, against a database and against `-subject`, and a
+    // second round does not.
     for extra in [
         ["-num_descriptions", "5"],
         ["-line_length", "80"],
         ["-sorthits", "1"],
         ["-sorthsps", "1"],
     ] {
-        let argv = with(&db, &extra);
-        for first in [0, 1, 4] {
-            assert!(!rule(&argv, first), "{argv:?} after format {first}");
-        }
-        for first in [6, 7, 8, 10] {
-            assert!(rule(&argv, first), "{argv:?} after format {first}");
+        for base in [&db[..], &subject[..]] {
+            let argv = with(base, &extra);
+            assert!(rule(&argv), "{argv:?}");
+            let rounds = with(&argv, &["-num_iterations", "2"]);
+            assert!(!rule(&rounds), "{rounds:?}");
         }
     }
 }

@@ -174,7 +174,9 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    写しは捨てる。OPFS か Web Locks の無いブラウザ（結果をメモリに置くタブ）では何も残さず、そのタブでだけ使う。保存を断られた
    （容量が一杯）ときもそのタブでは使い、「Not kept for the next time: …」と出す。
 6. **画面**（`ui/ExampleLine.vue`）。ボタンの横のその場の一文が、押すと何を送るか（「Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov」）、
-   保存した写し（「Saved in this browser (2026-10-27, 41.8 MB)」と「Delete」）、取得中の進捗と「Cancel」を言う。設計の「Temporary
+   保存した写し（「Saved in this browser (2026-10-27, 41.8 MB)」と「Delete」）、取得中の進捗と「Cancel」を言う。ストレージが組の写しを
+   調べ終えるまで（ページを開いた直後、写しの無い組を押した直後）は、写しが有っても無くても正しい「Looking for a saved copy…」、
+   写しが有ると分かっている組を押したときは「Opening the saved copy…」（#2023）。設計の「Temporary
    storage の表示に載せる」（§5）は、その表示が stop-describing-ui で外れた（`ncbi_ui_mapping.md` §4）ので、Example の行に置く。
    「Delete」は写しと、それから作った subject の source を外す（File が読めなくなる）。他のタブにも BroadcastChannel
    `losat-web:examples` で知らせ（中身は表の id だけ）、そのタブも同じ source を外す。削除の途中に同じ組を押すと、読み込みは削除の
@@ -302,7 +304,7 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
      別タブが書いているときは保存か取得か区別できないため `another tab is saving or downloading the counts for <taxid>.`）。
      このタブが保存している間、BLASTN の Taxonomy ID 行は「Saving the counts made by run `<r>`…」を出し（Download・Delete・Cancel は出さない）、
      同じ ID への Download は NCBI へ問い合わせる前にその場で断る。一方、Cancel や別 ID への切替えで止めた取得がまだ終了処理を完了していない間に
-     同じ ID の Download / Continue を押した場合は断らず、前の取得が ID を放すまで「Opening the saved counts…」を表示して待ち、その後に取得を始める
+     同じ ID の Download / Continue を押した場合は断らず、前の取得が ID を放すまで、保存済みの一部があれば「Opening the saved counts…」、無ければ「Looking for saved counts…」を表示して待ち、その後に取得を始める
      （待っている間に Cancel された場合は要求を出さずに終える）。差し替えが始まると書いているタブ自身の `-ustat` / `-in` 選択一覧からも
      置き換え中のコピーを外し、完了後に新しいコピーを並べる。
      途中で途切れた作成コピー（`complete: false`）は再開せず、次の読み取り時に削除する。

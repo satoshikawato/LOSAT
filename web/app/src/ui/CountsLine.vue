@@ -90,6 +90,12 @@ const help = computed(
     'searches read it from there without a request.',
 );
 
+/**
+ * The words of a look-up whose answer is not known yet: true whether a copy is found or not. "Opening the saved counts…"
+ * is said only of a copy that the line knows is there; dev said it also for a Download pressed with nothing saved (round
+ * 3 of #2023).
+ */
+const LOOKING = 'Looking for saved counts…';
 const sentence = computed(() => {
   if (saving.value !== undefined) {
     return `Saving the counts made by run ${saving.value.run}…`;
@@ -97,7 +103,8 @@ const sentence = computed(() => {
   const now = progress.value;
   switch (now?.state) {
     case 'reading':
-      return 'Opening the saved counts…';
+      // Only a copy known to be saved (a part, for Continue) is opened; a Download with nothing saved looks the ID up again.
+      return copy.value ? 'Opening the saved counts…' : LOOKING;
     case 'downloading':
       if (now.bytes === 0 && now.total === undefined) return `Downloading from ${COUNTS_HOST}…`;
       return `Downloading ${formatBytes(now.bytes)}${now.total === undefined ? '' : ` of ${formatBytes(now.total)}`} from ${COUNTS_HOST}…`;
@@ -111,7 +118,7 @@ const sentence = computed(() => {
     // A browser that keeps nothing across sessions: the file is this tab's.
     return `${state.value.inTab[props.taxid] ? 'Kept in this tab only' : 'Saved in this browser'} (${date}, ${formatBytes(saved.value.size)})`;
   }
-  if (!lookedUp.value) return 'Looking for saved counts…';
+  if (!lookedUp.value) return LOOKING;
   if (partial.value) return `Downloaded ${formatBytes(partial.value.savedBytes)} of ${formatBytes(partial.value.size)}`;
   return `Downloads ${COUNTS_FILE} for ${props.taxid} from ${COUNTS_HOST}`;
 });

@@ -56,6 +56,12 @@ function querySources(sources: readonly string[]): string {
  */
 const lookedUp = (set: ExampleSet) => state.value.saved[set.id] !== undefined;
 
+/**
+ * The words of a look-up whose answer is not known yet: true whether a copy is found or not. "Opening the saved copy…" is
+ * said only of a copy that the line knows is there: on dev, a set pressed with nothing saved said it too (round 3 of #2023).
+ */
+const LOOKING = 'Looking for a saved copy…';
+
 /** The sentence beside a set's button. */
 function sentence(set: ExampleSet): string {
   const progress = load.value?.id === set.id ? load.value.progress : undefined;
@@ -67,7 +73,8 @@ function sentence(set: ExampleSet): string {
     case 'inflating':
       return 'Waiting for LOSAT…';
     case 'reading':
-      return 'Opening the saved copy…';
+      // Only a copy known to be saved is opened; a set pressed with nothing saved is looked up again first.
+      return state.value.saved[set.id] ? 'Opening the saved copy…' : LOOKING;
     case 'downloading':
       if (progress.bytes === 0 && progress.total === undefined) return `Downloading from ${exampleHost(set)}…`;
       return `Downloading ${formatBytes(progress.bytes)}${progress.total === undefined ? '' : ` of ${formatBytes(progress.total)}`} from ${exampleHost(set)}…`;
@@ -79,7 +86,7 @@ function sentence(set: ExampleSet): string {
     const version = copy.version ?? `saved ${new Date(copy.savedAt).toISOString().slice(0, 10)}`;
     return `Saved in this browser (${version}, ${formatBytes(copy.bytes)})`;
   }
-  if (!lookedUp(set)) return 'Looking for a saved copy…';
+  if (!lookedUp(set)) return LOOKING;
   return `Downloads ${formatBytes(set.downloadBytes)} from ${exampleHost(set)}`;
 }
 

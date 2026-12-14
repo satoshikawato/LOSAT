@@ -1051,11 +1051,7 @@ impl FoundWriters<'_> {
     /// as its own command line would, whatever the other formats of the call are; [`per_format`]
     /// asks the formats apart where the call's set fails.
     pub(crate) fn shows_shown(&self) -> bool {
-        self.finds_gate()
-            && self
-                .writers
-                .iter()
-                .all(|writer| self.writes_one(writer) || self.shows_per_writer(writer))
+        self.finds_gate() && self.writers.iter().all(|writer| self.shows_one(writer))
     }
 
     /// Whether the report `writer` of the call alone shows NCBI's bytes for a sequence that the
@@ -1287,6 +1283,13 @@ impl<'s> FoundWriters<'s> {
     /// The call's reports `keep` names by their position in the call's format list (the writers
     /// are built 1:1 from it in every program), for the walks of [`per_format`]: a copy of the
     /// small writer list, made on the cold path only.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "X7-2h steps 3 to 5 call it from the programs' pre-passes"
+        )
+    )]
     pub(crate) fn view(&self, keep: impl Fn(usize) -> bool) -> FoundWriters<'s> {
         FoundWriters {
             program: self.program,
@@ -1305,6 +1308,13 @@ impl<'s> FoundWriters<'s> {
 
 /// The refusals of a call's formats, by their position in its format list ([`per_format`]): the
 /// call's `FormatOutput`s, or the refusals alone where a program keeps them apart.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "X7-2h steps 3 to 5 call it from the programs' pre-passes"
+    )
+)]
 pub(crate) trait FormatRefusals {
     /// The number of formats.
     fn len(&self) -> usize;
@@ -1352,6 +1362,13 @@ impl FormatRefusals for [crate::api::local_blast::FormatRefusal] {
 
 /// Which formats of the call a walk of [`per_format`] stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "X7-2h steps 3 to 5 call it from the programs' pre-passes"
+    )
+)]
 pub(crate) enum FormatWalk {
     /// Every format that has not failed alone: the one walk of the ordinary path.
     Live,
@@ -1384,6 +1401,13 @@ pub(crate) enum FormatWalk {
 /// The walks only add finds to what the caller notes (the pairs of a query and a sequence), and a
 /// failed walk adds only what the formats that pass add too, so the walks of one call can share
 /// the caller's notes. `refusals` is the call's formats, 1:1 with `writers.writers`.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "X7-2h steps 3 to 5 call it from the programs' pre-passes"
+    )
+)]
 pub(crate) fn per_format<T, R: FormatRefusals + ?Sized>(
     writers: &FoundWriters<'_>,
     refusals: &mut R,

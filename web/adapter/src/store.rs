@@ -1588,4 +1588,35 @@ mod tests {
             }
         }
     }
+
+    // The archive that every run of a search writes besides its outputs (stream 13, line WUX's
+    // WUX-3 W1) is not the argv's own `-outfmt 11`: the reader keeps dev's reading
+    // (`run::record_files`), so a run of LOSAT Web's outputs (0, 6, 7, no `-outfmt`) refuses the
+    // weak id family with dev's error before any search, and none of its outputs, the archive
+    // included, is written. The argv's own 11 reads it, and its archive is its output (stream 4).
+    #[test]
+    fn the_web_s_archive_does_not_read_a_weak_id_family() {
+        let base = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
+        let query = b">q\nMKVLAAGIVA\n";
+        let subject = b">gb|AB000001.1|LOCN record 0\nMKVLAAGIVA\n>gb||LOCN record 2\nMKVLAAGIVA\n";
+        let streams = |words: &[&str]| -> Vec<u32> {
+            let (program, _, requested) = crate::run::parse_run(words).unwrap();
+            crate::run::outputs(program, &requested)
+                .iter()
+                .map(|output| output.stream)
+                .collect()
+        };
+        assert_eq!(streams(&base), [0, 6, 7, crate::emit::STREAM_ARCHIVE]);
+        assert!(!crate::run::record_files(&base).archive);
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        let error = register_inputs(&base, query, subject).unwrap_err();
+        assert!(error.contains("with and without an accession"), "{error}");
+        assert!(crate::emit::EMITTED.with(|emitted| emitted.borrow().is_empty()));
+        let own = [&base[..], &["-outfmt", "11"]].concat();
+        assert_eq!(streams(&own), [crate::emit::STREAM_CUSTOM, 0, 6, 7]);
+        assert!(crate::run::record_files(&own).archive);
+        let (query, subject, _) = register_inputs(&own, query, subject).unwrap();
+        release(query).unwrap();
+        release(subject).unwrap();
+    }
 }

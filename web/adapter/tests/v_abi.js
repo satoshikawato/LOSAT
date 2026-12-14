@@ -109,6 +109,8 @@ const FORMATS = { blastp: [0, 6, 7], psiblast: [0, 6, 7], tblastn: [0, 6, 7], bl
 const CUSTOM_STREAM = 4;
 // The signals that discard what the host received of an output stream (abi_v2.md §5).
 const DISCARD_STREAM = 9;
+// The BLAST archive (outfmt 11) that a run of a search writes besides its outputs (abi_v2.md §5, version 19).
+const ARCHIVE_STREAM = 13;
 const WITH_HITS = new Set(["blastp", "psiblast", "tblastn", "blastn", "tblastx", "blastx"]);
 
 function sha256(bytes) {
@@ -631,7 +633,10 @@ function checkFailure(run, expected, search, label) {
     assert.equal(signals.readUInt32LE(8 * i + 4), 0xfffffffe, `${label}: the place of the error of a dropped output is the run's`);
     return signals.readUInt32LE(8 * i);
   }).sort((a, b) => a - b);
+  // The run's archive (stream 13, version 19; line WUX's WUX-3 W1) is dropped with them, unless the argv's own
+  // -outfmt is 11, whose output is the archive.
   const others = FORMATS[program].filter((format) => format !== own);
+  if (parseInt(outfmt, 10) !== 11) others.push(ARCHIVE_STREAM);
   if (dropped.length > 0) assert.deepEqual(dropped, others, `${label}: the outputs that the failed run drops (stream 9)`);
   for (const format of others) assert.ok(!run.streams.has(format), `${label}: nothing of the dropped outfmt ${format}`);
   assert.ok(!run.streams.has(1), `${label}: no HSP records`);
@@ -2362,7 +2367,7 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 18);
+    assert.equal(own.exports.losat_web2_abi_version(), 19);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);

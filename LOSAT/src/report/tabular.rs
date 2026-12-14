@@ -141,6 +141,12 @@ const FIELDS: [(&str, TabularField, &str); 50] = [
     ),
 ];
 
+/// Each field's `-outfmt` name and its name on outfmt 7's `# Fields:` line, in `FIELDS`' order
+/// (NCBI's): the columns that LOSAT Web offers (its `describe`).
+pub fn field_names() -> impl Iterator<Item = (&'static str, &'static str)> {
+    FIELDS.iter().map(|&(name, _, header)| (name, header))
+}
+
 /// The fields of `std` and of a list without a known field.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-43

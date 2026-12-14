@@ -277,6 +277,12 @@ fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
         Warning: [psiblast] The parameter -num_descriptions is ignored for output formats > 4 . \
         Use -max_target_seqs to control output\n";
     let examining = "Warning: [psiblast] Examining 5 or more matches is recommended\n";
+    // The run's archive (stream 13, line WUX's WUX-3 W1): with `-subject`, round 2 is a PSSM
+    // search, whose `-outfmt 11` NCBI ends with its engine error (frozen
+    // db.ps15b.subj.tk.it2.11), which stream 3 adds after the warnings, as it adds those of 6 and 7.
+    let archive_error = losat::web_adapter::losat_text(include_str!(
+        "../../../LOSAT/tests/fixtures/db_search/db.ps15b.subj.tk.it2.11.err"
+    ));
     let words = |program: &[&'static str], more: &[&'static str]| [program, more].concat();
     for (argv, inputs, error, expected, diagnostics) in [
         (
@@ -344,7 +350,7 @@ fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
             (&protein, &proteins),
             None,
             vec![row("X", "out_pssm", PSSM)],
-            warnings.to_string(),
+            format!("{warnings}{archive_error}"),
         ),
         // NCBI's own error (`-save_pssm_after_last_round` without a PSSM option), after the
         // strategy file emptied the log's file: the file stays, empty.

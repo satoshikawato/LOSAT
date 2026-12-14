@@ -938,6 +938,9 @@ pub use crate::blastinput::seq_range::{
     parse_optional_range, record_interval, RangeRole, RecordInterval,
 };
 pub use crate::config::ScoringMatrix;
+// The `-outfmt` field names and outfmt 7's names of them (`report::tabular`), which `describe`
+// lists as the columns of a format with fields (line WUX's WUX-3 W1).
+pub use crate::report::tabular::field_names;
 
 // The FASTA reader (the port of CBlastFastaInputSource, `blastinput/fasta_reader`) that reads
 // the registered inputs; its records are `api::FastaRecord`. The inputs of a run whose reading

@@ -15,8 +15,8 @@ use losat::web_adapter::{
 };
 
 use crate::emit::{
-    emit, StreamWriter, STREAM_CUSTOM, STREAM_DIAGNOSTICS, STREAM_HITS, STREAM_PRINTED,
-    STREAM_RESPONSE, STREAM_RUN_FILES,
+    emit, StreamWriter, STREAM_ARCHIVE, STREAM_CUSTOM, STREAM_DIAGNOSTICS, STREAM_HITS,
+    STREAM_PRINTED, STREAM_RESPONSE, STREAM_RUN_FILES,
 };
 use crate::imported::Supplied;
 use crate::json;
@@ -137,6 +137,13 @@ pub struct Requested {
 /// numbered 0 (the CLI's default; its search stops at the formatting handler at the latest, before
 /// a reader of the number), as the CLI's run of the argv has that format alone: no search of the
 /// program's formats writes before its error.
+///
+/// The run's BLAST archive (`-outfmt 11`, `STREAM_ARCHIVE`) comes last, an output of its own that
+/// the argv does not ask for (a refusal of its report fails it alone, as for 0, 6 and 7): its hit
+/// list size is that of the formats above 4, so it joins the search of 6 and 7 (`search_groups`),
+/// and for `psiblast` the search of its cut. None where the argv's own format is 11, whose output
+/// (`STREAM_CUSTOM`) is the archive, written once, and none for a value left to the formatting
+/// handler, which has no 0, 6 or 7 either (line WUX's WUX-3 W1, DESIGN §5.1).
 pub fn outputs(program: Program, requested: &Requested) -> Vec<Output> {
     let mut outputs = Vec::new();
     if let Some(outfmt) = &requested.custom {
@@ -154,8 +161,17 @@ pub fn outputs(program: Program, requested: &Requested) -> Vec<Output> {
         requested: requested.custom.is_none() && number == requested_number,
         ..Output::format(number)
     }));
+    if requested_number != ARCHIVE {
+        outputs.push(Output {
+            stream: STREAM_ARCHIVE,
+            ..Output::format(ARCHIVE)
+        });
+    }
     outputs
 }
+
+/// The number of the BLAST archive's format (`-outfmt 11`).
+const ARCHIVE: u32 = losat::web_adapter::ARCHIVE_FORMAT as u32;
 
 /// The `-outfmt` value of the program's arguments.
 fn outfmt_of(command: &mut Commands) -> &mut std::ffi::OsString {
@@ -177,7 +193,7 @@ fn outfmt_of(command: &mut Commands) -> &mut std::ffi::OsString {
 }
 
 /// The engine's name of the program, for its reading of `-outfmt`.
-fn engine_program(program: Program) -> losat::web_adapter::EngineProgram {
+pub(crate) fn engine_program(program: Program) -> losat::web_adapter::EngineProgram {
     use losat::web_adapter::EngineProgram as Engine;
     match program {
         Program::Blastp | Program::Psiblast => Engine::Blastp,
@@ -3426,6 +3442,12 @@ mod tests {
             .collect()
     }
 
+    /// NCBI's standard error of psiblast's `-outfmt 11` with `-subject` and `-num_iterations 2`
+    /// (exit 3): its archive of round 2, a PSSM search, ends with this engine error
+    /// (`report_write::psi_archive_fails`).
+    const ARCHIVE_ROUND_2_ERR: &str =
+        include_str!("../../../LOSAT/tests/fixtures/db_search/db.ps15b.subj.tk.it2.11.err");
+
     // A run with `-parse_deflines` writes NCBI's bytes (line WQA's sweep, D7, 2026-11-19): every row
     // of NCBI's frozen outputs of the five programs with the option (LOSAT/tests/outfmt0_manifest.tsv,
     // rows pd.* and the others), in its format, its inputs registered together for its argv
@@ -3489,9 +3511,26 @@ mod tests {
                 ncbi_output_in_losat_words(&read(&format!("tests/fixtures/outfmt0/{id}.out")));
             let ours = streams.get(&stream).cloned().unwrap_or_default();
             assert!(ours == ncbi, "{id}: stream {stream}\n{}", text(&ours));
-            let stderr = ncbi_output_in_losat_words(
+            let mut stderr = ncbi_output_in_losat_words(
                 &std::fs::read(format!("{root}/tests/fixtures/outfmt0/{id}.err"))
                     .unwrap_or_default(),
+            );
+            // The run's archive (stream 13, line WUX's WUX-3 W1): psiblast's rounds after the first
+            // with `-subject` are PSSM searches, whose `-outfmt 11` NCBI ends with its engine error
+            // (`ARCHIVE_ROUND_2_ERR`), so the archive is discarded and stream 3 adds its error after
+            // the CLI's standard error of the argv, as it adds that of 6 and 7 (WUX-3 DESIGN §5.2).
+            let rounds = words[0] == "psiblast"
+                && words
+                    .iter()
+                    .position(|word| *word == "-num_iterations")
+                    .is_some_and(|at| words[at + 1] != "1");
+            if rounds {
+                stderr.extend_from_slice(ncbi_in_losat_words(ARCHIVE_ROUND_2_ERR).as_bytes());
+            }
+            assert_eq!(
+                discarded(&streams).contains(&STREAM_ARCHIVE),
+                rounds,
+                "{id}: the archive discarded"
             );
             let diagnostics = streams
                 .get(&STREAM_DIAGNOSTICS)
@@ -4231,8 +4270,9 @@ mod tests {
                 }
             }
             dropped.sort_unstable();
-            // The program's formats besides the argv's own, which a custom -outfmt adds to.
-            let others: Vec<u32> = [0, 6, 7]
+            // The program's formats besides the argv's own, which a custom -outfmt adds to, and
+            // the run's archive (stream 13, line WUX's WUX-3 W1).
+            let others: Vec<u32> = [0, 6, 7, crate::emit::STREAM_ARCHIVE]
                 .into_iter()
                 .filter(|&stream| stream != kept)
                 .collect();
@@ -4280,10 +4320,12 @@ mod tests {
                 .collect::<Vec<Vec<u32>>>()
         };
         // The argv's own format first in its search (line WQA's sweep, D3 review r2 M1,
-        // 2026-11-19), then the tabular formats; the tabular formats' search first.
-        let one = vec![vec![0, 6, 7]];
-        let one_tabular_first = vec![vec![0, 6, 7]];
-        let two = vec![vec![6, 7], vec![0]];
+        // 2026-11-19), then the tabular formats; the tabular formats' search first. The archive
+        // (stream 13, number 11) has the hit list size of the formats above 4: it joins the search
+        // of 6 and 7, after them (line WUX's WUX-3 W1).
+        let one = vec![vec![0, 6, 7, 13]];
+        let one_tabular_first = vec![vec![0, 6, 7, 13]];
+        let two = vec![vec![6, 7, 13], vec![0]];
         for program in ["blastp", "tblastn", "blastn", "tblastx", "blastx"] {
             for (options, expected) in [
                 (&[][..], &one),
@@ -4311,22 +4353,28 @@ mod tests {
             // The output of the argv's -outfmt (stream 4) has the hit list size of its number's
             // formats: it joins their search, first, and adds none.
             for (options, expected) in [
-                (&["-outfmt", "6 qseqid"][..], vec![vec![4, 6, 7, 0]]),
+                (&["-outfmt", "6 qseqid"][..], vec![vec![4, 6, 7, 13, 0]]),
                 (
                     &["-outfmt", "7 std qcovs", "-num_alignments", "3"],
-                    vec![vec![4, 6, 7], vec![0]],
+                    vec![vec![4, 6, 7, 13], vec![0]],
                 ),
                 (
                     &["-outfmt=6 sseqid", "-num_descriptions", "500"],
-                    vec![vec![4, 6, 7, 0]],
+                    vec![vec![4, 6, 7, 13, 0]],
                 ),
-                (&["-outfmt", "7"], vec![vec![7, 6, 0]]),
-                (&["-outfmt", "6"], vec![vec![6, 7, 0]]),
-                (&["-outfmt", "0"], vec![vec![0, 6, 7]]),
-                (&["-outfmt", "1"], vec![vec![4, 6, 7, 0]]),
+                (&["-outfmt", "7"], vec![vec![7, 6, 13, 0]]),
+                (&["-outfmt", "6"], vec![vec![6, 7, 13, 0]]),
+                (&["-outfmt", "0"], vec![vec![0, 6, 7, 13]]),
+                (&["-outfmt", "1"], vec![vec![4, 6, 7, 13, 0]]),
                 (
                     &["-outfmt", "2", "-num_alignments", "3"],
-                    vec![vec![6, 7], vec![4, 0]],
+                    vec![vec![6, 7, 13], vec![4, 0]],
+                ),
+                // The argv's own 11 is the archive (stream 4): no stream 13.
+                (&["-outfmt", "11"], vec![vec![4, 6, 7, 0]]),
+                (
+                    &["-outfmt", "11", "-num_alignments", "3"],
+                    vec![vec![4, 6, 7], vec![0]],
                 ),
             ] {
                 assert_eq!(groups(program, options), expected, "{program} {options:?}");
@@ -6063,8 +6111,9 @@ mod tests {
                 "stream {stream}"
             );
         }
-        // The host is told that streams 6 and 7 failed (stream 9; line WQA's sweep, D7, 2026-11-19).
-        assert_eq!(discarded(&streams), [6, 7]);
+        // The host is told that streams 6 and 7 failed (stream 9; line WQA's sweep, D7, 2026-11-19),
+        // and the archive of their search (stream 13, line WUX's WUX-3 W1).
+        assert_eq!(discarded(&streams), [6, 7, 13]);
         // NCBI's frozen bytes and texts in LOSAT's words (AGENTS.md rule 8).
         assert!(ncbi_in_losat_words(ERR6_ND3_NA0)
             .contains(&text(&losat::web_adapter::losat_bytes(SPLIT_ND3_NA0_ERR0))));

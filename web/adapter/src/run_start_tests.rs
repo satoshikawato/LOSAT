@@ -4,7 +4,7 @@
 //! `conf_missing` of line RG `E/SURVEY_E1.md`).
 
 use super::*;
-use crate::emit::{PLACE_NOWHERE, STREAM_MESSAGES};
+use crate::emit::{PLACE_NOWHERE, STREAM_ARCHIVE, STREAM_MESSAGES};
 use std::collections::BTreeMap;
 
 /// The inputs of each program (`LOSAT/tests/fasta/outfmt11`, as the command line's tests).
@@ -2093,6 +2093,23 @@ fn a_dry_run_ends_after_the_start_and_the_arguments() {
     }
 }
 
+// A run that searches nothing writes no archive (stream 13, line WUX's WUX-3 W1): its help, its
+// version and its dry run print or end before any search, while a search of the same argv writes
+// one.
+#[test]
+fn a_run_that_searches_nothing_writes_no_archive() {
+    for (program, _, _) in SEARCHES {
+        let (result, streams) = run_of(&argv(program, &[]));
+        result.unwrap();
+        assert!(streams.contains_key(&STREAM_ARCHIVE), "{program}: a search");
+        for word in ["-h", "-help", "-version", "-dryrun"] {
+            let (result, streams) = run_of(&argv(program, &[word]));
+            result.unwrap();
+            assert!(!streams.contains_key(&STREAM_ARCHIVE), "{program} {word}");
+        }
+    }
+}
+
 // The *start* JSON (docs/web/abi_v2.md §9): what NCBI's application reads before the arguments.
 #[test]
 fn the_start_json_tells_the_files_and_the_dry_run() {
@@ -2385,8 +2402,13 @@ fn the_error_of_an_output_that_fails_alone_is_where_its_signal_says() {
             // The error is where what the tabular formats add goes: stream 3, as without -logfile,
             // also where the run's messages go to the file, which holds the CLI's file of the argv
             // (empty), and nowhere where they go nowhere (line WQA's sweep, D3 review r2 and r3).
+            // The archive of their search (stream 13) fails with them (line WUX's WUX-3 W1).
             let place = place_of(&streams, saved);
-            assert_eq!(signals(&streams), [(6, place), (7, place)], "{label}");
+            assert_eq!(
+                signals(&streams),
+                [(6, place), (7, place), (STREAM_ARCHIVE, place)],
+                "{label}"
+            );
             let nowhere = messages == PLACE_NOWHERE;
             assert_eq!(
                 place,

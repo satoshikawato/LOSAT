@@ -185,7 +185,7 @@ impl Encoder for AsnBinaryEncoder<'_> {
     fn end_document(&mut self) {}
 
     /// `BeginClass`: `30 80`.
-    fn begin_sequence(&mut self, _type_name: &str) {
+    fn begin_sequence(&mut self, _type_name: &'static str) {
         self.out
             .extend_from_slice(&[TAG_SEQUENCE, INDEFINITE_LENGTH]);
     }
@@ -195,7 +195,7 @@ impl Encoder for AsnBinaryEncoder<'_> {
         self.end_of_content();
     }
 
-    fn member(&mut self, _name: &str, tag: u8) {
+    fn member(&mut self, _name: &'static str, tag: u8) {
         self.context_open(tag);
     }
 
@@ -217,7 +217,7 @@ impl Encoder for AsnBinaryEncoder<'_> {
         self.end_of_content();
     }
 
-    fn variant(&mut self, _type_name: &str, _name: &str, tag: u8) {
+    fn variant(&mut self, _type_name: &'static str, _name: &'static str, tag: u8) {
         self.context_open(tag);
     }
 

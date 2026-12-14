@@ -1662,6 +1662,34 @@ test('many queries; view filters change the view, not the search; the notices te
   await expect(page.getByTestId('query-row-0')).toHaveAttribute('aria-pressed', 'true');
   await expect(subjectRows(page)).toHaveCount(Number(subjects));
   expect(await noticeKinds(page)).toEqual([]);
+  // "Clear the filters" of the notice empties every box, also of text typed and not applied yet,
+  // and of a value that is not a number with its message: a later Filter applies none of it.
+  await page.getByTestId('filter-bits').fill('5000');
+  await page.getByTestId('filter-apply').click();
+  await expect(filteredOut).toHaveCount(1);
+  await page.getByTestId('filter-subject').fill('s2');
+  await page.getByTestId('results-notice-clear').click();
+  await expect(filteredOut).toHaveCount(0);
+  await expect(page.getByTestId('filter-evalue')).toHaveValue('');
+  await expect(page.getByTestId('filter-bits')).toHaveValue('');
+  await expect(page.getByTestId('filter-subject')).toHaveValue('');
+  await page.getByTestId('filter-bits').fill('5000');
+  await page.getByTestId('filter-apply').click();
+  await expect(filteredOut).toHaveCount(1);
+  await page.getByTestId('filter-subject').fill('s2');
+  await page.getByTestId('filter-evalue').fill('abc');
+  await page.getByTestId('filter-apply').click();
+  await expect(page.getByTestId('filter-problem')).toHaveText('E value must be a number, such as 1e-5 or 50.');
+  await expect(filteredOut).toHaveCount(1);
+  await page.getByTestId('results-notice-clear').click();
+  await expect(filteredOut).toHaveCount(0);
+  await expect(page.getByTestId('filter-problem')).toHaveCount(0);
+  await expect(page.getByTestId('filter-evalue')).toHaveValue('');
+  await expect(page.getByTestId('filter-bits')).toHaveValue('');
+  await expect(page.getByTestId('filter-subject')).toHaveValue('');
+  await page.getByTestId('filter-apply').click();
+  await expect(subjectRows(page)).toHaveCount(Number(subjects));
+  expect(await noticeKinds(page)).toEqual([]);
   // None of this was a search.
   await expect(page.getByTestId('results-run').locator('option:not([disabled])')).toHaveCount(1);
   await expect(page.getByTestId('run-1-option')).toHaveAttribute('data-status', 'completed');

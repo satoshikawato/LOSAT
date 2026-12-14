@@ -152,7 +152,7 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     expect(table.round[0]).toBe(2);
   });
 
-  it('submits psiblast with -in_msa, -num_iterations, -out_pssm, -out_ascii_pssm and opens query-file results cleanly', async () => {
+  it('submits psiblast with -in_msa, -num_iterations, -out_pssm, -out_ascii_pssm in the order of the form and opens query-file results cleanly', async () => {
     const { draft, coordinator, results, seenRequests } = makeHarness();
     draft.setProgram('psiblast');
     draft.setQuerySource('msa');
@@ -160,20 +160,45 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     draft.setQueryFile(msa);
     draft.setMsaMasterIdx('2');
     draft.setPaste('subject', '>s1\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQ\n');
+    draft.setField('-max_hsps', '3');
     draft.setField('-num_iterations', '2');
     draft.setField('-out_pssm', 'out.asn');
     draft.setField('-out_ascii_pssm', 'out.ascii');
     draft.setField('-save_pssm_after_last_round', true);
+    draft.setField('-comp_based_stats', '0');
+    draft.setField('-evalue', '1e-4');
     expect(holdsInputs(draft.state.get())).toBe(true);
     const runId = await submitFileQuery(draft, coordinator, seenRequests);
+    // The command line lists the form's options in the form's order: -num_iterations after the
+    // General and Scoring options and before the other PSI-BLAST options, also with Iterations
+    // drawn in Task Selection (B-6).
+    expect(seenRequests[0]!.argv).toEqual([
+      'psiblast',
+      '-in_msa',
+      'align.aln',
+      '-subject',
+      expect.stringMatching(/\.subject\.fa$/),
+      '-evalue',
+      '1e-4',
+      '-comp_based_stats',
+      '0',
+      '-num_iterations',
+      '2',
+      '-out_pssm',
+      'out.asn',
+      '-out_ascii_pssm',
+      'out.ascii',
+      '-save_pssm_after_last_round',
+      '-max_hsps',
+      '3',
+      '-msa_master_idx',
+      '2',
+    ]);
 
     const run = coordinator.state.get().runs.find((r) => r.snapshot.runId === runId);
     expect(run?.status).toBe('completed');
     expect(seenRequests).toHaveLength(1);
     expect(seenRequests[0]!.files?.map((f) => f.name)).toEqual(['align.aln']);
-    expect(seenRequests[0]!.argv).toEqual(
-      expect.arrayContaining(['psiblast', '-in_msa', 'align.aln', '-msa_master_idx', '2', '-num_iterations', '2', '-out_pssm', 'out.asn', '-out_ascii_pssm', 'out.ascii', '-save_pssm_after_last_round']),
-    );
     if (run && !isToolRun(run)) {
       expect(run.snapshot.queryFile).toEqual({ flag: '-in_msa', name: 'align.aln', size: msa.size });
       expect(run.record.runFiles?.map((f) => [f.name, f.option])).toEqual([

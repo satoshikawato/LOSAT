@@ -74,6 +74,7 @@ const toolSection = ref<'outputs' | 'details'>('outputs');
 const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
+const filterForm = ref<InstanceType<typeof ResultFilters>>();
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
  * DotPlot mounts only when the Dot Plot section comes near the window (DOT_PLOT_NEAR),
@@ -324,6 +325,15 @@ async function toAlignments(id: HspId): Promise<void> {
   await nextTick();
   alignments.value?.reveal(id, true);
 }
+
+/**
+ * "Clear the filters" of the notice: no view filter but "With hits only", and every box of Filter
+ * Results empty, also of text typed and not applied yet.
+ */
+function clearFilters(): void {
+  filterForm.value?.emptyBoxes();
+  props.results.setFilters({ queriesWithHitsOnly: state.value.filters.queriesWithHitsOnly ?? false });
+}
 </script>
 
 <template>
@@ -474,7 +484,7 @@ async function toAlignments(id: HspId): Promise<void> {
             </template>
           </template>
         </dl>
-        <ResultFilters v-if="state.phase === 'ready' && loaded" :results="results" :filters="state.filters" />
+        <ResultFilters v-if="state.phase === 'ready' && loaded" ref="filterForm" :results="results" :filters="state.filters" />
       </div>
 
       <p v-if="state.phase === 'loading'" class="muted" data-testid="results-status" data-phase="loading"><LosatLoader />Reading the results…</p>
@@ -544,7 +554,7 @@ async function toAlignments(id: HspId): Promise<void> {
       <template v-if="state.phase === 'ready' && loaded">
         <!-- A dry run (-dryrun), and a run that printed the command line's help or version, searched no query: its notice says so. -->
         <QueryPicker v-if="multiQuery && !loaded.run.snapshot.dryRun && !loaded.run.snapshot.prints" :results="results" :state="state" />
-        <ResultNotices :state="state" @clear="results.setFilters({ queriesWithHitsOnly: state.filters.queriesWithHitsOnly ?? false })" />
+        <ResultNotices :state="state" @clear="clearFilters" />
 
         <TabList v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 

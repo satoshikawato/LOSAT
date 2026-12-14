@@ -1382,13 +1382,6 @@ pub(crate) enum FormatWalk {
 /// The walks only add finds to what the caller notes (the pairs of a query and a sequence), and a
 /// failed walk adds only what the formats that pass add too, so the walks of one call can share
 /// the caller's notes. `refusals` is the call's formats, 1:1 with `writers.writers`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "X7-2h steps 3 to 5 call it from the programs' pre-passes"
-    )
-)]
 pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
     writers: &FoundWriters<'_>,
     refusals: &mut R,

@@ -3540,14 +3540,21 @@ impl QueryBatches {
     /// there, after the reports of the batches before, which write the other records' finds
     /// (`stop_at_refused_find`; line RG-XT item X7-6): a record found as a query of a later batch
     /// than the first is refused there, and shows as itself in the batches before.
+    ///
+    /// Each format of the run is judged as its command line alone (`query_bioseq::per_format`,
+    /// line RG item X7-2h; `refusals`, 1:1 with `writers.writers`): a refusal that the reports'
+    /// writers make (`SubjectFinds::resolve`'s rules 2 and 3) is of a query of the first batch, so
+    /// it stops the format's run alone before any row: it fails the call or that format alone, and
+    /// the run goes on with the formats that stay. A stop at a later batch (a find not in the
+    /// first batch, no writer's) is every format's alike and stops the run there, as before.
     #[cold]
     #[inline(never)]
-    pub(crate) fn resolve_run_finds(
+    pub(crate) fn resolve_run_finds<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
         &mut self,
         scope: &crate::seqid::id_scope::IdScope,
         parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
         input: &[FastaRecord],
-        writers: &crate::report::query_bioseq::FoundWriters<'_>,
+        (writers, refusals): (&crate::report::query_bioseq::FoundWriters<'_>, &mut R),
         program: &str,
     ) -> Option<SubjectFinds> {
         let &first = self.starts.first()?;
@@ -3557,33 +3564,50 @@ impl QueryBatches {
                 input.get(item)?,
             ))
         };
-        let resolved = SubjectFinds::resolve(
-            scope,
-            scopes.of_query(first.1),
-            scopes.read_items(),
-            parsed.iter().enumerate().filter_map(|(index, subject)| {
-                Some((u32::try_from(index).ok()?, subject.as_deref()?))
-            }),
-            &record,
-            writers,
-            program,
-        );
-        let finds = match resolved {
-            Ok(finds) => finds,
-            Err(refused) => {
-                // The first searched query of the batch of the found query's input record; past
-                // the batches searched, none (an earlier stop holds).
-                let query = refused.query.map_or(first.1, |item| {
-                    if item >= self.input_done {
-                        return self.searched_done;
-                    }
-                    let batch = self.starts.partition_point(|&(input, _)| input <= item);
-                    self.starts[batch.saturating_sub(1)].1
-                });
-                self.stop_at_refused_find(query, refused.error);
-                refused.found
+        // The first searched query of the batch of the found query's input record; past the
+        // batches searched, none (an earlier stop holds).
+        let (starts, input_done, searched_done) =
+            (&self.starts, self.input_done, self.searched_done);
+        let stop_of = |refused: &RefusedFind| {
+            refused.query.map_or(first.1, |item| {
+                if item >= input_done {
+                    return searched_done;
+                }
+                let batch = starts.partition_point(|&(input, _)| input <= item);
+                starts[batch.saturating_sub(1)].1
+            })
+        };
+        // A walk of the formats `writers`: the finds and the later batch's stop where it refuses
+        // a find at a later batch; `Err` where it refuses one of the first batch.
+        let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
+                    _: crate::report::query_bioseq::FormatWalk|
+         -> anyhow::Result<(SubjectFinds, Option<(usize, anyhow::Error)>)> {
+            match SubjectFinds::resolve(
+                scope,
+                scopes.of_query(first.1),
+                scopes.read_items(),
+                parsed.iter().enumerate().filter_map(|(index, subject)| {
+                    Some((u32::try_from(index).ok()?, subject.as_deref()?))
+                }),
+                &record,
+                writers,
+                program,
+            ) {
+                Ok(finds) => Ok((finds, None)),
+                Err(refused) => match stop_of(&refused) {
+                    query if query == first.1 => Err(refused.error),
+                    query => Ok((refused.found, Some((query, refused.error)))),
+                },
             }
         };
+        let (finds, stop) = match crate::report::query_bioseq::per_format(writers, refusals, walk) {
+            Ok(resolved) => resolved,
+            // A format that fails the call: the run stops at its first batch, as its own run.
+            Err(error) => (SubjectFinds::default(), Some((first.1, error))),
+        };
+        if let Some((query, error)) = stop {
+            self.stop_at_refused_find(query, error);
+        }
         // No batch is reported before the stop: no find is read.
         (!finds.finds().is_empty() && !self.starts.is_empty()).then_some(finds)
     }

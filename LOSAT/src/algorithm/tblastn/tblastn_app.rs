@@ -1829,7 +1829,7 @@ fn resolve_subject_finds(
     args: &TblastnArgs,
     subjects: &[FastaRecord],
     input: &[FastaRecord],
-    outputs: &ReportOutputs<'_>,
+    outputs: &mut ReportOutputs<'_>,
     batches: &mut QueryBatches,
 ) -> Option<SubjectFound> {
     let scope = args.id_scope.as_deref().filter(|scope| scope.differs())?;
@@ -1842,7 +1842,13 @@ fn resolve_subject_finds(
             .map(|record| (record.believed(), record.title.as_slice())),
         args.show_gis,
     );
-    let finds = batches.resolve_run_finds(scope, &parsed, input, &writers, "TBLASTN")?;
+    let finds = batches.resolve_run_finds(
+        scope,
+        &parsed,
+        input,
+        (&writers, &mut outputs.formats[..]),
+        "TBLASTN",
+    )?;
     Some(SubjectFound { finds, parsed })
 }
 

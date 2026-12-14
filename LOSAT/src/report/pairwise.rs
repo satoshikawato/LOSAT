@@ -4071,7 +4071,9 @@ fn section_hsps(
 /// reports read alike (`blastp_section_aborts`, `blastp_section_frees`, BLASTN's
 /// `section_aborts` of `blastn_section_hsps`, and the translated sections'
 /// `anchored_section_stop`); `loads`: the loads of the writer's call (`HitLoads::anchored_row_in`
-/// in the scope of the section's query).
+/// in the scope of the section's query). The subjects that the scope finds as one query Bioseq
+/// (the section's own query or another) have one row, the first aligned one's, as a holder's
+/// copies do.
 #[allow(clippy::too_many_arguments)]
 fn section_hsps_of(
     mut hsps: super::query_anchored::Hsps,
@@ -4093,19 +4095,25 @@ fn section_hsps_of(
     let aligned = group.aligned(num_alignments);
     // The records that the report of the section's query writes (a found query's, or a
     // holder's where its batch's scope gives one, line DBID hlb), and the loads of that scope.
+    let q_idx = group_query(group);
     let shown = if found.is_empty() {
         std::borrow::Cow::Borrowed(parsed)
     } else {
-        found.parsed_of(parsed, group_query(group))
+        found.parsed_of(parsed, q_idx)
     };
-    let loads = loads.map(|loads| (loads, group_query(group)));
+    let loads = loads.map(|loads| (loads, q_idx));
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
+    // The first aligned subject of each query Bioseq that NCBI's scope finds in subjects' places
+    // (by its Seq-ids, `ParsedSubject::record_bioseq_ids`): `x_IdentifyAlnMixSeq` keys a row's
+    // `CAlnMixSeq` by its Bioseq handle, so every subject found as one query is that one
+    // sequence, its `m_SeqId` the first's (line RG-KB item X7-3 PR-D review D6b MEDIUM-1). Empty,
+    // and asked one test per subject, where the scope finds none (`FoundRecords::record`).
+    let mut found_rows: rustc_hash::FxHashMap<&[crate::seqid::ParsedSeqId], u32> =
+        rustc_hash::FxHashMap::default();
     for &s_idx in aligned {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
         if finds_no_bioseq(&shown, s_idx) {
             continue;
-        }
-        if is_query(s_idx) {
-            hsps.set_query_bioseq(s_idx);
         }
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
         // The row of the subject whose Bioseq this one's loads give, in the section.
@@ -4115,7 +4123,17 @@ fn section_hsps_of(
             ),
             "a subject whose row LOSAT does not name is refused before the report"
         );
-        let row = anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx);
+        let row = match found
+            .record(q_idx, s_idx)
+            .and_then(|record| record.record_bioseq_ids())
+        {
+            Some(ids) => *found_rows.entry(ids).or_insert(s_idx),
+            None => anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx),
+        };
+        // The query's own Bioseq is one sequence too, whichever subjects are found as it.
+        if is_query(s_idx) {
+            hsps.set_query_bioseq(row);
+        }
         for (hit, &hsp) in group.subject_hits[&s_idx]
             .iter()
             .zip(&group.subject_hit_indices[&s_idx])
@@ -4655,7 +4673,9 @@ pub(crate) fn section_aborts(
     Ok(stop == Some(super::query_anchored::MergeStop::Aborts))
 }
 
-/// `section_aborts`'s section, where NCBI BLAST+'s merge stops (`query_anchored::merge_stop`).
+/// `section_aborts`'s section, where NCBI BLAST+'s merge stops (`query_anchored::merge_stop`):
+/// `None` without a merge where it aligns no subject that `merged` names (the query's own Bioseq,
+/// or one found of the other molecule, `anchored_section_stop`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn section_merge_stop(
     view: PairwiseView,
@@ -4665,7 +4685,7 @@ pub(crate) fn section_merge_stop(
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    is_query: impl Fn(u32) -> bool,
+    merged: impl Fn(u32) -> bool,
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
 ) -> io::Result<Option<super::query_anchored::MergeStop>> {
     if view == PairwiseView::Pairwise {
@@ -4683,7 +4703,7 @@ pub(crate) fn section_merge_stop(
     if !group
         .aligned(num_alignments)
         .iter()
-        .any(|&s_idx| is_query(s_idx))
+        .any(|&s_idx| merged(s_idx))
     {
         return Ok(None);
     }
@@ -4699,6 +4719,14 @@ pub(crate) enum SectionRows {
     Blastx,
     Tblastn,
     Tblastx { query_length: usize },
+}
+
+impl SectionRows {
+    /// Whether the program's subjects are proteins (BLASTX's and RPSTBLASTN's), the molecule of
+    /// their Dense-seg rows.
+    fn subjects_protein(self) -> bool {
+        self == SectionRows::Blastx
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
@@ -4730,6 +4758,15 @@ pub(crate) fn anchored_section_stop(
     is_query: impl Fn(u32) -> bool + Copy,
     found: super::query_anchored::FoundMolecules<'_>,
 ) -> io::Result<Option<super::query_anchored::MergeStop>> {
+    // A subject whose found Bioseq is of the other molecule than the program's subjects mixes the
+    // widths of the merge as the query's own Bioseq can end it (`query_anchored::merge_stop`).
+    let merged = |s_idx: u32| {
+        is_query(s_idx)
+            || found
+                .subjects
+                .and_then(|proteins| proteins.get(s_idx as usize))
+                .is_some_and(|&protein| protein != rows.subjects_protein())
+    };
     let found = |mut hsps: super::query_anchored::Hsps| {
         hsps.set_found(found);
         hsps
@@ -4742,7 +4779,7 @@ pub(crate) fn anchored_section_stop(
         hits,
         subject_titles,
         parsed,
-        is_query,
+        merged,
         |group| {
             let parsed = (parsed, records, None);
             found(match rows {
@@ -6068,6 +6105,8 @@ pub(crate) struct AnchoredFinds<'a> {
     finds: ReportedFinds<'a>,
     /// The molecules of the found Bioseqs by query and rank; empty where `found` is.
     proteins: Vec<Vec<bool>>,
+    /// Whether the program's subjects are proteins (the molecule of a rank without a find).
+    subject_protein: bool,
 }
 
 impl<'a> AnchoredFinds<'a> {
@@ -6093,6 +6132,7 @@ impl<'a> AnchoredFinds<'a> {
             found,
             finds,
             proteins,
+            subject_protein,
         }
     }
 
@@ -6131,6 +6171,19 @@ impl<'a> AnchoredFinds<'a> {
         self.proteins.get(q_idx).is_some_and(|proteins| {
             (0..proteins.len()).any(|rank| self.is_query(q_idx, rank as u32))
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
+    /// Whether the scope of query `q_idx` finds a Bioseq of the other molecule than the program's
+    /// subjects for some reported sequence (a protein query as a TBLASTN subject, a nucleotide
+    /// one as a BLASTX or RPSTBLASTN subject): `CAlnMix` reads that row at the width of its
+    /// Bioseq's molecule (`m_IsAA`), not of its Dense-seg's, so its section's merge mixes the
+    /// widths as a PSSM query of the molecule other does (`query_anchored::aln_mix` module doc)
+    /// and can end where NCBI has no checkable result ([`Self::refuse_aborts`]).
+    pub(crate) fn has_other_molecule_find(&self, q_idx: usize) -> bool {
+        self.proteins
+            .get(q_idx)
+            .is_some_and(|proteins| proteins.iter().any(|&p| p != self.subject_protein))
     }
 
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:304-305
@@ -6209,7 +6262,7 @@ impl<'a> AnchoredFinds<'a> {
         program: &str,
     ) -> anyhow::Result<()> {
         for q_idx in 0..self.proteins.len() {
-            if !self.has_own_find(q_idx) {
+            if !self.has_own_find(q_idx) && !self.has_other_molecule_find(q_idx) {
                 continue;
             }
             let stop = anchored_section_stop(

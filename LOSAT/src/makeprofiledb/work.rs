@@ -11,14 +11,13 @@ use crate::ncbi_app::files::{self, Cin, OutputDevice};
 use crate::ncbi_app::Diag;
 use crate::report::serial::asn_types::{Post, ReadError};
 use crate::report::serial::pssm::{PssmWithParameters, SeqData, SeqEntry};
+use crate::seqdb::alias::in_one_folder;
 use crate::seqdb::SearchPath;
 use crate::seqid::{BlastDefline, DeflineSet};
 use crate::utils::os_bytes::{path_from_bytes, path_of_bytes};
 use crate::writedb::alias_file::{self, AliasError, FilterType, CLOCK_ERROR};
 use crate::writedb::bioseq::{self, Bioseq, ParsedIds};
-use crate::writedb::build_db::{
-    blast_db_files, create_directories, delete_blast_db, remove_blast_db,
-};
+use crate::writedb::build_db::{blast_db_files, create_directories, remove_blast_db};
 use crate::writedb::convert::{iupacna_high_byte, short_nucleotide_data, ShortNucleotideData};
 use crate::writedb::cout::{cout, Cout};
 use crate::writedb::deflines::{bioseq_deflines, first_org_taxid, BioseqDeflinesError};
@@ -628,22 +627,27 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
 // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
-// NCBI's `DeleteBlastDb` looks for the name along the whole search path, whose first directory is
-// the working directory (when `GetCwd` reads it). LOSAT looks in the same directories in the same
-// order, the working directory first and then those beyond it, and for a relative name removes only
-// what the working directory holds: a database found beyond it (`BLASTDB`, the registry's entry,
-// or every directory in a working directory that `GetCwd` does not read) is kept, and the files that
-// NCBI's removal takes of it are absent to the run's later look-ups of the name, as they are to
-// NCBI's run (`create_alias_file`'s open: in a working directory of 4095 bytes or more NCBI's run
-// then fails, "BLASTDB alias file creation failed").
+// NCBI's `DeleteBlastDb` finds the name along the whole search path (the working directory when
+// `GetCwd` reads it, `BLASTDB`, the registry's `[BLAST] BLASTDB`), as LOSAT does, and removes
+// the database it finds, writing the line when it removed a file. A database found in the
+// output's own folder (the folder of `-out` as given: the working directory for `db`, `b` for
+// `b/db`, the named one for a rooted name; also where a directory of `BLASTDB` is that folder)
+// LOSAT removes as NCBI does. Of a database found elsewhere, a folder of `BLASTDB` or of the
+// registry's entry that the command line did not name, LOSAT removes only the files in the
+// output's folder (volumes that its alias file names there, which NCBI removes too) and keeps
+// the others; the line is written when a file was removed, as NCBI writes it. The files kept are
+// absent to the run's later look-ups of the name, as they are to NCBI's run
+// (`create_alias_file`'s open); none of them is a file the run writes, which are all in the
+// output's folder.
 /// `s_DeleteMakeprofileDb`: the RPS files of a database of the name (each extension of the
 /// single volume, else of the volumes `.00`, `.01`, ... while they are removed), then the
-/// database itself (`DeleteBlastDb`: `delete_blast_db`, along the search path of `settings`'
-/// registry entry `[BLAST] BLASTDB`), whose relative name LOSAT removes only where the working
-/// directory holds it ([`SearchPath::profile_removal_takes_whole_path`]). Whether the database
-/// was removed, and the search path of the run's later look-ups of the name: NCBI's, without the
-/// files of the database kept ([`SearchPath::without_files`]).
+/// database itself (`DeleteBlastDb`: `blast_db_files` and `remove_blast_db`, along the search
+/// path of `settings`' registry entry `[BLAST] BLASTDB`), without the files of a database found
+/// outside the output's folder that lie outside it. Whether a file was removed, and the search
+/// path of the run's later look-ups of the name: NCBI's, without the files kept
+/// ([`SearchPath::without_files`]).
 fn delete_makeprofile_db(
     name: &[u8],
     settings: &ApplicationSettings,
@@ -663,21 +667,35 @@ fn delete_makeprofile_db(
             }
         }
     }
-    let registry = settings.blastdb.as_deref();
-    let whole_path = || SearchPath::from_environment(registry);
-    if SearchPath::profile_removal_takes_whole_path(name) {
-        return Ok((delete_blast_db(name, true, &whole_path)?, whole_path()));
-    }
-    let in_cwd = blast_db_files(name, true, &SearchPath::current_dir)?;
-    let kept = match in_cwd {
-        Some(_) => Vec::new(),
-        None => blast_db_files(name, true, &|| {
-            SearchPath::beyond_working_directory(registry)
-        })?
-        .unwrap_or_default(),
+    let whole_path = || SearchPath::from_environment(settings.blastdb.as_deref());
+    let found = blast_db_files(name, true, &whole_path).map_err(|error| match error {
+        // N-new-1 of #2082's review: a database that LOSAT cannot list stops the run before
+        // anything of it is removed; one found outside the output's folder is not this run's
+        // to remove, so the refusal says where it is.
+        WriteDbError::Other(text)
+            if ![".pal", ".pin"]
+                .iter()
+                .any(|extension| named(extension.to_string()).is_file()) =>
+        {
+            WriteDbError::Other(format!(
+                "{text} (it is in a folder of BLASTDB or of the registry's [BLAST] BLASTDB: \
+                 building under another name leaves it as it is)"
+            ))
+        }
+        error => error,
+    })?;
+    let (removed, kept) = match found {
+        Some((found, files)) if !in_one_folder(&found, name) => {
+            let (removed, kept): (Vec<_>, Vec<_>) = files
+                .into_iter()
+                .partition(|file| in_one_folder(file, name));
+            (removed, kept)
+        }
+        Some((_, files)) => (files, Vec::new()),
+        None => (Vec::new(), Vec::new()),
     };
-    let removed = remove_blast_db(name, true, in_cwd.as_deref().unwrap_or_default());
-    Ok((removed, whole_path().without_files(&kept)))
+    let deleted = remove_blast_db(name, true, &removed);
+    Ok((deleted, whole_path().without_files(&kept)))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:585-600

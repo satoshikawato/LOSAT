@@ -1890,24 +1890,45 @@ fn the_lmdb_name_is_joined_to_the_volume_s_directory_as_ncbi_joins_it() {
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:284-295
-/// makeprofiledb's removal takes the database that NCBI's whole search path finds only for a
-/// rooted output name (`SearchPath::profile_removal_takes_whole_path`), one that
-/// `SeqDB_CombinePath` takes alone in every directory of the path: with its delimiters fixed
-/// (`/` and `\` alike), a name from the root, and on Windows a disk with a root (`C:\x\db`,
-/// `C:/x/db`). Any other name (`C:db`, a disk without a root, included) is looked for in the
-/// working directory first, and a database of it found beyond is kept.
+/// makeprofiledb's removal splits the files of a database found outside the output's folder by
+/// folder (`in_one_folder`): every spelling of one folder is that folder (`.` inside it, a `..`
+/// back into it, and on Unix a symbolic link to it), another folder is not, and a folder that
+/// does not exist is none.
 #[test]
-fn profile_removal_takes_the_whole_path_for_a_rooted_name_only() {
-    let whole = |name: &str| super::SearchPath::profile_removal_takes_whole_path(name.as_bytes());
-    for name in ["/x/db", r"\x\db", "/db"] {
-        assert!(whole(name), "{name}");
+fn in_one_folder_takes_every_spelling_of_the_folder() {
+    let dir = crate::utils::test_dir::TempDir::unique("losat-2082-folders");
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let text = |path: std::path::PathBuf| path.into_os_string().into_string().unwrap();
+    let out = text(a.join("db"));
+    for same in [
+        a.join("db.00.pin"),
+        a.join(".").join("db.pal"),
+        b.join("..").join("a").join("x"),
+    ] {
+        assert!(
+            super::in_one_folder(text(same.clone()).as_bytes(), out.as_bytes()),
+            "{same:?}"
+        );
     }
-    for name in ["db", "b/db", r"b\db", "./db", "../db", "C:db"] {
-        assert!(!whole(name), "{name}");
+    for other in [
+        b.join("db.pal"),
+        dir.join("db.pal"),
+        dir.join("c").join("db"),
+    ] {
+        assert!(
+            !super::in_one_folder(text(other.clone()).as_bytes(), out.as_bytes()),
+            "{other:?}"
+        );
     }
-    for name in [r"C:\x\db", "C:/x/db", r"c:\db"] {
-        assert_eq!(whole(name), cfg!(windows), "{name}");
+    #[cfg(unix)]
+    {
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&a, &link).unwrap();
+        assert!(super::in_one_folder(
+            text(link.join("db.pal")).as_bytes(),
+            out.as_bytes()
+        ));
     }
 }

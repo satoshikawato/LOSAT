@@ -443,29 +443,27 @@ pub(crate) fn delete_blast_db(
     is_protein: bool,
     search: &dyn Fn() -> SearchPath,
 ) -> Result<bool, WriteDbError> {
-    let files = blast_db_files(dbpath, is_protein, search)?;
-    Ok(remove_blast_db(
-        dbpath,
-        is_protein,
-        files.as_deref().unwrap_or_default(),
-    ))
+    let found = blast_db_files(dbpath, is_protein, search)?;
+    let files = found.map(|(_, files)| files).unwrap_or_default();
+    Ok(remove_blast_db(dbpath, is_protein, &files))
 }
 
-/// The files of the database `dbpath` found along the search path that `search` makes that
-/// `DeleteBlastDb` removes after the LMDB files of the name: each volume's files
-/// (`VOLUME_EXTENSIONS`, in NCBI's order), then the alias files. `None` where the path does
-/// not hold the name; no file where the name does not resolve (NCBI's ignored exception).
+/// The database `dbpath` found along the search path that `search` makes, as `DeleteBlastDb`
+/// finds it: where the name was found (`find_volume_paths`) and the files that it removes after
+/// the LMDB files of the name, each volume's files (`VOLUME_EXTENSIONS`, in NCBI's order), then
+/// the alias files. `None` where the path does not hold the name, and where the name does not
+/// resolve (NCBI's ignored exception: no file of it is removed).
 pub(crate) fn blast_db_files(
     dbpath: &[u8],
     is_protein: bool,
     search: &dyn Fn() -> SearchPath,
-) -> Result<Option<Vec<Vec<u8>>>, WriteDbError> {
+) -> Result<Option<(Vec<u8>, Vec<Vec<u8>>)>, WriteDbError> {
     let (letter, seqtype) = if is_protein {
         ('p', SeqType::Protein)
     } else {
         ('n', SeqType::Nucleotide)
     };
-    let (db_files, alias_files) =
+    let (found, db_files, alias_files) =
         match crate::seqdb::alias::find_volume_paths(dbpath, seqtype, search) {
             Ok(Some(found)) => found,
             Ok(None) => return Ok(None),
@@ -477,7 +475,7 @@ pub(crate) fn blast_db_files(
                     String::from_utf8_lossy(dbpath)
                 )));
             }
-            Err(_) => (Vec::new(), Vec::new()),
+            Err(_) => return Ok(None),
         };
     let mut files =
         Vec::with_capacity(db_files.len() * VOLUME_EXTENSIONS.len() + alias_files.len());
@@ -489,7 +487,7 @@ pub(crate) fn blast_db_files(
         }
     }
     files.extend(alias_files);
-    Ok(Some(files))
+    Ok(Some((found, files)))
 }
 
 /// The removals of `DeleteBlastDb` of the database `dbpath`: the LMDB files of the name, then

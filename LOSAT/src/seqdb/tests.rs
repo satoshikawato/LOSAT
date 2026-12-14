@@ -2316,7 +2316,7 @@ fn one_name_is_not_a_list() {
         assert!(SeqDb::open(&path, SeqType::Protein).is_err(), "{name}");
         let db = SeqDb::open_one_name(&path, SeqType::Protein).unwrap();
         assert_eq!(db.num_seqs(), 10, "{name}");
-        let (volumes, alias_files) = super::alias::find_volume_paths(
+        let (_, volumes, alias_files) = super::alias::find_volume_paths(
             path.as_bytes(),
             SeqType::Protein,
             &SearchPath::current_dir,
@@ -2368,7 +2368,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         [path(&here, "db.00"), path(&sub, "db.01")].map(String::into_bytes)
     );
 
-    let (volumes, alias_files) = super::alias::find_volume_paths(
+    let (_, volumes, alias_files) = super::alias::find_volume_paths(
         name.as_bytes(),
         SeqType::Protein,
         &SearchPath::current_dir,

@@ -20,10 +20,11 @@
 //! is and looks nowhere else (`losat makeblastdb`).
 
 use std::collections::VecDeque;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 
 use crate::utils::os_bytes::{os_str_bytes, path_bytes, path_from_bytes, path_of_bytes};
+use crate::utils::same_file::{folder_identity, FolderIdentity};
 
 use super::file::DbFile;
 use super::id_list::{AliasIdList, IdListKind, PackedStrings, SeqIdSlice};
@@ -436,23 +437,34 @@ pub struct SearchPath {
     /// Files on disk that every look-up along this path takes for absent
     /// ([`Self::without_files`]), each as its directory entry ([`entry_id`]); empty except on
     /// the path of makeprofiledb's look-ups after its removal.
-    absent: Vec<PathBuf>,
+    absent: Vec<EntryId>,
 }
 
-/// The directory entry that `path` names: its folder, with symbolic links followed, joined with
-/// its name, so that two spellings of one file compare equal (the entry, not a link's target, as
-/// `CDirEntry::Remove` removes a link). A folder that the system cannot resolve (a relative one
-/// in a working directory of 4096 bytes or more, where `realpath` cannot read it) is kept as it is
-/// written: the look-ups of a run join the same directories of its search path with the same
-/// names. `None` where `path` names no entry of a folder.
-fn entry_id(path: &Path) -> Option<PathBuf> {
-    let name = path.file_name()?;
-    let folder = match path.parent() {
+/// A directory entry as every name of it gives it ([`entry_id`]).
+type EntryId = (FolderIdentity, OsString);
+
+/// The folder that holds the entry `path`: its parent, the working directory for a bare name.
+fn folder_of(path: &Path) -> &Path {
+    match path.parent() {
         Some(folder) if !folder.as_os_str().is_empty() => folder,
         _ => Path::new("."),
-    };
-    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    Some(folder.join(name))
+    }
+}
+
+/// The directory entry that `path` names: its folder's identity (`folder_identity`, through
+/// symbolic links) and its name, so that every spelling of one file compares equal (the entry,
+/// not a link's target, as `CDirEntry::Remove` removes a link). `None` where `path` names no
+/// entry of a folder that can be read.
+fn entry_id(path: &Path) -> Option<EntryId> {
+    let name = path.file_name()?;
+    Some((folder_identity(folder_of(path))?, name.to_os_string()))
+}
+
+/// Whether the files `a` and `b` are entries of one folder, however each path spells it
+/// ([`entry_id`]'s folder identity); `false` where a folder cannot be read.
+pub(crate) fn in_one_folder(a: &[u8], b: &[u8]) -> bool {
+    let folder = |file: &[u8]| folder_identity(folder_of(&path_of_bytes(file)));
+    folder(a).zip(folder(b)).is_some_and(|(a, b)| a == b)
 }
 
 /// The working directory as `CDir::GetCwd` gives it: empty where it cannot be read, also for one
@@ -512,38 +524,18 @@ impl SearchPath {
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
     // `s_DeleteMakeprofileDb` hands `-out` as given to `DeleteBlastDb`, whose
-    // `CSeqDB::FindVolumePaths` looks a relative name up along the whole search path
-    // (`from_environment`): with no database of the name in the working directory, NCBI 2.17.0
-    // removes the volume files of one in a directory of `BLASTDB` or of the registry's
-    // `[BLAST] BLASTDB`, a folder the command line did not name (of a profile database there it
-    // leaves the RPS files, and of a version 5 database the LMDB files, which then no longer open),
-    // and writes "Deleted existing BLAST database with identical name.". LOSAT removes what the
-    // working directory holds and keeps such a database (`delete_makeprofile_db`). A rooted name is
-    // itself on every directory of the path (`SeqDB_CombinePath`), so it keeps NCBI's whole path:
-    // the database the command line names is removed as NCBI removes it, also where `GetCwd` does
-    // not read the working directory.
-    /// Whether makeprofiledb's removal of the database it replaces takes the database of the
-    /// output name `name` that NCBI's whole search path finds ([`Self::from_environment`]): a
-    /// rooted name (fixed delimiters: `/x/db`, and on Windows `C:\x\db`, `C:/x/db`, `\x\db`), whose
-    /// database the command line names; else (`db`, `b/db`, and on Windows `C:db`) only the one
-    /// that the working directory holds ([`Self::current_dir`]).
-    pub(crate) fn profile_removal_takes_whole_path(name: &[u8]) -> bool {
-        is_rooted(&fix_delimiters(name))
-    }
-
-    /// The search path of [`Self::from_environment`] without its working directory: the
-    /// directories of `BLASTDB` and of `registry`, which that path tries after the working
-    /// directory. A name is looked for along it where the working directory does not hold it.
-    pub(crate) fn beyond_working_directory(registry: Option<&[u8]>) -> Self {
-        let blastdb = std::env::var_os("BLASTDB");
-        Self::new(Path::new(""), blastdb.as_deref(), registry)
-    }
-
+    // `CSeqDB::FindVolumePaths` looks a relative name up along the whole search path: where the
+    // working directory does not hold the name, NCBI 2.17.0 removes the volume and alias files of
+    // a database of it in a directory of `BLASTDB` or of the registry's `[BLAST] BLASTDB`, a
+    // folder the command line did not name. LOSAT keeps the files of such a database that lie
+    // outside the output's folder (`delete_makeprofile_db`), and the run's later look-ups take
+    // them for absent, as NCBI's run does.
     /// This search path with the files `files` taken for absent by every look-up along it (the
     /// name in each directory, the volumes and alias files that an alias file names, the local
     /// copy): the files that NCBI's removal before makeprofiledb's build takes and LOSAT keeps,
     /// for the run's later look-ups of its output name (`delete_makeprofile_db`). A name that is
-    /// not on disk is left out.
+    /// not on disk is left out. None of them is a file the run writes: those are in the output's
+    /// own folder, whose files the removal takes as NCBI's does.
     pub(crate) fn without_files(mut self, files: &[Vec<u8>]) -> Self {
         self.absent = files
             .iter()
@@ -1835,24 +1827,27 @@ pub(super) fn resolve_one_name_as(
     local_copy: LocalCopy<'_>,
     search: &dyn Fn() -> SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
-    resolve_one_found(db_base, report_name, seqtype, local_copy, search)?.map_err(|made| {
-        not_found(
-            seqtype,
-            &fix_delimiters(report_name),
-            &made.unwrap_or_else(search),
-        )
-    })
+    resolve_one_found(db_base, report_name, seqtype, local_copy, search)?
+        .map(|(_, tree)| tree)
+        .map_err(|made| {
+            not_found(
+                seqtype,
+                &fix_delimiters(report_name),
+                &made.unwrap_or_else(search),
+            )
+        })
 }
 
 /// [`resolve_one_name_as`] without NCBI's message of a database that is not there:
-/// `Ok(Err(made))`, `made` the search path if the lookup made it ([`SearchPath::find_db`]).
+/// `Ok(Err(made))`, `made` the search path if the lookup made it ([`SearchPath::find_db`]); the
+/// tree with the path where the name was found (`find_db`'s answer) where it is there.
 fn resolve_one_found(
     db_base: &[u8],
     report_name: &[u8],
     seqtype: SeqType,
     local_copy: LocalCopy<'_>,
     search: &dyn Fn() -> SearchPath,
-) -> Result<Result<AliasTree, Option<SearchPath>>, SeqDbError> {
+) -> Result<Result<(Vec<u8>, AliasTree), Option<SearchPath>>, SeqDbError> {
     // The working directory is read once: the local copy's directory, which also says whether
     // `GetCwd` reads it when `find_db` asks (a rooted name that is there); without a local copy
     // in the working directory it is read only then.
@@ -1883,7 +1878,7 @@ fn resolve_one_found(
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).
     resolver.expand(&mut root, b"", b"-", std::slice::from_ref(&db_base), true)?;
-    Ok(Ok(volumes_in_order(root)))
+    Ok(Ok((db_base, volumes_in_order(root))))
 }
 
 /// Calls `visit` with the kind of each id list of the alias files of the tree `node`
@@ -1914,11 +1909,11 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 // registry's `[BLAST] BLASTDB`), as `output_db_read_paths` does: `search` makes that path
 // (`SearchPath::from_environment`). In a working directory that `GetCwd` does not read (4095
 // bytes or more) a relative name is found in a directory of `BLASTDB` or the registry's entry,
-// and that database is the one removed. makeprofiledb's removal looks for a relative name in
-// the working directory, then beyond it, and keeps what it finds beyond it
-// (`delete_makeprofile_db`, PD-LOSAT-NCBI-DEFECTS exception #2082). A database that is not there
-// is NCBI's exception, which
-// the caller (`DeleteBlastDb`) ignores: no message is made for it (`resolve_one_found`).
+// and that database is the one removed. makeprofiledb's removal keeps the files of a database
+// found outside the output's folder that lie outside that folder (`delete_makeprofile_db`,
+// PD-LOSAT-NCBI-DEFECTS exception #2082), so it is told where the name was found. A database
+// that is not there is NCBI's exception, which the caller (`DeleteBlastDb`) ignores: no message
+// is made for it (`resolve_one_found`).
 //
 // The only caller is the removal of an existing database before a build
 // (`DeleteBlastDb`), and for that use LOSAT departs from NCBI on purpose in
@@ -1934,8 +1929,9 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //   `sub/db.pal` removes the files `./db.00.*` of the current directory when
 //   they exist, although they are not the files of `sub/db`. The files to
 //   remove are those the alias file sits beside.
-/// The files of the one database `db_base` for its removal: its volumes
-/// (paths without extension, in NCBI's order) and the paths of the alias
+/// The files of the one database `db_base` for its removal: where the name was found (the
+/// directory of the search path joined with it, without the extension of its alias or index
+/// file), its volumes (paths without extension, in NCBI's order) and the paths of the alias
 /// files that name them (`CSeqDB::FindVolumePaths` with `dbname`, `seqtype`, `paths` and
 /// `alias_paths`, with the two differences above), `db_base` found in the directories of the
 /// search path that `search` makes; `None` where the search path does not hold it.
@@ -1943,14 +1939,23 @@ pub(crate) fn find_volume_paths(
     db_base: &[u8],
     seqtype: SeqType,
     search: &dyn Fn() -> SearchPath,
-) -> Result<Option<(Vec<Vec<u8>>, Vec<Vec<u8>>)>, SeqDbError> {
-    let Ok(tree) = resolve_one_found(db_base, db_base, seqtype, LocalCopy::No, search)? else {
+) -> Result<Option<VolumePaths>, SeqDbError> {
+    let Ok((found, tree)) = resolve_one_found(db_base, db_base, seqtype, LocalCopy::No, search)?
+    else {
         return Ok(None);
     };
     let mut alias_files = std::collections::BTreeSet::new();
     collect_alias_files(&tree.root, &mut alias_files);
-    Ok(Some((tree.volumes, alias_files.into_iter().collect())))
+    Ok(Some((
+        found,
+        tree.volumes,
+        alias_files.into_iter().collect(),
+    )))
 }
+
+/// What [`find_volume_paths`] finds of a database: where the name was found, its volumes and its
+/// alias files.
+pub(crate) type VolumePaths = (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>);
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1594
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1517-1532

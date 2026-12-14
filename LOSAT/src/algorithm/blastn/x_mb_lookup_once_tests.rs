@@ -372,12 +372,14 @@ impl Case {
 /// The prefault round of a fill of `v` (`hashtable` as filled in place) with
 /// LOSAT_X_MBLUTPREFAULT `prefault` and a first chunk of `first` positions, from its log of
 /// writes (`OnceStats::touch_log`): each wrote 0 over 0; the round ran once exactly when the
-/// switch is on and the first chunk has a position, however few, never otherwise; and the pages it wrote to are exactly the pages
+/// switch is on and the first chunk has at least `PREFAULT_MIN_WORDS_PER_PAGE` positions per
+/// 1,024 cells of `hashtable`, never otherwise; and the pages it wrote to are exactly the pages
 /// the first chunk wrote (`OnceStats::first_pages`), each once, when it ran. So it maps no page
 /// the fill does not write, and misses none of the first chunk's. Returns the number of pages
 /// touched.
 fn check_prefault(v: &[u32], stats: &OnceStats, first: usize, prefault: bool) -> usize {
-    let round = prefault && first > 0;
+    let per_page = PREFAULT_MIN_WORDS_PER_PAGE * (v.len() / 1024).max(1);
+    let round = prefault && first > 0 && first >= per_page;
     assert_eq!(stats.prefault_rounds, usize::from(round), "{stats:?}");
     assert_eq!(stats.touches, stats.touch_log.len());
     let mut touched = std::collections::BTreeSet::new();
@@ -864,10 +866,11 @@ fn chain_order_and_longest_chain() {
 }
 
 // LOSAT_X_MBLUTPREFAULT on pools of 2, 5 and 16 threads and off the pool: long repeats and
-// random letters at `lut_word_length` 8, 11 and 12, both `ascending_cells`, first chunks of
-// fewer and of more than 8 positions per 4 KiB page: the tables are the loop's with the round
-// and without it, the round runs on every first chunk and touches exactly its pages
-// (`check_prefault`), and nothing without the switch; some rounds touched thousands of pages.
+// random letters at `lut_word_length` 8, 11 and 12, both `ascending_cells`, first chunks on
+// both sides of `PREFAULT_MIN_WORDS_PER_PAGE` positions per page: the tables are the loop's
+// with the round and without it, the round touches exactly the first chunk's pages
+// (`check_prefault`) and nothing without the switch; some rounds touched thousands of pages,
+// and some fills ran without a round because their first chunk was too short.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -884,7 +887,7 @@ fn prefault_touches_the_first_chunks_pages_and_changes_no_table() {
             lut,
         ));
     }
-    let mut most = 0usize;
+    let (mut most, mut skipped) = (0usize, 0usize);
     for (i, (c, lut)) in cases.iter().enumerate() {
         let (reference, bts, chain) = c.reference(if *lut == 8 { 30_000 } else { 1_000_000 });
         let shape = (reference.hashtable.len(), bts);
@@ -917,18 +920,20 @@ fn prefault_touches_the_first_chunks_pages_and_changes_no_table() {
                         check_prefault(&b.hashtable, &stats, c.first_chunk(chunk), prefault);
                     if prefault {
                         most = most.max(pages);
+                        skipped += usize::from(stats.prefault_rounds == 0);
                     }
                 }
             }
         }
     }
     assert!(most > 4_000, "{most}");
+    assert!(skipped > 0);
 }
 
 // LOSAT_X_MB24: the read-once fill into 3-byte elements, newest first: random cases (`lut_word_length`
 // 4 to 12) off the pool with 1..8 parts and chunks of 7, 1000 positions and the default, then
 // long repeats and random letters at 11 and 12 on pools of 2, 5 and 16 threads (with
-// LOSAT_X_MBLUTPREFAULT and without; short and long first chunks): every element of
+// LOSAT_X_MBLUTPREFAULT and without; first chunks on both sides of the gate): every element of
 // the four arrays and the longest chain equal the loop's, and the round touches exactly the
 // pages of the words that the first chunk wrote (`check_prefault` on the words of the heads).
 #[cfg(all(
@@ -961,7 +966,7 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
             false,
         ));
     }
-    let mut most = 0usize;
+    let (mut most, mut skipped) = (0usize, 0usize);
     for (i, c) in cases.iter().enumerate() {
         let (reference, bts, chain) = c.reference(1_000_000);
         for threads in [2usize, 5, 16] {
@@ -978,7 +983,7 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
                     assert_built(&reference, chain, &b, &what);
                     if prefault {
                         most = most.max(pages);
-                        assert_eq!(stats.prefault_rounds, 1, "{what}");
+                        skipped += usize::from(stats.prefault_rounds == 0);
                     }
                     if threads >= 5 && c.positions() >= 40_000 {
                         assert!(stats.owners_with_values >= 2, "{what}: {stats:?}");
@@ -988,13 +993,14 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
         }
     }
     assert!(most > 4_000, "{most}");
+    assert!(skipped > 0);
 }
 
 // LOSAT_X_MBLUTPREFAULT with `hashtable` at element offsets 0, 4 (glibc's mapped blocks) and
 // 1,023 (a first page of one element) in its first page, at `lut_word_length` 11 and 12, on a
-// pool of 5 threads, with a first chunk of 8 positions per 1,024 cells and one of 4,096
-// positions (under 1 per page of a 4^12 table): the tables are the loop's, and the round runs
-// once and touches exactly the first chunk's pages, whatever the offset and the chunk.
+// pool of 5 threads, with a first chunk just at the gate (8 positions per 1,024 cells) and one
+// below it: the tables are the loop's, the round touches exactly the first chunk's pages, and it
+// runs on both sides of the gate as `prefault_gate` says, whatever the offset.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1017,7 +1023,8 @@ fn prefault_pages_do_not_depend_on_the_tables_offset() {
         let c = Case::one(q, lut + 4, lut, false);
         let (reference, bts, chain) = c.reference(1_000_000);
         let cells = reference.hashtable.len();
-        for chunk in [8 * (cells >> 10), 4_096] {
+        let gate = PREFAULT_MIN_WORDS_PER_PAGE * (cells >> 10);
+        for chunk in [gate, gate - 1] {
             for offset in [0usize, 4, 1023] {
                 let refs = c.refs();
                 let words = c.words(&refs);
@@ -1051,14 +1058,14 @@ fn prefault_pages_do_not_depend_on_the_tables_offset() {
                 let what = format!("lut {lut} chunk {chunk} offset {offset}");
                 let table = &cells_v[c0..c0 + cells];
                 check_prefault(table, &stats, c.first_chunk(chunk), true);
-                assert_eq!(stats.prefault_rounds, 1, "{what}");
+                assert_eq!(stats.prefault_rounds, usize::from(chunk == gate), "{what}");
                 rounds += stats.prefault_rounds;
                 b.hashtable = table.to_vec();
                 assert_built(&reference, chain, &b, &what);
             }
         }
     }
-    assert_eq!(rounds, 12);
+    assert_eq!(rounds, 6);
 }
 
 // The arena: each reader's region and row on lines of their own, the regions within

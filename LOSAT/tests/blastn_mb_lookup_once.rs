@@ -13,13 +13,14 @@
 //! That the bytes equal NCBI's is the business of the blastn fixtures.
 //!
 //! The prefault round of the read-once fill (`LOSAT_X_MBLUTPREFAULT`, in the strict set since
-//! 2026-10-19) runs on the first chunk of every fill of a fresh table, however few its positions:
-//! here megablast of LC738868 (306 kb, a table of 4^12 cells on 16,384 pages, 16,385 where the
-//! table starts inside a page) at 8 threads (chunks of 262,144 positions) and at 2 threads (65,536),
-//! counted by `prefault_rounds=` / `prefault_touches=` of `[TIMING] x_mb_lookup_once`; not with
-//! `LOSAT_X_MBLUTPREFAULT=0`; the report is the same either way. With `LOSAT_X_MB24` (the strict
-//! set, since 2026-10-26) the table's cells have 3 bytes: 12,289 pages (12,290 where it starts
-//! inside a page); `LOSAT_X_MB24=0` gives the 4-byte table.
+//! 2026-10-19) runs where the first chunk has at least 8 positions per 1,024 cells of the table:
+//! here megablast of LC738868 (306 kb, a table of 4^12 cells: at least 131,072 positions, on 16,384
+//! pages, 16,385 where the table starts inside a page) at 8 threads (chunks of 262,144 positions),
+//! counted by `prefault_rounds=` / `prefault_touches=` of `[TIMING] x_mb_lookup_once`; not at 2
+//! threads (65,536 positions), nor with `LOSAT_X_MBLUTPREFAULT=0`; the report is the same either
+//! way. With `LOSAT_X_MB24` (the strict set, since 2026-10-26) the table's cells have 3 bytes: 12,289
+//! pages (12,290 where it starts inside a page), at least 98,304 positions; `LOSAT_X_MB24=0` gives
+//! the 4-byte table.
 //!
 //! The fill as one broadcast (`LOSAT_X_MBONCEBAR`, in the strict set: on unless it is `0`) runs the
 //! read-once fill's phases as one `rayon::broadcast` whose threads pass a barrier between phases,
@@ -166,7 +167,7 @@ fn blastn_gives_the_same_report_and_reads_its_table_once() {
 }
 
 #[test]
-fn megablast_prefaults_the_table_in_every_fresh_fill() {
+fn megablast_prefaults_the_table_where_the_first_chunk_is_dense() {
     let (task, query) = ("megablast", "LC738868.fasta");
     let (reference, _, _log) = blastn(task, query, query, 8, &[OFF]);
     assert!(!reference.is_empty());
@@ -193,15 +194,10 @@ fn megablast_prefaults_the_table_in_every_fresh_fill() {
     assert_eq!(field(&stderr, ONCE, "fills="), fills, "{stderr}");
     assert_eq!(field(&stderr, ONCE, "prefault_rounds="), 0, "{stderr}");
     assert_eq!(field(&stderr, ONCE, "prefault_touches="), 0, "{stderr}");
-    // 2 threads: a first chunk of 65,536 positions, 4 per 1,024 of the 4^12 cells: the round runs
-    // too, on the pages of the first chunk (at most the 12,290 of the table of 3-byte cells).
+    // 2 threads: a first chunk of 65,536 positions, below 8 per 1,024 of the 4^12 cells.
     let (report, stderr, _log) = blastn(task, query, query, 2, &[TIMING]);
     assert!(report == reference, "the report differs at 2 threads");
-    let fills = field(&stderr, ONCE, "fills=");
-    assert!(fills > 0, "{stderr}");
-    assert_eq!(field(&stderr, ONCE, "prefault_rounds="), fills, "{stderr}");
-    let touches = field(&stderr, ONCE, "prefault_touches=");
-    assert!(touches > 0 && touches <= 12_290, "{stderr}");
+    assert_eq!(field(&stderr, ONCE, "prefault_rounds="), 0, "{stderr}");
 }
 
 /// LOSAT_X_MBONCEBAR for one search: the report of `=0` at 4 threads, the same by default and with

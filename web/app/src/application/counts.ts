@@ -265,7 +265,14 @@ export class CountsLoader {
     if (this.state.get().load?.taxid === taxid) this.cancel();
     const deletion = this.deleteCopy(taxid);
     this.deleting.set(taxid, deletion);
-    this.update({ deleting: this.deletingWith(taxid, true) });
+    // The press marks the ID and takes away what the line said of an earlier Delete of it (why it was refused, or that it
+    // failed) in one change, so that "Deleting the saved counts…" never stands beside it; this Delete tells its own.
+    const { refusal, note } = this.state.get();
+    this.update({
+      deleting: this.deletingWith(taxid, true),
+      ...(refusal?.taxid === taxid ? { refusal: undefined } : {}),
+      ...(note?.taxid === taxid ? { note: undefined } : {}),
+    });
     let told: Pick<CountsState, 'refusal' | 'note'> = {};
     try {
       told = await deletion;
@@ -412,7 +419,6 @@ export class CountsLoader {
     this.nextTaxidRead(taxid);
     this.deps.draft.setCounts(taxid, undefined);
     this.holdInTab(taxid, false);
-    if (this.state.get().refusal?.taxid === taxid) this.update({ refusal: undefined });
     try {
       await this.deps.store.deleteCounts(taxid);
     } catch (error) {

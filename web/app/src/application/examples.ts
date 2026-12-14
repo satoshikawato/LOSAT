@@ -154,7 +154,9 @@ export class ExampleLoader {
     this.deps.draft.dropExample(id);
     const deletion = this.deleteCopy(id);
     this.deleting.set(id, deletion);
-    this.update({ deleting: this.deletingWith(id, true) });
+    // The press marks the set and takes away its note (an earlier Delete that failed, a save to a folder) in one change,
+    // so that "Deleting the saved copy…" never stands beside it; this Delete tells its own.
+    this.update({ deleting: this.deletingWith(id, true), ...(this.state.get().note?.id === id ? { note: undefined } : {}) });
     let told: Pick<ExamplesState, 'note'> = {};
     try {
       told = await deletion;

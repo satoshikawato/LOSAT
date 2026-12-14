@@ -556,7 +556,7 @@ describe('ExampleLoader', () => {
     expect(examples.state.get().saved['refseq-16s-bacteria']).toMatchObject({ bytes: SET_16S.length });
   });
 
-  it('a Delete that fails ends the mark in the change that tells why', async () => {
+  it('a Delete that fails ends the mark in the change that tells why; pressed again, the note goes in the change that marks it', async () => {
     const { examples, store, settle } = setup();
     examples.load('refseq-16s-bacteria');
     await settle();
@@ -569,6 +569,10 @@ describe('ExampleLoader', () => {
     const text = 'The saved copy could not be removed: the entry is held';
     expect(seen).toEqual([{ deleting: { 'refseq-16s-bacteria': true } }, { deleting: {}, note: { id: 'refseq-16s-bacteria', text } }]);
     expect(examples.state.get().saved['refseq-16s-bacteria']).toMatchObject({ bytes: SET_16S.length });
+    // "Deleting the saved copy…" never stands beside the note of the Delete before (round 4 of #2023).
+    seen.length = 0;
+    await examples.delete('refseq-16s-bacteria');
+    expect(seen).toEqual([{ deleting: { 'refseq-16s-bacteria': true } }, { deleting: {}, note: { id: 'refseq-16s-bacteria', text } }]);
   });
 
   it('Delete removes the saved copy and the subject source made from it', async () => {

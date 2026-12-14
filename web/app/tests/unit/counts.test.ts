@@ -1425,6 +1425,12 @@ describe('CountsLoader', () => {
     expect(seen[seen.length - 1]).toEqual({ deleting: false, refusal: true });
     expect(seen.filter((state) => state.deleting && state.refusal)).toEqual([]);
     expect(loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+    // Pressed again while the run still reads it: the refusal of before goes in the change that marks the ID.
+    seen.length = 0;
+    await loader.delete(562);
+    expect(seen[0]).toEqual({ deleting: true, refusal: false });
+    expect(seen.filter((state) => state.deleting && state.refusal)).toEqual([]);
+    expect(seen[seen.length - 1]).toEqual({ deleting: false, refusal: true });
   });
 
   it('keeps the copy and says why when the storage cannot remove it, and the ID can be used again (no wait on itself)', async () => {
@@ -1438,6 +1444,14 @@ describe('CountsLoader', () => {
     await loader.idle();
     expect(loader.state.get().note).toEqual({ taxid: 562, text: 'The saved counts could not be removed: the entry is held' });
     expect(loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+    // Pressed again, the note of the failed Delete goes in the change that marks the ID: "Deleting the saved counts…"
+    // never stands beside it (round 4 of #2023).
+    const seen: Array<{ readonly deleting: boolean; readonly note: boolean }> = [];
+    loader.state.subscribe((state) => seen.push({ deleting: state.deleting[562] === true, note: state.note?.taxid === 562 }));
+    await loader.delete(562);
+    expect(seen[0]).toEqual({ deleting: true, note: false });
+    expect(seen.filter((state) => state.deleting && state.note)).toEqual([]);
+    expect(seen[seen.length - 1]).toEqual({ deleting: false, note: true });
     store.deleteCounts = remove;
     expect(await loader.saveMade(562, new File([bytesOf(400, 2)], 'b.obinary'), madeMeta(2), { replace: true })).toMatchObject({ ok: true });
   });

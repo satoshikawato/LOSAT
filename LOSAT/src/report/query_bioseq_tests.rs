@@ -4714,7 +4714,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
     use crate::seqid::id_scope::subject_find_refusal;
     let fasta: &[u8] =
-        b">lcl|kcd8 first display query\nMKV\n>lcl|kcd8 second display query\nMKW\n>lcl|kcd9 one display query\nMKY\n";
+        b">lcl|kcd8 first display query\nMKV\n>lcl|kcd8 second display query\nMKW\n>lcl|kcd9 one display query\nMKY\n>pir||AB12 packed name query\nMKA\n>gb|KCW91004.1| weak display query\nMKC\n";
     let input = {
         use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
         let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
@@ -4722,11 +4722,13 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-    scopes.add_batch(&input, &[false; 3], 0).unwrap();
+    scopes.add_batch(&input, &[false; 5], 0).unwrap();
     let queries = [
         (believed("lcl|kcd8"), &b"first display query"[..], 3),
         (believed("lcl|kcd8"), &b"second display query"[..], 3),
         (believed("lcl|kcd9"), &b"one display query"[..], 3),
+        (believed("pir||AB12"), &b"packed name query"[..], 3),
+        (believed("gb|KCW91004.1|"), &b"weak display query"[..], 3),
     ];
     let record = records(&queries);
     let writers = FoundWriters {
@@ -4785,6 +4787,29 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     assert!(!seen.describes_any());
     check_of(&mut seen, &several, Named::Database(&oid), 2).unwrap();
     assert!(!seen.describes_any());
+    // A display id that the scope finds weakly (review RR-a3 of #1991, N3): one that NCBI's exact
+    // rule takes (an accession without a version, `gb|KCW91004|` for `gb|KCW91004.1|`) is noted;
+    // one that the weak keys alone find (a `pir` accession that packs, `pir|AB12|` for
+    // `pir||AB12`, which `relation::weak_match_holds` refuses), which the description line does
+    // not note, is refused for a `-subject` record, as several queries, and passes for a
+    // database sequence.
+    let true_weak = subject("gi|91011|gb|KCW91004|");
+    let weak_named = id("gb|KCW91004.1|");
+    let mut seen = FoundShown::default();
+    check_of(&mut seen, &true_weak, Named::Record(&weak_named), 3).unwrap();
+    assert_eq!(seen.described_query(0, 3).map(FoundBioseq::length), Some(3));
+    let packed = subject("gi|91010|pir|AB12|");
+    let packed_named = id("pir||AB12");
+    let mut seen = FoundShown::default();
+    assert_eq!(
+        check_of(&mut seen, &packed, Named::Record(&packed_named), 4)
+            .unwrap_err()
+            .to_string(),
+        subject_find_refusal(&packed_named, "BLASTP").to_string()
+    );
+    assert!(!seen.describes_any());
+    check_of(&mut seen, &packed, Named::Database(&oid), 4).unwrap();
+    assert!(!seen.describes_any());
     // Without a writer that writes the title, `check` notes nothing and refuses nothing (the
     // resolution of the batch's finds refuses such a record, `SubjectFinds::resolve` rule 3).
     let tables = SeenRun {
@@ -4818,15 +4843,33 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
     use crate::blastinput::query_batch::SubjectFinds;
     use crate::seqid::id_scope::{subject_find_refusal, IdScope, RecordMark};
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
-    // (the subject, the query) of the probe's pairs: own, display (`x76/fx`).
-    let resolve = |(subject_ids, query_ids): (&str, &str),
-                   writers: Vec<FoundWriter<'static>>,
-                   program: (Program, &str)| {
+    // (the subject, the query) of the probe's pairs: own, display (`x76/fx`). The subjects after
+    // the first, separated by a space, are other `-subject` records of the scope (not resolved);
+    // a leading `~`: a record whose id is generated (`lcl|Subject_N`, read without a mark).
+    let resolve_finds = |(subject_ids, query_ids): (&str, &str),
+                         writers: Vec<FoundWriter<'static>>,
+                         program: (Program, &str)| {
         let scope = IdScope::new();
-        let subject_record = believed(subject_ids);
-        scope.add_record(&subject_record.ids, mark(b"MKW"), "subject");
+        let mut subjects = subject_ids.split(' ');
+        let first_subject = subjects.next().unwrap();
+        let subject_record = believed(first_subject.trim_start_matches('~'));
+        let subject_mark = if first_subject.starts_with('~') {
+            None
+        } else {
+            mark(b"MKW")
+        };
+        scope.add_record(&subject_record.ids, subject_mark, "subject");
+        for other in subjects {
+            scope.add_record(&believed(other).ids, mark(b"MKW"), "subject");
+        }
         // The queries, separated by a space; those after a `/` are a later batch's (a leading `/`:
-        // a call after others of one run, which holds none of the run's first batch).
+        // a call after others of one run, which holds none of the run's first batch); those
+        // before a `;`, the queries of the calls before, which the run's scope holds and the
+        // call's does not.
+        let (before, query_ids) = query_ids.split_once(" ; ").unwrap_or(("", query_ids));
+        for ids in before.split(' ').filter(|ids| !ids.is_empty()) {
+            scope.add_record(&believed(ids).ids, mark(b"MKV"), "query");
+        }
         let first = query_ids
             .split(' ')
             .position(|ids| ids == "/")
@@ -4859,14 +4902,17 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
             &writers,
             program.1,
         )
-        .map(|finds| {
-            (
-                finds.finds().to_vec(),
-                finds.named(4).cloned(),
-                finds.named(3).cloned(),
-            )
-        })
-        .map_err(|refused| refused.error.to_string())
+    };
+    let resolve = |pair: (&str, &str), writers: Vec<FoundWriter<'static>>, program| {
+        resolve_finds(pair, writers, program)
+            .map(|finds| {
+                (
+                    finds.finds().to_vec(),
+                    finds.named(4).cloned(),
+                    finds.named(3).cloned(),
+                )
+            })
+            .map_err(|refused| refused.error.to_string())
     };
     let own = ("lcl|kco1", "lcl|kco1");
     let display = ("gi|91008|lcl|kcd8", "lcl|kcd8");
@@ -4957,6 +5003,13 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
             "gb|KCW91004.1|",
         ),
         (("lcl|kco1", "/ lcl|kco1"), "lcl|kco1"),
+        // A record whose id is generated, and a weak pair that the weak keys alone make (review
+        // RR-a3 of #1991, N3).
+        (
+            ("~lcl|Subject_1", "lcl|qa / lcl|Subject_1"),
+            "lcl|Subject_1",
+        ),
+        (("pir|AB12|", "lcl|qa / pir||AB12"), "pir||AB12"),
     ] {
         assert_eq!(
             resolve(pair, vec![FoundWriter::Table(None)], blastp),
@@ -4981,6 +5034,85 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
             blastp
         ),
         Ok((vec![4], Some(id("gb|KCW91004.1|")), None))
+    );
+    // ... and not a query read before them that the scope finds as another `-subject` record
+    // (`lcl|kco1`, whose own find is written; fix round F4 of #1991, input `sev`), in the first
+    // batch or a later one.
+    for queries in [
+        "lcl|kco1 / gb|KCW91004.1| gb|KCW91004.2|",
+        "lcl|kco1 gb|KCW91004.2| gb|KCW91004.1|",
+    ] {
+        let named = if queries.contains('/') {
+            "gb|KCW91004.1|"
+        } else {
+            "gb|KCW91004.2|"
+        };
+        assert_eq!(
+            resolve(
+                ("gb|KCW91004| lcl|kco1", queries),
+                vec![FoundWriter::Table(None)],
+                blastp
+            ),
+            Ok((vec![4], Some(id(named)), None)),
+            "{queries}"
+        );
+    }
+    // Fix round F4 of #1991 (review RR-a3, N3; RR3-b, N3): a record whose id is generated
+    // (`lcl|Subject_1`, read without a mark) and a weak pair that the weak keys alone make
+    // (superset only: a `pir` accession that packs, which `relation::weak_match_holds` refuses)
+    // are found as the first batch's query, as an own and a weak find (the reports' `check`
+    // judges the weak one as a database sequence's).
+    let generated = ("~lcl|Subject_1", "lcl|Subject_1");
+    let superset = ("pir|AB12|", "lcl|qa pir||AB12");
+    for (pair, named) in [(generated, "lcl|Subject_1"), (superset, "pir||AB12")] {
+        assert_eq!(
+            resolve(pair, vec![FoundWriter::Table(None)], blastp),
+            Ok((vec![4], Some(id(named)), None)),
+            "{pair:?}"
+        );
+    }
+    // The queries whose letters a report reads in a record's place (`SubjectFinds::queries`): the
+    // found query's number for a find of one query, by the Seq-align id (own, weak, weak by the
+    // weak keys alone) or by the display id; none for a find of several queries (which `check`
+    // refuses) or a refused find.
+    let queries_of = |pair| {
+        resolve_finds(pair, vec![FoundWriter::Table(None)], blastp)
+            .map(|finds| finds.queries().to_vec())
+            .map_err(|refused| (refused.query, refused.found.queries().to_vec()))
+    };
+    for (pair, queries) in [
+        (own, Ok(vec![0_usize])),
+        (("lcl|kco1", "lcl|qa lcl|kco1"), Ok(vec![1])),
+        (display, Ok(vec![0])),
+        (weak, Ok(vec![0])),
+        (superset, Ok(vec![1])),
+        (generated, Ok(vec![0])),
+        (several, Ok(vec![])),
+        (reversed, Ok(vec![])),
+        (("lcl|kco1", "lcl|qa / lcl|kco1"), Err((Some(1), vec![]))),
+    ] {
+        assert_eq!(queries_of(pair), queries, "{pair:?}");
+    }
+    // A call after others of one run (a leading `/`) whose queries do not find a record that the
+    // run's scope finds as a query of a call before (`unseen`): refused, naming the record's id,
+    // with no found query; a later batch whose queries do not find it resolves nothing.
+    let unseen = resolve_finds(
+        ("lcl|kco1", "lcl|kco1 ; / lcl|qa"),
+        vec![FoundWriter::Table(None)],
+        blastp,
+    )
+    .expect_err("refused");
+    assert_eq!(
+        (unseen.query, unseen.error.to_string()),
+        (None, words("lcl|kco1", "BLASTP"))
+    );
+    assert_eq!(
+        resolve(
+            ("lcl|kco1", "lcl|kco1 ; lcl|qa / lcl|qb"),
+            vec![FoundWriter::Table(None)],
+            blastp
+        ),
+        Ok((Vec::new(), None, None))
     );
 }
 

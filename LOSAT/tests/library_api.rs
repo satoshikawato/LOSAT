@@ -1507,6 +1507,87 @@ fn a_call_of_several_formats_checks_a_subject_find_with_every_format() {
     }
 }
 
+/// Line RG-XT item X7-6, fix round F4 of #1991 (review RR3-c, R3c-1): a call of several formats
+/// refuses a `-subject` record found by its own id or weakly as a query only where it mixes the
+/// pairwise report or a query-anchored format (`-outfmt` 0 to 4) with BLAST XML, XML2 or JSON (5,
+/// 13 to 16), SAM (17), the archive (11) or a table whose fields read the found query's letters
+/// (BLASTP's default fields do, BLASTN's do not); otherwise it writes each format as the command
+/// line and a call of that format alone write it (`FoundWriters::shows_shown`, `writes_found`;
+/// docs/manual/src/refusals-edge-cases.md). The fixtures: BLASTP's and BLASTN's `lcl|kco1`, found
+/// by its own id (rows `db.x76.blastp.own_lcl.p2.*`, `db.x76.blastn.own_lcl.p2.*`), each format
+/// of which a call of it alone writes.
+#[test]
+fn a_call_of_several_formats_refuses_a_subject_find_only_where_its_formats_mix() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
+    let words = "a query and a subject record have the Seq-id lcl|kco1 under -parse_deflines";
+    for (program, query, subject, written, refused) in [
+        (
+            Program::Blastp,
+            "qpp_own_lcl_2.faa",
+            "kcp.fa",
+            ["6", "7"],
+            ["0", "6"],
+        ),
+        (
+            Program::Blastn,
+            "qnn_own_lcl_2.fna",
+            "kcn.fa",
+            ["0", "6"],
+            ["0", "5"],
+        ),
+    ] {
+        let case = Case {
+            program,
+            query: "",
+            subject: "",
+            options,
+            formats: &[],
+        };
+        let (query_path, subject_path) = (fixture(query), fixture(subject));
+        let search = validate(program, options).unwrap();
+        let records = read_input_records(
+            &search,
+            &std::fs::read(&query_path).unwrap(),
+            &std::fs::read(&subject_path).unwrap(),
+        )
+        .unwrap();
+        let inputs = records
+            .inputs()
+            .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let collect = |formats: &[&str]| {
+            run_collect(&search, inputs, formats)
+                .unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"))
+        };
+        let outcome = collect(&written);
+        for (at, outfmt) in written.into_iter().enumerate() {
+            let alone = collect(&[outfmt]).reports.remove(0).bytes;
+            let (cli_bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
+            assert!(
+                outcome.reports[at].bytes == alone && alone == cli_bytes,
+                "{program} {written:?}: -outfmt {outfmt}\n--- api\n{}\n--- alone\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&outcome.reports[at].bytes),
+                String::from_utf8_lossy(&alone),
+                String::from_utf8_lossy(&cli_bytes)
+            );
+        }
+        for outfmt in refused {
+            assert!(!collect(&[outfmt]).reports[0].bytes.is_empty());
+        }
+        let error = run_collect(&search, inputs, &refused)
+            .err()
+            .unwrap_or_else(|| panic!("{program} {refused:?}: written"));
+        assert!(
+            error.to_string().contains(words),
+            "{program} {refused:?}: {error}"
+        );
+    }
+}
+
 /// The variable that runs [`run_batches_later_batch_finds_child`] in its child process.
 const LATER_BATCH_CHILD: &str = "LOSAT_TEST_LATER_BATCH_CHILD";
 

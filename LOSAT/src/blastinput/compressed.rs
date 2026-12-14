@@ -872,6 +872,10 @@ fn frame_header_len(unit: &[u8]) -> usize {
     5 + window + dictionary_id + content_size
 }
 
+/// Largest Zstandard frame window size accepted by LOSAT (128 MiB, window log up to 27, matching
+/// libzstd's default limit and `--long=27`).
+const ZSTD_MAX_WINDOW_SIZE: u64 = 128 * 1024 * 1024;
+
 /// ruzstd's largest Block_Size (`MAX_BLOCK_SIZE`, 128 KiB): a block header that declares more is
 /// refused from its 3 bytes.
 const ZSTD_MAX_BLOCK_SIZE: usize = 128 * 1024;
@@ -906,8 +910,10 @@ fn block_len(unit: &[u8], checksum: bool) -> usize {
 
 impl ZstdFrames {
     fn new() -> Self {
+        let mut decoder = ruzstd::decoding::FrameDecoder::new();
+        decoder.set_max_window_size(ZSTD_MAX_WINDOW_SIZE);
         Self {
-            decoder: ruzstd::decoding::FrameDecoder::new(),
+            decoder,
             state: ZstdState::Between,
             unit: Vec::new(),
             checksum: false,

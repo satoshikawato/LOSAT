@@ -2142,8 +2142,8 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .unwrap()
         .is_empty());
     let decodes = titles.title_decodes(&database);
-    assert_eq!(decodes.of(1), post);
-    assert!(decodes.of(0).is_empty());
+    assert_eq!(decodes.of(1).map(|posts| posts.text()), Some(post.to_vec()));
+    assert!(decodes.of(0).is_none());
     drop(database);
     std::fs::remove_dir_all(&dir).unwrap();
 }

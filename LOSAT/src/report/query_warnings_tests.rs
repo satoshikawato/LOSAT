@@ -305,8 +305,9 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
 fn a_hits_title_read_posts_after_its_load_and_before_its_lookups() {
     let reads: Vec<QueryReads> = vec![vec![SubjectRead::of_text(5, b"A\n")]];
     let mut decodes = TitleDecodes::default();
-    decodes.insert(5, b"T5\n".to_vec());
-    decodes.insert(7, b"T7\n".to_vec());
+    let ((p5, t5), (p7, t7)) = (title_posts(&["T5"]), title_posts(&["T7"]));
+    decodes.insert(5, p5);
+    decodes.insert(7, p7);
     let log = Log::default();
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink)
@@ -351,7 +352,7 @@ fn a_hits_title_read_posts_after_its_load_and_before_its_lookups() {
     .unwrap();
     drop(warnings);
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert_eq!(text, "A\nT5\nP5\n<H5><H6><H7>T7\n<H7>");
+    assert_eq!(text, format!("A\n{t5}P5\n<H5><H6><H7>{t7}<H7>"));
 }
 
 /// A JSON report that raised an exception its report function catches (line DBID pfoff-1: the
@@ -1006,8 +1007,9 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
 fn each_formatter_read_of_a_title_posts_after_the_report_so_far() {
     let mut titles = TitleDecodes::default();
     assert!(titles.is_empty());
-    titles.insert(4, b"T4\n".to_vec());
-    titles.insert(9, b"T9a\nT9b\n".to_vec());
+    let ((p4, t4), (p9, t9)) = (title_posts(&["T4"]), title_posts(&["T9a", "T9b"]));
+    titles.insert(4, p4);
+    titles.insert(9, p9);
     let before: Vec<Posts> = vec![Posts::of_lines(b"W0\n".to_vec())];
     let log = Log::default();
     let (mut report, mut sink) = (log.clone(), log.clone());
@@ -1016,7 +1018,7 @@ fn each_formatter_read_of_a_title_posts_after_the_report_so_far() {
     let posts = |key| {
         warnings
             .title_decodes()
-            .is_some_and(|titles| !titles.of(key).is_empty())
+            .is_some_and(|titles| titles.of(key).is_some())
     };
     assert!(posts(4) && posts(9) && !posts(5));
     warnings.before_query(0, &mut report).unwrap();
@@ -1030,10 +1032,31 @@ fn each_formatter_read_of_a_title_posts_after_the_report_so_far() {
     report.write_all(b"R9\n").unwrap();
     drop(warnings);
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert_eq!(text, "W0\nT4\nR4\nR5\nT4\nR4\nT9a\nT9b\nR9\n");
+    assert_eq!(text, format!("W0\n{t4}R4\nR5\n{t4}R4\n{t9}R9\n"));
     // No table, or an empty one: no read posts.
     let empty = TitleDecodes::default();
     let mut sink = Vec::new();
     let warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_title_decodes(Some(&empty));
     assert!(warnings.title_decodes().is_none());
+}
+
+/// The posts of one read of a title (`TitleDecodes` holds posts, whose texts are made where they
+/// are written), one for each of `names`, which each text names, and those texts.
+fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts, String) {
+    use crate::report::serial::encoder::{ReplacedChar, ReplacedPosts, StreamPosition};
+    let posts = ReplacedPosts::new(
+        "blastp",
+        names
+            .iter()
+            .map(|name| ReplacedChar {
+                trace: name.to_string(),
+                byte: 1,
+                position: StreamPosition::Byte(0),
+                string: std::sync::Arc::from(&[][..]),
+                fixed: 0,
+            })
+            .collect(),
+    );
+    let text = String::from_utf8(posts.text()).unwrap();
+    (posts, text)
 }

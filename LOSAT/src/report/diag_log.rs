@@ -40,6 +40,9 @@ enum Post {
     /// Lines of the query's result warnings that the call's first format does not write and a
     /// format after it does (`Posts::later`): they show nothing on the diagnostics.
     Later(Vec<u8>),
+    /// Posts of `ERROR` that a read made for the bytes it replaced (`Posts::replaced`), each
+    /// saved as one message, whose texts are made where they are written.
+    Replaced(crate::report::serial::encoder::ReplacedPosts),
     /// Lines that NCBI inserts into `cerr` itself, not through its diagnostics handler
     /// (`Posts::cerr`): they show on the diagnostics, and the BLAST archive never saves them.
     Cerr(Vec<u8>),
@@ -265,6 +268,14 @@ impl Posts {
         }
     }
 
+    /// Adds the posts of `posts` (`ERROR`s, one for each byte that a read replaced), whose texts
+    /// are made where they are written.
+    pub fn replaced(&mut self, posts: crate::report::serial::encoder::ReplacedPosts) {
+        if !posts.is_empty() {
+            self.0.push(Post::Replaced(posts));
+        }
+    }
+
     /// Adds the posts of `other` after these.
     pub fn append(&mut self, other: &Posts) {
         for post in &other.0 {
@@ -272,6 +283,7 @@ impl Posts {
                 Post::Lines(lines) => self.lines(lines),
                 Post::FirstFormat(posts) => self.first_format(posts),
                 Post::Whole { .. }
+                | Post::Replaced(_)
                 | Post::Request(_)
                 | Post::Loads(_)
                 | Post::Later(_)
@@ -307,6 +319,7 @@ impl Posts {
                 Post::Lines(lines) => posts.lines(lines),
                 Post::FirstFormat(own) => posts.first_format(&own.placed_in(ledger)),
                 Post::Whole { .. }
+                | Post::Replaced(_)
                 | Post::Request(_)
                 | Post::Later(_)
                 | Post::Cerr(_)
@@ -342,7 +355,7 @@ impl Posts {
                 .iter()
                 .any(|read| !read.text.is_empty() || read.load.is_some()),
             Post::FirstFormat(posts) => posts.has_text(),
-            Post::Lines(_) | Post::Whole { .. } | Post::Cerr(_) => true,
+            Post::Lines(_) | Post::Whole { .. } | Post::Replaced(_) | Post::Cerr(_) => true,
         })
     }
 
@@ -354,6 +367,7 @@ impl Posts {
                 Post::Lines(bytes) | Post::Whole { text: bytes, .. } | Post::Cerr(bytes) => {
                     text.extend_from_slice(bytes)
                 }
+                Post::Replaced(posts) => posts.extend_text(&mut text),
                 Post::FirstFormat(posts) => text.extend(posts.text()),
                 Post::Loads(reads) => text.extend(reads.iter().flat_map(|read| read.placed())),
                 Post::Request(_) | Post::Later(_) | Post::Save(_) => {}
@@ -400,6 +414,12 @@ impl Posts {
                 (Post::Whole { severity, text }, Some(handle)) => {
                     handle.write_post(diagnostics, *severity, text)?
                 }
+                (Post::Replaced(posts), Some(handle)) => {
+                    for text in posts.texts() {
+                        handle.write_post(diagnostics, ERROR, &text)?
+                    }
+                }
+                (Post::Replaced(posts), None) => posts.write_to(diagnostics)?,
                 (Post::Cerr(text), _) => {
                     crate::report::archive::RunDiagnostics::new(&mut *diagnostics, archive)
                         .cerr(text)?

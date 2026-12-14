@@ -1,17 +1,3 @@
-<script lang="ts">
-import { PROGRAM_INPUTS, type ProgramId, type SequenceKind } from 'losat/domain';
-
-/**
- * The Search program for a made database of `kind`: preserves `current` when it already searches that
- * molecule kind (`blastn`/`tblastn`/`tblastx` for nucleotide, `blastp`/`blastx`/`psiblast` for protein)
- * and otherwise switches to `blastn` or `blastp`.
- */
-export function programForDatabase(current: ProgramId, kind: SequenceKind): ProgramId {
-  if (PROGRAM_INPUTS[current].subject === kind) return current;
-  return kind === 'nucleotide' ? 'blastn' : 'blastp';
-}
-</script>
-
 <script setup lang="ts">
 import {
   computed,
@@ -315,15 +301,12 @@ async function formatArchiveFromRun(entry: SessionArchiveEntry): Promise<void> {
 
 /**
  * "Use as Database (-db)" on a makeblastdb run's database: Search with the run's files as the database folder, the
- * database selected, keeping the current program if it searches that molecule kind and otherwise switching to BLASTN
- * (nucleotide) or BLASTP (protein) (line WW, WW4b2).
+ * database selected, in the program chosen when it searches a database of that kind, else in BLASTN for a nucleotide
+ * database and BLASTP for a protein one (line WW, WW4b2; SearchDraft.useMadeDatabase).
  */
 async function useAsDatabase(made: MadeDatabase): Promise<void> {
-  const currentProgram = props.draft.state.get().program;
-  const targetProgram = programForDatabase(currentProgram, made.kind);
-  if (targetProgram !== currentProgram) props.draft.setProgram(targetProgram);
   tab.value = 'search';
-  await props.draft.setSubjectDatabaseFiles(made.files, made.names, { madeBy: made.runNumber });
+  await props.draft.useMadeDatabase(made);
   await nextTick();
   searchPanel.value?.focusDatabase();
 }
@@ -340,9 +323,12 @@ async function useAsRepeatsDatabase(made: MadeDatabase): Promise<void> {
 /** "Use as -mask_data in makeblastdb" on a masking run's mask data: the file joins makeblastdb's `-mask_data`. */
 async function useAsMaskData(data: MaskDataHandover): Promise<void> {
   props.makeblastdbDraft.addMaskData(data.file, data.name, data.origin);
-  if (hasShowMessagesAtTop(makeblastdbPanel.value)) makeblastdbPanel.value.showMessagesAtTop();
+  // A panel not mounted yet (its code loads on the first visit) is told once it is.
+  const mounted = hasShowMessagesAtTop(makeblastdbPanel.value) ? makeblastdbPanel.value : undefined;
+  mounted?.showMessagesAtTop();
   tab.value = 'makeblastdb';
   await toolFromTop();
+  if (mounted !== undefined) return;
   const panel = await whenRefReady(makeblastdbPanel, hasShowMessagesAtTop, () => shown.value === 'makeblastdb', makeblastdbAsync.failed);
   panel?.showMessagesAtTop();
 }

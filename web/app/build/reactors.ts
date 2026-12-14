@@ -5,7 +5,10 @@
 // the build as engine/losat-web-<serial|threads>-<sha256 prefix>.wasm, and provides their URLs and
 // digests to the application as the module `virtual:losat-engine`. Without the variable, the
 // build has no engine (ENGINE_ASSETS is null) and the application uses the FakeEngine, with its
-// banner (web/AGENTS.md rule 7).
+// banner (web/AGENTS.md rule 7). The FakeEngine and the fake readers of the Data worker come from
+// the modules `virtual:losat-fake-engine` and `virtual:losat-fake-data`, which import them only in a
+// build without the engine: a build with it carries none of their code and none of the descriptions
+// (describe.json, the -xmlhelp files) that they read.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
@@ -81,7 +84,7 @@ export function losatEngine(options: { readonly reactors?: Reactors | undefined;
         );
       }
       if (id !== RESOLVED_ID) return undefined;
-      if (reactors === undefined) return 'export const HAS_ENGINE_ASSETS = false;\nexport const ENGINE_ASSETS = null;\n';
+      if (reactors === undefined) return 'export const ENGINE_ASSETS = null;\n';
       const asset = (file: ReactorFile) => ({
         url: `${base}${file.name}`,
         sha256: file.sha256,
@@ -90,7 +93,7 @@ export function losatEngine(options: { readonly reactors?: Reactors | undefined;
         ...(file.transform === undefined ? {} : { transform: file.transform }),
       });
       const assets = { serial: asset(reactors.serial), threads: asset(reactors.threads) };
-      return `export const HAS_ENGINE_ASSETS = true;\nexport const ENGINE_ASSETS = Object.freeze(${JSON.stringify(assets)});\n`;
+      return `export const ENGINE_ASSETS = Object.freeze(${JSON.stringify(assets)});\n`;
     },
     buildStart() {
       if (!emit || !building || reactors === undefined) return;

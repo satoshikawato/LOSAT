@@ -5,7 +5,6 @@ import { renderToString } from 'vue/server-renderer';
 import vue from '@vitejs/plugin-vue';
 import { build, type Rollup } from 'vite';
 import { describe, expect, it, vi } from 'vitest';
-import type { ProgramId, SequenceKind } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
 import { losatNotices } from '../../build/notices';
 import { losatEngine, type Reactors } from '../../build/reactors';
@@ -18,7 +17,6 @@ import type { RunSnapshot } from '../../src/domain/run';
 import { optionKey, toolOptionGrammar, toolOptionKey, type VerificationTable } from '../../src/domain/verification';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { StorageInfo } from '../../src/ports/data';
-import { programForDatabase } from '../../src/ui/AppView.vue';
 import StorageStatus, { hasStorageNotice } from '../../src/ui/StorageStatus.vue';
 
 const APP_ROOT = resolve(import.meta.dirname, '../..');
@@ -272,7 +270,7 @@ describe('P-FE-2: lazy VERIFICATION_TABLE loading in ResultsBrowser', () => {
     expect(browser.state.get().loaded?.badge?.label).toBe('Not yet supported');
   });
 
-  it('retries after a transient loader rejection on the next open()', async () => {
+  it('shows the results without the badge when the table cannot be loaded, and asks again on the next open()', async () => {
     const table = makeTable();
     const runs = runsStore(makeSearchRun('r1', 1));
     let attempts = 0;
@@ -284,7 +282,9 @@ describe('P-FE-2: lazy VERIFICATION_TABLE loading in ResultsBrowser', () => {
 
     const browser = makeResultsBrowser(runs, loader);
     await browser.open('r1');
-    expect(browser.state.get().phase).toBe('failed');
+    // The results show without their badge; the table is asked for again with the next results.
+    expect(browser.state.get().phase).toBe('ready');
+    expect(browser.state.get().loaded?.badge).toBeUndefined();
     expect(browser.verification).toBeUndefined();
 
     await browser.open('r1');
@@ -318,29 +318,6 @@ describe('P-FE-2: lazy VERIFICATION_TABLE loading in ResultsBrowser', () => {
     expect(deferred.loader.mock.calls).toHaveLength(1);
     expect(browser.state.get().runId).toBe('t2');
     expect(browser.state.get().toolBadge?.label).toBe('Not yet supported');
-  });
-});
-
-describe('B-2: programForDatabase preserves compatible search modes', () => {
-  const cases: readonly [ProgramId, SequenceKind, ProgramId][] = [
-    // Nucleotide databases preserve blastn, tblastn, tblastx and switch protein-DB programs to blastn.
-    ['blastn', 'nucleotide', 'blastn'],
-    ['tblastn', 'nucleotide', 'tblastn'],
-    ['tblastx', 'nucleotide', 'tblastx'],
-    ['blastp', 'nucleotide', 'blastn'],
-    ['blastx', 'nucleotide', 'blastn'],
-    ['psiblast', 'nucleotide', 'blastn'],
-    // Protein databases preserve blastp, blastx, psiblast and switch nucleotide-DB programs to blastp.
-    ['blastp', 'protein', 'blastp'],
-    ['blastx', 'protein', 'blastx'],
-    ['psiblast', 'protein', 'psiblast'],
-    ['blastn', 'protein', 'blastp'],
-    ['tblastn', 'protein', 'blastp'],
-    ['tblastx', 'protein', 'blastp'],
-  ];
-
-  it.each(cases)('current=%s with %s database -> %s', (current, kind, expected) => {
-    expect(programForDatabase(current, kind)).toBe(expected);
   });
 });
 

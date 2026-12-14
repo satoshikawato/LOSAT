@@ -1,5 +1,5 @@
 // Composition root: the only module that chooses implementations for the ports.
-import { ENGINE_ASSETS, HAS_ENGINE_ASSETS } from 'virtual:losat-engine';
+import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { createFakeEngine } from 'virtual:losat-fake-engine';
 import { engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
 import type { EngineGateway, ToolEngine } from 'losat/ports';
@@ -75,19 +75,22 @@ export function createApp(options: AppOptions = {}): App {
   let dataWorkerEnd: (error: Error) => void = () => undefined;
   const dataWorkerEnded = new Promise<Error>((resolve) => (dataWorkerEnd = resolve));
   const data = startDataWorker((error) => dataWorkerEnd(error));
-  const engine: EngineGateway & ToolEngine = HAS_ENGINE_ASSETS
-    ? new WasmEngine({
-        assets: ENGINE_ASSETS!,
-        control: data,
-        ...(options.renewal === undefined ? {} : { renewal: options.renewal }),
-        ...(options.onRuntimeEnd === undefined ? {} : { onRuntimeEnd: options.onRuntimeEnd }),
-      })
-    : createFakeEngine!({ phaseDelayMs: 50 });
+  // createFakeEngine is null exactly when ENGINE_ASSETS is not (build/reactors.ts).
+  const engine: EngineGateway & ToolEngine =
+    ENGINE_ASSETS === null
+      ? createFakeEngine!({ phaseDelayMs: 50 })
+      : new WasmEngine({
+          assets: ENGINE_ASSETS,
+          control: data,
+          ...(options.renewal === undefined ? {} : { renewal: options.renewal }),
+          ...(options.onRuntimeEnd === undefined ? {} : { onRuntimeEnd: options.onRuntimeEnd }),
+        });
   const sessionFiles = new SessionFiles((token) => void data.dropSessionFile(token).catch(() => undefined));
   const countsLocks = browserCountsLocks();
-  const toolRuntime = HAS_ENGINE_ASSETS
-    ? { path: 'serial' as const, engineBuild: engineBuildName('serial', ENGINE_ASSETS!.serial) }
-    : { path: 'fake' as const, engineBuild: 'fake-engine' };
+  const toolRuntime =
+    ENGINE_ASSETS === null
+      ? { path: 'fake' as const, engineBuild: 'fake-engine' }
+      : { path: 'serial' as const, engineBuild: engineBuildName('serial', ENGINE_ASSETS.serial) };
   const coordinator = new Coordinator({
     engine,
     data,
@@ -195,6 +198,6 @@ export function createApp(options: AppOptions = {}): App {
     results,
     attention,
     availability,
-    usesFakeEngine: !HAS_ENGINE_ASSETS,
+    usesFakeEngine: ENGINE_ASSETS === null,
   };
 }

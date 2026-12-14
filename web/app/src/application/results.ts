@@ -205,6 +205,10 @@ export interface ResultsDeps {
   readonly describe: (program: ProgramId) => Promise<ProgramDescription>;
   readonly describeTool?: (tool: string) => Promise<ToolDescription>;
   readonly runs: Store<AppState>;
+  /**
+   * The table the support badges come from (generated at build time), or its loader: the site loads it apart from
+   * the page's first code (composition.ts). A loader that fails leaves the badges out; it is asked again later.
+   */
   readonly verification: VerificationTable | (() => Promise<VerificationTable>);
 }
 
@@ -252,7 +256,7 @@ export class ResultsBrowser {
   private readonly toolGrammars = new Map<string, ToolOptionGrammar>();
   /** The resolved support table once loaded (immediately when passed synchronously, lazily via loader otherwise). */
   private verificationTable: VerificationTable | undefined;
-  private verificationPromise: Promise<VerificationTable> | undefined;
+  private verificationPromise: Promise<VerificationTable | undefined> | undefined;
 
   /** The table the support badges come from (generated at build time), once loaded. */
   get verification(): VerificationTable | undefined {
@@ -419,18 +423,30 @@ export class ResultsBrowser {
     );
   }
 
-  private loadVerification(): Promise<VerificationTable> {
+  /** Starts loading the support table, so that the first results that need it do not wait for it. */
+  preload(): void {
+    void this.loadVerification();
+  }
+
+  /**
+   * The support table, loaded once. It settles undefined when it could not be loaded (the loader says so to the
+   * page): the results show without their badge, and the next results ask for it again.
+   */
+  private loadVerification(): Promise<VerificationTable | undefined> {
     if (this.verificationTable !== undefined) return Promise.resolve(this.verificationTable);
     if (this.verificationPromise === undefined) {
       const load = this.deps.verification as () => Promise<VerificationTable>;
-      const pending = load().then((table) => {
-        this.verificationTable = table;
-        return table;
-      });
+      const pending: Promise<VerificationTable | undefined> = load().then(
+        (table) => {
+          this.verificationTable = table;
+          return table;
+        },
+        () => {
+          if (this.verificationPromise === pending) this.verificationPromise = undefined;
+          return undefined;
+        },
+      );
       this.verificationPromise = pending;
-      pending.catch(() => {
-        if (this.verificationPromise === pending) this.verificationPromise = undefined;
-      });
     }
     return this.verificationPromise;
   }
@@ -449,15 +465,12 @@ export class ResultsBrowser {
   }
 
   private loadToolBadge(token: number, grammar: ToolOptionGrammar): void {
-    this.loadVerification().then(
-      (table) => {
-        if (token !== this.loadToken) return;
-        const current = this.state.get();
-        if (current.phase !== 'ready' || current.toolRun === undefined) return;
-        this.set({ toolBadge: this.computeToolBadge(current.toolRun, grammar, table) });
-      },
-      () => undefined,
-    );
+    void this.loadVerification().then((table) => {
+      if (table === undefined || token !== this.loadToken) return;
+      const current = this.state.get();
+      if (current.phase !== 'ready' || current.toolRun === undefined) return;
+      this.set({ toolBadge: this.computeToolBadge(current.toolRun, grammar, table) });
+    });
   }
 
   private describeToolGrammar(token: number, tool: string): void {

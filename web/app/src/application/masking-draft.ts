@@ -152,7 +152,7 @@ export class MaskingDraft extends FastaToolDraft<MaskingDraftState> {
   protected override inDatabase(state: MaskingDraftState): DatabaseOption {
     const infmt = state.values[state.tool]['-infmt'];
     return {
-      option: { command: state.tool, flag: '-in', inputFormat: typeof infmt === 'string' && infmt.trim() !== '' ? infmt : 'fasta' },
+      option: { command: state.tool, flag: '-in', inputFormat: typeof infmt === 'string' ? infmt : 'fasta' },
       kind: state.tool === 'segmasker' ? 'protein' : 'nucleotide',
     };
   }

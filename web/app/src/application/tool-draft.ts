@@ -286,7 +286,7 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
     if (state.stage === 'convert') return undefined;
     const infmt = state.values[state.stage]['-infmt'];
     return {
-      option: { command: 'windowmasker', flag: '-in', inputFormat: typeof infmt === 'string' && infmt.trim() !== '' ? infmt : 'fasta' },
+      option: { command: 'windowmasker', flag: '-in', inputFormat: typeof infmt === 'string' ? infmt : 'fasta' },
       kind: 'nucleotide',
     };
   }

@@ -5483,7 +5483,8 @@ mod each_format_alone {
         let writers = call(vec![FoundWriter::Pairwise]);
         let mut refusals = [FormatRefusal::FailsAlone];
         let calls = std::cell::RefCell::new(Vec::new());
-        per_format(&writers, &mut refusals[..], walk(has_pairwise, &calls)).unwrap_err();
+        let stays = per_format(&writers, &mut refusals[..], walk(has_pairwise, &calls)).unwrap();
+        assert_eq!(stays, 0);
         assert!(refusals[0].refused());
         assert_eq!(*calls.borrow(), [FormatWalk::Live, FormatWalk::Passing]);
         let mut refusals = [FormatRefusal::FailsCall];

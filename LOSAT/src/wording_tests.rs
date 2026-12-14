@@ -887,6 +887,55 @@ fn internal_names_are_one_to_one_and_losats_words() {
     }
 }
 
+// `internal_name` (the entries of the text's first two bytes, `INTERNAL_NAMES_BY_PAIR`) finds
+// the entry that the first match over the whole table in its order finds: on each cut of each
+// NCBI text, each NCBI text with bytes after it or with another NCBI text after it, and at each
+// byte of a post line and of those texts.
+#[test]
+fn internal_name_is_the_tables_first_match() {
+    let pairs: Vec<&(&str, &str)> = INTERNAL_NAMES.iter().flat_map(|s| s.iter()).collect();
+    assert_eq!(INTERNAL_NAMES_BY_PAIR.len(), pairs.len());
+    // Each entry once (the list is as long as the table and rises strictly), by its two bytes
+    // and, within a pair, in the table's order.
+    assert!(INTERNAL_NAMES_BY_PAIR.iter().all(|&(pair, s, k)| {
+        let ncbi = INTERNAL_NAMES[usize::from(s)][usize::from(k)].0;
+        pair.to_be_bytes() == ncbi.as_bytes()[..2]
+    }));
+    assert!(INTERNAL_NAMES_BY_PAIR.windows(2).all(|w| w[0] < w[1]));
+    let first_match = |text: &[u8]| {
+        pairs
+            .iter()
+            .copied()
+            .find(|(ncbi, _)| text.starts_with(ncbi.as_bytes()))
+    };
+    let mut every_byte: Vec<Vec<u8>> = vec![
+        b"Error: (803.7) [blastp] Blast-def-line-set.E.title\nBad char [0xE9] in string at byte 20\n"
+            .to_vec(),
+    ];
+    let mut first_byte: Vec<Vec<u8>> = vec![Vec::new(), b"x".to_vec()];
+    for (ncbi, losat) in &pairs {
+        let ncbi = ncbi.as_bytes();
+        first_byte.extend((0..ncbi.len()).map(|cut| ncbi[..cut].to_vec()));
+        first_byte.extend(
+            pairs
+                .iter()
+                .map(|(other, _)| [ncbi, other.as_bytes()].concat()),
+        );
+        every_byte.push([&b"a "[..], ncbi, b" after"].concat());
+        every_byte.push(losat.as_bytes().to_vec());
+    }
+    for text in &first_byte {
+        let text = text.as_slice();
+        assert_eq!(internal_name(text), first_match(text), "{text:?}");
+    }
+    for text in &every_byte {
+        for at in 0..text.len() {
+            let rest = &text[at..];
+            assert_eq!(internal_name(rest), first_match(rest), "{rest:?}");
+        }
+    }
+}
+
 /// A kind of frozen file whose messages the guard reads.
 enum Freeze {
     /// A standard error (`*.err`, `*.stderr`, a name with `stderr`, a file without an extension

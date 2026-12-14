@@ -1005,7 +1005,7 @@ impl HitPosts {
 #[inline(never)]
 fn push_title_posts(texts: &mut Vec<u8>, titles: &TitleDecodes, subject: u32) {
     if let Some(posts) = titles.of(subject) {
-        texts.extend(posts.texts().flatten());
+        posts.extend_text(texts);
     }
 }
 

@@ -367,7 +367,7 @@ impl Posts {
                 Post::Lines(bytes) | Post::Whole { text: bytes, .. } | Post::Cerr(bytes) => {
                     text.extend_from_slice(bytes)
                 }
-                Post::Replaced(posts) => text.extend(posts.text()),
+                Post::Replaced(posts) => posts.extend_text(&mut text),
                 Post::FirstFormat(posts) => text.extend(posts.text()),
                 Post::Loads(reads) => text.extend(reads.iter().flat_map(|read| read.placed())),
                 Post::Request(_) | Post::Later(_) | Post::Save(_) => {}

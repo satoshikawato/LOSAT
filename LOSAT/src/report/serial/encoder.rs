@@ -473,9 +473,18 @@ impl ReplacedPosts {
         self.texts().try_for_each(|text| out.write_all(&text))
     }
 
+    /// Adds the text of each post to `out`, one after the other (each text copied whole).
+    pub fn extend_text(&self, out: &mut Vec<u8>) {
+        for text in self.texts() {
+            out.extend_from_slice(&text);
+        }
+    }
+
     /// The texts of all the posts, one after the other.
     pub fn text(&self) -> Vec<u8> {
-        self.texts().flatten().collect()
+        let mut out = Vec::new();
+        self.extend_text(&mut out);
+        out
     }
 }
 

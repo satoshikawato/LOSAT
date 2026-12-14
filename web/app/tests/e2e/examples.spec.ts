@@ -101,7 +101,8 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   await reload(page);
   await page.getByTestId('storage-status').getAttribute('data-backend');
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
-  expect(await notesSeen(page)).toEqual(['Opening the saved copy…', 'Saved in this browser (2026-10-27, 111 bytes)']);
+  // The texts as they are: the size and its unit are joined by a no-break space, which toHaveText reads as a space.
+  expect(await notesSeen(page)).toEqual(['Opening the saved copy…', 'Saved in this browser (2026-10-27, 111\u00a0bytes)']);
   await page.getByTestId('example-refseq-16s-bacteria').click();
   await settled(page, 'subject');
   await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna');

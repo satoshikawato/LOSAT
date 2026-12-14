@@ -227,8 +227,9 @@ fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
             let mut files = Vec::new();
             for number in 1..=formats.len() {
                 let name = format!("{path}.{number}");
-                let file = std::fs::File::create(&name)
-                    .map_err(|error| Error::Argv(format!("cannot create {name}: {error}").into()))?;
+                let file = std::fs::File::create(&name).map_err(|error| {
+                    Error::Argv(format!("cannot create {name}: {error}").into())
+                })?;
                 files.push(file);
             }
             let mut reports: Vec<(&str, &mut (dyn Write + Send))> = formats

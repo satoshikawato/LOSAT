@@ -7,6 +7,7 @@
 // leaves its region 10 s after it was told, so that a screen reader that reads the page to its
 // end later does not read an old one.
 import { shallowRef, watch, type ShallowRef } from 'vue';
+import type { FormMessage } from '../application/draft';
 
 export type Politeness = 'status' | 'alert';
 
@@ -43,12 +44,6 @@ export function announce(text: string, politeness: Politeness = 'status'): void 
       clearing[kind] = setTimeout(() => (told[kind].value = { key: told[kind].value.key + 1, text: '' }), KEEP_MS);
     }
   });
-}
-
-/** A form's message: what a press of Run LOSAT did, or why it could not. */
-export interface FormMessage {
-  readonly kind: 'info' | 'error';
-  readonly text: string;
 }
 
 /**

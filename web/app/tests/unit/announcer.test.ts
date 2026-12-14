@@ -3,7 +3,8 @@
 // code of the tool tabs loads after the page's first paint, AppView's lazyPanel).
 import { effectScope, nextTick, shallowRef } from 'vue';
 import { describe, expect, it } from 'vitest';
-import { announceMessages, told, type FormMessage } from '../../src/ui/announcer';
+import type { FormMessage } from '../../src/application/draft';
+import { announceMessages, told } from '../../src/ui/announcer';
 
 /** The texts told since `clear`, once the form's watcher and the announcer's turn have run. */
 async function toldNow(): Promise<{ alert: string; status: string }> {

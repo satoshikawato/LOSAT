@@ -541,6 +541,39 @@ pub(crate) fn descr_taxids(descr: &[Seqdesc]) -> Vec<i32> {
     taxids
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:245-281
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:601-603,654-669
+/// The taxonomy that NCBI's tables read from the descriptors `descr` of a Bioseq without
+/// Blast-def-lines (a query Bioseq that the scope finds for a database sequence): `staxid` is
+/// `sequence::GetTaxId`, the taxid (`COrg_ref::GetTaxId`, the first `taxon` tag whose tag is an
+/// `id`, else 0) of the organism of the first `source` or `org` descriptor; `staxids` the
+/// non-zero taxids of each `source` descriptor's organism, then of each `org` descriptor
+/// (`x_SetTaxInfoAll`), sorted, each once.
+pub(crate) fn descr_taxonomy(descr: &[Seqdesc]) -> crate::report::tabular::TabularTaxonomy {
+    fn source_org(descriptor: &Seqdesc) -> Option<&Value> {
+        seqdesc_variant(descriptor, member::seqdesc::SOURCE)?.member(member::biosource::ORG.index())
+    }
+    fn org(descriptor: &Seqdesc) -> Option<&Value> {
+        seqdesc_variant(descriptor, member::seqdesc::ORG)
+    }
+    let taxid = descr
+        .iter()
+        .find_map(|descriptor| source_org(descriptor).or_else(|| org(descriptor)))
+        .and_then(|org| org_taxids(org).next())
+        .unwrap_or(0);
+    let taxids: std::collections::BTreeSet<i32> = descr
+        .iter()
+        .filter_map(source_org)
+        .chain(descr.iter().filter_map(org))
+        .filter_map(|org| org_taxids(org).next())
+        .filter(|&taxid| taxid != 0)
+        .collect();
+    crate::report::tabular::TabularTaxonomy {
+        taxid,
+        taxids: taxids.into_iter().collect(),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seqfeat/Org_ref.cpp:71-90
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1417-1433
 /// `GetOrg().GetTaxId()` of the first `org` descriptor of `descr` (the first `taxon` tag whose tag

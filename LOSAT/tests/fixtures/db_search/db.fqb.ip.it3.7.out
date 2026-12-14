@@ -1,0 +1,23 @@
+# PSIBLAST 2.17.0+
+# Iteration: 1
+# Query: 1AB1_A query title
+# Database: tests/db_search/pdbchain/pdbdual
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 4 hits found
+1AB1_A	AB600003.1	99.545	220	1	0	1	220	1	220	1.35e-164	442
+1AB1_A	AB600001.1	99.545	220	1	0	1	220	1	220	1.78e-162	436
+1AB1_A	1AB1_A	100.000	220	0	0	1	220	1	220	3.91e-162	435
+1AB1_A	AB600004.1	55.556	9	4	0	121	129	12	20	2.9	15.7
+# PSIBLAST 2.17.0+
+# Iteration: 2
+# Query: 1AB1_A query title
+# Database: tests/db_search/pdbchain/pdbdual
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 4 hits found
+1AB1_A	AB600003.1	99.545	220	1	0	1	220	1	220	1.35e-164	442
+1AB1_A	AB600001.1	99.545	220	1	0	1	220	1	220	1.78e-162	436
+1AB1_A	1AB1_A	100.000	220	0	0	1	220	1	220	3.91e-162	435
+1AB1_A	AB600004.1	55.556	9	4	0	121	129	12	20	2.9	15.7
+
+Search has CONVERGED!
+# BLAST processed 2 queries

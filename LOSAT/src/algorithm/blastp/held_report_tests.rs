@@ -803,6 +803,7 @@ fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record(
         title: b"query one",
         length: 5,
         letters: b"MKVLA",
+        source: None,
     };
     let found = MadeRecord::of_found(
         (0, HeldKey::Carried(1), 1),

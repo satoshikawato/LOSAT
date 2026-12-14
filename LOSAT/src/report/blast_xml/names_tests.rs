@@ -60,10 +60,11 @@ fn an_iteration_is_cut_before_its_hits_by_a_title_outside_us_ascii() {
         None,
         None,
         b"q1 a\xc3\xa9b z",
-        true
+        true,
+        None
     ));
     assert!(!iteration_cut_before_hits(
-        b"Query_2", b"Query_2", None, None, b"q1 ab z", true
+        b"Query_2", b"Query_2", None, None, b"q1 ab z", true, None
     ));
     // A title whose GenerateDefline throws (0x81, in no encoding NCBI guesses) is not written:
     // the catch's id `lcl|Query_2` and no title come before the hits.
@@ -73,7 +74,8 @@ fn an_iteration_is_cut_before_its_hits_by_a_title_outside_us_ascii() {
         None,
         None,
         b"q1 a\x81b",
-        true
+        true,
+        None
     ));
 }
 

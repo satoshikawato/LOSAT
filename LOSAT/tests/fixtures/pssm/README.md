@@ -72,6 +72,10 @@ as `NULL` outside a skip (`docs/manual/src/refusals-edge-cases.md`).
 
 `ps15b7_lk_q2.asn.gz`: NCBI's PSSM of `LOSAT/tests/db_search/multidb/lk_q2.faa` against `lkH lkS lkT` there (`-num_iterations 1 -save_pssm_after_last_round -out_pssm`, official NCBI BLAST+ 2.17.0 Linux build), gzipped; the PSSM query of row `db.ps15b7.lk.q2.pssm.it1.16` (line PS, PS15b-7).
 
+`fqb_pdb1ab1.asn.gz` and `fqb_gbpdb1ab1.asn.gz`: NCBI's PSSMs of `LOSAT/tests/db_search/pdbchain/q_pdb1ab1.faa` and `q_gbpdb1ab1.faa` there against `pdbdual` (`-parse_deflines -num_iterations 2 -out_pssm`: the PSSM of round 1, official NCBI BLAST+ 2.17.0 Linux build), gzipped (`gzip -9n`); the PSSM queries of rows `db.fqb.ip.*` and `db.fqb.gp.*` (line PS, PS-FQB): their query keeps the Seq-id `pdb|1AB1|A` (and `gb|AB999999.1|`) that `pdbdual`'s first record holds as its Seq-align id.
+
+`fqb_sp_src.asn.gz`, `fqb_sp_srcnt.asn.gz`, `fqb_sp_feat.asn.gz` and `fqb_sp_feat_src.asn.gz`: `q1b_sp.asn` (30 letters of human hemoglobin alpha, query Seq-id swissprot P69905.2, which `tests/db_search/taxfilter/tfp` holds) with a change of the query Bioseq made by hand, gzipped (`gzip -9n`): `fqb_sp_src` adds a BioSource descriptor (`Homo sapiens`, taxon 9606) to its title; `fqb_sp_srcnt` is that without the title; `fqb_sp_feat` has no descriptor at all, its prot feature (`hemoglobin feature protein`, whole location of the query) in `annot`; `fqb_sp_feat_src` is that with the BioSource descriptor. `fqb_q1_src.asn.gz` is `q1_tfp.asn.gz` with the same BioSource added to its title descriptor (query local id `Query_1`). They are the PSSM queries of rows `db.fqb.b1.*`, `db.fqb.b2.*` and `db.fqb.pf.*` (line PS, PS-FQB): a database sequence that holds the query's Seq-id is shown by NCBI as the query, with the query's taxonomy and title.
+
 `d3c_r_<case>.asn.gz` (6 text files): the inputs of the rows `db.ptr.ps.o11.r_<case>*` (line RG item D3c-3c) in
 `tests/db_search_manifest/psiblast.ptr.tsv`: `../db_search/db.ps.asn.rnd.6.asn` with an element stated as `NULL` in a
 list of its query that NCBI's object manager does not read and that holds no type the XML archive writer of LOSAT

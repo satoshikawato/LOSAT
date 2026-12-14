@@ -506,6 +506,11 @@ fn pssm_round_args(
         .psi_search
         .as_deref()
         .and_then(|psi| psi.bioseq_letters.clone());
+    // And what its Bioseq's descriptors give them (`PsiSearch::query_source`).
+    search.query_source = args
+        .psi_search
+        .as_deref()
+        .and_then(|psi| psi.query_source.clone());
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
     // deltablast's query of a `-query_loc` range: the reports read the letters of the query's
     // Bioseq in NCBI's scope, the record's (in upper case, as NCBI's reader keeps them), at the

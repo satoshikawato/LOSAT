@@ -249,11 +249,12 @@ impl<'a> BatchScopes<'a> {
         span: &Range<usize>,
         item: usize,
     ) -> Option<crate::report::query_bioseq::QueryRecordRef<'a>> {
-        let record = match self.in_pssm() {
-            Some(psi) => (item == 0).then(|| psi.query())?,
-            None => self.scope_records(span, true).get(item)?,
-        };
-        Some(crate::report::query_bioseq::QueryRecordRef::of(record))
+        match self.in_pssm() {
+            Some(psi) => (item == 0).then(|| psi.query_ref()),
+            None => Some(crate::report::query_bioseq::QueryRecordRef::of(
+                self.scope_records(span, true).get(item)?,
+            )),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
@@ -1313,7 +1314,10 @@ pub(super) fn prefetch_reported_subjects(
     // that the cut reports left (`shared::XmlReportsBefore`, from the reads of the queries'
     // reports modelled here).
     let xml_first = first_report == Some(crate::blastinput::app::ReportFormat::Xml);
-    let xml_cut = |query: usize| xml_cut_before_hits(reports, query_records, query);
+    let query_titles = args.psi_search.as_deref().and_then(|psi| {
+        crate::report::query_bioseq::QuerySource::titles_of(psi.query_source.as_deref())
+    });
+    let xml_cut = |query: usize| xml_cut_before_hits(reports, query_records, query, query_titles);
     let xml_cuts = crate::algorithm::common::database::XmlCuts::of(xml_first, &xml_cut);
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:764-766 (cited at
     // `shared::batch_loads`)
@@ -2089,7 +2093,7 @@ pub(super) fn epilog_finds<'p>(
             let subject = hit.subject.as_ref()?;
             let found = scope.found(subject.reported_keys())?;
             let query = matches!(found, crate::seqid::relation::Found::Query { item: 0, .. })
-                .then(|| crate::report::query_bioseq::QueryRecordRef::of(psi.query()));
+                .then(|| psi.query_ref());
             let find = database::ArrivalFind {
                 subject: std::sync::Arc::clone(subject),
                 ordinal: hit.ordinal,
@@ -2133,11 +2137,14 @@ fn held_made_records(
 /// Whether NCBI's XML stream (outfmt 5) cuts the report of the call's query `query` before its
 /// hits: the record that the report shows (`query_batch::xml_shown_record`, of `query_records`
 /// and the run's searched queries) is one whose iteration
-/// `names::iteration_cut_before_hits` cuts (`prefetch_reported_subjects`'s `xml_cuts`).
+/// `names::iteration_cut_before_hits` cuts (`prefetch_reported_subjects`'s `xml_cuts`), with the
+/// titles of the whole PSSM's query Bioseq of `-in_pssm` (`titles`, `BlastpXml::query_titles`:
+/// the run's one query's title).
 fn xml_cut_before_hits(
     reports: &BlastpReports<'_>,
     query_records: &[FastaRecord],
     query: usize,
+    titles: Option<&crate::report::defline::BioseqTitles>,
 ) -> bool {
     crate::blastinput::query_batch::xml_shown_record(
         reports.query_scopes,
@@ -2153,6 +2160,7 @@ fn xml_cut_before_hits(
             record.seq_loc_believed(),
             &record.title,
             true,
+            titles,
         )
     })
 }

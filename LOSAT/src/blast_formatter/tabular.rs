@@ -3513,16 +3513,8 @@ pub(crate) fn bioseq_titles(
     bioseq: Bioseq<'_>,
     ids: &[ParsedSeqId],
 ) -> std::result::Result<BioseqTitles, &'static str> {
-    use crate::writedb::asn_source::LoneTitleEnd;
-    crate::writedb::asn_source::lone_bioseq_titles(bioseq.value().value, ids).map_err(|end| {
-        match end {
-            LoneTitleEnd::NullDescriptor => "with a descriptor stated as NULL",
-            LoneTitleEnd::Makeblastdb => {
-                "whose title LOSAT's makeblastdb does not make either (it refuses that Bioseq \
-                 as an entry of its own, or ends there)"
-            }
-        }
-    })
+    crate::writedb::asn_source::lone_bioseq_titles(bioseq.value().value, ids)
+        .map_err(crate::writedb::asn_source::LoneTitleEnd::reason)
 }
 
 /// Whether the descriptors `descr` of a Bioseq (`None` for none) hold a BioSource or an Org-ref,

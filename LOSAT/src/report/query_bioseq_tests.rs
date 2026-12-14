@@ -42,6 +42,7 @@ fn records<'a>(
                 title,
                 length: *length,
                 letters: &[],
+                source: None,
             })
     }
 }
@@ -213,6 +214,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
                         title,
                         length: *length,
                         letters: &[],
+                        source: None,
                     },
                 )
             })
@@ -840,6 +842,7 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
             title: b"q",
             length: 5,
             letters: b"ACGTA",
+            source: None,
         })
     };
     let batch = GeneratedQueries::new(&make, None, 2).with_records(&records, false);
@@ -1464,7 +1467,9 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         delta_rounds.generated_effect(&found, 1, (false, true, false), &aligned),
         None
     );
-    assert!(!delta_rounds.shows_shown());
+    // An own-id find writes the round, and the next PSSM reads the found query's letters
+    // (`WrittenFinds::pssm_reads_found`, `ListedTitles::pssm_holds`).
+    assert!(delta_rounds.shows_shown());
     // The PSSM reads the found query's letters over the HSPs only (`ps1.ptail.save`).
     assert_eq!(
         rounds.generated_effect(&found, 1, (false, true, false), &aligned),
@@ -1482,7 +1487,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         reported.generated_effect(&found, 1, (false, true, false), &differs),
         Some(XML_EFFECT)
     );
-    assert!(!rounds.shows_shown());
+    assert!(rounds.shows_shown());
     // KB-12's substitution of a `-parse_deflines` id: the tables of ids and the Seq-annots.
     assert!(writers(
         Program::Blastn,
@@ -1559,7 +1564,8 @@ fn the_pairwise_report_writes_blastp_finds() {
     );
     assert!(!structured.shows_shown());
     assert_eq!(blastp.finds_of(&FoundWriter::Annots), WrittenFinds::All);
-    // A round that makes a PSSM of the found letters refuses an own-id find at once.
+    // A round that makes a PSSM writes an own-id find as any call: the PSSM reads the found
+    // query's letters (NCBI's `CSeqVector` of the scope's Bioseq, `ListedTitles::pssm_holds`).
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
         let rounds = writers(
             Program::Blastp,
@@ -1567,7 +1573,7 @@ fn the_pairwise_report_writes_blastp_finds() {
             WrittenFinds::All,
             search_reads,
         );
-        assert!(!rounds.shows_shown());
+        assert!(rounds.shows_shown());
     }
 }
 
@@ -1609,10 +1615,11 @@ fn a_blastp_anchored_report_writes_finds() {
         assert!(!narrower.shows_shown(), "{finds:?}");
         assert!(!narrower.describes_found(), "{finds:?}");
     }
-    // A round that makes a PSSM of the found letters refuses at once.
+    // A round that makes a PSSM of the found letters writes an own-id find (its PSSM reads them)
+    // and refuses a title that a display id names.
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
         let rounds = anchored(Program::Blastp, WrittenFinds::All, search_reads);
-        assert!(!rounds.shows_shown());
+        assert!(rounds.shows_shown());
         assert!(!rounds.describes_found());
     }
     // The mixed-molecule programs' anchored formats keep the refusal (PR-D).
@@ -1630,8 +1637,8 @@ fn a_blastp_anchored_report_writes_finds() {
 
 // Line RG item X7-3 (review B1, F2): a psiblast or deltablast round that makes a PSSM of the
 // found letters (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) writes no title
-// that a display id names; the description line refuses it (`refuse_display_id_of_a_query`), as
-// its own-id finds.
+// that a display id names; the description line refuses it (`refuse_display_id_of_a_query`),
+// while its own-id finds are written (their PSSM reads the found query's letters).
 #[test]
 fn a_pssm_round_describes_no_found_query() {
     use crate::blastinput::app::Program;
@@ -1646,7 +1653,7 @@ fn a_pssm_round_describes_no_found_query() {
         let pssm = round(search_reads);
         assert_eq!(pssm.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
         assert!(!pssm.describes_found());
-        assert!(!pssm.shows_shown());
+        assert!(pssm.shows_shown());
     }
 }
 
@@ -2321,6 +2328,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
             title,
             length: 5,
             letters: b"mkLvA",
+            source: None,
         })
     };
     let batch = GeneratedQueries::new(&make, None, 2).with_records(&records, true);
@@ -2418,6 +2426,7 @@ fn the_check_of_a_generated_find() {
             title: b"pq",
             length: 5,
             letters: b"MKLVA",
+            source: None,
         })
     };
     let with_records =
@@ -2473,7 +2482,9 @@ fn the_check_of_a_generated_find() {
         check_with(&with_records, SearchReads::None, WrittenFinds::All, false),
         Ok(())
     );
-    // psiblast's next PSSM reads the letters: they differ, the refusal follows the round's report.
+    // psiblast's next PSSM reads the found query's letters where the find keeps its Bioseq
+    // (`WrittenFinds::pssm_reads_found`, `ListedTitles::pssm_holds`): no refusal, also where they
+    // differ from the sequence's.
     assert_eq!(
         check_with(
             &with_records,
@@ -2481,7 +2492,7 @@ fn the_check_of_a_generated_find() {
             WrittenFinds::All,
             false
         ),
-        Err(true)
+        Ok(())
     );
     assert_eq!(
         check_with(
@@ -2503,6 +2514,196 @@ fn the_check_of_a_generated_find() {
             Err(false)
         );
         assert_eq!(check_with(queries, SearchReads::None, finds, true), Ok(()));
+    }
+}
+
+/// A found PSSM query of `-in_pssm` whose whole Bioseq's titles LOSAT does not make
+/// (`QuerySource::titles` `Err`), as the generated id finds it.
+fn untitled_pssm_query() -> QuerySource {
+    QuerySource {
+        taxonomy: Default::default(),
+        titles: Some(Err(
+            crate::writedb::asn_source::LoneTitleEnd::Makeblastdb.reason()
+        )),
+    }
+}
+
+/// The reports that write the title of a found query's whole Bioseq, and those that do not
+/// (`FoundWriters::reads_found_title`).
+const TITLE_WRITERS: [FoundWriter<'static>; 4] = [
+    FoundWriter::Pairwise,
+    FoundWriter::Anchored,
+    FoundWriter::Structured,
+    FoundWriter::TaxReport,
+];
+const UNTITLED_WRITERS: [FoundWriter<'static>; 2] = [FoundWriter::Table(None), FoundWriter::Annots];
+
+/// A PSSM query whose whole Bioseq's titles LOSAT does not make, found by its generated id
+/// (`note_generated_titled`): refused where a report writes that title, whose reports would
+/// write the database sequence's own record in the query's place (also the organism report,
+/// which differs in nothing else for a sequence without a taxid); noted with the record of its
+/// title where no report writes it, the tables, Seq-annots and the archive.
+#[test]
+fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_written() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::{index_of_generated_ids, BatchQueries, GeneratedQueries};
+    let source = untitled_pssm_query();
+    let make = || index_of_generated_ids(["myprot"]);
+    let record = |item: usize| {
+        (item == 0).then_some(
+            QueryRecordRef {
+                believed: None,
+                local_id: "myprot",
+                title: b"pq",
+                length: 5,
+                letters: b"MKLVA",
+                source: None,
+            }
+            .with_source(Some(&source)),
+        )
+    };
+    let found = subject("lcl|myprot");
+    let ranges = || vec![0..5];
+    let hsps = ReportedHsps {
+        num_ident: 5,
+        ranges: &ranges,
+        minus: false,
+    };
+    let check_with = |writer: FoundWriter<'static>| {
+        let queries = BatchQueries::Generated(
+            GeneratedQueries::new(&make, None, usize::MAX).with_records(&record, true),
+        );
+        let writers = FoundWriters {
+            program: Program::Blastp,
+            writers: vec![writer],
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+        };
+        let compare =
+            |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
+                length: true,
+                aligned: true,
+                unstraddled: true,
+            };
+        let run = SeenRun {
+            shows: false,
+            known: 0..usize::MAX,
+            record: &record,
+            skipped: &no_skipped,
+            protein: true,
+            writers: Some(&writers),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: &compare,
+        };
+        let mut seen = FoundShown::default();
+        let checked = check(
+            &mut seen,
+            &found,
+            || crate::seqdb::OidMap::unrestricted().oid(7),
+            (0, 7),
+            &hsps,
+            &queries,
+            &run,
+            "blastp",
+        )
+        .map_err(|refusal| refusal.to_string());
+        (checked, seen.of(0, 7).map(FoundBioseq::length))
+    };
+    let words = "NCBI BLAST+ writes that query in its place with its title, a PSSM query whose \
+                 title LOSAT's makeblastdb does not make either";
+    for writer in TITLE_WRITERS {
+        let (checked, noted) = check_with(writer);
+        let refusal = checked.unwrap_err();
+        assert!(refusal.contains(words), "{writer:?}: {refusal}");
+        assert_eq!(noted, None, "{writer:?}");
+    }
+    for writer in UNTITLED_WRITERS {
+        assert_eq!(check_with(writer), (Ok(()), Some(5)), "{writer:?}");
+    }
+}
+
+/// The same PSSM query found by its own id (`-parse_deflines`, `QueryRecordRef::titles_read`):
+/// noted with the record of its title where no report writes the title of its whole Bioseq;
+/// refused where one does, and where the caller does not give the run's reports.
+#[test]
+fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_written() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let input = {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(b">gb|AAQ00001.1| one\nMKV\n", config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    scopes.add_batch(&input, &[false; 1], 0).unwrap();
+    let source = untitled_pssm_query();
+    let ids = believed("gb|AAQ00001.1|");
+    let record = |h: usize| {
+        (h == 0).then_some(
+            QueryRecordRef {
+                believed: Some(&ids),
+                local_id: "",
+                title: b"one",
+                length: 3,
+                letters: &[],
+                source: None,
+            }
+            .with_source(Some(&source)),
+        )
+    };
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let subject = db_record(&[("gb|AAQ00001.1|", "subject", None)]);
+    let check_with = |writer: Option<FoundWriter<'static>>| {
+        let writers = writer.map(|writer| FoundWriters {
+            program: Program::Blastp,
+            writers: vec![writer],
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+        });
+        let run = SeenRun {
+            shows: true,
+            known: 0..usize::MAX,
+            record: &record,
+            skipped: &no_skipped,
+            protein: true,
+            writers: writers.as_ref(),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: NOT_COMPARED,
+        };
+        let mut seen = FoundShown::default();
+        let checked = check(
+            &mut seen,
+            &subject,
+            || crate::seqdb::Oid::of_unrestricted(5),
+            (0, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string());
+        (checked, seen.of(0, 1).map(FoundBioseq::length))
+    };
+    for writer in TITLE_WRITERS.map(Some).into_iter().chain([None]) {
+        let (checked, noted) = check_with(writer);
+        let refusal = checked.unwrap_err();
+        assert!(
+            refusal.contains("has the Seq-id of"),
+            "{writer:?}: {refusal}"
+        );
+        assert_eq!(noted, None, "{writer:?}");
+    }
+    for writer in UNTITLED_WRITERS {
+        assert_eq!(check_with(Some(writer)), (Ok(()), Some(3)), "{writer:?}");
     }
 }
 

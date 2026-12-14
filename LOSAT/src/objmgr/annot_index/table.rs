@@ -373,7 +373,10 @@ pub(super) struct TableInfo<'a> {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_table_info.cpp:750-764
 // `e_MaxChoice` is 23 (SeqFeatData_.hpp:174), `eSubtype_max` 106 (SeqFeatData.hpp:237).
-fn is_good_feat_table(table: V<'_>) -> bool {
+/// Whether NCBI's object manager makes the rows of the Seq-table `table` into features
+/// (`CSeqTableInfo::IsGoodFeatTable`), which its feature iterators then give as those of a feature
+/// table.
+pub(crate) fn is_good_feat_table(table: V<'_>) -> bool {
     let feat_type = table.field(member::seq_table::FEAT_TYPE).int();
     if !(1..23).contains(&feat_type) {
         return false;

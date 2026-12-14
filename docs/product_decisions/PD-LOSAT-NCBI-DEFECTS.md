@@ -6526,10 +6526,10 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `db.x7.bp.qid.same.*`, `db.x7.bp.tail.*`, `db.x7.bp.qidx.same.f6`), and the organism report of
   a sequence without a taxid, or without a taxonomy database, are NCBI's bytes. Every program
   refuses after the reports of the query batches before (review 1 of line RG item X7-1, S5, and
-  review 2, S4), and psiblast's and deltablast's rounds refuse a difference of the next PSSM alone
-  after the round's report (deltablast's one-round `-save_pssm_after_last_round` after its batch's
-  reports, psiblast's after the found query's report and the saved PSSMs of the queries before it,
-  version 1.141, line RG item X7-1r, rows `db.x7.ps.*.i1.save.reject`). BLASTP and TBLASTN write
+  review 2, S4); psiblast's and deltablast's next PSSM, and the one that
+  `-save_pssm_after_last_round` saves, read the found query's letters as NCBI's do (the refusal of
+  version 1.141, line RG item X7-1r, is lifted by `PD-LOSAT-DATABASE-SEARCH #2022`; rows
+  `db.x7.ps.*.i1.save`, `db.x7.ps.save.sub` and `db.x7.dl.save.sub` hold NCBI's bytes). BLASTP and TBLASTN write
   the refused batch's prefetch texts before the refusal, as NCBI's (version 1.141: rows
   `db.x7.bp.tax.b1.f5.reject`, `db.x7.bp.tax.n2.f5.reject`, `db.x7.tn.tax.*`). A batch's prefetch
   leaves out the load of a sequence only where that load writes a text (a taxid in a run whose
@@ -6695,10 +6695,10 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   its lookup reads a header that holds a UTF8String while the run has not posted the warning, LOSAT refuses (a version 4 domain database, as
   for `-db`; row `db.x72c.dl.n1_lookup.f15`; where the run has posted it, as in `db.x72c.dl.n1_posted.f15`, the report is written). A query that repeats an earlier query's Seq-id in a run (`-parse_deflines`) uses its own record's Seq-loc id there, as NCBI does: for the lookup of the dropped query's id, in the Seq-aligns of `-outfmt` 8, 9 and 11 (rows `db.x72c.bp.r7b_e1.f8`, `db.x72c.bp.r7b_e3.f9` and `db.x72c.bp.r7b_e2.f11`), in `-outfmt` 17's SAM (row `db.x72c.bn.rd_sam.f17`) and in the reports above (decision XT-X7-2c-18). With rounds, a next batch whose first query matches the lead of the run that ends the batch before stays refused (NCBI gives that query a report of its own; row `db.x72c.dl.r7c_j4_i0.f15`). The refusal stays in BLASTX, TBLASTN and RPSTBLASTN (line RG-XT item X7-4),
   in the pairwise report (outfmt 0) and the query-anchored reports (outfmt 1 to 4, item X7-3) where version 1.156
-  (above) does not write the found query, with psiblast's `-phi_pattern`, with an
-  `-in_pssm` whose PSSM query has iupacaa letters in lower case (version 1.153), and in psiblast's and deltablast's next
-  PSSM, or the one they save, where the found query's letters differ over an HSP (item X7-2d, row
-  `db.ps15b4.r.msaq.it2.16`).
+  (above) does not write the found query, with psiblast's `-phi_pattern`, and with an
+  `-in_pssm` whose PSSM query has iupacaa letters in lower case (version 1.153); psiblast's and deltablast's next
+  PSSM, or the one they save, where the found query's letters differ over an HSP, reads those letters as NCBI's does
+  (item X7-2d's refusal, lifted by `PD-LOSAT-DATABASE-SEARCH #2022`; row `db.ps15b4.r.msaq.it2.16`).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by versions 1.120, 1.147 and 1.154 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
   `psiblast`, `rpsblast` and `rpstblastn`; more than one format unless each writes the Seq-aligns

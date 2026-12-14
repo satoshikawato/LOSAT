@@ -453,6 +453,109 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
     );
 }
 
+/// Item WKF-L3 of line RG-F3, review 1 M1: a query location's own Seq-id makes no record before
+/// the `-subject` Bioseqs' adds (`x_ExtractQueries` keeps the location; cells `LxU_gp` and
+/// `LxU_pg`, NCBI BLAST+ 2.17.0 rc 0, each twice): of the `-subject` Bioseqs `gb||AB12` and
+/// `prf||AB12`, `pir|AB12|` finds the last added, also after a location `gb||AB12`. Review 2 H-1:
+/// `-outfmt 11` looks each location and then each subject up among the Bioseqs found before
+/// first (`archive_scope`; cells `Lx_gp`, `LxU_pg` and `LxU_gp` at `-outfmt 11`, NCBI BLAST+
+/// 2.17.0 rc 0, each twice): after a location `gb||AB12`, `pir|AB12|` and both subjects take
+/// `gb||AB12`; a location `pir|AB12|` alone takes the last added, `prf||AB12`, and so do both
+/// subjects.
+#[test]
+fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let gb = "genbank { name \"AB12\" }";
+    let prf = "prf { name \"AB12\" }";
+    let pir_loc = "pir { accession \"AB12\" }";
+    let located = |ids: &[&str]| {
+        let locs = ids.iter().map(|id| {
+            let text = format!("Seq-loc ::= whole {id}");
+            let (value, posts) = read_document(text.as_bytes(), named::SEQ_LOC, Names::STRATEGY);
+            assert!(posts.is_empty(), "{posts:?}");
+            value.unwrap()
+        });
+        Queries::SeqLocList(locs.collect())
+    };
+    let queries = located(&[gb, pir_loc]);
+    let lone_pir = located(&[pir_loc]);
+    let pir = queries.seq_locs().nth(1).unwrap().choice().1.seq_id();
+    let taxdb = TaxdbRun::default();
+    let loaders = LoaderRun::default();
+    let inputs = ScopeInputs {
+        database: None,
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: false,
+        format: super::super::refusals::TABULAR_FORMATS,
+    };
+    let seq = |id: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ {id} }}, descr {{ title \"t\" }}, inst {{ repr raw, mol aa, \
+             length {}, seq-data ncbieaa \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    for order in [[gb, prf], [prf, gb]] {
+        let text = format!(
+            "Bioseq-set ::= {{ seq-set {{ {}, {} }} }}",
+            seq(order[0], "MKVL"),
+            seq(order[1], "MKVW")
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+        assert!(posts.is_empty(), "{posts:?}");
+        let value = value.unwrap();
+        let set = V::new(named::BIOSEQ_SET, &value);
+        let subjects: Vec<Bioseq<'_>> = (0..2)
+            .map(|n| {
+                let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+                Bioseq::of(item.choice().1)
+            })
+            .collect();
+        let Located::Found(entries) = located_queries(&inputs, &subjects, &queries).unwrap() else {
+            panic!("both locations name a -subject Bioseq ({order:?})");
+        };
+        let place = |entry: &QueryEntry<'_>| entry.bioseq().map(Bioseq::place);
+        let gb_at = usize::from(order[0] != gb);
+        assert_eq!(
+            place(&entries[0]),
+            Some(subjects[gb_at].place()),
+            "{order:?}"
+        );
+        assert_eq!(place(&entries[1]), Some(subjects[1].place()), "{order:?}");
+        let scope = ScopeBioseqs::new(&entries, &subjects, &loaders);
+        assert_eq!(
+            scope.subjects_holding(&OwnKeys::of(pir), pir),
+            Ok(Some(Finds::One(1))),
+            "{order:?}"
+        );
+        let query = entries
+            .iter()
+            .position(|entry| place(entry) == Some(subjects[1].place()));
+        assert_eq!(
+            scope.queries_holding(pir),
+            query.map(Finds::One),
+            "{order:?}"
+        );
+        assert_eq!(
+            archive_scope(&inputs, &subjects, &entries).unwrap(),
+            (vec![gb_at; 2], vec![gb_at; 2]),
+            "{order:?}"
+        );
+        if order == [gb, prf] {
+            let Located::Found(entries) = located_queries(&inputs, &subjects, &lone_pir).unwrap()
+            else {
+                panic!("the location names a -subject Bioseq");
+            };
+            assert_eq!(
+                archive_scope(&inputs, &subjects, &entries).unwrap(),
+                (vec![1], vec![1, 1])
+            );
+        }
+    }
+}
+
 #[test]
 fn loader_run_defers_indexing_until_next_object_and_tracks_gb_families() {
     let format = super::super::refusals::TABULAR_FORMATS;
@@ -907,14 +1010,17 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         )
         .unwrap()
     };
+    let ranks = HandleRanks::default();
     let finds = |subjects: &[Bioseq<'_>], text: &str| {
         let id = id(text);
         subject_finds(
             &scope_index(subjects),
+            None,
             subjects,
             &OwnKeys::of(&id),
             &id,
             NameBlockers::Unknown,
+            || &ranks,
         )
     };
     // v1, v3, v2 and the copy of v3: v3.
@@ -983,15 +1089,18 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         )
         .unwrap()
     };
+    let ranks = HandleRanks::default();
     let finds_with = |at: &[usize], text: &str, blockers: NameBlockers<'_>| {
         let subjects: Vec<Bioseq<'_>> = at.iter().map(|&at| bioseqs[at]).collect();
         let id = id(text);
         subject_finds(
             &scope_index(&subjects),
+            None,
             &subjects,
             &OwnKeys::of(&id),
             &id,
             blockers,
+            || &ranks,
         )
     };
     let finds = |at: &[usize], text: &str| finds_with(at, text, NameBlockers::Unknown);
@@ -1003,8 +1112,8 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     assert_eq!(finds(&[0], "lcl|AB12"), Ok(Some(Finds::One(0))));
     // Where the lookup knows the handles (line RG-F3 item WKF, `ScopeBioseqs::with_blockers`),
     // they decide: with none of the prefix in the name's tree, the Bioseq of the name is found
-    // (two that are not equal hold its one handle: several), and `gb|AB34|` there (another
-    // Bioseq's, a query's or a Seq-align's) blocks it.
+    // (two that are not equal hold its one handle: refused with their own words, review 2 L-1 of
+    // item WKF-L3), and `gb|AB34|` there (another Bioseq's, a query's or a Seq-align's) blocks it.
     let gb = crate::seqid::mask_handle::handle_tree(&id("gb||X"));
     let open = UnpackedAccessions::in_trees(1 << gb, []);
     let mut blocked = UnpackedAccessions::in_trees(1 << gb, []);
@@ -1016,7 +1125,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     );
     assert_eq!(
         finds_with(&[0, 1], "pir|AB12|", known(&open)),
-        Ok(Some(Finds::Several))
+        Err(subject_held_twice())
     );
     assert_eq!(finds_with(&[0], "pir|AB12|", known(&blocked)), Ok(None));
     assert_eq!(finds_with(&[0, 1], "pir|AB12|", known(&blocked)), Ok(None));

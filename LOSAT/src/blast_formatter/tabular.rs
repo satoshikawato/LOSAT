@@ -76,7 +76,8 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
-    asks_name_blockers, loaded_find, AddedHandles, LoadedFind, NameBlockers, OwnKeys, UNSURE_FIND,
+    asks_name_blockers, loaded_find, weak_match_choice_in, AddedHandles, HandleRanks, LoadedFind,
+    NameBlockers, OwnKeys, PICKED_BY_ADDRESS, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -1000,16 +1001,26 @@ fn repeated_bioseq(
 /// item s7dl, `blastdb-ids-20261021/R/ad85/s7dl/m2/probe/`, n_s1 and c_s1q). Where the handles are
 /// not known (`NameBlockers::Unknown`), refused ([`subject_unsure`]) where they decide whether a
 /// handle is found (`LoadedFind::Unsure`, line RG-KB item 12i-c): of the one Bioseq that the keys
-/// find, where none of its ids is surely found; of several, any such handle.
-fn subject_finds(
+/// find, where none of its ids is surely found; of several, any such handle. The walk of the
+/// handles found orders those of one packed value by the ranks of their records that `ranks`
+/// gives (`ScopeBioseqs::handle_ranks`, asked only there; line RG-F3 item WKF-L3). Where `index`
+/// holds only some of `subjects` (the Bioseqs that NCBI's scope found before, `among`:
+/// [`archive_scope`]), the lookup is among those alone, the handles being all of theirs. Two
+/// Bioseqs that are not equal and hold the one handle found are refused with their own words
+/// ([`subject_held_twice`]); `Finds::Several` is the walk's pick that LOSAT does not follow.
+fn subject_finds<'h>(
     index: &ScopeIndex,
+    among: Option<&[bool]>,
     subjects: &[Bioseq<'_>],
     own: &OwnKeys,
     id: &ParsedSeqId,
     blockers: NameBlockers<'_>,
+    ranks: impl FnOnce() -> &'h HandleRanks,
 ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
-    if let Some(found) = index.finds_itself(own) {
-        return Ok(Some(found));
+    match index.finds_itself(own) {
+        Some(Finds::Several) => return Err(subject_held_twice()),
+        Some(found) => return Ok(Some(found)),
+        None => {}
     }
     let found = index.found_weakly(id, blockers);
     if found.is_none() {
@@ -1036,6 +1047,9 @@ fn subject_finds(
     }
     let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
     for (at, &bioseq) in subjects.iter().enumerate() {
+        if among.is_some_and(|among| !among[at]) {
+            continue;
+        }
         for id_held in bioseq.ids() {
             match finds(id_held) {
                 LoadedFind::Found => {}
@@ -1045,20 +1059,35 @@ fn subject_finds(
             match held.iter().find(|&&(other, _)| one_handle(other, id_held)) {
                 None => held.push((id_held, at)),
                 Some(&(_, first)) if subjects[first].value().value == bioseq.value().value => {}
-                Some(_) => return Ok(found),
+                Some(_) => return Err(subject_held_twice()),
             }
         }
     }
     if held.is_empty() {
         return Ok(None);
     }
-    Ok(weak_match_choice(&held).map_or(found, |at| Some(Finds::One(at))))
+    Ok(weak_match_choice_in(&held, ranks()).map_or(found, |at| Some(Finds::One(at))))
 }
 
 /// LOSAT's words for a `-subject` Bioseq that NCBI's scope finds for a Seq-id or not by the other
 /// handles of the run ([`subject_finds`], `seqid::relation::UNSURE_FIND`).
 fn subject_unsure() -> Cow<'static, str> {
     Cow::Owned(format!("a Seq-id and a -subject sequence {UNSURE_FIND}"))
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1388-1436
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938
+/// LOSAT's words for a Seq-id that two `-subject` Bioseqs hold that are not equal ([`subject_finds`]:
+/// the id itself, or the one handle of the ids that it matches weakly): NCBI's data source finds
+/// both and has no loader to choose (its conflict of several matches), and its scope takes, of
+/// two that it found before, the one it resolved or loaded first (review 2 L-1 of line RG-F3 item
+/// WKF-L3: not a pick by memory addresses).
+fn subject_held_twice() -> Cow<'static, str> {
+    Cow::Borrowed(
+        "a Seq-id that two -subject Bioseqs of the request hold that are not equal, where NCBI \
+         BLAST+ 2.17.0 stops at the conflict of the two or takes the one that it found or loaded \
+         first, which LOSAT does not follow",
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 202-219
@@ -1114,6 +1143,26 @@ pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
     index
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166, 202-209, 235-240
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/sseqloc.hpp:155-160, 262-266
+/// The ranks of the records of the handles that NCBI's process makes for a request of the queries
+/// `queries` and the `-subject` Bioseqs `subjects` (`relation::HandleRanks`), as it makes them:
+/// the query Bioseqs' ids (`x_ExtractQueries`: each query Bioseq's, in order), then the
+/// `-subject` Bioseqs' ids, in order (`s_ConvertSubjects2TSeqLocVector`); none past the run's
+/// first object (`first` false). A query location's Seq-id makes no record there
+/// (`CBlastSearchQuery` keeps the location); its lookups make one later, which no Bioseq holds,
+/// unless a `-subject` Bioseq's add made it: so it ranks no handle that a lookup takes (line RG-F3
+/// item WKF-L3, review 1 M1: cells `LxU_gp`, `LxU_pg`). The one producer of the ranks
+/// (`ScopeBioseqs::handle_ranks`, [`located_queries`]).
+fn request_ranks(first: bool, queries: &[QueryEntry<'_>], subjects: &[Bioseq<'_>]) -> HandleRanks {
+    let queries = (queries.iter())
+        .filter(|query| query.location.is_none())
+        .filter_map(QueryEntry::bioseq)
+        .flat_map(Bioseq::ids);
+    let subjects = subjects.iter().flat_map(|bioseq| bioseq.ids());
+    HandleRanks::of(first, queries.chain(subjects))
+}
+
 /// The request's Bioseqs as NCBI's scope finds them by id (`id_scope::ScopeIndex::finds`: a
 /// Bioseq of the id itself, else one that the id matches weakly; a versioned text Seq-id finds no
 /// Bioseq of that accession without its version): the queries' scope, which blast_formatter adds
@@ -1139,6 +1188,16 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// The handles of the query Bioseqs' text ids, made by the first lookup whose keys find
     /// several of them (`queries_holding`).
     added_handles: OnceCell<AddedHandles>,
+    /// Whether the queries are locations (a `seq-loc-list`), whose Bioseqs NCBI's query data
+    /// source does not hold: the `-subject` Bioseqs' answer the lookups (`queries_holding`).
+    located: bool,
+    /// Whether the object is the run's first (`LoaderRun::first_object`), whose handles' records
+    /// have known ranks (`handle_ranks`).
+    first_object: bool,
+    /// The ranks of the records of the queries' and the `-subject` Bioseqs' handles, which order
+    /// the handles that an id matches alike (`relation::weak_pick`): made by the first lookup that
+    /// finds several handles (`handle_ranks`).
+    ranks: OnceCell<HandleRanks>,
     /// The unpacked accessions of the handles that NCBI's process holds so far
     /// (`UnpackedAccessions`), which decide a `pir` or `prf` accession's match to a name alone
     /// (`relation::NameBlockers`): kept only where a data source here holds a name alone, the
@@ -1286,6 +1345,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             subjects,
             subject_ids,
             added_handles: OnceCell::new(),
+            located: queries.iter().any(|query| query.location.is_some()),
+            first_object: loaders.first_object(),
+            ranks: OnceCell::new(),
             handles: handles.map(RefCell::new),
             bioseqs_found: Vec::new(),
         };
@@ -1415,15 +1477,41 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
+        if self.located {
+            // NCBI's query data source holds no Bioseq of query locations (`x_ExtractQueries`
+            // adds none): the `-subject` Bioseqs' data source answers, whose Bioseq is a query's
+            // where a location names it (`query_of`), else none of the queries'. The handles of a
+            // name alone are known here (`ScopeBioseqs::handles`, kept where a `-subject` Bioseq
+            // has one), so the lookup has no refusal of its own (`subject_finds`): one would be
+            // refused as a tie.
+            let found = self.subjects_holding_with(own, id, blockers);
+            return match found.unwrap_or(Some(Finds::Several))? {
+                Finds::One(at) => self
+                    .query_of
+                    .get(&ScopeSequence::Bioseq(self.subjects[at].place()))
+                    .map(|&query| Finds::One(query)),
+                Finds::Several => Some(Finds::Several),
+            };
+        }
         match self.query_ids.finds_first_added_own(own, id, blockers) {
             Some(Finds::Several) => self
                 .added_handles
                 .get_or_init(|| {
                     AddedHandles::new(self.query_bioseq_ids(), |at| self.query_ids_of(at))
                 })
-                .finds(id, blockers, |at| self.query_ids_of(at)),
+                .finds(id, blockers, self.handle_ranks(), |at| {
+                    self.query_ids_of(at)
+                }),
             found => found,
         }
+    }
+
+    /// The ranks of the records of the handles that NCBI's process makes for the request
+    /// ([`request_ranks`] of the scope's queries and `-subject` Bioseqs), made once, by the first
+    /// lookup that needs them.
+    fn handle_ranks(&self) -> &HandleRanks {
+        self.ranks
+            .get_or_init(|| request_ranks(self.first_object, self.queries, self.subjects))
     }
 
     /// The ids of the query Bioseq of the query `at` (none for a query location).
@@ -1530,7 +1618,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             Some(Finds::Several) => {
                 return Err(refused_in(
                     inputs.format,
-                    "a query id that names several query Bioseqs of the request",
+                    &format!(
+                        "a query id that names several query Bioseqs of the request, \
+                         {PICKED_BY_ADDRESS}"
+                    ),
                 ))
             }
             None => match inputs.database {
@@ -1591,15 +1682,34 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` at the handles of now
     /// (`with_blockers`), whose own keys the caller made for its lookups of `id` in both data
     /// sources (`own`, [`OwnKeys::of`] of `id`: `queries_holding_own` first), with its refusal's
-    /// words (`subject_finds`).
+    /// words (`subjects_holding_with`).
     fn subjects_holding(
         &self,
         own: &OwnKeys,
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
-        self.with_blockers(|blockers| {
-            subject_finds(&self.subject_ids, self.subjects, own, id, blockers)
-        })
+        self.with_blockers(|blockers| self.subjects_holding_with(own, id, blockers))
+    }
+
+    /// `subjects_holding` of a lookup whose handles' unpacked accessions are `blockers`
+    /// ([`subject_finds`]), whose walk of the handles that `id` matches weakly follows the ranks of
+    /// the request's records (`handle_ranks`, made by the first walk). The one lookup of the
+    /// `-subject` Bioseqs, of the rows and of the query locations ([`located_queries`]).
+    fn subjects_holding_with(
+        &self,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
+        subject_finds(
+            &self.subject_ids,
+            None,
+            self.subjects,
+            own,
+            id,
+            blockers,
+            || self.handle_ranks(),
+        )
     }
 
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
@@ -1903,6 +2013,8 @@ impl LoaderState {
 #[derive(Default)]
 pub(super) struct LoaderRun {
     state: std::cell::RefCell<LoaderState>,
+    /// The archive objects begun so far (`next_object`; 0 before the first, as in a test).
+    objects: std::cell::Cell<u64>,
 }
 
 impl LoaderRun {
@@ -1911,6 +2023,13 @@ impl LoaderRun {
     /// handle's).
     pub(super) fn next_object(&self) {
         self.state.borrow_mut().flush_pending();
+        self.objects.set(self.objects.get() + 1);
+    }
+
+    /// Whether the object begun last is the run's first, whose Seq-ids' records lie in memory in
+    /// the order NCBI's process made them (`relation::HandleRanks`, line RG-F3 item WKF-L3).
+    pub(super) fn first_object(&self) -> bool {
+        self.objects.get() <= 1
     }
 
     /// `f`, whose lookups are of a hit that NCBI's report does not look up
@@ -2429,10 +2548,10 @@ impl<'r> QueryLookups<'r> {
     /// indexes every id of it; then the blob order, equal for a database's sequences; then the
     /// load index), else of those that it matches weakly, by an accession without a version: of
     /// the ids by which they hold it that the exact rule of the pair takes (`loaded_finds`, refused
-    /// where the other handles of the run decide), NCBI's choice (`relation::weak_match_choice`:
-    /// the highest version of one tree), the first loaded of its holders; refused where that
-    /// choice depends on the order of handles of one packed value, which memory addresses decide
-    /// in NCBI BLAST+. `None` where no loaded sequence has it.
+    /// where the other handles of the run decide), the one that NCBI's walk of their handles picks
+    /// (`relation::weak_match_choice`), the first loaded of its holders; refused where the order of
+    /// two handles that memory addresses decide in NCBI BLAST+ decides the pick. `None` where no
+    /// loaded sequence has it.
     fn loaded_sequence(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
@@ -2482,14 +2601,16 @@ impl<'r> QueryLookups<'r> {
         if held.is_empty() {
             return Ok(None);
         }
-        // NCBI walks those ids in their handles' order and takes each one that the id before
-        // is not better than (`weak_match_choice`).
+        // NCBI walks those ids in their handles' order and takes each one unless the one taken
+        // before is better (`relation::weak_match_choice`); the loads made their records at
+        // moments that LOSAT does not follow, so two handles of one packed value are of no known
+        // rank.
         match weak_match_choice(&held) {
             Some(at) => Ok(Some(self.loaded[at])),
-            None => Err(Cow::Borrowed(
-                "a query id that two loaded database sequences match, by an accession without a \
-                 version, where NCBI BLAST+'s choice between them depends on memory addresses",
-            )),
+            None => Err(Cow::Owned(format!(
+                "a query id, an accession without a version, that names several loaded database \
+                 sequences, {PICKED_BY_ADDRESS}"
+            ))),
         }
     }
 }
@@ -2999,26 +3120,35 @@ impl<'db> Subjects<'db> {
             Some(Finds::Several) => {
                 return Err(refused_in(
                     inputs.formats(),
-                    "a subject id that names several query Bioseqs of the request",
+                    &format!(
+                        "a subject id that names several query Bioseqs of the request, \
+                         {PICKED_BY_ADDRESS}"
+                    ),
                 ))
             }
             None => match inputs.database {
                 None => {
-                    let unheld = || {
-                        refused_in(
-                            inputs.formats(),
-                            "a subject id that names no -subject Bioseq of the request, or \
-                             several",
-                        )
-                    };
                     match scope
                         .subjects_holding(&own, id)
                         .map_err(|what| refused_in(inputs.formats(), &what))?
                     {
                         Some(Finds::One(at)) => SubjectSource::Bioseq(at),
                         // Built on the miss path alone.
-                        None => SubjectSource::no_bioseq(id).ok_or_else(unheld)?,
-                        Some(Finds::Several) => return Err(unheld()),
+                        None => SubjectSource::no_bioseq(id).ok_or_else(|| {
+                            refused_in(
+                                inputs.formats(),
+                                "a subject id that names no -subject Bioseq of the request",
+                            )
+                        })?,
+                        Some(Finds::Several) => {
+                            return Err(refused_in(
+                                inputs.formats(),
+                                &format!(
+                                    "a subject id that names several -subject Bioseqs of the \
+                                     request, {PICKED_BY_ADDRESS}"
+                                ),
+                            ))
+                        }
                     }
                 }
                 Some((name, db)) => {
@@ -4598,29 +4728,12 @@ pub(super) fn located_queries<'r>(
         })
     };
     let Some((name, db)) = database else {
-        let index = scope_index(subjects);
-        // The handles at these lookups (line RG-F3 item WKF, probe R2s): the `-subject`
-        // Bioseqs' ids and the query locations' (`start_handles`), kept where a `-subject`
-        // Bioseq has a name alone, of those names' trees (`ScopeBioseqs::handles`).
-        let trees = index.only_name_trees();
-        let handles = (trees != 0).then(|| {
-            let mut held = UnpackedAccessions::in_trees(
-                trees,
-                subjects
-                    .iter()
-                    .flat_map(|b| b.ids())
-                    .filter_map(unpacked_accession),
-            );
-            held.add_ids(ids().filter_map(|id| id.ok()));
-            held
-        });
-        let blockers = handles.as_ref().map_or(NameBlockers::Unknown, |held| {
-            NameBlockers::Known(held, held.now())
-        });
+        let scope = LocatedScope::new(inputs, subjects, ids().filter_map(|id| id.ok()));
         let mut out = Vec::new();
         for id in ids() {
             let id = id?;
-            match subject_finds(&index, subjects, &OwnKeys::of(id), id, blockers)
+            match scope
+                .finds(&scope.index, None, id)
                 .map_err(|what| refused_in(format, &what))?
             {
                 Some(Finds::One(at)) => {
@@ -4631,7 +4744,10 @@ pub(super) fn located_queries<'r>(
                 Some(Finds::Several) => {
                     return Err(refused_in(
                         format,
-                        "a query location whose id names several -subject Bioseqs",
+                        &format!(
+                            "a query location whose id names several -subject Bioseqs, \
+                             {PICKED_BY_ADDRESS}"
+                        ),
                     ))
                 }
             }
@@ -4658,6 +4774,150 @@ pub(super) fn located_queries<'r>(
         out.push(database_query(db, &source, taxdb, believe, format)?.at_location(id));
     }
     Ok(Located::Found(out))
+}
+
+/// The `-subject` Bioseqs `subjects` of a request of query locations without a database as
+/// NCBI's scope finds them (its queries' scope holds no Bioseq, `x_ExtractQueries`): their scope
+/// index (`scope_index`), the handles at the lookups (line RG-F3 item WKF, probe R2s: the
+/// `-subject` Bioseqs' ids and the query locations' `locations`, `start_handles`, kept where a
+/// `-subject` Bioseq has a name alone, of those names' trees, `ScopeBioseqs::handles`) and the
+/// ranks of the records of the `-subject` Bioseqs' ids (no query Bioseq: the queries are these
+/// locations, `request_ranks`), made by the first walk that needs them. The one lookup of
+/// [`located_queries`] and [`archive_scope`].
+struct LocatedScope<'s, 'r> {
+    subjects: &'s [Bioseq<'r>],
+    index: ScopeIndex,
+    handles: Option<UnpackedAccessions>,
+    ranks: OnceCell<HandleRanks>,
+    first: bool,
+}
+
+impl<'s, 'r> LocatedScope<'s, 'r> {
+    fn new<'i>(
+        inputs: &ScopeInputs<'_>,
+        subjects: &'s [Bioseq<'r>],
+        locations: impl IntoIterator<Item = &'i ParsedSeqId>,
+    ) -> Self {
+        let index = scope_index(subjects);
+        let trees = index.only_name_trees();
+        let handles = (trees != 0).then(|| {
+            let mut held = UnpackedAccessions::in_trees(
+                trees,
+                subjects
+                    .iter()
+                    .flat_map(|b| b.ids())
+                    .filter_map(unpacked_accession),
+            );
+            held.add_ids(locations);
+            held
+        });
+        LocatedScope {
+            subjects,
+            index,
+            handles,
+            ranks: OnceCell::new(),
+            first: inputs.loaders.first_object(),
+        }
+    }
+
+    /// [`subject_finds`] of `id` in `index`: the index of every `-subject` Bioseq (`among`
+    /// `None`), or of those of `among` alone.
+    fn finds(
+        &self,
+        index: &ScopeIndex,
+        among: Option<&[bool]>,
+        id: &ParsedSeqId,
+    ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
+        let blockers = self.handles.as_ref().map_or(NameBlockers::Unknown, |held| {
+            NameBlockers::Known(held, held.now())
+        });
+        let ranks = || {
+            self.ranks
+                .get_or_init(|| request_ranks(self.first, &[], self.subjects))
+        };
+        subject_finds(
+            index,
+            among,
+            self.subjects,
+            &OwnKeys::of(id),
+            id,
+            blockers,
+            ranks,
+        )
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1087
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:563-575, 661-678
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:60-80
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-882
+/// The `-subject` Bioseqs (positions in `subjects`) that `-outfmt 11` writes for the query
+/// locations `entries` of a request without a database ([`located_queries`]): the Bioseq of
+/// each location, then of each subject. `WriteArchive` asks the formatter's scope for the
+/// Bioseq of each location's Seq-id, in order (`GetBioseqSet` of the queries), then of each
+/// subject's best id (`FindBestChoice` by `BestRank`, `Bioseq::best_id`), in order (of the
+/// subjects). The scope looks first among the Bioseqs that it found before (those of the
+/// earlier lookups): one that holds the Seq-id itself, else the walk of the handles that the
+/// Seq-id matches weakly, both [`subject_finds`] of those Bioseqs alone; only where they give
+/// none, the data source's own lookup of every `-subject` Bioseq ([`LocatedScope`], the one of
+/// [`located_queries`]). The Bioseq found is then one found before. So a location or subject
+/// whose Seq-id a Bioseq found before matches weakly takes that Bioseq, and every other its
+/// own (line RG-F3 item WKF-L3, review 2 H-1: of `-subject` Bioseqs `gb||AB12` and
+/// `prf||AB12`, the one that the first location took is written for both, cells `Lx_gp`,
+/// `LxU_pg` and `LxU_gp`, NCBI BLAST+ 2.17.0 rc 0, each twice). Refused in the format
+/// `inputs.format`: a Seq-id that names no `-subject` Bioseq, or several.
+pub(super) fn archive_scope(
+    inputs: &ScopeInputs<'_>,
+    subjects: &[Bioseq<'_>],
+    entries: &[QueryEntry<'_>],
+) -> Result<(Vec<usize>, Vec<usize>)> {
+    let format = inputs.format;
+    let scope = LocatedScope::new(
+        inputs,
+        subjects,
+        entries.iter().filter_map(QueryEntry::location),
+    );
+    let mut before = ScopeIndex::default();
+    let mut found = vec![false; subjects.len()];
+    let mut find = |id: &ParsedSeqId| -> Result<usize> {
+        let refuse = |what: Cow<'static, str>| refused_in(format, &what);
+        let at = match scope.finds(&before, Some(&found), id).map_err(refuse)? {
+            None => scope.finds(&scope.index, None, id).map_err(refuse)?,
+            some => some,
+        };
+        let at = match at {
+            Some(Finds::One(at)) => at,
+            None => return Err(refused_in(format, "a Seq-id that names no -subject Bioseq")),
+            Some(Finds::Several) => {
+                return Err(refused_in(
+                    format,
+                    &format!("a Seq-id that names several -subject Bioseqs, {PICKED_BY_ADDRESS}"),
+                ))
+            }
+        };
+        if !found[at] {
+            found[at] = true;
+            for id in subjects[at].ids() {
+                before.add(at, id);
+            }
+        }
+        Ok(at)
+    };
+    let mut locations = Vec::with_capacity(entries.len());
+    for id in entries.iter().filter_map(QueryEntry::location) {
+        locations.push(find(id)?);
+    }
+    let mut written = Vec::with_capacity(subjects.len());
+    for subject in subjects {
+        let Some(id) = subject.best_id() else {
+            return Err(refused_in(
+                format,
+                "a subject Bioseq without an id that names it",
+            ));
+        };
+        written.push(find(id)?);
+    }
+    Ok((locations, written))
 }
 
 /// The query whose Bioseq is the database sequence `source` (`database_sequence`) of the
@@ -4835,9 +5095,22 @@ fn subject_header_texts(
                 .map_err(|what| refused(&what))?
             {
                 Some(Finds::One(at)) => scope.subjects[at],
-                _ => return Err(refused("a subject id that names several -subject Bioseqs")),
+                None => {
+                    return Err(refused(
+                        "a subject id that names no -subject Bioseq of the request",
+                    ))
+                }
+                Some(Finds::Several) => {
+                    return Err(refused(&format!(
+                        "a subject id that names several -subject Bioseqs, {PICKED_BY_ADDRESS}"
+                    )))
+                }
             },
-            _ => return Err(refused("a subject id that names several query Bioseqs")),
+            _ => {
+                return Err(refused(&format!(
+                    "a subject id that names several query Bioseqs, {PICKED_BY_ADDRESS}"
+                )))
+            }
         };
         texts.push(acknowledged_title(shown, inputs.believe));
     }

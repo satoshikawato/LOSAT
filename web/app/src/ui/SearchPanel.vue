@@ -257,6 +257,8 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
             </div>
           </div>
         </div>
+        <!-- PSI-BLAST's own Task Selection fields (Iterations) follow its Algorithm radios. -->
+        <ParameterField v-for="field in taskFields" :key="field.flag" :model="formModel" :field="field" />
       </template>
       <ParameterField v-for="field in taskFields" v-else :key="field.flag" :model="formModel" :field="field">
         <template v-if="state.program === 'blastp' && field.flag === '-task'" #after-radios>

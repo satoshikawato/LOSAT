@@ -21,7 +21,7 @@ use super::{
     early_termination, frame_range, frame_windows, link_redone, old_test_near_identical,
     preliminary_test_near_identical, range_between_sentinels, reap_contained, score_compare,
     take_preliminary_matches, window_composition, Align, FrameSubject, PssmRedo1, RedoMatch,
-    RedoRun, Redone, SCALING_FACTOR,
+    RedoRun, Redone, RedoneHeaps, SCALING_FACTOR,
 };
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::blastp::hsp::{
@@ -110,12 +110,15 @@ impl RedoScale {
 
 /// psiblast's Smith-Waterman redo of a PSSM (`-use_sw_tback`, modes 0 to 3): the query's
 /// parameters (`PssmRedo1`), its scale (`RedoScale`), and its batch status/error callbacks
-/// (`PssmSwOptions`). Separate from `PssmRedo1::run` so that the default X-drop redo keeps its
-/// exact types and machine code; see `PssmSwRedo::run` for NCBI references.
+/// (`PssmSwOptions`), and the callback on the heaps it leaves (`RedoneHeaps`). Separate from
+/// `PssmRedo1::run` so that the default X-drop redo keeps its exact types and machine code; see
+/// `PssmSwRedo::run` for NCBI references. Its matches are redone one after the other, on the
+/// calling thread, at every thread count.
 pub(crate) struct PssmSwRedo<'a> {
     pub(crate) redo: PssmRedo1<'a>,
     pub(crate) scale: RedoScale,
     pub(crate) sw: PssmSwOptions<'a>,
+    pub(crate) redone: RedoneHeaps<'a>,
 }
 
 impl PssmSwRedo<'_> {
@@ -168,7 +171,7 @@ impl PssmSwRedo<'_> {
             step.query_done(&heaps);
         }
         step.batch_done(&heaps)?;
-        (self.redo.redone)(&heaps)?;
+        (self.redone)(&heaps)?;
         Ok(fill_results_from_compo_heaps(
             self.redo.hitlist_size,
             &mut heaps,
@@ -842,4 +845,4 @@ impl RedoMatch<'_> {
 
 #[cfg(test)]
 #[path = "smith_waterman_tests.rs"]
-mod tests;
+pub(super) mod tests;

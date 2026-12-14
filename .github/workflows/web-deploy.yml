@@ -270,5 +270,5 @@ jobs:
             echo "### LOSAT Web deploy (${DEPLOY_TARGET})"
             echo ""
             echo "- URL: ${DEPLOY_URL}"
-            echo "- Headers, 304 revalidation, immutable \`/engine/*.wasm\`, license texts, and 404 checks passed."
+            echo "- Headers (immutable main \`/assets/*.js\` bundle and \`/engine/*.wasm\`), 304 revalidation, license texts, and 404 checks passed."
           } >> "$GITHUB_STEP_SUMMARY"

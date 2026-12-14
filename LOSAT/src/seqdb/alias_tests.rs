@@ -2005,9 +2005,12 @@ fn the_split_reads_each_folder_once_and_keeps_the_others() {
 /// of the search path (`Found::spelled_as`): a relative name in the working directory's entry, also
 /// one with a `\` on Unix, and a rooted name; then it neither builds nor reads the output's
 /// folder (`OutputFolder::outside` is `None` here although the test's folders are not the
-/// process's). A name found in a directory of `BLASTDB`, and one found along a working directory
-/// whose name `fix_delimiters` changes (`c\d`), are not placed by spelling: then the removal reads
-/// the folders. (The working directory is the folder's name without symbolic links, as `getcwd`
+/// process's). The working directory is spelled as NCBI's look-up spells it (`s_SeqDB_TryPaths`:
+/// split at the splitter, `SeqDB_MakeOSPath`), so a name found along a working directory `c\d` is
+/// found in `c/d`, and one along `a:b` in `a` or in the relative `b`, and is placed by spelling
+/// too: NCBI's removal removes it, and the Owner's exception #2082 is about `BLASTDB` (F7R-1). A
+/// name found in a directory of `BLASTDB` is not placed by spelling: then the removal reads the
+/// folders. (The working directory is the folder's name without symbolic links, as `getcwd`
 /// gives it.)
 #[cfg(unix)]
 #[test]
@@ -2026,8 +2029,10 @@ fn a_name_found_in_the_working_directory_is_placed_by_its_spelling() {
             &|| cwd_reads,
             super::fix_delimiters(name.as_bytes()),
             SeqType::Protein,
+            super::Found::clone,
         )
         .unwrap()
+        .1
     };
     let blastdb_os = blastdb.clone().into_os_string();
     let blastdb_os = Some(blastdb_os.as_os_str());
@@ -2061,7 +2066,8 @@ fn a_name_found_in_the_working_directory_is_placed_by_its_spelling() {
         text(blastdb.join("e").join("db")).into_bytes()
     );
     assert!(!through_blastdb.spelled_as(b"e/db"));
-    // A working directory named `c\d` is not the folder `c/d` that the look-up reads.
+    // A working directory named `c\d` is searched as the folder `c/d`, and one named `a:b` as
+    // `a` and then `b` (relative): what these find is removed as NCBI removes it.
     let odd = dir.join("c\\d");
     std::fs::create_dir_all(&odd).unwrap();
     std::fs::create_dir_all(dir.join("c").join("d").join("b")).unwrap();
@@ -2071,5 +2077,30 @@ fn a_name_found_in_the_working_directory_is_placed_by_its_spelling() {
         elsewhere.path,
         text(dir.join("c").join("d").join("b").join("db")).into_bytes()
     );
-    assert!(!elsewhere.spelled_as(b"b/db"));
+    assert!(elsewhere.spelled_as(b"b/db"));
+    assert!(elsewhere.spelled_as(b"b\\db"));
+    assert!(!elsewhere.spelled_as(b"db"));
+    assert!(super::OutputFolder::outside(b"b/db", &elsewhere).is_none());
+    // A working directory that ends in `\` (`c\`) is searched as `c/`, joined without another `/`.
+    let trailing = find(
+        super::SearchPath::new(&dir.join("c\\"), None, None),
+        "d/b/db",
+        true,
+    );
+    assert_eq!(trailing.path, elsewhere.path);
+    assert!(trailing.spelled_as(b"d/b/db"));
+    let split = dir.join("a:b");
+    std::fs::create_dir_all(&split).unwrap();
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    std::fs::write(dir.join("a").join("db.pin"), b"").unwrap();
+    let first = find(super::SearchPath::new(&split, None, None), "db", true);
+    assert_eq!(first.path, text(dir.join("a").join("db")).into_bytes());
+    assert!(first.spelled_as(b"db"));
+    assert!(super::OutputFolder::outside(b"db", &first).is_none());
+    let second = super::Found {
+        path: b"b/db".to_vec(),
+        search: Some(super::SearchPath::new(&split, None, None)),
+    };
+    assert!(second.spelled_as(b"db"));
+    assert!(!second.spelled_as(b"b"));
 }

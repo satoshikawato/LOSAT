@@ -673,24 +673,25 @@ fn delete_makeprofile_db(
         }
     }
     let whole_path = || SearchPath::from_environment(settings.blastdb.as_deref());
-    let ((volumes, alias_files), kept) = match blast_db_files(name, true, &whole_path) {
+    let found = blast_db_files(name, true, &whole_path, |found| {
+        OutputFolder::outside(name, found)
+    });
+    let ((volumes, alias_files), kept) = match found {
         None => Default::default(),
-        Some((found, files)) => match OutputFolder::outside(name, &found) {
-            None => (files?, AbsentFiles::default()),
-            // N-new-1 of #2082's review: a database that LOSAT cannot list stops the run before
-            // anything of it is removed; one found outside the output's folder is not this run's
-            // to remove, so the refusal says where it is.
-            Some(mut output) => output.split(
-                files.map_err(|error| match error {
-                    WriteDbError::Other(text) => WriteDbError::Other(format!(
-                        "{text} (it is in a folder of BLASTDB or of the registry's [BLAST] \
-                         BLASTDB: building under another name leaves it as it is)"
-                    )),
-                    error => error,
-                })?,
-                SeqType::Protein,
-            ),
-        },
+        Some((None, files)) => (files?, AbsentFiles::default()),
+        // N-new-1 of #2082's review: a database that LOSAT cannot list stops the run before
+        // anything of it is removed; one found outside the output's folder is not this run's
+        // to remove, so the refusal says where it is.
+        Some((Some(mut output), files)) => output.split(
+            files.map_err(|error| match error {
+                WriteDbError::Other(text) => WriteDbError::Other(format!(
+                    "{text} (it is in a folder of BLASTDB or of the registry's [BLAST] \
+                     BLASTDB: building under another name leaves it as it is)"
+                )),
+                error => error,
+            })?,
+            SeqType::Protein,
+        ),
     };
     let deleted = remove_blast_db(name, true, &volumes, &alias_files);
     Ok((deleted, kept))

@@ -2320,6 +2320,7 @@ fn one_name_is_not_a_list() {
             path.as_bytes(),
             SeqType::Protein,
             &SearchPath::current_dir,
+            |_| (),
         )
         .expect("the database is there");
         let (volumes, alias_files) = listed.unwrap();
@@ -2372,6 +2373,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         name.as_bytes(),
         SeqType::Protein,
         &SearchPath::current_dir,
+        |_| (),
     )
     .expect("the database is there");
     let (volumes, alias_files) = listed.unwrap();
@@ -2388,6 +2390,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         name.as_bytes(),
         SeqType::Protein,
         &SearchPath::current_dir,
+        |_| (),
     )
     .expect("the alias file is there");
     let error = listed.unwrap_err();

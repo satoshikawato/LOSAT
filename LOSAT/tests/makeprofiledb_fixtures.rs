@@ -1565,6 +1565,151 @@ fn makeprofiledb_removes_the_database_b_db_that_out_b_backslash_db_names() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-376
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:284-295
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// makeprofiledb with `-out db` on Linux in a working directory whose name NCBI's look-up spells
+/// otherwise (makeprofiledb 2.17.0, probe of 2026-12-15, line WQA-LOG item D41-OA, F7R-1):
+/// `s_SeqDB_TryPaths` splits the search path at `:` and spells each piece with `SeqDB_MakeOSPath`,
+/// so a working directory `c\d` is searched as the folder `c/d` (C1-f7f version 5, C1v4-f7f
+/// version 4, C1m-f7f two volumes built and replaced with `-max_smp_vol 2`), and one named `a:b`
+/// as `a` (C2-f7f) and then as `b` relative to it (C3-f7f). Its removal takes the volume and alias
+/// files of the database `db` found there and writes "Deleted existing BLAST database with
+/// identical name."; the RPS and LMDB files there stay (removed by the name as given, in the
+/// working directory). The Owner's exception #2082 is about a folder of `BLASTDB` or of the
+/// registry's entry, so LOSAT removes it too, and gives NCBI's standard output, standard error,
+/// exit status and files: the new database in the working directory, and for C1m-f7f no alias
+/// file of its two volumes, which the open looks for in `c/d` ("BLASTDB alias file creation
+/// failed", exit status 2).
+#[cfg(target_os = "linux")]
+#[test]
+fn makeprofiledb_removes_the_database_that_its_spelling_of_the_working_directory_finds() {
+    let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
+    let v5 = "aux freq loo pdb phr pin pos pot psq ptf pto rps";
+    let kept = "aux freq loo pdb pos pot ptf pto rps";
+    let two = ["db.00", "db.01"];
+    let alias_failed =
+        "Error: ERROR: BLASTDB alias file creation failed.  Some referenced files may be missing\n";
+    let mut c1m_before = named(&two, v5);
+    c1m_before.push("db.pal".to_string());
+    for (case, cwd, old_folder, args, status, stderr, old, new, left) in [
+        (
+            "C1-f7f",
+            "c\\d",
+            "c/d",
+            &[][..],
+            0,
+            "",
+            named(&["db"], v5),
+            named(&["db"], v5),
+            named(&["db"], kept),
+        ),
+        (
+            "C1v4-f7f",
+            "c\\d",
+            "c/d",
+            &["-blastdb_version", "4"][..],
+            0,
+            "",
+            named(&["db"], "aux freq loo phr pin psd psi psq rps"),
+            named(&["db"], v5),
+            named(&["db"], "aux freq loo rps"),
+        ),
+        (
+            "C1m-f7f",
+            "c\\d",
+            "c/d",
+            &["-max_smp_vol", "2"][..],
+            2,
+            alias_failed,
+            c1m_before,
+            named(&two, "pdb phr pin pog pos pot psq ptf pto"),
+            named(&two, kept),
+        ),
+        (
+            "C2-f7f",
+            "a:b",
+            "a",
+            &[][..],
+            0,
+            "",
+            named(&["db"], v5),
+            named(&["db"], v5),
+            named(&["db"], kept),
+        ),
+        (
+            "C3-f7f",
+            "a:b",
+            "a:b/b",
+            &[][..],
+            0,
+            "",
+            named(&["db"], v5),
+            named(&["db"], v5),
+            named(&["db"], kept),
+        ),
+    ] {
+        let dir = reset_fixture_dir(&format!("cwd-spelling-{case}"));
+        let (cwd, old_folder) = (dir.join(cwd), dir.join(old_folder));
+        let list = format!(
+            "{}\n{}\n",
+            dir.join("in/c1.smp").display(),
+            dir.join("in/c2.smp").display()
+        );
+        for folder in [&cwd, &old_folder] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("l.lst"), &list).unwrap();
+        }
+        // The old database is built with the options of the case (`-max_smp_vol 2` for C1m-f7f
+        // is given again to the new run).
+        let built = command(losat, &old_folder)
+            .args([
+                "makeprofiledb",
+                "-in",
+                "l.lst",
+                "-out",
+                "db",
+                "-title",
+                "old",
+            ])
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(built.status.code(), Some(0), "{case}: {built:?}");
+        assert_eq!(file_names(&old_folder), old, "{case}: the old database");
+        assert_eq!(file_names(&cwd), Vec::<String>::new(), "{case}");
+
+        let new_args: &[&str] = if case == "C1m-f7f" { args } else { &[] };
+        let output = command(losat, &cwd)
+            .args(["makeprofiledb", "-in", "l.lst", "-out", "db"])
+            .args(new_args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (
+                Some(status),
+                "Deleted existing BLAST database with identical name.\n".to_string(),
+                stderr.to_string(),
+            ),
+            "{case}"
+        );
+        assert_eq!(file_names(&cwd), new, "{case}: the working directory");
+        assert_eq!(
+            file_names(&old_folder),
+            left,
+            "{case}: the old database's folder"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:548-650
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
 /// An old database `db` with an empty group alias file `index.alx` beside it (makeprofiledb and

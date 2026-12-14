@@ -444,29 +444,31 @@ pub(crate) fn delete_blast_db(
     is_protein: bool,
     search: &dyn Fn() -> SearchPath,
 ) -> Result<bool, WriteDbError> {
-    let (volumes, alias_files) = match blast_db_files(dbpath, is_protein, search) {
-        Some((_, listed)) => listed?,
+    let (volumes, alias_files) = match blast_db_files(dbpath, is_protein, search, |_| ()) {
+        Some(((), listed)) => listed?,
         None => Default::default(),
     };
     Ok(remove_blast_db(dbpath, is_protein, &volumes, &alias_files))
 }
 
 /// The database `dbpath` found along the search path that `search` makes, as `DeleteBlastDb`
-/// finds it: where the name was found (`find_volume_paths`) and the volumes and alias files that
-/// it removes after the LMDB files of the name ([`remove_blast_db`]), or LOSAT's refusal of a
-/// database whose files it cannot list. `None` where the path does not hold the name, and where
-/// the name does not resolve (NCBI's ignored exception: no file of it is removed).
-pub(crate) fn blast_db_files(
+/// finds it: what `take` takes from where the name was found (`find_volume_paths`, before the
+/// search path is dropped) and the volumes and alias files that it removes after the LMDB files
+/// of the name ([`remove_blast_db`]), or LOSAT's refusal of a database whose files it cannot
+/// list. `None` where the path does not hold the name, and where the name does not resolve
+/// (NCBI's ignored exception: no file of it is removed).
+pub(crate) fn blast_db_files<T>(
     dbpath: &[u8],
     is_protein: bool,
     search: &dyn Fn() -> SearchPath,
-) -> Option<(Found, Result<DbFiles, WriteDbError>)> {
+    take: impl FnOnce(&Found) -> T,
+) -> Option<(T, Result<DbFiles, WriteDbError>)> {
     let seqtype = if is_protein {
         SeqType::Protein
     } else {
         SeqType::Nucleotide
     };
-    let (found, listed) = crate::seqdb::alias::find_volume_paths(dbpath, seqtype, search)?;
+    let (taken, listed) = crate::seqdb::alias::find_volume_paths(dbpath, seqtype, search, take)?;
     let listed = match listed {
         Ok(listed) => Ok(listed),
         Err(SeqDbError::Unsupported { path, message }) => Err(WriteDbError::Other(format!(
@@ -477,7 +479,7 @@ pub(crate) fn blast_db_files(
         ))),
         Err(_) => return None,
     };
-    Some((found, listed))
+    Some((taken, listed))
 }
 
 /// The removals of `DeleteBlastDb` of the database `dbpath`: the LMDB files of the name, then the

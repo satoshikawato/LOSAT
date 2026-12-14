@@ -482,7 +482,7 @@ test('with reduced motion, the controls, the drop zones and the rows have no tra
   for (const selector of ['.dropzone', 'textarea']) for (const duration of await transitionDurations(page, selector)) expect(duration, selector).not.toMatch(still);
 });
 
-test('the page asks for light form controls and scroll bars, whatever the system\'s colour scheme', async ({ page }) => {
+test('the page declares its light colours (color-scheme), also when the system asks for dark ones', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await openSearch(page);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light');

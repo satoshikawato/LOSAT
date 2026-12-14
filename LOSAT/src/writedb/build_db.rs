@@ -32,6 +32,7 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::run_files::{MadeFolder, OpenFiles};
 use crate::report::serial::asn_input::Utf8TagOnce;
 use crate::report::serial::asn_types::ReadError;
+use crate::seqdb::alias::Found;
 use crate::seqdb::column::MASK_DATA_TITLE;
 use crate::seqdb::{SearchPath, SeqDbError, SeqType};
 use crate::seqid::model::ObjectId;
@@ -443,40 +444,43 @@ pub(crate) fn delete_blast_db(
     is_protein: bool,
     search: &dyn Fn() -> SearchPath,
 ) -> Result<bool, WriteDbError> {
-    let found = blast_db_files(dbpath, is_protein, search)?;
-    let files = found.map(|(_, files)| files).unwrap_or_default();
+    let files = match blast_db_files(dbpath, is_protein, search) {
+        Some((_, files)) => files?,
+        None => Vec::new(),
+    };
     Ok(remove_blast_db(dbpath, is_protein, &files))
 }
 
 /// The database `dbpath` found along the search path that `search` makes, as `DeleteBlastDb`
 /// finds it: where the name was found (`find_volume_paths`) and the files that it removes after
 /// the LMDB files of the name, each volume's files (`VOLUME_EXTENSIONS`, in NCBI's order), then
-/// the alias files. `None` where the path does not hold the name, and where the name does not
-/// resolve (NCBI's ignored exception: no file of it is removed).
+/// the alias files, or LOSAT's refusal of a database whose files it cannot list. `None` where the
+/// path does not hold the name, and where the name does not resolve (NCBI's ignored exception:
+/// no file of it is removed).
 pub(crate) fn blast_db_files(
     dbpath: &[u8],
     is_protein: bool,
     search: &dyn Fn() -> SearchPath,
-) -> Result<Option<(Vec<u8>, Vec<Vec<u8>>)>, WriteDbError> {
+) -> Option<(Found, Result<Vec<Vec<u8>>, WriteDbError>)> {
     let (letter, seqtype) = if is_protein {
         ('p', SeqType::Protein)
     } else {
         ('n', SeqType::Nucleotide)
     };
-    let (found, db_files, alias_files) =
-        match crate::seqdb::alias::find_volume_paths(dbpath, seqtype, search) {
-            Ok(Some(found)) => found,
-            Ok(None) => return Ok(None),
-            Err(SeqDbError::Unsupported { path, message }) => {
-                return Err(WriteDbError::Other(format!(
-                    "an existing database is in the way and LOSAT cannot list its files ({}: \
+    let (found, listed) = crate::seqdb::alias::find_volume_paths(dbpath, seqtype, search)?;
+    let (db_files, alias_files) = match listed {
+        Ok(listed) => listed,
+        Err(SeqDbError::Unsupported { path, message }) => {
+            let refusal = WriteDbError::Other(format!(
+                "an existing database is in the way and LOSAT cannot list its files ({}: \
                  {message}); remove it before building {}",
-                    path.display(),
-                    String::from_utf8_lossy(dbpath)
-                )));
-            }
-            Err(_) => return Ok(None),
-        };
+                path.display(),
+                String::from_utf8_lossy(dbpath)
+            ));
+            return Some((found, Err(refusal)));
+        }
+        Err(_) => return None,
+    };
     let mut files =
         Vec::with_capacity(db_files.len() * VOLUME_EXTENSIONS.len() + alias_files.len());
     for file in &db_files {
@@ -487,7 +491,7 @@ pub(crate) fn blast_db_files(
         }
     }
     files.extend(alias_files);
-    Ok(Some((found, files)))
+    Some((found, Ok(files)))
 }
 
 /// The removals of `DeleteBlastDb` of the database `dbpath`: the LMDB files of the name, then

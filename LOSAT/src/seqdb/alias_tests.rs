@@ -1891,44 +1891,156 @@ fn the_lmdb_name_is_joined_to_the_volume_s_directory_as_ncbi_joins_it() {
 
 // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
 /// makeprofiledb's removal splits the files of a database found outside the output's folder by
-/// folder (`in_one_folder`): every spelling of one folder is that folder (`.` inside it, a `..`
-/// back into it, and on Unix a symbolic link to it), another folder is not, and a folder that
-/// does not exist is none.
+/// folder (`OutputFolder::split`): every spelling of one folder is that folder (`.` inside it, a
+/// `..` back into it, and on Unix a symbolic link to it), another folder is not, and a folder
+/// that does not exist is none. The output's folder is that of the name as NCBI's look-up spells
+/// it (`FixDelimiters`): on Unix the folder `a` of the name `a\db` too, not the folder holding a
+/// file named `a\db`.
 #[test]
-fn in_one_folder_takes_every_spelling_of_the_folder() {
+fn the_output_folder_takes_every_spelling_of_the_folder() {
     let dir = crate::utils::test_dir::TempDir::unique("losat-2082-folders");
     let (a, b) = (dir.join("a"), dir.join("b"));
     std::fs::create_dir_all(&a).unwrap();
     std::fs::create_dir_all(&b).unwrap();
-    let text = |path: std::path::PathBuf| path.into_os_string().into_string().unwrap();
+    let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
+    let removes = |file: PathBuf, out: &str| {
+        let (removed, _) = super::OutputFolder::of(out.as_bytes()).split(vec![text(file).into()]);
+        !removed.is_empty()
+    };
     let out = text(a.join("db"));
     for same in [
         a.join("db.00.pin"),
         a.join(".").join("db.pal"),
         b.join("..").join("a").join("x"),
     ] {
-        assert!(
-            super::in_one_folder(text(same.clone()).as_bytes(), out.as_bytes()),
-            "{same:?}"
-        );
+        assert!(removes(same.clone(), &out), "{same:?}");
     }
     for other in [
         b.join("db.pal"),
         dir.join("db.pal"),
         dir.join("c").join("db"),
     ] {
-        assert!(
-            !super::in_one_folder(text(other.clone()).as_bytes(), out.as_bytes()),
-            "{other:?}"
-        );
+        assert!(!removes(other.clone(), &out), "{other:?}");
     }
     #[cfg(unix)]
     {
         let link = dir.join("link");
         std::os::unix::fs::symlink(&a, &link).unwrap();
-        assert!(super::in_one_folder(
-            text(link.join("db.pal")).as_bytes(),
-            out.as_bytes()
-        ));
+        assert!(removes(link.join("db.pal"), &out));
+        let backslash = format!("{}\\db", text(a.clone()));
+        assert!(removes(a.join("db.pal"), &backslash));
+        assert!(!removes(dir.join("db.pal"), &backslash));
     }
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+/// The split reads each folder once, however many files lie there, and keeps the files outside
+/// the output's folder as entries that every spelling of their folder finds
+/// (`AbsentFiles::contains`), a file of another name or of another folder not; a file whose folder
+/// does not exist is not kept.
+#[test]
+fn the_split_reads_each_folder_once_and_keeps_the_others() {
+    let dir = crate::utils::test_dir::TempDir::unique("losat-2082-split");
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
+    let mut output = super::OutputFolder::of(text(a.join("db")).as_bytes());
+    let files: Vec<Vec<u8>> = [
+        a.join("db.00.pin"),
+        b.join("db.pin"),
+        a.join("db.00.psq"),
+        b.join("db.psq"),
+        dir.join("c").join("db.pal"),
+        b.join("db.pal"),
+    ]
+    .map(|file| text(file).into_bytes())
+    .into_iter()
+    .collect();
+    let (removed, kept) = output.split(files);
+    assert_eq!(
+        removed,
+        [a.join("db.00.pin"), a.join("db.00.psq")].map(|file| text(file).into_bytes())
+    );
+    assert_eq!(output.ids.0.len(), 3, "{:?}", output.ids.0);
+    assert_eq!(kept.0.len(), 3, "{kept:?}");
+    for held in [b.join("db.pin"), a.join("..").join("b").join("db.pal")] {
+        assert!(kept.contains(&held), "{held:?}");
+    }
+    for other in [
+        b.join("db.phr"),
+        a.join("db.pin"),
+        dir.join("c").join("db.pal"),
+    ] {
+        assert!(!kept.contains(&other), "{other:?}");
+    }
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+/// The look-up says by its spelling alone that it found a name in the output's folder where that
+/// folder is the working directory's (`Found::in_name_folder`): a relative name in the working
+/// directory's entry of the search path, also for a name with a `\` on Unix, and a rooted name.
+/// A name found in a directory of `BLASTDB`, or along a path whose first directory is not the
+/// process's working directory, is not; then the removal reads the folders
+/// (`OutputFolder::holds_found`), else it reads none. (The working directory is the folder's
+/// name without symbolic links, as `getcwd` gives it.)
+#[cfg(unix)]
+#[test]
+fn a_name_found_in_the_working_directory_is_placed_by_its_spelling() {
+    let temp = crate::utils::test_dir::TempDir::unique("losat-2082-found");
+    let dir = std::fs::canonicalize(&temp).unwrap();
+    let (cwd, blastdb) = (dir.join("cwd"), dir.join("blastdb"));
+    for folder in [cwd.join("b"), blastdb.join("e")] {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("db.pin"), b"").unwrap();
+    }
+    let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
+    let found = |search: super::SearchPath, name: &str| {
+        super::SearchPath::find_db(
+            &|| search.clone(),
+            &|| true,
+            super::fix_delimiters(name.as_bytes()),
+            SeqType::Protein,
+        )
+        .unwrap()
+    };
+    let blastdb_os = blastdb.clone().into_os_string();
+    let blastdb_os = Some(blastdb_os.as_os_str());
+    let own = || super::SearchPath::build(&cwd, blastdb_os, None, true);
+    let in_cwd = found(own(), "b/db");
+    assert_eq!(in_cwd.path, text(cwd.join("b").join("db")).into_bytes());
+    assert!(in_cwd.in_name_folder);
+    let mut output = super::OutputFolder::of(b"b/db");
+    assert!(output.holds_found(&in_cwd));
+    assert!(output.ids.0.is_empty(), "{:?}", output.ids.0);
+    assert_eq!(found(own(), "b\\db"), in_cwd);
+    let rooted = text(blastdb.join("e").join("db"));
+    assert_eq!(
+        found(own(), &rooted),
+        super::Found {
+            path: rooted.clone().into_bytes(),
+            in_name_folder: true
+        }
+    );
+
+    let through_blastdb = found(own(), "e/db");
+    assert_eq!(
+        through_blastdb.path,
+        text(blastdb.join("e").join("db")).into_bytes()
+    );
+    assert!(!through_blastdb.in_name_folder);
+    let not_own = found(super::SearchPath::new(&cwd, blastdb_os, None), "b/db");
+    assert_eq!(not_own.path, in_cwd.path);
+    assert!(!not_own.in_name_folder);
+    // A working directory named `c\d` is not the folder `c/d` that the look-up reads.
+    let odd = dir.join("c\\d");
+    std::fs::create_dir_all(&odd).unwrap();
+    std::fs::create_dir_all(dir.join("c").join("d").join("b")).unwrap();
+    std::fs::write(dir.join("c").join("d").join("b").join("db.pin"), b"").unwrap();
+    let elsewhere = found(super::SearchPath::build(&odd, None, None, true), "b/db");
+    assert_eq!(
+        elsewhere.path,
+        text(dir.join("c").join("d").join("b").join("db")).into_bytes()
+    );
+    assert!(!elsewhere.in_name_folder);
 }

@@ -11,7 +11,7 @@ use crate::ncbi_app::files::{self, Cin, OutputDevice};
 use crate::ncbi_app::Diag;
 use crate::report::serial::asn_types::{Post, ReadError};
 use crate::report::serial::pssm::{PssmWithParameters, SeqData, SeqEntry};
-use crate::seqdb::alias::in_one_folder;
+use crate::seqdb::alias::{AbsentFiles, OutputFolder};
 use crate::seqdb::SearchPath;
 use crate::seqid::{BlastDefline, DeflineSet};
 use crate::utils::os_bytes::{path_from_bytes, path_of_bytes};
@@ -632,26 +632,31 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
 // NCBI's `DeleteBlastDb` finds the name along the whole search path (the working directory when
 // `GetCwd` reads it, `BLASTDB`, the registry's `[BLAST] BLASTDB`), as LOSAT does, and removes
 // the database it finds, writing the line when it removed a file. A database found in the
-// output's own folder (the folder of `-out` as given: the working directory for `db`, `b` for
-// `b/db`, the named one for a rooted name; also where a directory of `BLASTDB` is that folder)
-// LOSAT removes as NCBI does. Of a database found elsewhere, a folder of `BLASTDB` or of the
-// registry's entry that the command line did not name, LOSAT removes only the files in the
-// output's folder (volumes that its alias file names there, which NCBI removes too) and keeps
-// the others; the line is written when a file was removed, as NCBI writes it. The files kept are
+// output's own folder (the folder of `-out` as NCBI's look-up spells it, `OutputFolder`: the
+// working directory for `db`, `b` for `b/db` and, on Unix, for `b\db`, the named one for a
+// rooted name; also where a directory of `BLASTDB` is that folder) LOSAT removes as NCBI does.
+// The folders are read only where the found path's spelling does not place the database there
+// (a find through a directory of `BLASTDB` or of the registry's entry,
+// `OutputFolder::holds_found`).
+// Of a database found elsewhere, a folder of `BLASTDB` or of the registry's entry that the
+// command line did not name, LOSAT removes only the files in the output's folder (volumes that
+// its alias file names there, which NCBI removes too) and keeps the others; the line is written
+// when a file was removed, as NCBI writes it. The RPS and LMDB files are removed by the name as
+// given, as NCBI removes them (`b\db.rps` in the working directory on Unix). The files kept are
 // absent to the run's later look-ups of the name, as they are to NCBI's run
-// (`create_alias_file`'s open); none of them is a file the run writes, which are all in the
-// output's folder.
+// (`create_alias_file`'s open); none of them is a file the run writes
+// ([`SearchPath::without_files`]).
 /// `s_DeleteMakeprofileDb`: the RPS files of a database of the name (each extension of the
 /// single volume, else of the volumes `.00`, `.01`, ... while they are removed), then the
 /// database itself (`DeleteBlastDb`: `blast_db_files` and `remove_blast_db`, along the search
 /// path of `settings`' registry entry `[BLAST] BLASTDB`), without the files of a database found
-/// outside the output's folder that lie outside it. Whether a file was removed, and the search
-/// path of the run's later look-ups of the name: NCBI's, without the files kept
+/// outside the output's folder that lie outside it. Whether a file was removed, and the files
+/// kept, which the run's later look-ups of the name take for absent
 /// ([`SearchPath::without_files`]).
 fn delete_makeprofile_db(
     name: &[u8],
     settings: &ApplicationSettings,
-) -> Result<(bool, SearchPath), RunError> {
+) -> Result<(bool, AbsentFiles), RunError> {
     let named = |suffix: String| path_of_bytes(&[name, suffix.as_bytes()].concat()).into_owned();
     for extension in [
         ".rps", ".loo", ".aux", ".freq", ".blocks", ".wcounts", ".obsr",
@@ -668,34 +673,28 @@ fn delete_makeprofile_db(
         }
     }
     let whole_path = || SearchPath::from_environment(settings.blastdb.as_deref());
-    let found = blast_db_files(name, true, &whole_path).map_err(|error| match error {
-        // N-new-1 of #2082's review: a database that LOSAT cannot list stops the run before
-        // anything of it is removed; one found outside the output's folder is not this run's
-        // to remove, so the refusal says where it is.
-        WriteDbError::Other(text)
-            if ![".pal", ".pin"]
-                .iter()
-                .any(|extension| named(extension.to_string()).is_file()) =>
-        {
-            WriteDbError::Other(format!(
-                "{text} (it is in a folder of BLASTDB or of the registry's [BLAST] BLASTDB: \
-                 building under another name leaves it as it is)"
-            ))
+    let (removed, kept) = match blast_db_files(name, true, &whole_path) {
+        None => (Vec::new(), AbsentFiles::default()),
+        Some((found, files)) => {
+            let mut output = OutputFolder::of(name);
+            if output.holds_found(&found) {
+                (files?, AbsentFiles::default())
+            } else {
+                // N-new-1 of #2082's review: a database that LOSAT cannot list stops the run
+                // before anything of it is removed; one found outside the output's folder is not
+                // this run's to remove, so the refusal says where it is.
+                output.split(files.map_err(|error| match error {
+                    WriteDbError::Other(text) => WriteDbError::Other(format!(
+                        "{text} (it is in a folder of BLASTDB or of the registry's [BLAST] \
+                         BLASTDB: building under another name leaves it as it is)"
+                    )),
+                    error => error,
+                })?)
+            }
         }
-        error => error,
-    })?;
-    let (removed, kept) = match found {
-        Some((found, files)) if !in_one_folder(&found, name) => {
-            let (removed, kept): (Vec<_>, Vec<_>) = files
-                .into_iter()
-                .partition(|file| in_one_folder(file, name));
-            (removed, kept)
-        }
-        Some((_, files)) => (files, Vec::new()),
-        None => (Vec::new(), Vec::new()),
     };
     let deleted = remove_blast_db(name, true, &removed);
-    Ok((deleted, whole_path().without_files(&kept)))
+    Ok((deleted, kept))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:585-600
@@ -774,7 +773,7 @@ fn x_run(
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1331-1333
     // `m_LogFile` writes the line with `endl`: a closed pipe ends NCBI's process by SIGPIPE after
     // deleting the existing database and before creating any new volume.
-    let (deleted, later_path) = delete_makeprofile_db(&params.out_db_name, settings)?;
+    let (deleted, kept) = delete_makeprofile_db(&params.out_db_name, settings)?;
     if deleted {
         params.log_line_flush(b"Deleted existing BLAST database with identical name.")?;
     }
@@ -825,7 +824,7 @@ fn x_run(
         }
     }
     if usize::try_from(num_of_vols).is_ok_and(|vols| vols == built.vol_names.len()) {
-        create_alias_file(params, built, &later_path, diag)?;
+        create_alias_file(params, built, settings, kept, diag)?;
         built.done = true;
     }
     Ok(())
@@ -837,12 +836,13 @@ fn x_run(
 // current directory, `BLASTDB`, the registry's `[BLAST] BLASTDB`). The names and the title are
 // their bytes.
 /// `x_CreateAliasFile`: the alias file of the volumes, its totals, and the log line
-/// (`writedb::alias_file::create_alias_file`), opened along `path` (the search path that
-/// [`delete_makeprofile_db`] leaves).
+/// (`writedb::alias_file::create_alias_file`), opened along the search path without the files
+/// `kept` that [`delete_makeprofile_db`] kept ([`SearchPath::without_files`]).
 fn create_alias_file(
     params: &mut Params<'_>,
     built: &Built,
-    path: &SearchPath,
+    settings: &ApplicationSettings,
+    kept: AbsentFiles,
     diag: &mut Diag,
 ) -> Result<(), RunError> {
     let names: Vec<&[u8]> = built
@@ -850,6 +850,7 @@ fn create_alias_file(
         .iter()
         .map(|name| crate::seqdb::alias::base_name(name))
         .collect();
+    let path = SearchPath::from_environment(settings.blastdb.as_deref()).without_files(kept);
     // The new volumes carry no alias file id list: the open writes no line (`cerr`).
     let mut cerr = Vec::new();
     let created = alias_file::create_alias_file(
@@ -859,7 +860,7 @@ fn create_alias_file(
         b"",
         &params.title,
         FilterType::None,
-        path,
+        &path,
         &mut cerr,
         &params.files,
     );

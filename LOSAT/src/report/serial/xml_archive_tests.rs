@@ -334,6 +334,7 @@ fn a_string_byte_from_0x7f_up_is_written_as_it_is_and_a_control_byte_is_an_error
             byte: 1,
             position: StreamPosition::Line(4),
             string: std::sync::Arc::from(&[][..]),
+            fixed: 0,
         }]
     );
     assert_eq!(

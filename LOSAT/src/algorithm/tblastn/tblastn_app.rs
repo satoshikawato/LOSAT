@@ -1741,9 +1741,9 @@ impl SubjectFound {
     /// `queries`, the scopes `scopes`) reports in its results `batch_results`
     /// (`report::query_bioseq::check` with `Named::Record`), else the found query's Bioseq noted
     /// in `query_bioseqs` for the run's reports of `outputs` (`-query_loc`: `query_range`). A
-    /// refusal of a record that the scope finds as a query (line RG-XT item X7-6) stops the run at
-    /// the batch, as the read's refusal of the record did: after the reports of the batches
-    /// before, with the batch's reader messages.
+    /// refusal of a record that the scope finds as a query (line RG-XT item X7-6) is returned; the
+    /// run (`search`) stops at the batch, as the read's refusal of the record did: after the
+    /// reports of the batches before, with the batch's reader messages.
     fn check(
         &self,
         range: std::ops::Range<usize>,
@@ -3030,7 +3030,7 @@ fn search(
                     found_refusal.get_or_insert((range.clone(), refusal));
                 }
             } else if let Some(found) = subject_found.as_ref() {
-                // `-subject` (`SubjectFound::check`).
+                // `-subject` (`SubjectFound::check`): its refusal stops the run at this batch.
                 if let Err(error) = found.check(
                     range.clone(),
                     queries,

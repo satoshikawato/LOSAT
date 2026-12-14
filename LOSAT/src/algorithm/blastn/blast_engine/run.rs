@@ -9715,6 +9715,8 @@ impl SubjectFindRun {
 /// `-filtering_db` (`hits_only`) gives only the query's masked ranges and looks no subject Seq-id
 /// up in the id indexes (line WQA D41). `has_scopes`: the run has the scopes of its queries
 /// (`-parse_deflines`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
 fn found_check_database<'a>(
     source: SubjectSource<'a>,
     args: &BlastnArgs,
@@ -10657,7 +10659,6 @@ fn run_in_pool(
             _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
             _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
         };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
         let found_check = found_check_database(
             source,
             &args,

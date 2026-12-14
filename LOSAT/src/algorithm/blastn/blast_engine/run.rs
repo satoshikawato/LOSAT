@@ -7385,10 +7385,11 @@ fn process_options(args: &mut BlastnArgs, outputs: &mut ReportOutputs<'_>) -> Re
         &outfmts,
     )?;
     // The hit list size and the counts of the pairwise report, with the formatting
-    // handler's warnings (`ExtractAlgorithmOptions`), once for the run.
-    let (counts, warnings) = crate::algorithm::blastn::scoring::report_counts_of(args, &outfmts)?;
+    // handler's warnings (`ExtractAlgorithmOptions`), once for the run: those of the first
+    // format, and the archive saves those of the archive alone (`HandlerLines`).
+    let (counts, lines) = crate::algorithm::blastn::scoring::report_counts_of(args, &outfmts)?;
     args.report_counts = counts;
-    outputs.diagnostics.write_all(&warnings)?;
+    lines.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     // An imported strategy's warnings for the options it replaces
     // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
     if let Some(import) = &args.import {
@@ -9745,6 +9746,39 @@ impl SubjectFindRun {
     }
 }
 
+/// The database of a batch whose reported sequences LOSAT checks for the id of a query of the
+/// scope (line RG item X7; `check_batch_found_queries`): without `-parse_deflines`, only for a
+/// batch that reports a sequence with parsed Seq-ids (`reports_parsed`). The repeat search of
+/// `-filtering_db` (`hits_only`) gives only the query's masked ranges and looks no subject Seq-id
+/// up in the id indexes (line WQA D41). `has_scopes`: the run has the scopes of its queries
+/// (`-parse_deflines`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+fn found_check_database<'a>(
+    source: SubjectSource<'a>,
+    args: &BlastnArgs,
+    has_scopes: bool,
+    titles: &database::DatabaseTitles,
+    batch_hit_lists: &[Option<BlastnHitList>],
+) -> Option<&'a database::BlastnDatabase> {
+    match source {
+        SubjectSource::Database(database)
+            if !args.hits_only
+                && (has_scopes
+                    || crate::algorithm::common::database::reports_parsed(
+                        titles,
+                        batch_hit_lists.iter().flatten().flat_map(|hit_list| {
+                            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                            hit_list.hsplist_array[..count].iter().map(|list| list.oid)
+                        }),
+                    )) =>
+        {
+            Some(database)
+        }
+        _ => None,
+    }
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -10670,27 +10704,13 @@ fn run_in_pool(
             _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
             _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
         };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
-        // Without `-parse_deflines`, only for a batch that reports a sequence with parsed Seq-ids
-        // (`reports_parsed`). The repeat search of `-filtering_db` (`hits_only`) gives only the
-        // query's masked ranges and looks no subject Seq-id up in the id indexes (line WQA D41).
-        let found_check = match source {
-            SubjectSource::Database(database)
-                if !args.hits_only
-                    && (query_scopes.is_some()
-                        || crate::algorithm::common::database::reports_parsed(
-                            &titles,
-                            batch_hit_lists.iter().flatten().flat_map(|hit_list| {
-                                let count =
-                                    hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                                hit_list.hsplist_array[..count].iter().map(|list| list.oid)
-                            }),
-                        )) =>
-            {
-                Some(database)
-            }
-            _ => None,
-        };
+        let found_check = found_check_database(
+            source,
+            &args,
+            query_scopes.is_some(),
+            &titles,
+            &batch_hit_lists,
+        );
         if let Some(database) = found_check {
             match check_batch_found_queries(
                 database,

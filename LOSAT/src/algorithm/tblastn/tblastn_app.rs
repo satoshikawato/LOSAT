@@ -1740,30 +1740,36 @@ impl SubjectFound {
     /// LOSAT's refusal of a found record that the batch of the searched queries `range` (of
     /// `queries`, the scopes `scopes`) reports in its results `batch_results`
     /// (`report::query_bioseq::check` with `Named::Record`), else the found query's Bioseq noted
-    /// in `query_bioseqs` for the run's reports of `outfmts` (`-query_loc`: `ranged`).
-    fn check<O: AsRef<[u8]>>(
+    /// in `query_bioseqs` for the run's reports of `outputs` (`-query_loc`: `query_range`). A
+    /// refusal of a record that the scope finds as a query (line RG-XT item X7-6) is returned; the
+    /// run (`search`) stops at the batch, as the read's refusal of the record did: after the
+    /// reports of the batches before, with the batch's reader messages.
+    fn check(
         &self,
         range: std::ops::Range<usize>,
         queries: &[FastaRecord],
         batch_results: &[super::stage_d_results::KappaResultHitList],
-        (scopes, outfmts, ranged): (
-            Option<&crate::blastinput::query_batch::QueryScopes>,
-            impl IntoIterator<Item = O>,
-            bool,
+        (scopes, outputs, query_range): (
+            &Option<crate::blastinput::query_batch::QueryScopes>,
+            &ReportOutputs<'_>,
+            &Option<crate::blastinput::seq_range::SequenceRange>,
         ),
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     ) -> Result<()> {
         use crate::report::query_bioseq::{check, Named, QueryRecordRef, ReportedHsps, SeenRun};
-        let Some(scopes) = scopes else {
+        let Some(scopes) = scopes.as_ref() else {
             return Ok(());
         };
+        let ranged = query_range.is_some();
         // The batch's searched queries (`range`), the scope's span.
         let record = |query: usize| {
             Some(QueryRecordRef::of(
                 queries.get(query).filter(|_| query < range.end)?,
             ))
         };
-        let formats = super::stage_e_report::found_formats(outfmts);
+        let formats = super::stage_e_report::found_formats(
+            outputs.formats.iter().map(|format| format.outfmt),
+        );
         let writers = super::stage_e_report::subject_found_writers(&formats);
         let run = SeenRun {
             shows: writers.shows_shown() && !ranged,
@@ -3024,18 +3030,12 @@ fn search(
                     found_refusal.get_or_insert((range.clone(), refusal));
                 }
             } else if let Some(found) = subject_found.as_ref() {
-                // `-subject`: LOSAT's refusal of a record that the scope finds as a query (line
-                // RG-XT item X7-6) stops the run at the batch, as the read's refusal of the record
-                // did: after the reports of the batches before, with the batch's reader messages.
+                // `-subject` (`SubjectFound::check`): its refusal stops the run at this batch.
                 if let Err(error) = found.check(
                     range.clone(),
                     queries,
                     &batch_results,
-                    (
-                        batches.query_scopes.as_ref(),
-                        outputs.formats.iter().map(|format| format.outfmt),
-                        resolved.query_range.is_some(),
-                    ),
+                    (&batches.query_scopes, outputs, &resolved.query_range),
                     &mut query_bioseqs,
                 ) {
                     failed = Some((range, error));

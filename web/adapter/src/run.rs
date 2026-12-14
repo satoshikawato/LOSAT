@@ -1268,7 +1268,7 @@ fn blastn_group_check(
     use losat::web_adapter::{check_losat_limits, check_scoring_options};
     let outfmts: Vec<i32> = group.iter().map(|output| output.number as i32).collect();
     // `process_options` sets the counts that the checks read.
-    let (counts, _) = losat::web_adapter::run_report_counts(
+    let counts = losat::web_adapter::run_report_counts(
         "blastn",
         &outfmts,
         args.max_target_seqs,

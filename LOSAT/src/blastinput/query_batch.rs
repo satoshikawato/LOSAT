@@ -2613,7 +2613,8 @@ impl QueryScopes {
     /// (`BatchCount`, which every cut of the batches takes). NCBI's set-up of the batch reads each
     /// searched record that is first in the scope with its ids (`Meets::New`) with its own
     /// letters, and a repeat (`Meets::Repeat`) as its interval in the earlier record's letters,
-    /// whichever batch holds that record; a record that a range skips is not set up. The refusal
+    /// whichever batch holds that record; a record that a range skips is not set up, and its
+    /// repeat of one earlier record is no refusal (decision KB-B52-R1). The refusal
     /// holds how it reads each (`ScopeRefusal`, `SetUpRead`), where every searched repeat of the
     /// batch is one that LOSAT can follow there: no searched record meets the scope otherwise
     /// (`Meets::Other`, whose record NCBI finds by its best choice of the ids), every repeat finds
@@ -2739,8 +2740,19 @@ impl QueryScopes {
                         Ok(other_form) => other_form,
                         Err(error) => {
                             // `duplicate_id` stopped at the id it refuses: the record's other keys.
-                            unexplained |= !matches!(meets, Some(Meets::Repeat { first: Some(_) }));
-                            message.get_or_insert_with(|| error.to_string());
+                            let repeat = matches!(meets, Some(Meets::Repeat { first: Some(_) }));
+                            // A repeat that a `-query_loc` range skips is no refusal (decision
+                            // KB-B52-R1): NCBI's reader adds it to the scope and throws for its
+                            // range before counting or setting it up (`blast_fasta_input.cpp:395`,
+                            // `:450-453`; the loop passes over it, `blast_input.cpp:153-155`), so
+                            // only a lookup of the scope meets it, which finds the first added of
+                            // the records with the id (`report::query_bioseq::SpanHolders::
+                            // first_added`, item b5-2 of line RG-KB). One that meets the scope
+                            // otherwise stays refused, as a searched one.
+                            if is_searched || !repeat {
+                                unexplained |= !repeat;
+                                message.get_or_insert_with(|| error.to_string());
+                            }
                             scope.add_after_refusal(&believed.ids, record)
                         }
                     }

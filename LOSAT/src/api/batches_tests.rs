@@ -80,9 +80,12 @@ fn the_batch_where_the_run_ends_carries_its_diagnostics() {
         .filter(|line| !line.starts_with('>'))
         .collect();
     let record = |name: &str, seq: &str| FastaRecord::new(name.to_string(), b"", seq.as_bytes());
-    let warning = "Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for \
-                   VisibleString member Blast-def-line-set.E.title, ASN.1 specification may \
-                   need an update\n";
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+    let warning = crate::wording::losat_text(
+        "Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for \
+         VisibleString member Blast-def-line-set.E.title, ASN.1 specification may \
+         need an update\n",
+    );
     let search = validate(Program::Blastp, &["-evalue", "1e-10"]).unwrap();
     // One batch: q0 reports OID 0, q1 reads OID 1 (the warning), q2 OID 2 (the end).
     let one: Vec<FastaRecord> = (0..3)
@@ -135,4 +138,48 @@ fn queries_without_a_record_are_one_call() {
         "Warning: [blastp] Query is Empty!\n"
     );
     assert!(batches.next().is_none());
+}
+
+// Line WQA D48 with line RG-T item W2i (merge of 2026-12-07): the end of the batches after their
+// last is the run's end (`end_run`: psiblast's `-out_ascii_pssm` stream, which fails at
+// `/dev/full`), then the end of its posts to the file of `-logfile` (`log_end`: a post of the
+// start that the file did not take), as the command line's run ends
+// (`cli::exit_on_native_error_deleting`, `cli::main_entry`): one error, "BLAST failed to write
+// output" (exit status 6 on the command line), whichever failed; a run that ends with the PSSM's
+// error keeps it, and the end comes once.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_batches_end_with_one_error_of_the_pssm_stream_or_the_logfile() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/psiblast");
+    let read = |role: crate::api::Role, name: &str| {
+        let bytes = std::fs::read(fixture.join(name)).unwrap();
+        crate::api::read_fasta(Program::Psiblast, role, &bytes).unwrap()
+    };
+    let queries = read(crate::api::Role::Query, "q1b_gi.faa");
+    let subjects = read(crate::api::Role::Subject, "q1_subj_ids.faa");
+    let inputs = Inputs::new(&queries, &subjects);
+    let ended = |options: &[&str], log_failed: bool| {
+        let search = validate(Program::Psiblast, options).unwrap();
+        let mut batches = run_batches(&search, inputs).unwrap();
+        if log_failed {
+            batches.log = crate::api::start::RunLog::start_failed_for_tests();
+        }
+        let mut ends = Vec::new();
+        assert!(batches.next().unwrap().is_ok(), "the one batch");
+        for end in batches.by_ref() {
+            ends.push(String::from_utf8_lossy(end.unwrap_err().message()).into_owned());
+        }
+        assert!(batches.next().is_none(), "the end comes once");
+        ends
+    };
+    let failure = vec!["BLAST failed to write output\n".to_owned()];
+    let pssm = [
+        "-save_pssm_after_last_round",
+        "-out_ascii_pssm",
+        "/dev/full",
+    ];
+    assert_eq!(ended(&pssm, false), failure, "the PSSM stream");
+    assert_eq!(ended(&pssm, true), failure, "the PSSM stream and the log");
+    assert_eq!(ended(&[], true), failure, "the log");
+    assert!(ended(&[], false).is_empty(), "no failure");
 }

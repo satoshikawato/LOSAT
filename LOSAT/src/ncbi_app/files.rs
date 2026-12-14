@@ -3,6 +3,7 @@
 //! (`NcbiGetlineEOL`, c++/src/corelib/ncbistre.cpp) reads from them, on each platform NCBI
 //! builds for.
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -63,6 +64,59 @@ impl LineEnds {
     } else {
         LineEnds::Unix
     };
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1310
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:743
+    // NCBI's own file streams opened without `ios::binary` (`std::ofstream`, `CNcbiOfstream`:
+    // the alias files of writedb.cpp:374, 412, 457, 573 and 594, writedb_impl.cpp:430 and
+    // blastdb_aliastool.cpp:531, makeblastdb's metadata file and makeprofiledb's `.aux`;
+    // `crate::writedb::ofstream::TextOfStream`) are in the C runtime's text mode, which on
+    // Windows (MSVC, the official build) writes each `\n` of the stream as `\r\n`; elsewhere the
+    // file holds the bytes written. The output of an `eOutputFile` argument is not written
+    // through this (`OutputFile`: LOSAT's programs write their bytes as they are on every
+    // platform).
+    /// The bytes that NCBI's file stream opened in text mode on this platform writes to its file
+    /// for `text`: on Windows each `\n` as `\r\n`, elsewhere `text` as it is. Inline: off Windows
+    /// a text stream's write (`crate::writedb::ofstream::TextBuf`) is then a binary stream's
+    /// write after one comparison.
+    #[inline]
+    pub(crate) fn text_file_bytes(self, text: &[u8]) -> Cow<'_, [u8]> {
+        if self != LineEnds::Windows {
+            return Cow::Borrowed(text);
+        }
+        crlf_text(text)
+    }
+
+    /// What a stream opened in text mode on this platform reads of a file of `bytes` (`TextMode`):
+    /// on Windows each `\r\n` as `\n` and nothing from the first Ctrl-Z; elsewhere `bytes`.
+    pub(crate) fn text_mode_read(self, bytes: Vec<u8>) -> Vec<u8> {
+        if self != LineEnds::Windows {
+            return bytes;
+        }
+        let mut text = TextMode::new(self);
+        let mut out = Vec::with_capacity(bytes.len());
+        text.push(&bytes, &mut out);
+        text.finish(&mut out);
+        out
+    }
+}
+
+/// `text` as the text mode of Windows writes it (`LineEnds::text_file_bytes`): each `\n` as
+/// `\r\n`.
+fn crlf_text(text: &[u8]) -> Cow<'_, [u8]> {
+    if !text.contains(&b'\n') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = Vec::with_capacity(text.len() * 2);
+    for &byte in text {
+        if byte == b'\n' {
+            out.push(b'\r');
+        }
+        out.push(byte);
+    }
+    Cow::Owned(out)
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:580-585
@@ -250,7 +304,77 @@ pub(crate) fn open_input_file<'a>(
 /// stream): read in the text mode of LOSAT's platform; `Err` when it does not open (on Linux a
 /// directory opens, and its reads fail).
 pub(crate) fn open_text_file(path: &OsStr) -> std::io::Result<Box<dyn Read>> {
-    Ok(Box::new(TextReader::new(File::open(path)?, LineEnds::HOST)))
+    Ok(Box::new(text_mode_reader(
+        File::open(path)?,
+        LineEnds::HOST,
+    )))
+}
+
+/// The bytes `source` as a stream opened without `ios::binary` on `platform` reads them
+/// (`TextMode`): `open_text_file` on LOSAT's platform; the tests of a reader read another
+/// platform's text with it. A reader of its own type, not boxed: elsewhere than on Windows it
+/// hands on the reads of `source` (the readers of `dbindex` read through it with no allocation).
+pub(crate) fn text_mode_reader<R: Read>(source: R, platform: LineEnds) -> impl Read {
+    TextReader::new(source, platform)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
+// A `CNcbiIfstream` that opened ends at a failed read, without an exception: the reads that come
+// after it give nothing. On Linux a directory opens (its `bad()`/`fail()` stay clear) and its
+// first read fails with `EISDIR`, so it reads as an empty file (probe aux-dir of line RL4,
+// 2026-12-10: NCBI BLAST+ 2.17.0's rpsblast and rpstblastn on a `.aux` that is a directory write
+// the bytes they write on an empty `.aux`); on Windows a directory does not open.
+/// The whole text of the file `path` as a program's own `CNcbiIfstream` of `path` reads it
+/// (`open_text_file` read to its end): `Err` when it does not open; else the bytes read before
+/// the end or a failed read (a directory that opens: none), then on Windows the text mode
+/// (`LineEnds::text_mode_read`). The calls on a regular file are `std::fs::read`'s: its open,
+/// its `metadata`, one read into a buffer of the file's size and one of 32 bytes that finds the
+/// end.
+pub(crate) fn read_text_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    let mut bytes = Vec::new();
+    if let Ok(meta) = file.metadata() {
+        // `std::fs::read`'s allocation; one that fails is not an error here (a stream's buffer is
+        // not the file's size): the reads then grow `bytes`.
+        let _ = bytes.try_reserve_exact(usize::try_from(meta.len()).unwrap_or(usize::MAX));
+    }
+    read_until_end_or_failure(&mut file, &mut bytes);
+    Ok(LineEnds::HOST.text_mode_read(bytes))
+}
+
+/// Appends to `bytes` what `file` reads until its end or a failed read (`Interrupted` is read
+/// again), as `std::io::default_read_to_end` with the size hint of `std::fs::read` reads: into
+/// the room of `bytes`, and when it is full a read of 32 bytes that finds the end or makes room.
+fn read_until_end_or_failure(file: &mut File, bytes: &mut Vec<u8>) {
+    loop {
+        if bytes.len() == bytes.capacity() {
+            let mut probe = [0u8; 32];
+            match file.read(&mut probe) {
+                Ok(0) => return,
+                Ok(read) => bytes.extend_from_slice(&probe[..read]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+            continue;
+        }
+        let start = bytes.len();
+        bytes.resize(bytes.capacity(), 0);
+        match file.read(&mut bytes[start..]) {
+            Ok(read) => {
+                bytes.truncate(start + read);
+                if read == 0 {
+                    return;
+                }
+            }
+            Err(error) => {
+                bytes.truncate(start);
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// The bytes of the input file `value` of the argument `name` (`AsInputFile`, `-` is `stdin`)
@@ -317,18 +441,26 @@ pub(crate) fn input_lines(bytes: &[u8], platform: LineEnds) -> Vec<&[u8]> {
 /// (exit status 141, no message; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). The stream
 /// returns that error from NCBI's write that meets it (an insertion, a flush, the tie of a text
 /// on standard error, `ncbi_app::Diag`), and every later write returns it too: the program ends at
-/// once, with exit status 0 and no message ([`ends_like_sigpipe`]). The texts that NCBI wrote
+/// once ([`ends_like_sigpipe`]), with LOSAT's text of a failed write and exit status 6 (Owner
+/// 2026-12-04 Q-RGT-PIPE=A, `report::ostream::StreamEnd::Closed`). The texts that NCBI wrote
 /// before that write are written. On Windows NCBI's write fails without a signal and is a failed
 /// write like the others.
 ///
 /// On Windows NCBI's stream of a text output (opened without `fBinary`) writes each `\n` as
 /// `\r\n`; LOSAT's programs write their bytes as they are on every platform.
+///
+/// A tag byte (`repr(u8)`) tells the variants apart: each insertion matches on it (`ReportWrite`),
+/// and a niche in `CallerOutput`'s flags, the layout without it, costs 4 instructions a match
+/// (blastdbcmd `-entry all`, +0.04 % instructions). `Caller` is boxed, so the enum keeps 32 bytes,
+/// a tag and at most a `String`: inline, its 32 bytes made 40, and dustmasker's record loop kept a
+/// value on the stack (+0.0006 % instructions). The box is one allocation per library or Web run.
+#[repr(u8)]
 pub(crate) enum OutputFile<'a> {
     /// NCBI's stream: the command line's standard output, or a file.
     Stream(ReportStream),
     /// The caller's writer of a library run's standard output (`api::run_dustmasker` and the
     /// others) or LOSAT Web's: each insertion written at once, with NCBI's stream state.
-    Caller(CallerOutput<'a>),
+    Caller(Box<CallerOutput<'a>>),
     /// LOSAT's refusal of a name that LOSAT Web does not write (`Created::Refused`), which the
     /// program reports before it writes (`refusal`); every write fails.
     Refused(String),
@@ -349,6 +481,11 @@ pub(crate) enum OutputFile<'a> {
 ///
 /// `sigpipe`: a closed pipe ends the run (`closed`); unset where NCBI's process ignores SIGPIPE
 /// (blast_formatter, `OutputFile::ignore_sigpipe`), where it fails as any write fails.
+///
+/// A failed write that does not throw, a closed pipe too, is noted in the run's files
+/// (`notes`, `report::run_files::EndNotes`), whose end makes the run's end "BLAST failed to write
+/// output", exit status 6 (`report::ostream::StreamEnd::Failed`, `StreamEnd::Closed`), as on the
+/// command line.
 pub(crate) struct CallerOutput<'a> {
     out: &'a mut dyn Write,
     bad: bool,
@@ -356,6 +493,7 @@ pub(crate) struct CallerOutput<'a> {
     cut_aware: bool,
     throws: bool,
     sigpipe: bool,
+    notes: crate::report::run_files::EndNotes,
 }
 
 impl CallerOutput<'_> {
@@ -368,8 +506,10 @@ impl CallerOutput<'_> {
             }
             if self.sigpipe && ends_like_sigpipe(&error) {
                 self.closed = true;
+                self.notes.note_closed_pipe();
                 return Err(error);
             }
+            self.notes.note_failed_write();
         }
         Ok(())
     }
@@ -538,7 +678,7 @@ impl OutputFile<'_> {
         let stdio = match self {
             OutputFile::Stream(stream) => return stream.object_write_fails(pieces),
             OutputFile::Caller(_) => crate::cli::NcbiStdio::caller(),
-            OutputFile::Refused(_) => crate::cli::NcbiStdio::File,
+            OutputFile::Refused(_) => crate::cli::NcbiStdio::receiver(),
         };
         crate::report::ostream::object_write_fails(stdio, pieces, 0)
     }
@@ -705,7 +845,10 @@ fn refused_write(reason: &str) -> std::io::Error {
 /// (`ReportStream::tie_to_process`).
 pub(crate) fn tool_stream(opened: Option<OpenedFile>, files: &OpenFiles) -> ReportStream {
     let stream = match opened {
-        Some(file) => ReportStream::tool_file(Box::new(file), ""),
+        Some(file) => {
+            let stdio = file.stdio();
+            ReportStream::tool_file(Box::new(file), stdio, "")
+        }
         None => ReportStream::tool_standard_output(""),
     };
     if files.command_line() {
@@ -724,14 +867,15 @@ pub(crate) fn standard_output_file<'a>(
     if files.command_line() {
         OutputFile::Stream(tool_stream(None, files))
     } else {
-        OutputFile::Caller(CallerOutput {
+        OutputFile::Caller(Box::new(CallerOutput {
             out: stdout,
             bad: false,
             closed: false,
             cut_aware: files.tool_log_stdout(),
             throws: false,
             sigpipe: true,
-        })
+            notes: files.end_notes(),
+        }))
     }
 }
 
@@ -744,27 +888,43 @@ pub(crate) fn formatter_standard_output<'a>(
     stdout: &'a mut dyn Write,
     files: &OpenFiles,
 ) -> OutputFile<'a> {
-    OutputFile::Caller(CallerOutput {
+    OutputFile::Caller(Box::new(CallerOutput {
         out: stdout,
         bad: false,
         closed: false,
         cut_aware: files.tool_log_stdout(),
         throws: true,
         sigpipe: false,
-    })
+        notes: files.end_notes(),
+    }))
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:744-752
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:777-799
+/// How the openings of a reading of the arguments take the file of an `fPreOpen` key
+/// (`pre_open_output`, `args::Reading`).
+#[derive(Clone, Copy)]
+pub(crate) enum PreOpen<'a> {
+    /// The run's openings (`args::Reading::open`): the file is made or emptied in the run's files
+    /// (`OpenFiles::create`).
+    Open(&'a OpenFiles),
+    /// The -logfile check's view of the reading (`args::Reading::checked`): whether the run's
+    /// opening of the file in the run's files succeeds (`OpenFiles::can_create`), without making
+    /// or emptying a file (an existing file is opened and closed, a FIFO is not opened).
+    Check(&'a OpenFiles),
+}
+
 /// The opening of the `fPreOpen` output key `name` whose value is `value` as the reader reads its
 /// word (`CArg_OutputFile`'s constructor): `-` is `stdout`, the empty name opens nothing (NCBI's
-/// `eNoFile`), and another name makes or empties the file in the run's files `files`; the stream
-/// is not written (blastdb_aliastool's `Run` writes the file by its name again). LOSAT Web's
-/// refusal of a name is left to that later opening.
+/// `eNoFile`), and another name makes or empties the file in the run's files (`PreOpen::Open`);
+/// the stream is not written (blastdb_aliastool's `Run` writes the file by its name again).
+/// LOSAT Web's refusal of a name is left to that later opening. The check's view
+/// (`PreOpen::Check`) gives the same answer without making or emptying a file (an existing file
+/// is opened and closed, a FIFO is not opened).
 pub(crate) fn pre_open_output(
     name: &str,
     value: &OsStr,
-    files: &OpenFiles,
+    pre_open: PreOpen<'_>,
 ) -> Result<(), ArgException> {
     if value == "-" {
         return Ok(());
@@ -773,10 +933,11 @@ pub(crate) fn pre_open_output(
     if value.is_empty() {
         return Err(not_accessible(name, bytes));
     }
-    files
-        .create(value)
-        .map(drop)
-        .map_err(|Unopened| not_accessible(name, bytes))
+    match pre_open {
+        PreOpen::Open(files) => files.create(value).map(drop),
+        PreOpen::Check(files) => files.can_create(value),
+    }
+    .map_err(|Unopened| not_accessible(name, bytes))
 }
 
 /// The device of an `eOutputFile` argument before NCBI's stream (`open_output_device`): for a

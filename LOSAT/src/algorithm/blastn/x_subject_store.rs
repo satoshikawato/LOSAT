@@ -194,7 +194,7 @@ static ROWS_MADE: AtomicU64 = AtomicU64::new(0);
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub fn print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_some() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] BNSTORE subjects={} stored_bytes={} blastna_made={} rows_made={}",
             STORED_SUBJECTS.load(Ordering::Relaxed),
             STORED_BYTES.load(Ordering::Relaxed),

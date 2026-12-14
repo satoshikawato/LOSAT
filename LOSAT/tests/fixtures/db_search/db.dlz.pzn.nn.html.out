@@ -1,0 +1,151 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>DELTABLAST 2.17.0+</b>
+
+
+<b><a href="https://www.ncbi.nlm.nih.gov/pubmed/22510480">Reference
+for DELTA-BLAST</a>:</b>
+Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen
+F. Altschul, David J. Lipman and Thomas L. Madden (2012) "Domain
+enhanced lookup time accelerated BLAST", Biology Direct 7:12.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=16218944&dopt=Citation">Reference for
+compositional score matrix adjustment</a>:</b>
+Stephen F. Altschul, John C. Wootton, E. Michael Gertz, Richa
+Agarwala, Aleksandr Morgulis, Alejandro A. Sch&auml;ffer, and Yi-Kuo
+Yu (2005) "Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+
+
+Conserved Domain Database: dln.faa
+           3 sequences; 60 total letters
+
+Database: pz.faa
+           3 sequences; 62 total letters
+
+Results from domain search
+
+
+<b>Query=</b> lcl|zzq other query
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+lcl|AB000001 dom local ab                                             <a href=#BL_ORD_ID:1>37.0</a>    1e-11
+
+
+><a name=BL_ORD_ID:1></a> lcl|AB000001 dom local ab
+Length=18
+
+ Score = 37.0 bits (87),  Expect = 1e-11, Method: Composition-based stats.
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELH  18
+           KTPAIRLLDKAKIPYELH
+Sbjct  1   KTPAIRLLDKAKIPYELH  18
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.140    0.491    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1440
+
+
+<b>Query=</b> lcl|zzq other query
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+sp|P01003.1|NAMEC_HUMAN dom name one                                  <a href=#BL_ORD_ID:0>39.0</a>    2e-12
+lcl|AB000001 dom local ab                                             <a href=#BL_ORD_ID:1>34.0</a>    2e-10
+lcl|Query_2 dom q2                                                    <a href=#BL_ORD_ID:2>34.0</a>    2e-10
+
+
+><a name=BL_ORD_ID:0></a> sp|P01003.1|NAMEC_HUMAN dom name one
+Length=22
+
+ Score = 39.0 bits (90),  Expect = 2e-12, Method: Composition-based stats.
+ Identities = 1/24 (4%), Positives = 1/24 (4%), Gaps = 0/24 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHKKWWGV  24
+              A                    
+Sbjct  1   IVLARIDDRLIHGQVATTWTKE--  24
+
+
+><a name=BL_ORD_ID:1></a> lcl|AB000001 dom local ab
+Length=18
+
+ Score = 34.0 bits (77),  Expect = 2e-10, Method: Composition-based stats.
+ Identities = 18/20 (90%), Positives = 18/20 (90%), Gaps = 0/20 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHKK  20
+           KTPAIRLLDKAKIPYELH  
+Sbjct  1   KTPAIRLLDKAKIPYELH--  20
+
+
+><a name=BL_ORD_ID:2></a> lcl|Query_2 dom q2
+Length=20
+
+ Score = 34.0 bits (77),  Expect = 2e-10, Method: Composition-based stats.
+ Identities = 0/18 (0%), Positives = 1/18 (6%), Gaps = 0/18 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELH  18
+           +                 
+Sbjct  1   RLGVNIDHVATLRNARGT  18
+
+
+
+Lambda      K        H        a         alpha
+   0.312    0.165    0.585    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0506    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1488
+
+
+Conserved Domain  Database: dln.faa
+    Posted date:  Dec 5, 2026  1:59 AM
+  Number of letters in database: 60
+  Number of sequences in database:  3
+
+  Database: pz.faa
+    Posted date:  Dec 4, 2026  11:24 PM
+  Number of letters in database: 62
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

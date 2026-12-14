@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "utf8_v4",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "utf8_v4",
+  "number-of-letters": 43,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T21:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 406,
+  "bytes-to-cache": 134,
+  "files": [
+    "utf8_v4.phr",
+    "utf8_v4.pin",
+    "utf8_v4.pog",
+    "utf8_v4.psd",
+    "utf8_v4.psi",
+    "utf8_v4.psq"
+  ]
+}

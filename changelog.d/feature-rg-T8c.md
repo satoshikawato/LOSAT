@@ -5,7 +5,7 @@
   volume being built stay, as NCBI's do; `losat makeblastdb` stopped by a closed pipe of its log now leaves them too.
 - `losat blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makeprofiledb` and
   `makembindex` with `-logfile /dev/stdout` or `-logfile /dev/stderr` on a pipe whose reader has gone now stop at the
-  first message they write to that log, with exit status 0 and nothing more written, where NCBI's tools are ended by
+  first message they write to that log, with exit status 6 and nothing more written, where NCBI's tools are ended by
   the signal there (a message of the configuration too, such as a malformed `-conffile`). Before, LOSAT lost the
   message and ran on to its usual end and exit status. `losat windowmasker -infmt seqids` runs on to exit status 1 as
   NCBI's does, whose network loader ignores the signal: before, its `maskinfo_*` output on a closed standard output
@@ -15,12 +15,12 @@
   `-logfile /dev/stdout` the messages now come between the entries where NCBI's do. Before, LOSAT passed the objects
   on a block at a time and put the error before the FASTA records.
 - `losat blastdb_aliastool` and `losat blastdbcheck` with `-logfile /dev/stdout` or `-logfile /dev/stderr` on a pipe
-  whose reader has gone now stop at their first message too, with exit status 0, as NCBI's tools are ended there (the
+  whose reader has gone now stop at their first message too, with exit status 6, as NCBI's tools are ended there (the
   Owner's answer 「Q-T8d-W=A」 of 2026-11-28). A GI list that `blastdb_aliastool` converts is left as NCBI's leaves it
   (empty for a short list) and no alias file is written after the message. Before, LOSAT lost the message and ran on.
 - `losat blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`,
   `blastdb_aliastool` and `blastdbcheck` whose standard error is a pipe whose reader has gone now stop at the first
-  message they write there, with exit status 0, as NCBI's are ended there (a warning, an error, `makembindex`'s first
+  message they write there, with exit status 6, as NCBI's are ended there (a warning, an error, `makembindex`'s first
   progress line, or the message of a malformed `.ncbirc`). Before, LOSAT lost the messages and ran on to its end (for
   `makembindex`, a whole index where NCBI's makes none). An error in the arguments keeps exit status 1; the search
   programs and `blast_formatter` are unchanged.

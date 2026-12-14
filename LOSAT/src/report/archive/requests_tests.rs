@@ -31,7 +31,9 @@ impl crate::report::archive::strategy::StrategySink for Sink {
     fn write_partial(
         &mut self,
         bytes: &[u8],
+        _pieces: &[crate::report::serial::encoder::BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        _end: crate::report::ostream::DocumentEnd,
         diagnostics: &mut dyn std::io::Write,
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> std::io::Result<()> {
@@ -213,5 +215,16 @@ fn a_cut_first_query_gives_the_required_interval() {
         offset: 4,
         length: 10,
     };
-    assert_eq!(required(Some(cut)), Some((4, 6)));
+    // A range cut the record: its Bioseq holds the whole letters (`RecordSource::uncut`).
+    let mut cut_query = FastaRecord::new("Query_1", b"q", b"MKV");
+    let mut source = crate::blastinput::fasta_reader::RecordSource {
+        cut_from: 4,
+        uncut_length: 10,
+        ..Default::default()
+    };
+    source.set_uncut(b"AAAAMKVAAA".to_vec());
+    cut_query.source = Some(Box::new(source));
+    let cut_queries = [cut_query];
+    let cut_required = requests.with_batch(&cut_queries, Some(cut), |r| r.required);
+    assert_eq!(cut_required, Some((4, 6)));
 }

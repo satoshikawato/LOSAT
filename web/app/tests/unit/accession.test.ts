@@ -68,7 +68,7 @@ describe('accessionLines', () => {
       expect(pointsToFetch(reason(line), `${line}\nACGT\n`), line).toBe(false);
     }
     // Another reason, a reader's error, or no reason: no sentence, whatever the first line is.
-    expect(pointsToFetch("CFastaReader: Near line 2, there's a line that doesn't look like plausible data", 'AB000001.1\nACGT')).toBe(false);
+    expect(pointsToFetch("FASTA input: Near line 2, there's a line that doesn't look like plausible data", 'AB000001.1\nACGT')).toBe(false);
     expect(pointsToFetch(undefined, 'AB000001.1\nACGT')).toBe(false);
     expect(pointsToFetch(reason('AB000001.1'), '')).toBe(false);
     expect(isSeqIdReason(reason('x'))).toBe(true);

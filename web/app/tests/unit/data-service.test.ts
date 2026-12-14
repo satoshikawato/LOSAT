@@ -23,16 +23,15 @@ function revokedProxy(): unknown {
 
 function service(overrides: Partial<DataServiceDeps> & { store?: MemoryBlockStore } = {}) {
   let token = 0;
-  const store = overrides.store ?? new MemoryBlockStore();
+  const { store = new MemoryBlockStore(), ...deps } = overrides;
   const data = new DataService({
-    store,
+    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
-    ...overrides,
+    ...deps,
   });
   return { data, store };
 }
@@ -133,7 +132,7 @@ describe('DataService sources and record tables', () => {
     expect(revision.readerError).toEqual({
       offset: 14,
       defline: true,
-      message: "CFastaReader: Near line 6, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
+      message: "FASTA input: Near line 6, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
     });
     const whole = await data.buildRunInput([revision.revisionId]);
     expect(decoder.decode(whole.bytes)).toBe(text);
@@ -154,7 +153,7 @@ describe('DataService sources and record tables', () => {
     expect(await data.checkInput(NUCLEOTIDE, [excluded.revisionId])).toEqual({
       ok: true,
       records: [{ id: 'b', length: 2 }],
-      readerError: "LOSAT query error: CFastaReader: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
+      readerError: "LOSAT query error: FASTA input: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
     });
     expect(await data.checkInput({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, [revision.revisionId])).toMatchObject({ ok: false });
   });
@@ -341,11 +340,14 @@ describe('DataService runs and storage status', () => {
   it('reports the storage it uses, the session bytes and the cleanup state', async () => {
     let settle!: (value: { state: 'done'; removedSessions: number }) => void;
     const { data } = service({
-      fallbackReason: REFUSED_REASON,
-      fallbackError: 'SecurityError: Security error when calling GetDirectory',
-      cleanup: new Promise((resolve) => {
-        settle = resolve;
-      }),
+      session: {
+        store: new MemoryBlockStore(),
+        fallbackReason: REFUSED_REASON,
+        fallbackError: 'SecurityError: Security error when calling GetDirectory',
+        cleanup: new Promise((resolve) => {
+          settle = resolve;
+        }),
+      },
       estimate: async () => ({ usage: 10, quota: 1000 }),
     });
     expect(await data.storageInfo()).toEqual({

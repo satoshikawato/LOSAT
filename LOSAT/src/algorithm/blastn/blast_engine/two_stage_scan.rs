@@ -278,9 +278,10 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
         // DEBUG: Log max matches
         if (debug_mode || blastn_debug) && matches_len > 1000 {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[WARN] Large matches_slice: len={} for kmer at position {}",
-                matches_len, kmer_start
+                matches_len,
+                kmer_start
             );
         }
 
@@ -364,7 +365,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                     &[]
                 };
                 if (debug_mode || blastn_debug) && run.len() > 1000 {
-                    eprintln!(
+                    crate::report::ostream::diag_line!(
                         "[WARN] Large matches_slice: len={} for kmer at position {}",
                         run.len(),
                         kmer_start
@@ -535,7 +536,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                         head.run(index as usize)
                     };
                     if (debug_mode || blastn_debug) && run.len() > 1000 {
-                        eprintln!(
+                        crate::report::ostream::diag_line!(
                             "[WARN] Large matches_slice: len={} for kmer at position {}",
                             run.len(),
                             kmer_start
@@ -675,7 +676,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
     if debug_mode || blastn_debug {
         if let Some(dbg_start_time) = dbg_start_time {
             let elapsed = dbg_start_time.elapsed();
-            eprintln!("[PERF] Subject scan took {:?}: left_ext={}, right_ext={}, ungapped={}, seeds={}, valid_pos={}",
+            crate::report::ostream::diag_line!("[PERF] Subject scan took {:?}: left_ext={}, right_ext={}, ungapped={}, seeds={}, valid_pos={}",
                     elapsed, dbg_left_ext_iters, dbg_right_ext_iters, dbg_ungapped_ext_calls,
                     dbg_seeds_found, dbg_total_s_positions);
         }

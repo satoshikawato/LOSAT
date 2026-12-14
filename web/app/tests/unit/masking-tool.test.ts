@@ -74,13 +74,12 @@ const flags = (params: readonly { readonly flag: string }[]) => params.map((para
 function makeData() {
   let tok = 0;
   return new DataService({
-    store: new MemoryBlockStore(),
+    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `t-${++tok}`,
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
   });
 }
 

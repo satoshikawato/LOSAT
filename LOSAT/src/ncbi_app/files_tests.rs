@@ -1,4 +1,5 @@
 use super::*;
+use crate::report::ostream::StreamEnd;
 
 /// The bytes that the stream of `bytes` reads on `platform`, fed in pieces of `piece` bytes.
 fn text_mode(bytes: &[u8], platform: LineEnds, piece: usize) -> Vec<u8> {
@@ -110,6 +111,31 @@ impl Read for Pieces<'_> {
     }
 }
 
+// A file stream in text mode writes each `\n` as `\r\n` on Windows only, and its own platform's
+// reader in text mode reads the file back as the text written (the alias file that
+// `-remove_redundant_dbs` reads, `seqdb::find`).
+#[test]
+fn a_text_file_holds_the_line_ends_of_its_platform_s_text_mode() {
+    use LineEnds::{Darwin, Unix, Windows};
+    let text = b"#\nTITLE a\rb\r\nDBLIST \"x\" \n";
+    assert_eq!(
+        &*Windows.text_file_bytes(text),
+        b"#\r\nTITLE a\rb\r\r\nDBLIST \"x\" \r\n"
+    );
+    assert_eq!(&*Windows.text_file_bytes(b"a\nb\r\n"), b"a\r\nb\r\r\n");
+    assert_eq!(&*Windows.text_file_bytes(b"no line end"), b"no line end");
+    assert_eq!(&*Windows.text_file_bytes(b""), b"");
+    for platform in [Unix, Darwin] {
+        assert_eq!(&*platform.text_file_bytes(text), text, "{platform:?}");
+    }
+    for platform in [Unix, Windows, Darwin] {
+        let file = platform.text_file_bytes(text);
+        assert_eq!(text_mode(&file, platform, file.len()), text, "{platform:?}");
+    }
+    let expected: &[u8] = if cfg!(windows) { b"a\r\n" } else { b"a\n" };
+    assert_eq!(&*LineEnds::HOST.text_file_bytes(b"a\n"), expected);
+}
+
 // The stream reads what the text mode makes of the file on each platform, whatever pieces
 // the source and the reader take (the read loop of Windows runs on every host here).
 #[test]
@@ -138,6 +164,47 @@ fn a_text_reader_reads_the_text_mode_of_its_platform() {
             }
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184
+// A program's own `CNcbiIfstream` read to its end (`.aux`, an alias file of
+// `-remove_redundant_dbs`, blastdbcheck's alias files): the text mode of each platform is the
+// stream's (`TextMode`), and the file's whole text is what the stream reads of it on the host. A
+// missing file does not open (an error); a directory opens off Windows, and its first read fails:
+// no text (on Windows it does not open).
+#[test]
+fn a_text_file_read_whole_is_what_its_stream_reads() {
+    use LineEnds::{Darwin, Unix, Windows};
+    let inputs: &[&[u8]] = &[
+        b"a\r\nb\r\n",
+        b"a\r\rb\r",
+        b"a\n\x1ab\n",
+        b"x\r",
+        b"\r\x1a\r",
+        b"",
+    ];
+    for &bytes in inputs {
+        for platform in [Unix, Windows, Darwin] {
+            assert_eq!(
+                platform.text_mode_read(bytes.to_vec()),
+                text_mode(bytes, platform, 1),
+                "{bytes:?} {platform:?}"
+            );
+        }
+    }
+    let tmp = crate::utils::test_dir::TempDir::unique("read-text-file");
+    let path = tmp.join("a.pal");
+    let bytes = b"DBLIST a\r\nb\x1ac\n";
+    std::fs::write(&path, bytes).unwrap();
+    let expected: &[u8] = if cfg!(windows) { b"DBLIST a\nb" } else { bytes };
+    assert_eq!(read_text_file(&path).unwrap(), expected);
+    let directory = read_text_file(&*tmp);
+    if cfg!(windows) {
+        assert!(directory.is_err(), "{directory:?}");
+    } else {
+        assert_eq!(directory.unwrap(), b"");
+    }
+    assert!(read_text_file(tmp.join("none")).is_err());
 }
 
 // `cin` is one stream: once it has ended, a second argument `-` reads nothing (NCBI 2.17.0
@@ -176,14 +243,15 @@ impl Write for Room {
 
 /// The caller's writer `out` as NCBI's stream (`OutputFile::Caller`).
 fn caller(out: &mut dyn Write) -> OutputFile<'_> {
-    OutputFile::Caller(CallerOutput {
+    OutputFile::Caller(Box::new(CallerOutput {
         out,
         bad: false,
         closed: false,
         cut_aware: false,
         throws: false,
         sigpipe: true,
-    })
+        notes: OpenFiles::disk().end_notes(),
+    }))
 }
 
 /// Counts flush calls on a library caller's writer to verify `CallerOutput::write_all` does not
@@ -271,27 +339,78 @@ fn a_closed_pipe_ends_the_writes_where_sigpipe_ends_ncbi() {
 
 // The tool's stream of a file (`ReportStream::tool_file`): NCBI's buffer holds what it takes
 // (`NcbiStdio::File`), the run's end writes it (`OpenFiles::finish_streams`); a closed pipe met
-// there ends the run (exit status 0), any other failed write leaves the stream bad.
+// there ends the run (exit status 0), any other failed write leaves the stream bad, and the run's
+// end reports it (`StreamEnd::Failed`: exit status 6, line RG's RGCUT-1).
 #[test]
 fn a_tool_stream_writes_at_its_end_and_reports_a_closed_pipe() {
     let files = OpenFiles::disk();
-    let pipe = ReportStream::tool_file(Box::new(ClosedPipe), "");
+    let pipe = ReportStream::tool_file(Box::new(ClosedPipe), crate::cli::NcbiStdio::File, "");
     files.keep_stream(pipe.share());
     let mut out = OutputFile::Stream(pipe);
     out.write_all(b"held").unwrap();
     assert!(!out.closed());
-    assert_eq!(files.finish_streams(), cfg!(not(windows)));
+    assert_eq!(
+        files.finish_streams(),
+        if cfg!(windows) {
+            StreamEnd::Failed
+        } else {
+            StreamEnd::Closed
+        }
+    );
     assert_eq!(out.closed(), cfg!(not(windows)));
 
     let files = OpenFiles::disk();
-    let full = ReportStream::tool_file(Box::new(Room(4, Vec::new())), "");
+    let full = ReportStream::tool_file(
+        Box::new(Room(4, Vec::new())),
+        crate::cli::NcbiStdio::File,
+        "",
+    );
     files.keep_stream(full.share());
     let mut out = OutputFile::Stream(full);
     out.write_all(b"abc").unwrap();
     out.write_all(b"de").unwrap();
-    assert!(!files.finish_streams());
+    assert_eq!(files.finish_streams(), StreamEnd::Failed);
     assert!(out.bad().unwrap() && !out.closed());
     out.write_all(b"f").unwrap();
+
+    let files = OpenFiles::disk();
+    let room = ReportStream::tool_file(
+        Box::new(Room(4, Vec::new())),
+        crate::cli::NcbiStdio::File,
+        "",
+    );
+    files.keep_stream(room.share());
+    OutputFile::Stream(room).write_all(b"abcd").unwrap();
+    assert_eq!(files.finish_streams(), StreamEnd::Written);
+}
+
+// The caller's writer of a library run's standard output (`CallerOutput`): a failed write that is
+// no closed pipe is noted in the run's files, whose end reports it (`StreamEnd::Failed`); a closed
+// pipe is noted as the run's closed pipe (`StreamEnd::Closed`, which ends the run as a failed
+// write: exception 10, Owner 2026-12-04 Q-RGT-PIPE=A), whatever the caller's later flush gives.
+#[test]
+fn a_caller_s_failed_write_is_noted_in_the_run_s_files() {
+    let files = OpenFiles::disk();
+    let mut full = Room(2, Vec::new());
+    let mut out = standard_output_file(&mut full, &files);
+    out.write_all(b"abc").unwrap();
+    out.write_all(b"d").unwrap();
+    assert!(out.bad().unwrap());
+    drop(out);
+    assert_eq!(files.finish_streams(), StreamEnd::Failed);
+
+    let files = OpenFiles::disk();
+    let mut pipe = ClosedPipe;
+    let mut out = standard_output_file(&mut pipe, &files);
+    let closed = out.write_all(b"abc");
+    drop(out);
+    if cfg!(windows) {
+        assert!(closed.is_ok());
+        assert_eq!(files.finish_streams(), StreamEnd::Failed);
+    } else {
+        assert!(closed.is_err());
+        assert_eq!(files.finish_streams(), StreamEnd::Closed);
+    }
 }
 
 #[test]

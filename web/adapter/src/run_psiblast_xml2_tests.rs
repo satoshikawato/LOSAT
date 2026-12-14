@@ -3,7 +3,7 @@
 //! words (the rows `db.ps15b4.*` of `LOSAT/tests/db_search_manifest/psiblast.ps15b4.tsv`, their
 //! files under `LOSAT/tests/fixtures/db_search`), while the run's outfmt 0, 6 and 7, which a run
 //! writes too in searches of their own (`search_groups`: psiblast's list cut of 13 to 16,
-//! `psiblast_list_cut`), are those of the run without `-outfmt`. Review S2 of PS15b-4.
+//! `psiblast_search_cuts`), are those of the run without `-outfmt`. Review S2 of PS15b-4.
 
 use super::*;
 use std::collections::BTreeMap;

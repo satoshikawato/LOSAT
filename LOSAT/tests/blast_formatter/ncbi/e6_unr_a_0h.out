@@ -1,0 +1,117 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=10890397&dopt=Citation">Reference</a>:</b>
+Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000),
+"A greedy algorithm for aligning DNA sequences", J Comput Biol 2000;
+7(1-2):203-14.
+
+
+
+Database: in/s3gb.fa
+           3 sequences; 1,000 total letters
+
+
+
+<b>Query=</b> AB000011.1 s1 in gb
+
+Length=400
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AB000011.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000011.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB000011.1 </a>s1 in gb                                                   <a href=#AB000011.1>739</a>     0.0   
+<a title="Show report for AB000012.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000012.1?report=genbank&log$=nucltop&blast_rank=2&RID=" >AB000012.1 </a>s2 in gb                                                   <a href=#AB000012.1>684</a>     0.0   
+<a title="Show report for AB000013.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000013.2?report=genbank&log$=nucltop&blast_rank=3&RID=" >AB000013.2 </a>s3 in gb                                                   <a href=#AB000013.2>370</a>     1e-106
+
+
+><a title="Show report for AB000011.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000011.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AB000011.1</a><a name=AB000011.1></a> s1 in gb
+Length=400
+
+ Score = 739 bits (400),  Expect = 0.0
+ Identities = 400/400 (100%), Gaps = 0/400 (0%)
+ Strand=Plus/Plus
+
+Query  1    TTGCCTATCCGCTGGCGAGAAGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TTGCCTATCCGCTGGCGAGAAGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTC  60
+
+Query  61   AATGAGACAAAGTCGAGACAAGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGA  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AATGAGACAAAGTCGAGACAAGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGA  120
+
+Query  121  GCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACAT  180
+
+Query  181  TGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGT  240
+
+Query  241  CGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGC  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGC  300
+
+Query  301  GGAAACAGATCTCCTCACACCCCGTACCAAAATCATGACCCGTTCACGTCGACGTCGTCC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GGAAACAGATCTCCTCACACCCCGTACCAAAATCATGACCCGTTCACGTCGACGTCGTCC  360
+
+Query  361  CGTACCGCGGGCTGACAGCTCCCAAGCAATGCGTAAGTGC  400
+            ||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CGTACCGCGGGCTGACAGCTCCCAAGCAATGCGTAAGTGC  400
+
+
+Sequence with id AB000012 no longer exists in database...alignment skipped
+><a title="Show report for AB000013.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000013.2?report=genbank&log$=nuclalign&blast_rank=2&RID=0" >AB000013.2</a><a name=AB000013.2></a> s3 in gb
+Length=200
+
+ Score = 370 bits (200),  Expect = 1e-106
+ Identities = 200/200 (100%), Gaps = 0/200 (0%)
+ Strand=Plus/Plus
+
+Query  201  AGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGT  260
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    AGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGT  60
+
+Query  261  GGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACAC  320
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACAC  120
+
+Query  321  CCCGTACCAAAATCATGACCCGTTCACGTCGACGTCGTCCCGTACCGCGGGCTGACAGCT  380
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  CCCGTACCAAAATCATGACCCGTTCACGTCGACGTCGTCCCGTACCGCGGGCTGACAGCT  180
+
+Query  381  CCCAAGCAATGCGTAAGTGC  400
+            ||||||||||||||||||||
+Sbjct  181  CCCAAGCAATGCGTAAGTGC  200
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 374032
+
+
+  Database: in/s3gb.fa
+    Posted date:  Nov 27, 2026  12:47 PM
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+</PRE>
+</BODY>
+</HTML>

@@ -1,0 +1,118 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: fa/r_d_mt.fa
+           3 sequences; 261 total letters
+
+
+
+<b>Query=</b> local query nine
+
+Length=78
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for CD99" href="https://www.ncbi.nlm.nih.gov/protein/CD99?report=genbank&log$=prottop&blast_rank=1&RID=" >pir|CD99| </a>db pir CD99 best for lq9                                    <a href=#CD99>168</a>     2e-61
+
+
+><a title="Show report for CD99" href="https://www.ncbi.nlm.nih.gov/protein/CD99?report=genbank&log$=protalign&blast_rank=1&RID=0" >pir|CD99|</a><a name=CD99></a> db pir CD99 best for lq9
+Length=78
+
+ Score = 168 bits (425),  Expect = 2e-61, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+
+Lambda      K        H
+   0.328    0.141    0.575 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 13608
+
+
+<b>Query=</b> AB12 query gb name AB12
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=prottop&blast_rank=1&RID=" >AB12 </a>query gb name AB12                                               <a href=#AB12>209</a>     7e-77
+
+
+><a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=protalign&blast_rank=1&RID=0" >AB12</a><a name=AB12></a> query gb name AB12
+Length=105
+
+ Score = 209 bits (532),  Expect = 7e-77, Method: Compositional matrix adjust.
+ Identities = 105/105 (100%), Positives = 105/105 (100%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK
+Sbjct  1    MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+
+Query  61   ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H
+   0.328    0.141    0.575 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 13608
+
+
+  Database: fa/r_d_mt.fa
+    Posted date:  Dec 7, 2026  10:29 PM
+  Number of letters in database: 261
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

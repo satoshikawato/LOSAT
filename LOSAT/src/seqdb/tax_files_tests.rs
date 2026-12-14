@@ -265,6 +265,33 @@ fn accession_case_variants() {
     }
 }
 
+/// `acc_key_starts_in_any_case`: whether a key of p5's accession table starts with a prefix in
+/// any case of its letters (keys `MYPROT9`, `myprot9`, `AAA00001`, `NP_000002`, ...): by itself
+/// (`myp`, `MYP`, `AAA0`) or by a case variant (`mYpRoT`, `aaa0`, `np_0`), none where no key
+/// starts with it in any case (`zzz`, `np_9`, `myprot99`, `query_`).
+#[test]
+fn accession_key_starts_in_any_case() {
+    let f = File::open(format!("{FX}/p5.pdb")).unwrap();
+    let env = Env::open(&f).unwrap();
+    let db = acc2oid(&env).unwrap();
+    for (prefix, want) in [
+        (&b"myp"[..], true),
+        (b"MYP", true),
+        (b"mYpRoT", true),
+        (b"MyProt9", true),
+        (b"AAA0", true),
+        (b"aaa0", true),
+        (b"np_0", true),
+        (b"zzz", false),
+        (b"np_9", false),
+        (b"myprot99", false),
+        (b"query_", false),
+    ] {
+        let got = acc_key_starts_in_any_case(&env, &db, prefix).unwrap();
+        assert_eq!(got, want, "{}", String::from_utf8_lossy(prefix));
+    }
+}
+
 /// `case_variant_keys` asks once for each letter where nothing differs in case, follows a
 /// letter of the other case only where a prefix is found, and gives the variants in byte order.
 #[test]

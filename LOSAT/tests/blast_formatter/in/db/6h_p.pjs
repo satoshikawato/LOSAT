@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "6h_p",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "6h_p.fa",
+  "number-of-letters": 310,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-07T23:28:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49810,
+  "bytes-to-cache": 417,
+  "files": [
+    "6h_p.pdb",
+    "6h_p.phr",
+    "6h_p.pin",
+    "6h_p.pog",
+    "6h_p.pos",
+    "6h_p.pot",
+    "6h_p.psq",
+    "6h_p.ptf",
+    "6h_p.pto"
+  ]
+}

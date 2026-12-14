@@ -238,21 +238,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             counts.skipped,
             below_cutoff
         );
-        let key = |h: &UngappedHit| {
-            (
-                h.context_idx,
-                h.query_idx,
-                h.query_frame,
-                h.query_context_offset,
-                h.seed_q_off,
-                h.seed_s_off,
-                h.qs,
-                h.qe,
-                h.ss,
-                h.se,
-                h.score,
-            )
-        };
+        let key = |h: &UngappedHit| (h.context_idx, h.seed_q_off, h.seed_s_off, h.k1, h.k2);
         let serial_keys: Vec<_> = serial_hits.iter().map(key).collect();
         let grid = s_len - word_length + 1;
         // two small targets whose strips (but the first) start off a multiple of 4

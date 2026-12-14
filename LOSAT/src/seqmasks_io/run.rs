@@ -16,7 +16,8 @@ pub(crate) trait RunFailure: Sized {
     /// LOSAT's refusal: the whole message.
     fn refused(message: String) -> Self;
     /// A write found the pipe closed where SIGPIPE ends NCBI's process (`OutputFile::closed`):
-    /// the run ends at once, exit status 0, no message.
+    /// the run ends at once; the stop's status is 0, and the run's end makes it `BLAST failed to write
+    /// output`, exit status 6 (`StreamEnd::Closed`, Q-RGT-PIPE=A, 2026-12-04).
     fn closed_pipe() -> Self;
     /// A `std::exception` that leaves NCBI's `Run` (`AppMain`'s error post `ERR_POST_X` with
     /// subcode 7, exit status 3), with its `what()`.
@@ -116,7 +117,8 @@ fn serial_refusal(outfmt: &str, program: &str) -> String {
 /// reported). Where a write of `out` failed (`-out /dev/full`), `~CObjectOStream`'s `Close`
 /// posts the failed flush of an object that the output's buffer still held
 /// (`report::ostream::close_failure_posts`; the masking programs' posts have no prefix), and
-/// the run goes on to its end (exit status 0 or the failure's); an object of which NCBI's
+/// the run goes on to its end (the failed write ends it with `BLAST failed to write output`, exit
+/// status 6, RGCUT-1, 2026-12-04, unless the run fails otherwise); an object of which NCBI's
 /// buffer writes a part (`OutputFile::object_write_fails`: an `-out` file's from 8,191 bytes, a
 /// standard output's from its buffer, 4,096 bytes on `/dev/full` and for the caller's writer of a
 /// library run or LOSAT Web, of ASN.1 text from 4,097) fails that write before

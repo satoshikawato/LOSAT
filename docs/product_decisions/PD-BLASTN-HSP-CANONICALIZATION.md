@@ -1,5 +1,7 @@
 # Product Decision: BLASTN common-endpoint equal-HSP policy
 
+New entries go into `PD-BLASTN-HSP-CANONICALIZATION.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-BLASTN-HSP-CANONICALIZATION`
 - Version: 1.2
 - Date: 2026-09-02

@@ -98,7 +98,7 @@ Two more differences are about NCBI failing:
 - An accession stored under more than about 500 sequences of a version 5 database stops NCBI with an error; LOSAT looks it up like any other accession.
 - `-taxids 1` (the root) makes NCBI search without end; LOSAT expands it and ends.
 
-See [the decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md). When the reader of the output closes a pipe early (`blastdbcmd ... | head`), LOSAT stops at once with exit status 0, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md). The full list is on [Differences from NCBI BLAST+](../differences.md).
+See [the decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md). When the reader of the output closes a pipe early (`blastdbcmd ... | head`), LOSAT stops at once and ends with `BLAST failed to write output` (exit status 6), as the search programs do, where NCBI ends with the signal (141), `-metadata` included. A failed write of `-metadata` that NCBI ends with exit status 0 (a full disk) ends with `BLAST failed to write output` (exit status 6) too. See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md). The full list is on [Differences from NCBI BLAST+](../differences.md).
 
 ## What LOSAT refuses
 

@@ -43,6 +43,17 @@ pub(crate) fn protein_fasta_letters(stdaa: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+/// [`protein_fasta_letters`] of the `residues` NCBIstdaa residues that `bytes` holds between
+/// two sentinel bytes (`seqdb::SeqDb::x_read_protein_head`), written over them from its start,
+/// in place: `bytes` then holds those letters alone. No NCBI counterpart: only where the letters
+/// are kept.
+pub(crate) fn x_protein_fasta_letters_between(bytes: &mut Vec<u8>, residues: usize) {
+    for at in 0..residues {
+        bytes[at] = letter(&STDAA_TO_EAA, bytes[at + 1]);
+    }
+    bytes.truncate(residues);
+}
+
 /// The `GetSequenceAsString` letters of a protein's NCBIstdaa residues.
 pub(crate) fn protein_string_letters(stdaa: &[u8]) -> Vec<u8> {
     stdaa

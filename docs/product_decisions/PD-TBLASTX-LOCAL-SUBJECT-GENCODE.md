@@ -1,5 +1,7 @@
 # Product Decision: TBLASTX local-subject genetic code
 
+New entries go into `PD-TBLASTX-LOCAL-SUBJECT-GENCODE.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-TBLASTX-LOCAL-SUBJECT-GENCODE`
 - Version: 1.0
 - Date: 2026-10-25 (this record). The deviation itself was approved by the Owner at the

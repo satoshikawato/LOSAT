@@ -26,14 +26,15 @@
 //! residues and the sentinel after them (`XRedoSubjects::residues_and_sentinel`). After the redo,
 //! `ListedSubjects::x_read_shown` reads the subjects of the final hit lists again for the reports
 //! (NCBI reads them again when it formats the Seq-aligns): their lengths are kept for every listed
-//! subject, and their residues where a report reads them: where every report is tabular rows of the
-//! default fields or Seq-aligns, which read the letters only to recount the HSPs whose query has an
-//! O or whose subject has an O or a gap character (`recount_shown_identities`), a subject with a
-//! pyrrolysine (O) or a gap character and every subject of an HSP whose query has an O (the others
-//! are not read again: the redo of a match reads its subject before the subject can reach a final
-//! hit list, so the flags of those subjects are set); every subject of the final hit lists when a
-//! report renders the alignments (outfmt 0, XML, tabular fields other than the default ones, the
-//! hits of the library API); every listed
+//! subject, and their residues where a report reads them: where every report is Seq-aligns or
+//! tabular rows that show no alignment letters (the default fields, or a field list without the
+//! fields of the rows, `tabular::needs_rows`), which read the letters only to recount the HSPs
+//! whose query has an O or whose subject has an O or a gap character (`recount_shown_identities`),
+//! a subject with a pyrrolysine (O) or a gap character and every subject of an HSP whose query has
+//! an O (the others are not read again: the redo of a match reads its subject before the subject
+//! can reach a final hit list, so the flags of those subjects are set); every subject of the final
+//! hit lists when a report renders the alignments (outfmt 0, XML, a field list with a field of the
+//! rows, the hits of the library API); every listed
 //! subject when the reports make records (`ListedSubjects::read_titles`: `LOSAT_X_BPLISTEDLEAN=0`).
 //! No report reads the letters of a subject left without residues.
 //!

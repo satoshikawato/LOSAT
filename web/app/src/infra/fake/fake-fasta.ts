@@ -209,7 +209,7 @@ function dataLine(bytes: Uint8Array, at: number, end: number, line: number, buil
   }
   // NCBI checks the data lines of a record until it has a residue (a gap's letters are not its residues).
   if (builder.stored === 0 && !plausible(checked)) {
-    throw new ReaderStopError(`CFastaReader: Near line ${line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.`);
+    throw new ReaderStopError(`FASTA input: Near line ${line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.`);
   }
   for (let i = at; i < end && bytes[i] !== SEMICOLON; i++) {
     const residue = stored(bytes[i]!, parser);

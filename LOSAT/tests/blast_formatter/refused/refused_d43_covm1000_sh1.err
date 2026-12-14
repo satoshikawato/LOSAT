@@ -1,0 +1,1 @@
+Error: -sorthits: the query cover of a subject of the description table is wider than its column (seq_percent_coverage -1000 of the BLAST archive: more than 4 characters), where NCBI BLAST+ 2.17.0 writes spaces without end; run without -sorthits

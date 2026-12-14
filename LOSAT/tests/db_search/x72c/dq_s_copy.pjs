@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "dq_s_copy",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "dq_s_copy",
+  "number-of-letters": 690,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-08T08:08:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50080,
+  "bytes-to-cache": 796,
+  "files": [
+    "dq_s_copy.pdb",
+    "dq_s_copy.phr",
+    "dq_s_copy.pin",
+    "dq_s_copy.pog",
+    "dq_s_copy.pos",
+    "dq_s_copy.pot",
+    "dq_s_copy.psq",
+    "dq_s_copy.ptf",
+    "dq_s_copy.pto"
+  ]
+}

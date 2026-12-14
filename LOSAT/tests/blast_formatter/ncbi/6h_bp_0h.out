@@ -1,0 +1,103 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: 6h_p.fa
+           2 sequences; 310 total letters
+
+
+
+<b>Query=</b> qp test protein query
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+nowhere Unknown                                                       198     3e-71
+subjA Unknown                                                         196     2e-70
+SRA:srahit Unknown                                                    196     3e-70
+AB000012.1 accession hit                                              <a href=#AB000012.1>192</a>     4e-69
+fill1 filler one                                                      <a href=#fill1>15.0</a>    1.4  
+
+
+Sequence with id nowhere no longer exists in database...alignment skipped
+Sequence with id nowhere no longer exists in database...alignment skipped
+Sequence with id subjA no longer exists in database...alignment skipped
+Sequence with id subjA no longer exists in database...alignment skipped
+Sequence with id SRA:srahit no longer exists in database...alignment skipped
+>AB000012.1<a name=AB000012.1></a> accession hit
+Length=160
+
+ Score = 192 bits (489),  Expect = 4e-69, Method: Compositional matrix adjust.
+ Identities = 92/100 (92%), Positives = 92/100 (92%), Gaps = 0/100 (0%)
+
+Query  1    MFHRKRELHYIHFEWSGKLLQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAKCDE  60
+            MFHRKRELHYI FEW GKLLQFEIPKPPN AHMVH DWAFVAHGACIPNCFAMNQAKCDE
+Sbjct  31   MFHRKRELHYIFFEWGGKLLQFEIPKPPNIAHMVHPDWAFVAHGACIPNCFAMNQAKCDE  90
+
+Query  61   WNDYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMRSDGY  100
+            WNDYHLHQAHR PTRY GYGNW SQKRYY PERGMRSDGY
+Sbjct  91   WNDYHLHQAHRCPTRYDGYGNWASQKRYYEPERGMRSDGY  130
+
+
+>fill1<a name=fill1></a> filler one
+Length=150
+
+ Score = 15.0 bits (27),  Expect = 1.4, Method: Compositional matrix adjust.
+ Identities = 4/9 (44%), Positives = 6/9 (67%), Gaps = 0/9 (0%)
+
+Query  26  KPPNYAHMV  34
+            P  YAH++
+Sbjct  19  SPDQYAHLI  27
+
+
+
+Lambda      K        H
+   0.326    0.140    0.518 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 50920
+
+
+  Database: 6h_p.fa
+    Posted date:  Dec 7, 2026  11:28 PM
+  Number of letters in database: 310
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

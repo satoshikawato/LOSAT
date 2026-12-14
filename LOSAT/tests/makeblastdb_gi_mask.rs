@@ -24,7 +24,10 @@
 //! build, where NCBI's makeblastdb writes the database) and
 //! `parser` (an argument rule of NCBI's argument reader, which LOSAT's makeblastdb reads with:
 //! makeblastdb's usage and posts, exit status 1 and no file, compared as `same`; line RG item
-//! K4i-2b).
+//! K4i-2b) and `failed` (a GI-mask file that the system does not open, w14, which NCBI's
+//! makeblastdb leaves unwritten with exit status 0: NCBI's files and bytes, but LOSAT's text of a
+//! failed write after NCBI's standard error and exit status 6, a failed write of the run's own
+//! output; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
 //!
 //! The expectations of a single-volume database built with `-gi_mask` are NCBI's run with the one
 //! change of PD-LOSAT-NCBI-DEFECTS approved exception 25 (`single_volume_exception` of the
@@ -42,6 +45,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+mod temp_support;
+use temp_support::empty_home;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/gi_mask")
@@ -325,12 +331,10 @@ fn metadata_sizes(dir: &Path) -> HashMap<String, u64> {
 
 fn run(case_dir: &Path, words: &[String]) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command
-        .current_dir(case_dir)
-        // `$HOME/.ncbirc` is read like the one of the current directory.
-        .env("HOME", case_dir)
-        .arg("makeblastdb")
-        .args(words);
+    command.current_dir(case_dir);
+    // `$HOME/.ncbirc` is read like the one of the current directory.
+    empty_home(&mut command, case_dir);
+    command.arg("makeblastdb").args(words);
     for (name, _) in std::env::vars_os() {
         let name = name.to_string_lossy().into_owned();
         if name.starts_with("LOSAT_")
@@ -452,7 +456,7 @@ fn gi_mask_builds_end_as_makeblastdb_s() {
     let mut failures = Vec::new();
     let mut case_dir = PathBuf::new();
     let mut put = Vec::new();
-    let mut counts = [0usize; 3];
+    let mut counts = [0usize; 4];
     for case in cases(&dir) {
         let mut tokens: Vec<&str> = case.setup.split_whitespace().collect();
         if tokens.first() == Some(&"^") {
@@ -501,6 +505,18 @@ fn gi_mask_builds_end_as_makeblastdb_s() {
                 counts[2] += 1;
                 compare(&case, &case_dir, &put, got, started, &before)
             }
+            // NCBI's run that ended well after a failed write of its own output: its bytes, then
+            // LOSAT's text of a failed write and exit status 6.
+            "failed" => {
+                counts[3] += 1;
+                match got.2.strip_suffix("BLAST failed to write output\n") {
+                    Some(stderr) if got.0 == 6 => {
+                        let ended_well = (0, got.1, stderr.to_string());
+                        compare(&case, &case_dir, &put, ended_well, started, &before)
+                    }
+                    _ => vec![format!("not a failed write: {got:?}")],
+                }
+            }
             other => vec![format!("unknown column {other:?}")],
         };
         if !problems.is_empty() {
@@ -519,9 +535,9 @@ fn gi_mask_builds_end_as_makeblastdb_s() {
         counts.iter().sum::<usize>(),
         failures.join("\n")
     );
-    // Every kind of case is there (the table was read whole).
+    // Every kind of case is there (the table was read whole): 74 `same` since w14 is `failed`.
     assert!(
-        counts[0] >= 75 && counts[1] >= 4 && counts[2] >= 9,
+        counts[0] >= 74 && counts[1] >= 4 && counts[2] >= 9 && counts[3] >= 1,
         "{counts:?}"
     );
 }
@@ -529,9 +545,10 @@ fn gi_mask_builds_end_as_makeblastdb_s() {
 /// `losat <command>` in `dir` (`command`: the program and its words, separated by single spaces),
 /// with the environment of `run`: exit status, standard output and error.
 fn losat(dir: &Path, command: &str) -> (i32, String, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(dir)
-        .env("HOME", dir)
+    let mut losat = Command::new(env!("CARGO_BIN_EXE_losat"));
+    losat.current_dir(dir);
+    empty_home(&mut losat, dir);
+    let output = losat
         .env_remove("BLASTDB")
         .args(command.split(' '))
         .output()

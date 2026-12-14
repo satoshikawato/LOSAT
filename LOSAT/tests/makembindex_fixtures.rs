@@ -18,8 +18,12 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 use crate::library_examples::example_binary;
-use crate::masker_fixtures::{shell_words, take_variables};
-use crate::ncbi_windows_paths::{alias_list_path_on_windows, ncbi_paths_on_windows};
+use crate::masker_fixtures::{
+    shell_words, take_variables, GAP_MODIFIER_FASTA, NCBI_GAP_MODIFIER_WARNINGS,
+};
+use crate::ncbi_windows_paths::{
+    alias_list_path_on_windows, ncbi_paths_on_windows, text_file_as_on_linux_or_marked,
+};
 
 /// `tests/makembindex`.
 fn fixtures() -> PathBuf {
@@ -312,7 +316,7 @@ fn run(binary: &Path, case: &Case, tag: &str) -> (Run, PathBuf) {
         if before.contains(&path) {
             continue;
         }
-        let bytes = fs::read(dir.join(&path)).unwrap();
+        let bytes = as_on_linux(&path, fs::read(dir.join(&path)).unwrap(), case);
         files.push_str(&format!(
             "{path}\t{}\t{:016x}\n",
             bytes.len(),
@@ -326,6 +330,28 @@ fn run(binary: &Path, case: &Case, tag: &str) -> (Run, PathBuf) {
         files,
     );
     (run, dir)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:241-252
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1408-1414
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1744-1758
+/// The bytes `bytes` of the file `path` that the run of `case` made, as NCBI's Linux build writes
+/// them (the frozen digests'). NCBI writes the super header `.shd`, the `.map` of `-idmap` and the
+/// `-stat` file through streams opened without `ios::binary`, whose text mode writes each byte
+/// 0x0A (`\n`) as `\r\n` on Windows: they are read back here, and such a file with a 0x0A that no
+/// 0x0D comes before gets `NOT_NCBIS_WINDOWS_LINE_ENDS` in front (`text_file_as_on_linux_or_marked`). The
+/// index volumes `.NN.idx` are written in binary mode, as they are.
+fn as_on_linux(path: &str, bytes: Vec<u8>, case: &Case) -> Vec<u8> {
+    let stat = case
+        .words
+        .windows(2)
+        .find(|pair| pair[0] == "-stat")
+        .map(|pair| pair[1].as_str());
+    let text = path.ends_with(".shd") || path.ends_with(".map") || Some(path) == stat;
+    if !cfg!(windows) || !text {
+        return bytes;
+    }
+    text_file_as_on_linux_or_marked(&bytes)
 }
 
 /// The rows whose error quotes the missing `OIDLIST` of `in/olmiss.nal` or `in/olmissl.nal`
@@ -428,6 +454,42 @@ fn makembindex_through_the_library_gives_the_command_line_s_bytes() {
     assert!(
         differ.is_empty(),
         "rows that differ through the library: {differ:?}"
+    );
+}
+
+/// The gap modifier's value or name that a reader's warning quotes stays as the input has it, also
+/// after the progress text on the same line; the reader's own text is LOSAT's, and the index is
+/// NCBI's (NCBI 2.17.0's `makembindex -iformat fasta -input g.fa -old_style_index true -output idx
+/// -nmer 8` on `GAP_MODIFIER_FASTA`, local oracle, 2026-12-05: `idx.00.idx` of 262,327 bytes).
+#[test]
+fn makembindex_keeps_the_gap_modifier_a_warning_quotes() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("makembindex-gap-modifiers-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("g.fa"), GAP_MODIFIER_FASTA).unwrap();
+    let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
+        .args(["makembindex", "-iformat", "fasta", "-input", "g.fa"])
+        .args(["-old_style_index", "true", "-output", "idx", "-nmer", "8"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let index = fs::read(dir.join("idx.00.idx")).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty());
+    let ncbi = format!(
+        "creating idx.00.idx...{NCBI_GAP_MODIFIER_WARNINGS}done\ncreating idx.01.idx...removed (empty)\n"
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    // NCBI's text in LOSAT's words.
+    assert_eq!(stderr, losat::wording::losat_text(&ncbi));
+    let quoted = NCBI_GAP_MODIFIER_WARNINGS.split_inclusive('\n').take(3);
+    let quoted = format!("creating idx.00.idx...{}", quoted.collect::<String>());
+    assert!(stderr.starts_with(&quoted), "{stderr}");
+    assert_eq!(
+        (index.len(), fnv1a64(&index)),
+        (262_327, 0x9016_2152_afbb_ca36)
     );
 }
 

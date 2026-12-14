@@ -1,0 +1,62 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "../db_search/paja"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "ps251_290 residues 251-290 of YP_009220601.1 TK-TMK",
+              "query_len": 40,
+              "stat": {
+                "db_num": 86,
+                "db_len": 66738,
+                "hsp_len": 15,
+                "eff_space": 1636200,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              },
+              "message": "No hits found \u000ANo hits found"
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "ps251_290 residues 251-290 of YP_009220601.1 TK-TMK",
+              "query_len": 40,
+              "stat": {
+                "db_num": 86,
+                "db_len": 66738,
+                "hsp_len": 15,
+                "eff_space": 1636200,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              },
+              "message": "No hits found \u000ANo hits found"
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

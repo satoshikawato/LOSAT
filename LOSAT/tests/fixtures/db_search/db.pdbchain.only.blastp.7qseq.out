@@ -1,0 +1,5 @@
+# BLASTP 2.17.0+
+# Query: pdq query of the duplicated record
+# Database: tests/db_search/pdbchain/pdbonly
+# Fields: query id, query seq
+# 5 hits found

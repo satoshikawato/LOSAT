@@ -240,6 +240,36 @@ fn a_negative_scan_marks_excluded_oids_visible_and_unlisted_oids_included() {
     assert!(out.get_oid_status(13));
 }
 
+/// Line WQA D41, P4 recovery F3: a volume's GI index file without its data file (a lone `.pni`,
+/// such as a `-logfile` that names it on a volume without GI ids) is never opened, now that each
+/// file is tested once (`isam::index_exists`) and opened without a second test
+/// (`DbFile::open_existing`). The `.pni` is listed to be read through a handle that does not
+/// exist (`file::refused_reads`), whose open panics: the GI lookups of the volume find no ISAM
+/// and open nothing; with the data file back, the same open panics (the listing sees the open).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lone_gi_index_file_is_never_opened() {
+    let dir = temp_dir("lone_ni");
+    let base = write_isam(&dir, &[(5, 1), (9, 2)], false, 256);
+    let ni = with_extension(&base, SeqType::Protein, "ni");
+    let nd = with_extension(&base, SeqType::Protein, "nd");
+    let data = std::fs::read(&nd).unwrap();
+    std::fs::remove_file(&nd).unwrap();
+    crate::seqdb::file::refused_reads::refuse(&ni, &dir.join("no-handle"));
+    assert!(NumericIsam::open_volume(&base, SeqType::Protein)
+        .unwrap()
+        .is_none());
+    assert!(
+        NumericIsam::open_for_list(&base, SeqType::Protein, ListIsam::Gi, 2)
+            .unwrap()
+            .is_none()
+    );
+    std::fs::write(&nd, &data).unwrap();
+    assert!(
+        std::panic::catch_unwind(|| NumericIsam::open_volume(&base, SeqType::Protein)).is_err()
+    );
+}
+
 #[test]
 fn list_isam_pig_opens_ppi_and_ppd_when_both_exist() {
     let dir = temp_dir("pig_open");

@@ -1,0 +1,89 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>DELTABLAST 2.17.0+</b>
+
+
+<b><a href="https://www.ncbi.nlm.nih.gov/pubmed/22510480">Reference
+for DELTA-BLAST</a>:</b>
+Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen
+F. Altschul, David J. Lipman and Thomas L. Madden (2012) "Domain
+enhanced lookup time accelerated BLAST", Biology Direct 7:12.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=16218944&dopt=Citation">Reference for
+compositional score matrix adjustment</a>:</b>
+Stephen F. Altschul, John C. Wootton, E. Michael Gertz, Richa
+Agarwala, Aleksandr Morgulis, Alejandro A. Sch&auml;ffer, and Yi-Kuo
+Yu (2005) "Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: kc12c kcp
+           20 sequences; 3,200 total letters
+
+
+
+<b>Query=</b> 9KC3_A q own_pdb pos1
+
+Length=160
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for 9KC3_A" href="https://www.ncbi.nlm.nih.gov/protein/9KC3_A?report=genbank&log$=prottop&blast_rank=1&RID=" >9KC3_A </a>q own_pdb pos1                                                 <a href=#9KC3_A>239</a>     1e-86
+
+
+><a title="Show report for 9KC3_A" href="https://www.ncbi.nlm.nih.gov/protein/9KC3_A?report=genbank&log$=protalign&blast_rank=1&RID=0" >9KC3_A</a><a name=9KC3_A></a> q own_pdb pos1
+Length=160
+
+ Score = 239 bits (611),  Expect = 1e-86, Method: Composition-based stats.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+
+Query  1    FVALLSYLTKCWPVFEAKAYFTAGKIPDAARERGSCNLETGYCVCEHAFTWSTVNMCQYE  60
+            FVALLSYLTKCWPVFEAKAYFTAGKIPDAARERGSCNLETGYCVCEHAFTWSTVNMCQYE
+Sbjct  1    FVALLSYLTKCWPVFEAKAYFTAGKIPDAARERGSCNLETGYCVCEHAFTWSTVNMCQYE  60
+
+Query  61   QMDDNTNHMQAKNNWDRVVVRTCGKHRARVKCKQFMRDQDNCPFKDMMPCMVCYRPPKWC  120
+            QMDDNTNHMQAKNNWDRVVVRTCGKHRARVKCKQFMRDQDNCPFKDMMPCMVCYRPPKWC
+Sbjct  61   QMDDNTNHMQAKNNWDRVVVRTCGKHRARVKCKQFMRDQDNCPFKDMMPCMVCYRPPKWC  120
+
+
+
+Lambda      K        H        a         alpha
+   0.315    0.140    0.557    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0429    0.140     1.90     42.6     43.6 
+
+Effective search space used: 302580
+
+
+  Database: kc12c kcp
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

@@ -66,6 +66,11 @@ pub(super) struct ReportPrep<'a, 'o> {
     pub(super) query_batches: &'a [RangedBatch],
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) listed_titles: &'a Option<database::ListedTitles<'a>>,
+    /// Whether the scope of some query finds its Bioseq for a reported subject of the call
+    /// (`listed_titles`, `ListedTitles::seen`, `FoundFrom::any`), made once for the call: only
+    /// then do the query-anchored abort check of a database search and the readers of the found
+    /// subjects (`HeldLetters::recounted`) ask which.
+    pub(super) finds_queries: bool,
     pub(super) subject_records: &'a [FastaRecord],
     /// The `-subject` records whose ids `-parse_deflines` read, by subject index
     /// (`db_subject::parsed_records`; empty for a database search and without them).
@@ -173,16 +178,43 @@ impl<'a> BatchScopes<'a> {
     }
 
     /// The records of the run's numbering (`scope_records`) and those that NCBI's reader added
-    /// for the batch of the searched queries `span`.
+    /// for the batch of the searched queries `span` (`batch_input`): the batch that starts at
+    /// `span`'s first query (`query_batches` are the run's in input order,
+    /// `RangedQueries::batches`: each starts where the one before ends, and only the last can be
+    /// empty, so no two start at one query).
     fn batch_records(self, span: &Range<usize>) -> (&'a [FastaRecord], Range<usize>) {
+        let (records, batch, _) = self.batch_input(|batches| {
+            let first = batches.partition_point(|batch| batch.searched.start < span.start);
+            batches.get(first).filter(|batch| batch.searched == *span)
+        });
+        (records, batch)
+    }
+
+    /// The batch of `batches` whose searched queries hold the call's query `at`, if any: the one
+    /// lookup of `arrival_scope` and `skipped_records`. `query_batches` are in the order of their
+    /// searched queries, each starting where the one before ends
+    /// (`seq_range::QueryInput::batches`), so at most one holds `at`.
+    fn batch_holding(batches: &[RangedBatch], at: usize) -> Option<&RangedBatch> {
+        batches
+            .get(batches.partition_point(|batch| batch.searched.end <= at))
+            .filter(|batch| batch.searched.contains(&at))
+    }
+
+    /// The records of the run's numbering, those that NCBI's reader added for the batch that
+    /// `find` takes from the run's batches (`query_batches`; psiblast's and deltablast's rounds:
+    /// the round's batch, `BlastpReports::scope_records`, whatever `find`), and whether the
+    /// `-query_loc` range skips each record of that numbering (`seq_range::QueryInput::skipped`,
+    /// `ScopeRecords::skipped`).
+    fn batch_input(
+        self,
+        find: impl FnOnce(&'a [RangedBatch]) -> Option<&'a RangedBatch>,
+    ) -> (&'a [FastaRecord], Range<usize>, &'a [bool]) {
         match self.reports.scope_records {
-            Some(scope) => (scope.records, scope.start..scope.end),
+            Some(scope) => (scope.records, scope.start..scope.end, scope.skipped),
             None => (
                 self.ranges.input_records,
-                self.query_batches
-                    .iter()
-                    .find(|batch| batch.searched == *span)
-                    .map_or(0..0, |batch| batch.input.clone()),
+                find(self.query_batches).map_or(0..0, |batch| batch.input.clone()),
+                self.ranges.query_input.skipped.as_slice(),
             ),
         }
     }
@@ -224,6 +256,38 @@ impl<'a> BatchScopes<'a> {
         Some(crate::report::query_bioseq::QueryRecordRef::of(record))
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
+    /// The input records that the `-query_loc` range skips in NCBI's scope of the batch whose
+    /// searched queries hold `first` (the call's numbering, `None` before the call's first query;
+    /// psiblast's and deltablast's rounds: the round's batch whatever `first`; `batch_input`),
+    /// each with its number in the run's records, in their order: NCBI's reader
+    /// adds them to the batch's scope, and a description line's lookup by a display id finds them
+    /// (line RG item X7-3 b-6b, `query_bioseq::SeenRun::skipped`). The skip is the one that
+    /// `seq_range::cut_queries` made (`QueryInput::skipped`); none with `-in_pssm` or without a
+    /// range.
+    pub(super) fn skipped_records(
+        self,
+        first: Option<usize>,
+    ) -> Vec<(usize, crate::report::query_bioseq::QueryRecordRef<'a>)> {
+        if self.args.query_range.is_none() || self.in_pssm().is_some() {
+            return Vec::new();
+        }
+        let (records, batch, skipped) =
+            self.batch_input(|batches| first.and_then(|first| Self::batch_holding(batches, first)));
+        let (Some(records), Some(skipped)) =
+            (records.get(batch.clone()), skipped.get(batch.clone()))
+        else {
+            return Vec::new();
+        };
+        records
+            .iter()
+            .zip(skipped)
+            .zip(batch)
+            .filter(|((_, &skip), _)| skip)
+            .map(|((record, _), n)| (n, crate::report::query_bioseq::QueryRecordRef::of(record)))
+            .collect()
+    }
+
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
     /// the prefetch (`shared::PrefetchQueries`), the check of line RG item X7 (`to_end` as
     /// `scope_records`; review 1 of X7-1, S1) and its notes before the holders are decided
@@ -234,12 +298,140 @@ impl<'a> BatchScopes<'a> {
         span: &Range<usize>,
         to_end: bool,
     ) -> crate::seqid::relation::QueryIndex {
+        self.records_scope(self.scope_records(span, to_end))
+    }
+
+    /// NCBI's scope of queries that holds the query records `records` (`batch_scope`): the
+    /// PSSM's query of `-in_pssm` (`PsiSearch::query_scope`), else the ids of `records`.
+    fn records_scope(self, records: &[FastaRecord]) -> crate::seqid::relation::QueryIndex {
         match self.in_pssm() {
             Some(psi) => psi.query_scope(),
-            None => crate::blastinput::query_batch::index_of_shown_records(
-                self.scope_records(span, to_end),
-            ),
+            None => crate::blastinput::query_batch::index_of_shown_records(records),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
+    /// The scope of the call's query `at`, whose report's arrival makes a held report, for that
+    /// report's `Hit`s (`MakingScope::arrival_found`): NCBI makes the report in the formatter's
+    /// scope, which then holds that query's batch alone (the loop reset it after the query
+    /// before). The batch is the one whose searched queries hold `at` (`query_batches` are in the
+    /// order of their searched queries, `batch_records`).
+    pub(super) fn arrival_scope(self, at: usize) -> MakingScope<'a> {
+        let batch = Self::batch_holding(self.query_batches, at);
+        MakingScope {
+            scopes: self,
+            query: self
+                .reports
+                .query_scopes
+                .map_or(at, |scopes| scopes.first() + at),
+            batch,
+            records: batch.map(|batch| self.scope_records(&batch.searched, true)),
+            index: std::cell::OnceCell::new(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
+    /// The scope of the batch of the run's later query whose result makes the report that a
+    /// round's call hands on after NCBI's loop drops its batch (`ScopeRecords::next`, asked here
+    /// and not at each batch, `LaterMaker::batch`: the next batch's first query, or the first
+    /// later one of another Seq-id where that one joins the report), for that report's `Hit`s
+    /// (`MakingScope::lookup`). `None` where the call does not know that batch (no rounds), or no
+    /// later query makes the report (the epilog does).
+    pub(super) fn later_scope(self) -> Option<MakingScope<'a>> {
+        let (scope, next) = self
+            .reports
+            .scope_records
+            .and_then(|scope| Some((scope, scope.next?.batch()?)))?;
+        let records = match self.xml {
+            true => scope.records,
+            false => &scope.records[next.start.min(next.end)..next.end.min(scope.records.len())],
+        };
+        Some(MakingScope {
+            scopes: self,
+            query: next.query,
+            batch: None,
+            records: Some(records),
+            index: std::cell::OnceCell::new(),
+        })
+    }
+}
+
+/// The scope of queries where NCBI makes a held report, asked for each of the report's `Hit`s:
+/// that of the call's query whose report's arrival makes it (`BatchScopes::arrival_scope`), or of
+/// the later batch whose query makes it where a round's call hands the report on
+/// (`BatchScopes::later_scope`).
+/// `query`: the run's searched query whose scope it is (`QueryScopes::of_query`); `batch`: the
+/// call's batch of that query (an arrival's), whose records the found query's record is
+/// (`BatchScopes::found_record`); `records`: the query records of the batch's numbered scope
+/// (`BatchScopes::records_scope`; `None`: the call does not have that batch), whose index
+/// (`index`) is made at the first `Hit` that asks it, once for all the `Hit`s.
+pub(super) struct MakingScope<'a> {
+    scopes: BatchScopes<'a>,
+    query: usize,
+    batch: Option<&'a RangedBatch>,
+    records: Option<&'a [FastaRecord]>,
+    index: std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
+}
+
+impl<'a> MakingScope<'a> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
+    /// The query that this scope of an arrival (`BatchScopes::arrival_scope`) finds for the
+    /// Seq-align id of a `Hit`'s subject `subject` (a `Hit` that the calls before handed on, or
+    /// one of the call's own reports), and asks for the `Hit`'s Bioseq: the scope's one lookup
+    /// (`lookup`), the query that the batch's numbered scope finds (`BatchScopes::found_record`).
+    /// `None`: no query is found; `Some(None)`: several queries of the batch, or none that the
+    /// numbered scope names.
+    pub(super) fn arrival_found(
+        &self,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> Option<Option<crate::report::query_bioseq::QueryRecordRef<'a>>> {
+        use crate::seqid::relation::Found;
+        Some(match (self.lookup(subject)?, self.batch) {
+            (Some(Found::Query { item, .. }), Some(batch)) => {
+                self.scopes.found_record(&batch.searched, item)
+            }
+            _ => None,
+        })
+    }
+
+    /// The scope's one lookup of the Seq-align id of `subject`, as the check of line RG item X7
+    /// asks it for the call's own subjects (`query_bioseq::check`): with `-parse_deflines`, by
+    /// the ids of the scope of the run's searched query `query` (`QueryFinds::found`, own and weak
+    /// keys), the query that the numbered scope (`numbered`) finds; else by a generated id of the
+    /// numbered scope (`GeneratedQueries::found_by`). `None`: no query is found (nor any without
+    /// `records` and `-parse_deflines`); `Some(None)`: several queries, or none that the numbered
+    /// scope names.
+    pub(super) fn lookup(
+        &self,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> Option<Option<crate::seqid::relation::Found>> {
+        match self.scopes.reports.query_scopes {
+            Some(scopes) => {
+                let keys = subject.reported_keys();
+                scopes.run().of_query(self.query).found(keys)?;
+                Some(
+                    self.records
+                        .and_then(|records| self.numbered(records).found(keys)),
+                )
+            }
+            None => {
+                let records = self.records?;
+                crate::blastinput::query_batch::GeneratedQueries::found_by(
+                    || self.numbered(records),
+                    subject,
+                )
+                .map(Some)
+            }
+        }
+    }
+
+    /// The index of the batch's numbered scope of `records` (`BatchScopes::records_scope`), made
+    /// at its first use, once for all the `Hit`s that ask it.
+    fn numbered(&self, records: &[FastaRecord]) -> &crate::seqid::relation::QueryIndex {
+        self.index
+            .get_or_init(|| self.scopes.records_scope(records))
     }
 }
 
@@ -287,7 +479,6 @@ pub(super) fn query_warning_lines(
 ) -> (Vec<Vec<u8>>, Option<Vec<Vec<u8>>>) {
     let ReportPrep {
         args,
-        outputs,
         reports,
         ranges,
         query_records,
@@ -297,15 +488,9 @@ pub(super) fn query_warning_lines(
         rps_multi_volume,
         ..
     } = *prep;
-    // A Seq-annot format writes no result warnings (`ReportFormat::writes_query_warnings`);
-    // the warnings go with the first format, or, where it is structured, they are kept for the
-    // later formats that write them (`later`).
-    // PHI-BLAST's report writes them on its output (`phi_result_warnings`).
-    let result_warnings = outputs.first_writes_query_warnings() && args.phi.is_none();
-    let later = outputs.keeps_later_query_warnings() && args.phi.is_none();
-    let later_subject = reports.psi_round.is_some_and(|io| io.later_subject);
+    let (result_warnings, later, later_subject) = warning_flags(prep);
     let mut later_lines = Vec::new();
-    let lines = query_records
+    let mut lines: Vec<Vec<u8>> = query_records
         .iter()
         .enumerate()
         .map(|(q_idx, record)| {
@@ -327,29 +512,8 @@ pub(super) fn query_warning_lines(
                 .cloned()
                 .unwrap_or_default();
             if result_warnings || later {
-                // A later subject's result of deltablast's round 1 of a subject set has no
-                // message of its query (`PsiRoundIo::later_subject`).
-                let text = if later_subject {
-                    Vec::new()
-                } else if let Some(psi) = args.psi_search.as_deref() {
-                    // psiblast `-in_pssm`: the label is the PSSM's Seq-id, the record's local id;
-                    // the messages add those of `PsiBlastSetupScoreBlock`.
-                    pssm_hooks::pssm_query_warning(
-                        args.formatter_app().ncbi_name(),
-                        psi,
-                        record,
-                        &messages,
-                    )
-                } else {
-                    crate::report::query_warnings::query_warning(
-                        args.formatter_app().ncbi_name(),
-                        args.first_query_ordinal
-                            + ranges.x_ordinal_base
-                            + ranges.query_input.ordinal(q_idx),
-                        record,
-                        &messages,
-                    )
-                };
+                let text =
+                    query_warning_text(args, ranges, later_subject, q_idx, record, &messages);
                 match result_warnings {
                     true => lines.extend(text),
                     false => later_lines.push(text),
@@ -358,7 +522,115 @@ pub(super) fn query_warning_lines(
             lines
         })
         .collect();
+    // A query whose ids repeat an earlier record's has the messages of its read: out of line,
+    // so that only the values of the return stay live past the pass of the queries.
+    if reports.query_scopes.is_some() {
+        fix_repeat_warnings(prep, &mut lines, &mut later_lines);
+    }
     (lines, later.then_some(later_lines))
+}
+
+/// `query_warning_lines`' flags: whether the first format writes the warnings
+/// (`result_warnings`), whether they are kept for the later formats (`later`), and whether the
+/// call is a later subject's of deltablast's round 1 (`later_subject`).
+#[inline(always)]
+fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
+    let ReportPrep {
+        args,
+        outputs,
+        reports,
+        ..
+    } = *prep;
+    // A Seq-annot format writes no result warnings (`ReportFormat::writes_query_warnings`);
+    // the warnings go with the first format, or, where it is structured, they are kept for the
+    // later formats that write them (`later`).
+    // PHI-BLAST's report writes them on its output (`phi_result_warnings`).
+    let result_warnings = outputs.first_writes_query_warnings() && args.phi.is_none();
+    let later = outputs.keeps_later_query_warnings() && args.phi.is_none();
+    let later_subject = reports.psi_round.is_some_and(|io| io.later_subject);
+    (result_warnings, later, later_subject)
+}
+
+/// In `query_warning_lines`, the warnings of the call's queries whose ids repeat an earlier
+/// record's (`query_warnings::messages_of`): each replaces the one made with the query's own
+/// messages. Every query has one line of `later_lines`. rpsblast over several volumes writes none
+/// of its messages.
+#[cold]
+#[inline(never)]
+fn fix_repeat_warnings(
+    prep: &ReportPrep<'_, '_>,
+    lines: &mut [Vec<u8>],
+    later_lines: &mut [Vec<u8>],
+) {
+    let ReportPrep {
+        args,
+        reports,
+        ranges,
+        query_records,
+        query_valid,
+        query_batch_skipped,
+        filtered_empty,
+        rps_multi_volume,
+        ..
+    } = *prep;
+    let (result_warnings, later, later_subject) = warning_flags(prep);
+    if (result_warnings || later) && !rps_multi_volume {
+        let call_queries = lines.len();
+        crate::blastinput::query_batch::fix_call_repeats(
+            reports.query_scopes,
+            call_queries,
+            |q_idx, repeat| {
+                let record = &query_records[q_idx];
+                let messages = crate::report::query_warnings::messages_of(
+                    searched_letters(reports.psi_round, record.seq()),
+                    crate::report::query_warnings::QueryRead::Protein,
+                    Some(repeat),
+                    query_valid[q_idx],
+                    reports.x_queries_before + q_idx < reports.identity_warned,
+                    filtered_empty && !query_batch_skipped[q_idx],
+                );
+                let text =
+                    query_warning_text(args, ranges, later_subject, q_idx, record, &messages);
+                match result_warnings {
+                    true => {
+                        let reader = reports.reader_warnings.get(q_idx).map_or(0, Vec::len);
+                        lines[q_idx].truncate(reader);
+                        lines[q_idx].extend(text);
+                    }
+                    false => later_lines[q_idx] = text,
+                }
+            },
+        );
+    }
+}
+
+/// The warning of query `q_idx` (`record`) with its messages `messages` (`query_warning_lines`);
+/// inlined, so that the per-query pass is one body.
+#[inline(always)]
+fn query_warning_text(
+    args: &ResolvedBlastpArgs,
+    ranges: &BlastpRanges<'_>,
+    later_subject: bool,
+    q_idx: usize,
+    record: &FastaRecord,
+    messages: &[String],
+) -> Vec<u8> {
+    // A later subject's result of deltablast's round 1 of a subject set has no message of its
+    // query (`PsiRoundIo::later_subject`).
+    if later_subject {
+        Vec::new()
+    } else if let Some(psi) = args.psi_search.as_deref() {
+        // psiblast `-in_pssm`: the label is the PSSM's Seq-id, the record's local id; the
+        // messages add those of `PsiBlastSetupScoreBlock`.
+        pssm_hooks::pssm_query_warning(args.formatter_app().ncbi_name(), psi, record, messages)
+    } else {
+        crate::report::query_warnings::query_warning(
+            args.formatter_app().ncbi_name(),
+            args.first_query_ordinal + ranges.x_ordinal_base + ranges.query_input.ordinal(q_idx),
+            record,
+            messages,
+        )
+    }
 }
 
 /// psiblast `-phi_pattern`: each query's messages, those of `query_warning_lines` and NCBI's
@@ -385,12 +657,21 @@ pub(super) fn phi_query_messages(
         .map(|(q_idx, record)| {
             // PHI-BLAST's score block is the pattern table's: no query's letters are checked for
             // Karlin-Altschul parameters (`psiblast_stop_at_invalid_query`).
-            let mut messages = crate::report::query_warnings::query_messages(
-                searched_letters(reports.psi_round, record.seq()),
-                true,
-                reports.x_queries_before + q_idx < reports.identity_warned,
-                filtered_empty && !query_batch_skipped[q_idx],
-            );
+            // A deltablast round searched the query of its PSSM's Bioseq (`searched_letters`).
+            let seq = searched_letters(reports.psi_round, record.seq());
+            let identity_cbs_reset = reports.x_queries_before + q_idx < reports.identity_warned;
+            let empty_database = filtered_empty && !query_batch_skipped[q_idx];
+            let mut messages = match reports.query_scopes {
+                None => crate::report::query_warnings::query_messages(
+                    seq,
+                    true,
+                    identity_cbs_reset,
+                    empty_database,
+                ),
+                Some(scopes) => {
+                    scopes.query_messages(seq, q_idx, true, identity_cbs_reset, empty_database)
+                }
+            };
             messages.extend(no_statistics.map(str::to_string));
             messages
         })
@@ -460,8 +741,13 @@ pub(super) struct ReportedPrefetch {
     /// The texts of the subjects that a query's report reads one by one where its batch's
     /// prefetch is off, where the first format places them (`ReportFormat::places_subject_reads`).
     pub(super) subject_reads: SubjectReads,
+    /// NCBI's posts of the titles that each batch's Seq-aligns read (with those of its prefetch's
+    /// loads where LOSAT writes the run's reads, `ListedTitles::title_posts`, a call of one format
+    /// only), by the batch's first query, which go before the batch's prefetch posts (`posts`):
+    /// the BLAST archive's too, not the first format's own (`query_warnings::query_posts`).
+    pub(super) title_posts: Vec<(usize, crate::report::diag_log::Posts)>,
     /// The posts of each batch's prefetch, by the batch's first query, which go after the
-    /// reader's messages of the batch (`query_warnings::query_posts`).
+    /// reader's messages of the batch (`query_warnings::query_posts`): the first format's own.
     pub(super) posts: Vec<(usize, crate::report::diag_log::Posts)>,
     /// rpsblast: the posts of each batch's search start, by the batch's first query, which go
     /// after the batch's request (`common::database::rps_batch_posts`); empty for the others.
@@ -476,6 +762,143 @@ pub(super) struct ReportedPrefetch {
     /// (`ListedTitles::check_parsed_reports`), which `run_call` puts in the subjects' places
     /// (`ListedTitles::show_holders`) before the writers read them.
     pub(super) shown_records: Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
+    /// The records that the reports of some query batches only write for subjects, with the
+    /// scopes of those batches (`database::ShownRecords::scoped`, line DBID hlb): not in the
+    /// subjects' places, but by the pair of a query of those batches and the subject's rank
+    /// (`HeldLetters::recounted`); empty where the call's reports are of one query batch.
+    pub(super) scoped_records: Vec<(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)>,
+    /// The texts of the loads of the held reports that the call makes, where NCBI makes each
+    /// (`BlastpDatabase::held_arrival`), for the first format's writer.
+    pub(super) held_arrivals: Vec<crate::report::blast_xml2::HeldArrival>,
+    /// The records that the call's walk gives the `Hit`s that the calls before handed on where it
+    /// makes their report, other than those that the calls of their reports wrote
+    /// (`BlastpDatabase::check_held_in`), for the writer (`held_report::KeptRecords`).
+    pub(super) made_records: Vec<crate::algorithm::blastp::held_report::MadeRecord>,
+    /// Whether the first format's held database reports make their lookups at their arrival
+    /// (`read_taxids`' `opens` off).
+    pub(super) held_reads: bool,
+    /// deltablast's `-show_domain_hits`: the domain database and the ranks of `shown_records`
+    /// whose records are its sequences' (`DomainRecords`); `None` where none is.
+    pub(super) domain: Option<DomainRecords>,
+    /// The subjects, by rank, that `-db`'s data loader loads in this call for each of its batches
+    /// that holds a query whose XML2 and JSON report NCBI makes after it dropped the query from
+    /// its scope, by the run's searched queries of that batch (`BlastpReports::run_batch`), for
+    /// the check of those queries' Seq-ids once per batch, at its end
+    /// (`query_bioseq::DroppedQueries::refuse_batch_loads`, which gathers the loads of the batch's
+    /// calls): the batch's loads (`LoadedBefore::subjects`), but those that deltablast's
+    /// `-show_domain_hits` shows from the domain database, whose loader loads them
+    /// (`DomainRecords`). Only the batches with a query whose record holds `-db`'s answer, of the
+    /// calls of `-db` (not a domain section's).
+    pub(super) dropped_loads: Vec<(Range<usize>, Vec<usize>)>,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+/// The subjects for which NCBI's scope gives a sequence of another loader's database than the
+/// call's (`-show_domain_hits`): of the main report, deltablast's domain database's
+/// (`database::ListedTitles::domain_shown`); of a domain section, `-db`'s
+/// (`ListedTitles::section_shown`). That database's headers and letters the reports read for them
+/// (`check_reported_title`, `HeldLetters`; `database_of`), and their records, by rank
+/// (ascending), the checks of the reports take as the subjects' Bioseqs
+/// (`ListedTitles::check_parsed_reports`) and `run_call` puts in their places with the holders'.
+pub(super) struct DomainRecords {
+    /// The domain database, for the main report's subjects; `None` for a domain section's, whose
+    /// records are `-db`'s (`DomainResults::scope_next`).
+    side: Option<std::sync::Arc<super::delta_hooks::DomainSide>>,
+    records: Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
+    /// The main report's subjects without parsed Seq-ids for which the domain loader serves its
+    /// sequence without them, by rank (ascending; `database::OrdinalShown`).
+    ordinals: Vec<(usize, database::OrdinalShown)>,
+}
+
+impl DomainRecords {
+    /// The records `records` (by rank, ascending) of the domain database of `side`; every report
+    /// of `hit_lists` (and its further prefetched subjects, `call_reads`) that has one of those
+    /// subjects finds it in the domain database before `-db`'s loader is asked, so the call's walk
+    /// loads nothing of it (`CallReads::found`), while its rows read the domain sequence's
+    /// loaded Bioseq (`CallReads::domain`). A PSSM's read of one (the rounds' PSSMs,
+    /// `CallReads::after`) reads the domain sequence's letters (`ListedTitles::pssm_holds`),
+    /// and none of `-db`'s (the walk's `load_after`).
+    fn of(
+        side: std::sync::Arc<super::delta_hooks::DomainSide>,
+        (records, ordinals): database::DomainShown,
+        hit_lists: &[Option<BlastpHitList>],
+        call_reads: &mut crate::report::db_subject::CallReads,
+    ) -> Self {
+        let domain = Self {
+            side: Some(side),
+            records,
+            ordinals,
+        };
+        call_reads.found.extend(
+            database::ListedTitles::walked_subjects(hit_lists, &call_reads.prefetched)
+                .filter(|&(_, rank)| domain.has(rank)),
+        );
+        call_reads
+            .domain
+            .extend(domain.held().map(|(rank, _)| rank));
+        domain
+    }
+
+    /// Whether the subject of rank `rank` is the other loader's.
+    fn has(&self, rank: usize) -> bool {
+        self.records
+            .binary_search_by_key(&rank, |&(shown, _)| shown)
+            .is_ok()
+            || self
+                .ordinals
+                .binary_search_by_key(&rank, |&(shown, _)| shown)
+                .is_ok()
+    }
+
+    /// The subjects of the other loader's sequences and those sequences' ordinal ids, by which
+    /// the reports read their letters and lengths (`HeldLetters`) and the PSSMs theirs
+    /// (`ListedTitles::pssm_holds`), with parsed Seq-ids and without (by rank, ascending in each).
+    fn held(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        let records = self
+            .records
+            .iter()
+            .map(|(rank, bioseq)| (*rank, bioseq.ordinal()));
+        let ordinals = self
+            .ordinals
+            .iter()
+            .map(|(rank, sequence)| (*rank, sequence.ordinal));
+        records.chain(ordinals)
+    }
+
+    /// The main report's subjects without parsed Seq-ids whose places show a domain sequence
+    /// without them (`database::ListedTitles::show_ordinals`).
+    pub(super) fn ordinals(&self) -> &[(usize, database::OrdinalShown)] {
+        &self.ordinals
+    }
+
+    /// The domain database and the records, for the PSSMs' reads (`ListedTitles::pssm_holds`);
+    /// `None` for a domain section's records, whose call reads no PSSM.
+    fn for_pssm(domain: Option<&Self>) -> Option<(&database::BlastpDatabase, Vec<(usize, u32)>)> {
+        let domain = domain?;
+        let mut held: Vec<(usize, u32)> = domain.held().collect();
+        held.sort_unstable_by_key(|&(rank, _)| rank);
+        Some((domain.side.as_deref()?.database(), held))
+    }
+
+    /// The database whose sequence the reports read for the subject of rank `rank`: the other
+    /// loader's where its record is (`has`; the domain database, or `-db` for a domain section,
+    /// `next`), else the call's, `call`.
+    pub(super) fn database_of<'d>(
+        domain: Option<&'d Self>,
+        rank: usize,
+        (call, next): (
+            &'d database::BlastpDatabase,
+            Option<&'d database::BlastpDatabase>,
+        ),
+    ) -> &'d database::BlastpDatabase {
+        match domain {
+            Some(domain) if domain.has(rank) => match &domain.side {
+                Some(side) => side.database(),
+                None => next.expect("a domain section's records are -db's"),
+            },
+            _ => call,
+        }
+    }
 }
 
 /// Check the reported subjects before any format is written and read each query batch's prefetch
@@ -512,7 +935,6 @@ pub(super) fn prefetch_reported_subjects(
         prefetch_taxids,
         prefetch_only,
         psiblast_prefetched,
-        pre_prune_replaced_titles,
         batch_ranges,
         batch_prefetch,
         pssm_reads,
@@ -582,7 +1004,7 @@ pub(super) fn prefetch_reported_subjects(
             titles.prefetch_stop(
                 database?,
                 batch_ranges,
-                (batch_prefetch, ranges.x_ordinal_base),
+                (batch_prefetch, ranges.batch_base()),
                 prefetched_ranks,
                 &batch_scope,
             )
@@ -599,58 +1021,39 @@ pub(super) fn prefetch_reported_subjects(
     );
     let xml2 = |outfmt: &[u8]| crate::report::db_subject::FormatThrow::is_xml2(outfmt);
     let held = iterative && read_outfmts.iter().any(|outfmt| xml2(outfmt));
-    // A call of the library whose formats or searches mix those documents with others: a held
-    // report that throws ends NCBI's run at the next query's arrival (`CallReads::held`), the
-    // other formats' runs that end there end at the throw, so the runs stop apart, which the
-    // formats' answer (`FormatThrow::and`, `RunThrow::stops_apart`) does not see.
-    let (any_xml2, all_xml2) = read_outfmts
-        .iter()
-        .map(|outfmt| xml2(outfmt))
-        .chain(
-            outputs
-                .other_outfmts
-                .iter()
-                .map(|outfmt| xml2(outfmt.as_bytes())),
-        )
-        .fold((false, true), |(any, all), is| (any || is, all && is));
-    let mixes_held = iterative && any_xml2 && !all_xml2;
-    // What the XML2 and JSON reports of the batches before a stop (all of them where none stops)
-    // do at each subject's `Hit` (`ListedTitles::hit_loads`, the one answer: a `Hit` whose lookup
-    // throws where a batch's prefetch is off, and the subjects that no report loads), which the
-    // refusals, the stop's record of the loads before it, the names and the taxonomy reads take
-    // (review 1 of line DBID pfoff-1, H1 and M1). psiblast holds each query's report of these
-    // formats until the next query's first result (`CallReads::held`): a held report that ends
-    // the run ends it there, after that query's prefetch (`HitLoads::prefetches`), and the writer
-    // never makes the arriving report (`Xml2Document::report`).
-    // With `-html` where the run has its links (as the writer's `PairwiseConfig::html`). Each
-    // format as its writer reads the subjects (`read_outfmts`: PHI-BLAST's archive as outfmt 0).
-    let after_throw = crate::report::db_subject::FormatThrow::of_outfmts(
-        &read_outfmts,
-        crate::blastinput::app::Program::Blastp,
-        args.app.request_kind(),
-        args.html.is_some(),
-    )
-    // The call's refusal, over the formats of its other searches too.
-    .of_search(
-        outputs.other_outfmts,
-        crate::blastinput::app::Program::Blastp,
-        args.app.request_kind(),
-        args.html.is_some(),
-    );
-    let after_throw = match after_throw.run() {
-        Some(run) if mixes_held && run.after == crate::report::db_subject::AfterThrow::EndsRun => {
-            crate::report::db_subject::FormatThrow::Refused(
-                crate::report::db_subject::ThrowRefusal::Mixed,
-            )
-        }
-        _ => after_throw,
-    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+    // A held database report of the first format makes its `Hit`s' loads, and their texts, where
+    // NCBI makes the report (`BlastpDatabase::held_arrival`: at the next report's arrival, after
+    // its batch's prefetch, or at the epilog), not where the call writes it: its reads one by one
+    // and the opens of its rows are modelled there, its PSSM's reads stay at its place.
+    let held_reads =
+        held && database.is_some() && read_outfmts.first().is_some_and(|outfmt| xml2(outfmt));
+    let after_throw = call_after_throw(args, outputs, &read_outfmts, iterative);
     // The call's one walk also loads what NCBI loads besides the reports: psiblast's prefetch of
     // its traceback hit lists beyond `-max_target_seqs` (review 1 of line DBID holdrec, H1), its
     // PSSM's reads after each query's report (H2, H3) and the prefetch of a batch that stops.
     // A subject that a batch's scope finds as a query is loaded by no report and no prefetch
     // (step 0); the PSSM's reads still read it (X7-2d), where `query_bioseq::check` keeps its
     // refusal (`SeenRun::loads_found`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+    // The run's one carry of the held report's `Hit`s (`HeldCarries::take_held_hits`), which every
+    // call whose reports are held takes and hands on, in the order NCBI's formatter receives their
+    // results: psiblast's rounds, deltablast's results of round 1 and its later rounds (`-db`'s
+    // `Hit`s), and deltablast's domain sections of `-show_domain_hits` (the domain database's, its
+    // walk's loads: a section joins its query's `-db` results in one report, before them; another
+    // query's result or the epilog makes it: with one round the next query's domain section, after
+    // the batch's prefetch, before which no `-db` load comes; with rounds, the batch's sections
+    // come in a row before its round 1's prefetch, each making the report held before it, so that
+    // the first makes the `-db` `Hit`s that the batch before held there, before that prefetch
+    // (`HeldCarry::made_first`), and with several queries in the batch the first query's result
+    // of round 1 makes the last section's report, whose domain `Hit`s the next batch's first
+    // section's walk, or the rounds' epilog, makes first, `psi_round::note_section_made`).
+    let held_of = reports.held_of();
+    let held_carry = reports.xml2_carries.filter(|_| held);
+    // The `Hit`s of the held report that the calls before handed on, and where it is made.
+    let held_in = held_carry
+        .map(|carries| carries.take_held_hits(held_of))
+        .unwrap_or_default();
     let mut call_reads = crate::report::db_subject::CallReads {
         prefetched: psiblast_prefetched
             .as_ref()
@@ -663,41 +1066,146 @@ pub(super) fn prefetch_reported_subjects(
         stop: prefetch_stop.as_ref().map(|span| {
             (
                 batch_prefetch
-                    .report_read(span.start, ranges.x_ordinal_base)
+                    .report_read(span.start, ranges.batch_base())
                     .batch,
                 prefetched_ranks(span.clone()),
             )
         }),
         found: Default::default(),
+        domain: Default::default(),
         held,
+        joins: held_joins(held, reports, reported_lists.len()),
+        // The epilog makes the held report of the call's last query; a call whose run's calls
+        // continue its documents (`BlastpReports::xml2_carries`: psiblast's and deltablast's
+        // rounds, deltablast's domain sections) hands it on to the next call, or to the rounds'
+        // epilog (`psi_round::write_round_epilogs`).
+        epilog: reports.epilog && reports.xml2_carries.is_none(),
+        // In the last batch's scope where NCBI's formatter keeps it there.
+        epilog_in_scope: super::report_write::epilog_scope_kept(args, database.is_some()),
+        later: reports.xml2_carries.is_some() || !reports.last_call,
+        // The call that makes it makes it after NCBI drops this call's batch where its report is
+        // the batch's last and the loop of queries resets the scope (`hand_held_on` makes its
+        // bytes in a scope of its own); psiblast's PSSM query of `-in_pssm` or `-in_msa` stays in
+        // the scope, where the rounds' epilog makes it (`BlastpReports::fasta_queries`, the
+        // document's answer: a round's `args` carry the PSSM it searches).
+        dropped: reports.made_after_drop(ranges) && reports.fasta_queries(args),
+        held_made_first: held_in.made_first,
+        held_in: held_in.hits,
+        // Set from the scope of the arrival that makes the held report (`arrival_finds`), and of
+        // the batch of the first later query of another Seq-id where the call hands it on
+        // (`later_finds`, `BatchScopes::later_scope`).
+        held_found: Default::default(),
+        later_found: Default::default(),
+        batch_pass: reports.batch_pass.to_vec(),
+        pass_made: reports.pass_made,
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+    // A domain section whose arrival makes the held report before its batch's `-db` prefetch
+    // makes the report's `-db` `Hit`s there: the next `-db` call loads them before its prefetch.
+    if let (Some(carries), Some(domain)) = (held_carry, reports.domain_results) {
+        if domain.before_prefetch && call_reads.arrival_makes_held(0) {
+            carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Db);
+        }
+    }
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
     }
-    let (hit_loads, walk) = listed_titles
+    // A domain section's `-db`, whose loader the scope asks after the domain database's.
+    let scope_next = reports
+        .domain_results
+        .and_then(|results| results.scope_next);
+    // deltablast's `-show_domain_hits` with a domain database of its own: the subjects whose
+    // Seq-align id NCBI's scope finds in the domain database (`ListedTitles::domain_shown`),
+    // which the walk leaves out of `-db`'s loads as the found ones (one test per call otherwise).
+    let domain = call_domain_records(
+        args,
+        listed_titles,
+        reported_lists,
+        (pssm_made, pssm_reads),
+        (database, scope_next),
+        &mut call_reads,
+    )?;
+    let domain_records = domain
         .as_ref()
-        .map_or_else(Default::default, |titles| {
-            titles.hit_loads(
-                // The batches numbered from the call's first input record (psiblast's rounds of a
-                // query, one batch, share it).
-                (database, ranges.x_ordinal_base),
-                reported_lists,
-                batch_prefetch,
-                (after_throw, &call_reads),
-                |query| {
-                    pairwise_reading.map_or_else(Default::default, |reading| {
-                        pairwise_read_order(
-                            titles,
-                            std::slice::from_ref(&reported_lists[query]),
-                            query,
-                            engine_counts,
-                            reading,
-                            found_before,
-                        )
+        .map_or(&[][..], |domain| domain.records.as_slice());
+    let arrival = arrival_finds(prep, &call_reads, (listed_titles.as_ref(), reported_lists));
+    call_reads.held_found = arrival.keys().copied().collect();
+    call_reads.later_found =
+        later_finds(prep, &call_reads, (listed_titles.as_ref(), reported_lists));
+    let (hit_loads, walk) = call_hit_loads(
+        prep,
+        reported_lists,
+        (after_throw, &call_reads),
+        (pairwise_reading, found_before),
+    );
+    // A `Hit` that the calls before handed on and whose load here gives another record than the
+    // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`), which
+    // also gives the records that the loads give them, for the writer (`KeptRecords`).
+    let made_records = held_made_records(prep, (&call_reads, &hit_loads, &arrival), held_of)?;
+    // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
+    // before handed on (its place in `held_in`).
+    let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {
+        crate::report::db_subject::HeldKey::Key(rank) => listed_titles
+            .as_ref()
+            .map(|titles| titles.held_hit(rank, &hit_loads)),
+        crate::report::db_subject::HeldKey::Carried(place) => {
+            call_reads.held_in.get(place).cloned()
+        }
+    };
+    // The texts of the loads of a held report that the call makes (`HitLoads::made`), where NCBI
+    // makes it; on psiblast's and deltablast's rounds, which hand the run's record of loads from
+    // call to call, the loads made at an arrival (not at the epilog) go into the call's note
+    // (`arrived`, `BlastpDatabase::note_call_loads`), up to the `Hit` whose load throws and fails
+    // the report, without the `Hit`s whose loads throw.
+    let mut held_arrivals: Vec<crate::report::blast_xml2::HeldArrival> = Vec::new();
+    let mut arrived: Vec<crate::report::db_subject::HeldHit> = Vec::new();
+    let mut arrive = |made: &crate::report::db_subject::HeldMade, epilog: bool| -> Result<()> {
+        let Some(database) = database.filter(|_| held_reads) else {
+            return Ok(());
+        };
+        if held_arrivals.iter().any(|arrival| arrival.at == made.at) {
+            return Ok(());
+        }
+        let hits: Vec<crate::report::db_subject::HeldHit> =
+            made.hits.iter().filter_map(held_hit).collect();
+        held_arrivals.push(database.held_arrival(made, &hits, &call_reads.held_found)?);
+        if reports.psi_round.is_some() && !epilog {
+            let loaded = made
+                .thrown
+                .map_or(hits.len(), |thrown| thrown.min(hits.len()));
+            // A `Hit` that the arrival's scope finds as a query, carried or the call's own, loads
+            // nothing (`CallReads::held_found`); one whose load throws (`HitLoad::Throws`, a `Hit`
+            // that the `catch` writes) loads nothing either, as the one that fails the report.
+            arrived.extend(
+                hits.into_iter()
+                    .take(loaded)
+                    .enumerate()
+                    .filter(|&(place, _)| {
+                        !call_reads.finds_held(made, place)
+                            && made.answers.get(place)
+                                != Some(&crate::report::db_subject::HitLoad::Throws)
                     })
-                },
-            )
-        });
+                    .map(|(_, hit)| hit),
+            );
+        }
+        Ok(())
+    };
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:357-378
+    // The report held at the call's end goes to the next call (psiblast's next round or query,
+    // deltablast's next result of round 1 or its later rounds) or to the rounds' epilog
+    // (`psi_round::write_round_epilogs`), with the run's answer for a lookup that throws.
+    if let Some(carries) = held_carry {
+        let hits = hit_loads.held_out().iter().filter_map(held_hit).collect();
+        carries.put_held_hits(
+            held_of,
+            crate::report::db_subject::HeldCarry {
+                hits,
+                run: after_throw,
+                made_first: false,
+            },
+        );
+    }
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
     // `db_subject::RunLoads`)
     // A report whose load ends the run ends NCBI's application there: no batch after it is
@@ -717,85 +1225,22 @@ pub(super) fn prefetch_reported_subjects(
         }),
         batch_prefetch.limit(),
     );
-    // The walk's `m_Ids` (`HitLoads::of_noted`), kept only for psiblast's record of the round,
-    // below.
+    // The walk's `m_Ids` (`HitLoads::of_noted`), kept only for the record of psiblast's and
+    // deltablast's call, below.
     let walk = walk.filter(|_| reports.psi_round.is_some());
     // The PSSMs, whose reads come after the round's reports (`make_pssms`); a read that LOSAT
     // does not make as NCBI is refused after the reports' refusals, below.
-    let pssm_refusal = make_pssms(prep, &hit_loads, psiblast_pssms)?;
-    let mut shown_records = Vec::new();
-    if let Some(titles) = listed_titles.as_ref() {
-        let db = database.expect("listed titles are a database's");
-        titles.check_reported_titles(db, reported_lists, title_reads)?;
-        // For psiblast and rpsblast (`prunes_after_traceback`), Seq-aligns read subjects beyond
-        // `-max_target_seqs` before `PruneSeqalign`: refuse any replaced title read before the cut
-        // in the batches before `prefetch_stop` too, so no round silently reads a bad title into
-        // NCBI's header cache.
-        for &rank in pre_prune_replaced_titles
-            .iter()
-            .take(reported_lists.len())
-            .flatten()
-        {
-            titles.check_rank_title(db, rank, title_reads)?;
-        }
-        // The subjects with parsed Seq-ids that the reports asked for do not write as NCBI
-        // (the formats that read a subject's Bioseq need its sequence found by its Seq-align
-        // id, which a table of fields that read nothing of the subject does not; outfmt 0, 5 and
-        // 13 to 16 join the hits of matching Seq-align ids, which LOSAT does for copies of one
-        // record; 13 to 16 and the tables of taxonomy fields write their taxids).
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
-        // psiblast's PSSM (`-out_pssm`, `-out_ascii_pssm`, and each round's PSSM for the next
-        // round) reads the letters of each included subject by its Seq-align id, as those formats
-        // do (review 1 of line DBID tabfields, H1). `ListedTitles::pssm_reads` reads those, before
-        // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
-        // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
-        shown_records = titles.check_parsed_reports(
-            database,
-            reported_lists,
-            format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
-            format_plans.iter().any(|outfmt| match outfmt {
-                BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
-                BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
-                _ => false,
-            }),
-            format_plans.iter().any(|outfmt| match outfmt {
-                BlastpReport::Xml2(_) => true,
-                BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
-                _ => false,
-            }),
-            &hit_loads,
-            (
-                format_plans.iter().fold(
-                    crate::report::tabular::PrintedIds::default(),
-                    |words, outfmt| words.or(outfmt.printed_ids()),
-                ),
-                crate::algorithm::common::database::HolderTables::of(
-                    crate::blastinput::app::Program::Blastp,
-                    format_plans.iter().filter_map(|outfmt| match outfmt {
-                        BlastpReport::CustomTabular(spec) => Some(Some(*spec)),
-                        _ => None,
-                    }),
-                ),
-                &BlastpReport::found_writers(args, format_plans, reports.psi_round),
-            ),
-        )?;
-        // The holders' titles are read as the subjects' own (`check_reported_titles`).
-        for (_, bioseq) in &shown_records {
-            crate::algorithm::common::database::check_reported_title(
-                db.seqdb(),
-                bioseq.ordinal(),
-                bioseq.record.replaced_title_bytes(),
-                title_reads,
-                args.app.name(),
-            )?;
-        }
-        // A PSSM read that another sequence answers where LOSAT does not know which, or whose
-        // load's texts it does not model (`ListedTitles::pssm_holds`): after the reports'
-        // refusals, as NCBI reads the PSSM after the round's reports.
-        if let Some(refusal) = pssm_refusal {
-            return Err(refusal);
-        }
-    }
+    let pssm_refusal = make_pssms(
+        prep,
+        (&hit_loads, DomainRecords::for_pssm(domain.as_ref())),
+        psiblast_pssms,
+    )?;
+    let shown_records = check_listed_reports(
+        prep,
+        (reported_lists, title_reads),
+        (&hit_loads, domain.as_ref(), scope_next),
+        pssm_refusal,
+    )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
     // Before the reports of a batch NCBI fetches every subject that the batch reports, and with
     // `taxdb.bti` on the search path the taxonomy database writes its messages there
@@ -841,33 +1286,26 @@ pub(super) fn prefetch_reported_subjects(
         first_report.is_some_and(|format| blastp_pairwise_view_of(format as i32).is_some());
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:677-707
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:331-380
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133 (cited at
-    // `shared::PrefetchFormat::report_rows`)
     // Which rows of the first format's report read the subjects' Bioseqs, which NCBI's
-    // formatters fetch one by one where a batch's prefetch does not run: a custom tabular
-    // report's only for fields that read them (`TabularSpec::subject_fetch`); none of the
-    // Seq-annots (8, 9 and 12) and the archive (11) (`shared::PrefetchFormat::report_rows`, the
-    // one owner); every row of the other formats. Of the first format as its writer reads the
-    // subjects (`format_plans`: PHI-BLAST's archive reads as outfmt 0's report, which loads them).
-    let rows_format = format_plans.first().map_or(prefetch_format, |plan| {
-        plan.prefetch_format(args.archive_after_prefetch())
-    });
-    let rows = rows_format.report_rows(match format_plans.first() {
-        Some(BlastpReport::CustomTabular(spec)) => {
-            spec.subject_fetch(crate::blastinput::app::Program::Blastp)
-        }
-        _ => crate::report::tabular::SubjectFetch::Every,
-    });
+    // formatters fetch one by one where a batch's prefetch does not run (`first_report_rows`), of
+    // the first format as its writer reads the subjects (`format_plans`: PHI-BLAST's archive
+    // reads as outfmt 0's report, which loads them).
+    let rows = first_report_rows(
+        format_plans.first().copied(),
+        prefetch_format,
+        args.archive_after_prefetch(),
+    );
     // The Seq-aligns of the batch of the searched queries `span`, which `PRE_FETCH_SEQS_LIMIT`
     // counts (`shared::prefetch_off`; as `batch_prefetch` counts them): one for each HSP of its
     // results, one for each subject of an `-ungapped` search (`blastp_seq_aligns`); psiblast's
     // and rpsblast's before the cut (`psiblast_hits_found`, their searches gapped).
+    // A call of deltablast's round 1 counts its whole batch's (`BlastpReports::batch_seq_aligns`).
     let gapped = !args.ungapped;
     let batch_seq_aligns = |span: std::ops::Range<usize>| -> usize {
-        match psiblast_hits_found.as_ref() {
+        reports.batch_seq_aligns(|| match psiblast_hits_found.as_ref() {
             Some(found) => found[span].iter().sum(),
             None => blastp_seq_aligns(&hit_lists[span], gapped),
-        }
+        })
     };
     // Outfmt 5 first: whether NCBI's XML stream cuts a query's report before its hits
     // (`shared::XmlCuts`), the one answer for the run's record of the batches' loads (`loaded`:
@@ -875,24 +1313,7 @@ pub(super) fn prefetch_reported_subjects(
     // that the cut reports left (`shared::XmlReportsBefore`, from the reads of the queries'
     // reports modelled here).
     let xml_first = first_report == Some(crate::blastinput::app::ReportFormat::Xml);
-    // The record that the report shows (`query_batch::xml_shown_record`).
-    let xml_cut = |query: usize| {
-        crate::blastinput::query_batch::xml_shown_record(
-            reports.query_scopes,
-            query,
-            query_records,
-            reports.all_searched_queries,
-        )
-        .is_some_and(|record| {
-            crate::report::blast_xml::names::iteration_cut_before_hits(
-                record.local_id.as_bytes(),
-                record.warning_id(),
-                record.believed(),
-                &record.title,
-                true,
-            )
-        })
-    };
+    let xml_cut = |query: usize| xml_cut_before_hits(reports, query_records, query);
     let xml_cuts = crate::algorithm::common::database::XmlCuts::of(xml_first, &xml_cut);
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:764-766 (cited at
     // `shared::batch_loads`)
@@ -908,9 +1329,11 @@ pub(super) fn prefetch_reported_subjects(
     // outfmt 5 report that NCBI's XML stream cut, `xml_cuts`: review 6, H2), and the subjects
     // that psiblast's PSSM includes (`PssmReads::one_by_one`, where a PSSM is made). Made only
     // where the batch at `start` stops, and for the run's record of psiblast's rounds where a
-    // prefetch of the run can stop (`ListedTitles::note_loaded`).
+    // prefetch of the run can stop (`BlastpDatabase::note_call_loads`); with `held_later`, also
+    // those that a held report's arrival makes after the call (`dropped_loads`).
     let hit_loads_ref = &hit_loads;
-    let loaded = |start: usize| {
+    let domain_ref = domain.as_ref();
+    let loaded = |start: usize, held_later: bool| {
         crate::algorithm::common::database::LoadedBefore {
             hits: &hit_lists[..start],
             spans: batch_ranges,
@@ -933,19 +1356,21 @@ pub(super) fn prefetch_reported_subjects(
                 crate::algorithm::common::database::BatchLoads::Read(rows) => {
                     // Not a subject whose load throws, nor one that no report reaches after
                     // such a subject, nor one that the batch's scope finds as a query
-                    // (`HitLoads::loaded_in`).
+                    // (`HitLoads::loaded_in`). A held report's loads are made at the next report's
+                    // arrival (`held_reads`): before `start` where that report is of a batch
+                    // before it, or after the call (`held_later`).
+                    let made = held_later || !held_reads || span.end < start;
                     let mut ranks: Vec<usize> = database::ListedTitles::fetched_ranks(hits, rows)
-                        .filter(|&rank| hit_loads_ref.loaded_in(span.clone(), rank))
+                        .filter(|&rank| made && hit_loads_ref.loaded_in(span.clone(), rank))
                         .collect();
                     // A PSSM read that another sequence answers loads none of the subject's own
-                    // (`HitLoads::read_after`).
+                    // (`HitLoads::read_after`), nor one of a domain sequence (`DomainRecords`).
                     if pssm_made {
                         for query in span {
-                            ranks.extend(
-                                pssm_reads.one_by_one(query).iter().filter(|&&rank| {
-                                    hit_loads_ref.read_after(query, rank).is_none()
-                                }),
-                            );
+                            ranks.extend(pssm_reads.one_by_one(query).iter().filter(|&&rank| {
+                                hit_loads_ref.read_after(query, rank).is_none()
+                                    && !domain_ref.is_some_and(|domain| domain.has(rank))
+                            }));
                         }
                     }
                     ranks
@@ -981,7 +1406,7 @@ pub(super) fn prefetch_reported_subjects(
             // No report's reads are modelled before it (`prefetch_taxids` is off).
             titles.batch_prefetch(
                 database,
-                loaded(span.start),
+                loaded(span.start, false),
                 (
                     database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
                     None,
@@ -989,7 +1414,7 @@ pub(super) fn prefetch_reported_subjects(
                 &crate::algorithm::common::database::PrefetchQueries::new(
                     span.start,
                     batch_prefetch
-                        .report_read(span.start, ranges.x_ordinal_base)
+                        .report_read(span.start, ranges.batch_base())
                         .batch,
                     &scope,
                 )
@@ -1030,6 +1455,7 @@ pub(super) fn prefetch_reported_subjects(
                     row_lookups,
                     database::ListedTitles::reported_ranks(&hit_lists[span.clone()])
                         .filter(|&rank| hit_loads.loaded_in(span.clone(), rank)),
+                    domain_records,
                 )
             };
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257
@@ -1088,7 +1514,7 @@ pub(super) fn prefetch_reported_subjects(
                         // The batch's number in the run's record, as the walk names it (the
                         // writer's and every reader's, RG-D pf-batch D2/D3).
                         let number = batch_prefetch
-                            .report_read(batch.searched.start, ranges.x_ordinal_base)
+                            .report_read(batch.searched.start, ranges.batch_base())
                             .batch;
                         // A subject that the batch's scope finds as a query
                         // (`ListedTitles::seen`) is neither looked up nor loaded by its prefetch.
@@ -1114,7 +1540,7 @@ pub(super) fn prefetch_reported_subjects(
                                 )?;
                                 titles.batch_prefetch(
                                     database,
-                                    loaded(batch.searched.start),
+                                    loaded(batch.searched.start, false),
                                     (traceback, Some(&prefetched)),
                                     &queries,
                                 )?
@@ -1133,7 +1559,7 @@ pub(super) fn prefetch_reported_subjects(
                                 }
                                 titles.batch_prefetch(
                                     database,
-                                    loaded(batch.searched.start),
+                                    loaded(batch.searched.start, false),
                                     (database::ListedTitles::reported_ranks(lists), None),
                                     &queries,
                                 )?
@@ -1141,7 +1567,7 @@ pub(super) fn prefetch_reported_subjects(
                         };
                         // The rows of a batch whose reports load one by one open it with each query's
                         // reads (below).
-                        if prefetch_taxids && !one_by_one {
+                        if prefetch_taxids && !one_by_one && !held_reads {
                             open_for_rows(batch.searched.clone())?;
                         }
                         // After the reader's messages of the batch, in its first query
@@ -1150,8 +1576,17 @@ pub(super) fn prefetch_reported_subjects(
                             prefetch_posts.push((batch.searched.start, messages));
                         }
                     }
+                    // The held reports made at the arrival of a report of this batch, after its
+                    // prefetch and before its own reads and its PSSM's.
+                    for made in hit_loads
+                        .made()
+                        .iter()
+                        .filter(|made| batch.searched.contains(&made.at))
+                    {
+                        arrive(made, false)?;
+                    }
                     if one_by_one {
-                        let report_loads = prefetch_taxids || scope_loads;
+                        let report_loads = (prefetch_taxids || scope_loads) && !held_reads;
                         if !report_loads && !pssm_loads {
                             reset_batch_scope();
                             continue;
@@ -1234,6 +1669,7 @@ pub(super) fn prefetch_reported_subjects(
                                         query_ranks.into_iter().filter(|&rank| {
                                             hit_loads.loaded_in(query..query + 1, rank)
                                         }),
+                                        domain_records,
                                     )?;
                                 }
                             }
@@ -1242,8 +1678,8 @@ pub(super) fn prefetch_reported_subjects(
                             // their texts among the PSSM's warnings (`ListedTitles::pssm_load_texts`).
                             // A report that ends the run makes no PSSM; a held one makes it before
                             // the next query's arrival, where it ends the run
-                            // (`HitLoads::prefetches`).
-                            if pssm_made && hit_loads.prefetches(query + 1) {
+                            // (`HitLoads::passes`).
+                            if pssm_made && hit_loads.passes(query) {
                                 let texts = titles.pssm_load_texts(
                                     database,
                                     pssm_reads,
@@ -1273,31 +1709,23 @@ pub(super) fn prefetch_reported_subjects(
                 crate::algorithm::common::database::batch_loads_error(loading.get(), error)
             })?;
         }
-        // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-264
-        // Every round prefetches into the one scope of the query's batch, which the formatter
-        // resets after the batch (`ResetScopeHistory`, psiblast_app.cpp:513), and into the one
-        // BLAST database data loader of the run, which keeps every Seq-id it registered
-        // (`RegisterIds`, cited at `shared::stop_lookup_unsure`).
-        // psiblast's round of a query is a call of its own: the run's record of what its prefetch
-        // (the traceback hit lists, `psiblast_prefetched`), or where it is off its reports and its
-        // PSSM's reads, loaded (`loaded`), for the stop of a later round's or query's prefetch
-        // (`shared::TaxdbRun::note_loaded`, on the database that the rounds share). The call
-        // reaches here where its prefetch did not stop.
-        // The loads that NCBI's places answered with another sequence than the lookup's (a PSSM
-        // read that a holder answers loads the holder's blob, whose lines register again: review
-        // 1 of line DBID hr-3, H1) are the walk's (`HitLoads::held_loads`).
-        // The walk's `m_Ids` tells the record the order of the round's loads, and goes with it.
-        if reports.psi_round.is_some() {
-            titles.note_loaded(
-                database,
-                ranges.x_ordinal_base,
-                || loaded(hit_lists.len()).map(|(_, rank)| rank),
-                (&hit_loads.held_loads(0..hit_lists.len()), walk),
-            );
-        } else {
-            drop(walk);
-        }
     }
+    // The held reports that the batch loop did not make: at the call's epilog (after the last
+    // PSSM's reads), and those of a call without listed subjects or whose loads write no text.
+    for made in hit_loads.made() {
+        arrive(made, made.at >= reported_lists.len())?;
+    }
+    // The run's record of the call's loads, on psiblast's and deltablast's calls
+    // (`record_call_loads`).
+    record_call_loads(
+        database.filter(|_| reports.psi_round.is_some()),
+        (ranges.batch_base(), listed_titles.as_ref()),
+        (
+            || loaded(hit_lists.len(), false).map(|(_, rank)| rank),
+            &arrived,
+        ),
+        (&hit_loads, hit_lists.len(), walk),
+    );
     // NCBI's posts of the titles that the batches' Seq-aligns read come before their prefetches'
     // (`query_warnings::query_posts` sorts them by the batch's first query, stably), with those
     // of the prefetches' loads where LOSAT writes the run's reads.
@@ -1348,6 +1776,52 @@ pub(super) fn prefetch_reported_subjects(
             search_posts.push((batch.searched.start, search));
             scope_posts.push((batch.searched.start, scope));
         }
+    } else if let Some(lines) = args.delta.as_deref().and_then(super::DeltaRun::scope_lines) {
+        // deltablast's main report under `-show_domain_hits` with a domain loader of the scope's
+        // own: the first batch whose loads ask that loader for a subject (one that the batch's
+        // scope does not find as a query, `HitLoads::found_in`, or one it shows from the domain
+        // database: its prefetch, a row that reads it, or its PSSM's read) posts the domain
+        // database's lines that no domain section's read took (`delta_hooks::ScopeLines`),
+        // before the prefetch's own posts (probes `gxn.*` and `pg2n.f6c` of review 2 of item
+        // dlz, S2).
+        let asked = |reports: std::ops::Range<usize>, rank: usize| {
+            !hit_loads.found_in(reports, rank) || domain_ref.is_some_and(|domain| domain.has(rank))
+        };
+        for batch in query_batches {
+            if !lines.pending() || !hit_loads.reaches(batch.searched.start) {
+                break;
+            }
+            let span = batch.searched.clone();
+            let seq_aligns = batch_seq_aligns(span.clone());
+            let loads =
+                crate::algorithm::common::database::batch_loads(prefetch_format, seq_aligns, rows);
+            let reads = seq_aligns > 0
+                && match loads {
+                    crate::algorithm::common::database::BatchLoads::Prefetched => {
+                        prefetched_ranks(span.clone())
+                            .into_iter()
+                            .any(|rank| asked(span.clone(), rank))
+                    }
+                    crate::algorithm::common::database::BatchLoads::Read(rows) => {
+                        loads.report_spans(xml_cuts, span.clone()).any(|reports| {
+                            hit_lists.get(reports.clone()).is_some_and(|hits| {
+                                database::ListedTitles::fetched_ranks(hits, rows)
+                                    .any(|rank| asked(reports.clone(), rank))
+                            })
+                        })
+                    }
+                };
+            let pssm_asks = || {
+                pssm_made
+                    && span.clone().any(|query| {
+                        pssm_reads
+                            .one_by_one(query)
+                            .iter()
+                            .any(|&rank| asked(query..query + 1, rank))
+                    })
+            };
+            scope_posts.push((batch.searched.start, lines.posts(reads || pssm_asks())));
+        }
     }
     let prefetch_posts: Vec<_> = scope_posts
         .into_iter()
@@ -1355,42 +1829,763 @@ pub(super) fn prefetch_reported_subjects(
         .chain(prefetch_posts)
         .collect();
     let prefetched = title_reads == crate::algorithm::common::database::TitleReads::Prefetched;
-    let (posts, title_decodes) = match (listed_titles.as_ref(), database) {
+    let (title_posts, title_decodes) = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) => (
-            titles
-                .title_posts(
-                    database,
-                    hit_lists,
-                    query_batches.iter().map(|batch| {
-                        (
-                            &batch.searched,
-                            batch_prefetch
-                                .report_read(batch.searched.start, ranges.x_ordinal_base)
-                                .batch,
-                        )
-                    }),
-                    prefetched,
-                )?
-                .into_iter()
-                .chain(prefetch_posts)
-                .collect(),
+            titles.title_posts(
+                database,
+                hit_lists,
+                query_batches.iter().map(|batch| {
+                    (
+                        &batch.searched,
+                        batch_prefetch
+                            .report_read(batch.searched.start, ranges.batch_base())
+                            .batch,
+                    )
+                }),
+                prefetched,
+            )?,
             // Made where the database has a title that posts (`shared::title_decodes`); each row
             // asks whether its read posts (`TabularWriter::title_posts`).
             titles.title_decodes(database),
         ),
-        _ => (prefetch_posts, Default::default()),
+        _ => Default::default(),
     };
+    // The loads of each dropped query's batch (review 37 of line RG item X7-2c, F1): of every
+    // report of the call, also of a held one that a later arrival makes (`held_reads`).
+    let dropped_loads = dropped_loads(
+        (args.domain_formatter.is_none() && database.is_some()).then_some(&*args.dropped_queries),
+        |span| reports.run_batch(ranges.searched_base, span),
+        batch_ranges,
+        || {
+            loaded(hit_lists.len(), true)
+                .filter(|&(_, rank)| !domain_ref.is_some_and(|domain| domain.has(rank)))
+                .collect()
+        },
+    );
     Ok(ReportedPrefetch {
         subject_reads,
-        posts,
+        title_posts,
+        posts: prefetch_posts,
         search_posts: search_posts
             .into_iter()
             .filter(|(_, posts)| !posts.is_empty())
             .collect(),
         hit_loads,
         title_decodes,
-        shown_records,
+        shown_records: shown_records.call,
+        scoped_records: shown_records.scoped,
+        held_arrivals,
+        made_records,
+        held_reads,
+        domain,
+        dropped_loads,
     })
+}
+
+/// The call's answer where a subject's lookup throws where its batch's prefetch is off
+/// (`db_subject::FormatThrow`), for `prefetch_reported_subjects`: of the call's formats as their
+/// writers read the subjects (`read_outfmts`, `ReportPrep::read_outfmts`) and of its other
+/// searches' formats (`ReportOutputs::other_outfmts`), refused where the held XML2 and JSON
+/// documents of an iterative program (`iterative`) mix with other formats and a throw ends the run.
+fn call_after_throw(
+    args: &ResolvedBlastpArgs,
+    outputs: &ReportOutputs<'_>,
+    read_outfmts: &[std::borrow::Cow<'_, [u8]>],
+    iterative: bool,
+) -> crate::report::db_subject::FormatThrow {
+    let xml2 = |outfmt: &[u8]| crate::report::db_subject::FormatThrow::is_xml2(outfmt);
+    // A call of the library whose formats or searches mix those documents with others: a held
+    // report that throws ends NCBI's run at the next query's arrival (`CallReads::held`), the
+    // other formats' runs that end there end at the throw, so the runs stop apart, which the
+    // formats' answer (`FormatThrow::and`, `RunThrow::stops_apart`) does not see.
+    let (any_xml2, all_xml2) = read_outfmts
+        .iter()
+        .map(|outfmt| xml2(outfmt))
+        .chain(
+            outputs
+                .other_outfmts
+                .iter()
+                .map(|outfmt| xml2(outfmt.as_bytes())),
+        )
+        .fold((false, true), |(any, all), is| (any || is, all && is));
+    let mixes_held = iterative && any_xml2 && !all_xml2;
+    // What the XML2 and JSON reports of the batches before a stop (all of them where none stops)
+    // do at each subject's `Hit` (`ListedTitles::hit_loads`, the one answer: a `Hit` whose lookup
+    // throws where a batch's prefetch is off, and the subjects that no report loads), which the
+    // refusals, the stop's record of the loads before it, the names and the taxonomy reads take
+    // (review 1 of line DBID pfoff-1, H1 and M1). psiblast holds each query's report of these
+    // formats until the next query's first result (`CallReads::held`): a held report that ends
+    // the run ends it there, after that query's prefetch (`HitLoads::prefetches`), and the writer
+    // never makes the arriving report (`Xml2Document::report`).
+    // With `-html` where the run has its links (as the writer's `PairwiseConfig::html`). Each
+    // format as its writer reads the subjects (`read_outfmts`: PHI-BLAST's archive as outfmt 0).
+    let after_throw = crate::report::db_subject::FormatThrow::of_outfmts(
+        read_outfmts,
+        crate::blastinput::app::Program::Blastp,
+        args.app.request_kind(),
+        args.html.is_some(),
+    )
+    // The call's refusal, over the formats of its other searches too.
+    .of_search(
+        outputs.other_outfmts,
+        crate::blastinput::app::Program::Blastp,
+        args.app.request_kind(),
+        args.html.is_some(),
+    );
+    match after_throw.run() {
+        Some(run) if mixes_held && run.after == crate::report::db_subject::AfterThrow::EndsRun => {
+            crate::report::db_subject::FormatThrow::Refused(
+                crate::report::db_subject::ThrowRefusal::Mixed,
+            )
+        }
+        _ => after_throw,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
+/// The `Hit`s of the held reports that the call makes at an arrival whose Seq-align id the scope
+/// of the call's query whose report arrives there finds as a query (`MakingScope::arrival_found`
+/// of `BatchScopes::arrival_scope`, the one lookup): those that the calls before handed on
+/// (`CallReads::held_in`), at the first arrival that makes a held report
+/// (`CallReads::held_arrivals`), and those of the call's own reports (`titles`' subjects of
+/// `hit_lists`), each at the first later arrival that makes a held report. Reports and arrivals
+/// both ascend, so one cursor walks the arrivals, and each arrival's scope makes its index once,
+/// at its first `Hit`. The walk leaves them out of its loads (`CallReads::held_found`), and the
+/// report writes that query's record for them (`database::HeldMaking::arrival`). None where the
+/// call has no database, or makes no held report.
+fn arrival_finds<'p>(
+    prep: &'p ReportPrep<'_, '_>,
+    call_reads: &crate::report::db_subject::CallReads,
+    (titles, hit_lists): (
+        Option<&database::ListedTitles<'_>>,
+        &[Option<BlastpHitList>],
+    ),
+) -> database::ArrivalFinds<'p> {
+    use crate::report::db_subject::HeldKey;
+    let mut finds = database::ArrivalFinds::new();
+    if prep.database.is_none() || (!call_reads.held && call_reads.held_in.is_empty()) {
+        return finds;
+    }
+    let scopes = prep.batch_scopes();
+    let mut arrivals = call_reads.held_arrivals(hit_lists.len());
+    let mut next = arrivals.next().map(|at| (at, scopes.arrival_scope(at)));
+    if let Some((at, scope)) = next.as_ref() {
+        for (place, hit) in call_reads.held_in.iter().enumerate() {
+            let Some(subject) = hit.subject.as_ref() else {
+                continue;
+            };
+            if let Some(query) = scope.arrival_found(subject) {
+                let find = database::ArrivalFind {
+                    subject: std::sync::Arc::clone(subject),
+                    ordinal: hit.ordinal,
+                    query,
+                };
+                finds.insert((*at, HeldKey::Carried(place)), find);
+            }
+        }
+    }
+    let Some(titles) = titles.filter(|_| call_reads.held) else {
+        return finds;
+    };
+    for (report, rank) in database::ListedTitles::walked_subjects(hit_lists, &[]) {
+        while next.as_ref().is_some_and(|(at, _)| *at <= report) {
+            next = arrivals.next().map(|at| (at, scopes.arrival_scope(at)));
+        }
+        // No later arrival makes a held report: neither for this report's `Hit`s nor for the
+        // later reports'.
+        let Some((at, scope)) = next.as_ref() else {
+            break;
+        };
+        let key = (*at, HeldKey::Key(rank));
+        if finds.contains_key(&key) {
+            continue;
+        }
+        let Some((subject, ordinal)) = titles.parsed_with_ordinal(rank) else {
+            continue;
+        };
+        if let Some(query) = scope.arrival_found(&subject) {
+            let find = database::ArrivalFind {
+                subject,
+                ordinal,
+                query,
+            };
+            finds.insert(key, find);
+        }
+    }
+    finds
+}
+
+/// The `Hit`s of the held report that the call hands on to a later call (`CallReads::later`)
+/// after NCBI's loop drops the call's batch (`CallReads::dropped`) whose Seq-align id the scope of
+/// the batch whose query makes that report finds as a query (`MakingScope::lookup` of
+/// `BatchScopes::later_scope`, whose index is made once, at its first `Hit`; not the next batch's
+/// where its first query joins the report, whose results then only hand it on): those that the
+/// calls before handed on and those of the call's own reports (`titles`' subjects of
+/// `hit_lists`). The prediction of the report's bytes loads nothing of them
+/// (`CallReads::later_found`), as the walk of the later call that makes it (`arrival_finds`)
+/// does. Where the making is in the batch (`dropped` false), the `Hit` whose Seq-align id the
+/// scope of its call's query finds as a query (line RG item X7-2c) shows that query by the find
+/// that its rows read (`XmlSubjects::found`, `SubjectNameCache::held`), not by a made record.
+fn later_finds(
+    prep: &ReportPrep<'_, '_>,
+    call_reads: &crate::report::db_subject::CallReads,
+    (titles, hit_lists): (
+        Option<&database::ListedTitles<'_>>,
+        &[Option<BlastpHitList>],
+    ),
+) -> std::collections::HashSet<crate::report::db_subject::HeldKey> {
+    use crate::report::db_subject::HeldKey;
+    let mut finds = std::collections::HashSet::new();
+    if prep.database.is_none() || !call_reads.held || !call_reads.later || !call_reads.dropped {
+        return finds;
+    }
+    let Some(later) = prep.batch_scopes().later_scope() else {
+        return finds;
+    };
+    for (place, hit) in call_reads.held_in.iter().enumerate() {
+        if hit
+            .subject
+            .as_deref()
+            .is_some_and(|subject| later.lookup(subject).is_some())
+        {
+            finds.insert(HeldKey::Carried(place));
+        }
+    }
+    let Some(titles) = titles else {
+        return finds;
+    };
+    for (_, rank) in database::ListedTitles::walked_subjects(hit_lists, &[]) {
+        let Some((subject, _)) = titles.parsed_with_ordinal(rank) else {
+            continue;
+        };
+        if later.lookup(&subject).is_some() {
+            finds.insert(HeldKey::Key(rank));
+        }
+    }
+    finds
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517,533-542,562
+// NCBI makes the held report at `PrintEpilog`, after the last query's `ResetScopeHistory`: the
+// formatter's scope then holds no query of FASTA input, and the PSSM's query of `-in_pssm`, which
+// psiblast added to it once, outside that loop.
+/// The `Hit`s of the held report that the rounds' epilog makes (`held_in`, `HeldCarry::hits`)
+/// whose Seq-align id the epilog's scope finds as a query: the PSSM's query of `-in_pssm` (`psi`;
+/// `PsiSearch::query_scope`, the scope's one query, and its record; several finds are LOSAT's
+/// refusal, `MadeRecord::of_found`), none for FASTA input. The epilog's report is made at `at` 0
+/// (`HeldMade::at`: the number of its reports).
+pub(super) fn epilog_finds<'p>(
+    psi: Option<&'p crate::algorithm::pssm_search::PsiSearch>,
+    held_in: &[crate::report::db_subject::HeldHit],
+) -> database::ArrivalFinds<'p> {
+    let Some(psi) = psi else {
+        return database::ArrivalFinds::new();
+    };
+    let scope = psi.query_scope();
+    held_in
+        .iter()
+        .enumerate()
+        .filter_map(|(place, hit)| {
+            let subject = hit.subject.as_ref()?;
+            let found = scope.found(subject.reported_keys())?;
+            let query = matches!(found, crate::seqid::relation::Found::Query { item: 0, .. })
+                .then(|| crate::report::query_bioseq::QueryRecordRef::of(psi.query()));
+            let find = database::ArrivalFind {
+                subject: std::sync::Arc::clone(subject),
+                ordinal: hit.ordinal,
+                query,
+            };
+            Some((
+                (0, crate::report::db_subject::HeldKey::Carried(place)),
+                find,
+            ))
+        })
+        .collect()
+}
+
+/// The records of the queries that the scope where the call makes a held report finds for its
+/// `Hit`s (`arrival`, `arrival_finds`: those that the calls before handed on and the call's own),
+/// for the writer (`held_report::KeptRecords`), after the checks of the loads of the carried
+/// `Hit`s there (`BlastpDatabase::check_held_in`, which refuses a load that gives another record
+/// than the one that the call of its report wrote, and what LOSAT does not write as NCBI does);
+/// none where the call has no such `Hit`s.
+fn held_made_records(
+    prep: &ReportPrep<'_, '_>,
+    (call_reads, hit_loads, arrival): (
+        &crate::report::db_subject::CallReads,
+        &crate::report::db_subject::HitLoads,
+        &database::ArrivalFinds<'_>,
+    ),
+    held_of: crate::algorithm::blastp::held_report::HeldOf,
+) -> Result<Vec<crate::algorithm::blastp::held_report::MadeRecord>> {
+    let ReportPrep { args, database, .. } = *prep;
+    let Some(database) = database.filter(|_| !call_reads.held_in.is_empty() || !arrival.is_empty())
+    else {
+        return Ok(Vec::new());
+    };
+    // A domain section's walk (`held_of`): the `-db` `Hit`s of its report were made before.
+    let others_made =
+        (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain).then(|| args.app.name());
+    let making = database::HeldMaking { arrival };
+    database.check_held_in(&call_reads.held_in, hit_loads, others_made, Some(&making))
+}
+
+/// Whether NCBI's XML stream (outfmt 5) cuts the report of the call's query `query` before its
+/// hits: the record that the report shows (`query_batch::xml_shown_record`, of `query_records`
+/// and the run's searched queries) is one whose iteration
+/// `names::iteration_cut_before_hits` cuts (`prefetch_reported_subjects`'s `xml_cuts`).
+fn xml_cut_before_hits(
+    reports: &BlastpReports<'_>,
+    query_records: &[FastaRecord],
+    query: usize,
+) -> bool {
+    crate::blastinput::query_batch::xml_shown_record(
+        reports.query_scopes,
+        query,
+        query_records,
+        reports.all_searched_queries,
+    )
+    .is_some_and(|record| {
+        crate::report::blast_xml::names::iteration_cut_before_hits(
+            record.local_id.as_bytes(),
+            record.warning_id(),
+            record.believed(),
+            record.seq_loc_believed(),
+            &record.title,
+            true,
+        )
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-388
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+/// The loads of the batches of dropped queries, whose ids `-db`'s loader answers for a dropped
+/// query's Seq-id before its lookup when the report asks for the query (review 37 of line RG item
+/// X7-2c, F1; `ReportedPrefetch::dropped_loads`): of each of the call's batches (`batch_ranges`)
+/// whose batch of the run (`run_batch`: the run's searched queries of the batch that the call's
+/// queries of the span are of) holds a dropped query of `dropped` (`None` where the call is a
+/// domain section's or has no `-db`) whose record holds `-db`'s answer
+/// (`query_bioseq::DroppedQueries::asks_database`), that batch of the run with the ranks that the
+/// call's batch loads, of `batch_loads` (`(batch start, rank)` pairs; made only where such a batch
+/// is).
+fn dropped_loads(
+    dropped: Option<&crate::report::query_bioseq::DroppedQueries>,
+    run_batch: impl Fn(Range<usize>) -> Range<usize>,
+    batch_ranges: &[Range<usize>],
+    batch_loads: impl FnOnce() -> Vec<(usize, usize)>,
+) -> Vec<(Range<usize>, Vec<usize>)> {
+    let batches: Vec<(usize, Range<usize>)> = dropped.map_or_else(Vec::new, |dropped| {
+        batch_ranges
+            .iter()
+            .map(|span| (span.start, run_batch(span.clone())))
+            .filter(|(_, batch)| dropped.asks_database(batch.clone()))
+            .collect()
+    });
+    if batches.is_empty() {
+        return Vec::new();
+    }
+    let batch_loads = batch_loads();
+    batches
+        .into_iter()
+        .map(|(start, batch)| {
+            let ranks = batch_loads
+                .iter()
+                .filter(|&&(loaded, _)| loaded == start)
+                .map(|&(_, rank)| rank)
+                .collect();
+            (batch, ranks)
+        })
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-264
+// Every round prefetches into the one scope of the query's batch, which the formatter resets after
+// the batch (`ResetScopeHistory`, psiblast_app.cpp:513), and into the one BLAST database data
+// loader of the run, which keeps every Seq-id it registered (`RegisterIds`, cited at
+// `shared::stop_lookup_unsure`).
+/// The run's record of what a call of psiblast's or deltablast's rounds loaded (`database`, given
+/// on those calls only; psiblast's round of a query, and deltablast's call of a query or round, is
+/// a call of its own), for the stop of a later round's or query's prefetch and the walks after it
+/// (`shared::TaxdbRun::note_loaded`, on the database that the rounds share): what its prefetch (the
+/// traceback hit lists, `psiblast_prefetched`), or where it is off its reports and its PSSM's
+/// reads, loaded (`ranks`, of the listed subjects `titles`), and what the held report that the
+/// calls before handed on loaded at its arrival (`arrived`). The call reaches it where its
+/// prefetch did not stop.
+/// The loads that NCBI's places answered with another sequence than the lookup's (a PSSM read
+/// that a holder answers loads the holder's blob, whose lines register again: review 1 of line
+/// DBID hr-3, H1) are the walk's (`HitLoads::held_loads` of the call's `reports` lists).
+/// The walk's `m_Ids` (`walk`) tells the record the order of all the call's loads, and goes with
+/// it: one note, so that a sequence that a held report's `Hit` loads and that holds another's id
+/// registers it in the walk's order, as the next calls' copies of the walk have it.
+fn record_call_loads<I: IntoIterator<Item = usize>>(
+    database: Option<&database::BlastpDatabase>,
+    (batch, titles): (usize, Option<&database::ListedTitles<'_>>),
+    (ranks, arrived): (impl FnOnce() -> I, &[crate::report::db_subject::HeldHit]),
+    (hit_loads, reports, walk): (
+        &crate::report::db_subject::HitLoads,
+        usize,
+        Option<crate::report::db_subject::WalkIds>,
+    ),
+) {
+    if let Some(database) = database {
+        database.note_call_loads(
+            batch,
+            (
+                || {
+                    // The batch's other calls' subjects that the call's walk loaded in the
+                    // batch's one prefetch (`HitLoads::batch_pass`) come with its own.
+                    let pass = hit_loads.batch_pass().iter().map(|(ordinal, subject)| {
+                        crate::algorithm::common::database::PrefetchSubject::unflipped(
+                            *ordinal,
+                            Some(subject.as_ref()),
+                        )
+                    });
+                    titles
+                        .map(|titles| titles.noted_subjects(ranks))
+                        .into_iter()
+                        .flatten()
+                        .chain(pass)
+                },
+                arrived,
+            ),
+            (&hit_loads.held_loads(0..reports), walk),
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
+/// Whether each reported list's result joins the held report (no report is made at its arrival):
+/// the run's result before it is its query's (`PsiRoundIo::follows_query`: its round before; not
+/// its domain section, `PsiRoundIo::follows_section`, whose arrival made the `-db` report held
+/// before it), or it is of a query of the held report's Seq-id (as the writer's
+/// `XmlQuery::joins_held`). None where the call holds no report.
+fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool> {
+    if !held {
+        return Vec::new();
+    }
+    (0..lists)
+        .map(|query| {
+            reports
+                .psi_round
+                .is_some_and(|io| io.follows_query && !io.follows_section)
+                || crate::blastinput::query_batch::xml_show_of(reports.query_scopes, query)
+                    .joins_held
+        })
+        .collect()
+}
+
+/// What the call's reports' loads of each subject do (`ListedTitles::hit_loads`), with the walk's
+/// `m_Ids`; where the call has no listed subjects, its batch's one prefetch still loads the later
+/// calls' subjects that it takes (`CallReads::batch_pass`), and the held report that the calls
+/// before handed on still makes its loads, at its first arrival, after that prefetch.
+fn call_hit_loads(
+    prep: &ReportPrep<'_, '_>,
+    reported_lists: &[Option<BlastpHitList>],
+    (after_throw, call_reads): (
+        crate::report::db_subject::FormatThrow,
+        &crate::report::db_subject::CallReads,
+    ),
+    (pairwise_reading, found_before): (
+        Option<crate::report::pairwise::PairwiseReading>,
+        Option<&[bool]>,
+    ),
+) -> (
+    crate::report::db_subject::HitLoads,
+    Option<crate::report::db_subject::WalkIds>,
+) {
+    let ReportPrep {
+        ranges,
+        database,
+        listed_titles,
+        engine_counts,
+        batch_prefetch,
+        ..
+    } = *prep;
+    match listed_titles.as_ref() {
+        // A call without listed subjects still takes its batch's one prefetch and makes the held
+        // report that the calls before handed on, at its first arrival.
+        None => match database {
+            Some(database)
+                if !call_reads.held_in.is_empty() || !call_reads.batch_pass.is_empty() =>
+            {
+                database.held_loads(
+                    (ranges.batch_base(), Some(batch_prefetch)),
+                    reported_lists.len(),
+                    (after_throw, call_reads),
+                )
+            }
+            _ => Default::default(),
+        },
+        Some(titles) => {
+            titles.hit_loads(
+                // The batches numbered from the call's first input record (psiblast's rounds of a
+                // query, one batch, share it).
+                (database, ranges.batch_base()),
+                reported_lists,
+                batch_prefetch,
+                (after_throw, call_reads),
+                |query| {
+                    pairwise_reading.map_or_else(Default::default, |reading| {
+                        pairwise_read_order(
+                            titles,
+                            std::slice::from_ref(&reported_lists[query]),
+                            query,
+                            engine_counts,
+                            reading,
+                            found_before,
+                        )
+                    })
+                },
+            )
+        }
+    }
+}
+
+/// What the formats `format_plans` read of a reported subject's record, for the checks of the
+/// records that they write (`ListedTitles::check_parsed_reports`, and a held report's carried
+/// `Hit`s, `BlastpDatabase::check_held_in`): what those that read its Bioseq write of it
+/// (`BioseqReads`), the ids that a table prints (`PrintedIds`) and what the tables read of a
+/// holder besides its record (`HolderTables`).
+pub(super) fn subject_reads(
+    format_plans: &[BlastpReport],
+) -> (
+    crate::report::db_subject::BioseqReads,
+    crate::report::tabular::PrintedIds,
+    crate::algorithm::common::database::HolderTables,
+) {
+    let reads = crate::report::db_subject::BioseqReads {
+        taxonomy: format_plans.iter().any(|outfmt| match outfmt {
+            BlastpReport::Xml2(_) => true,
+            BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
+            _ => false,
+        }),
+        // The organism report (outfmt 18, whose spec writes no rows) leaves out a subject whose
+        // handle is empty; every other report that reads the subjects writes it.
+        empty_handle: format_plans.iter().any(|outfmt| match outfmt {
+            BlastpReport::CustomTabular(spec) => {
+                spec.writes_rows() && spec.reads_subject(crate::blastinput::app::Program::Blastp)
+            }
+            report => report.reads_subjects(),
+        }),
+    };
+    let words = format_plans.iter().fold(
+        crate::report::tabular::PrintedIds::default(),
+        |words, outfmt| words.or(outfmt.printed_ids()),
+    );
+    let tables = crate::algorithm::common::database::HolderTables::of(
+        crate::blastinput::app::Program::Blastp,
+        format_plans.iter().filter_map(|outfmt| match outfmt {
+            BlastpReport::CustomTabular(spec) => Some(Some(*spec)),
+            _ => None,
+        }),
+    );
+    (reads, words, tables)
+}
+
+/// The refusals of the call's reports of the listed subjects (`ListedTitles`), in the order NCBI
+/// reads them: the database titles, the subjects with parsed Seq-ids and their holders' titles,
+/// and last the PSSM read that LOSAT does not make as NCBI (`pssm_refusal`, `make_pssms`).
+/// Returns the records of the holders and domain sequences that the reports write for subjects
+/// (`ReportedPrefetch::shown_records`), and those that the reports of some query batches only
+/// write (`ReportedPrefetch::scoped_records`, line DBID hlb).
+fn check_listed_reports(
+    prep: &ReportPrep<'_, '_>,
+    (reported_lists, title_reads): (
+        &[Option<BlastpHitList>],
+        crate::algorithm::common::database::TitleReads,
+    ),
+    (hit_loads, domain, scope_next): (
+        &crate::report::db_subject::HitLoads,
+        Option<&DomainRecords>,
+        Option<&database::BlastpDatabase>,
+    ),
+    pssm_refusal: Option<anyhow::Error>,
+) -> Result<database::ShownRecords> {
+    let ReportPrep {
+        args,
+        reports,
+        database,
+        listed_titles,
+        format_plans,
+        pre_prune_replaced_titles,
+        ..
+    } = *prep;
+    let Some(titles) = listed_titles.as_ref() else {
+        return Ok(database::ShownRecords::default());
+    };
+    let domain_records = domain.map_or(&[][..], |domain| domain.records.as_slice());
+    let db = database.expect("listed titles are a database's");
+    titles.check_reported_titles(db, reported_lists, title_reads)?;
+    // For psiblast and rpsblast (`prunes_after_traceback`), Seq-aligns read subjects beyond
+    // `-max_target_seqs` before `PruneSeqalign`: refuse any replaced title read before the cut
+    // in the batches before `prefetch_stop` too, so no round silently reads a bad title into
+    // NCBI's header cache.
+    for &rank in pre_prune_replaced_titles
+        .iter()
+        .take(reported_lists.len())
+        .flatten()
+    {
+        titles.check_rank_title(db, rank, title_reads)?;
+    }
+    // The subjects with parsed Seq-ids that the reports asked for do not write as NCBI
+    // (the formats that read a subject's Bioseq need its sequence found by its Seq-align
+    // id, which a table of fields that read nothing of the subject does not; outfmt 0, 5 and
+    // 13 to 16 join the hits of matching Seq-align ids, which LOSAT does for copies of one
+    // record; 13 to 16 and the tables of taxonomy fields write their taxids).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+    // psiblast's PSSM (`-out_pssm`, `-out_ascii_pssm`, and each round's PSSM for the next
+    // round) reads the letters of each included subject by its Seq-align id, as those formats
+    // do (review 1 of line DBID tabfields, H1). `ListedTitles::pssm_reads` reads those, before
+    // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
+    // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
+    let (reads, words, tables) = subject_reads(format_plans);
+    let shown_records = titles.check_parsed_reports(
+        database,
+        reported_lists,
+        format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
+        format_plans.iter().any(|outfmt| match outfmt {
+            BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
+            BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
+            _ => false,
+        }),
+        reads,
+        (hit_loads, domain_records),
+        (
+            words,
+            tables,
+            &BlastpReport::found_writers(args, format_plans, reports.psi_round),
+        ),
+    )?;
+    // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain
+    // sequence's from the domain database.
+    let scoped = shown_records
+        .scoped
+        .iter()
+        .map(|(rank, _, bioseq)| (rank, bioseq));
+    for (rank, bioseq) in shown_records
+        .call
+        .iter()
+        .map(|(rank, bioseq)| (rank, bioseq))
+        .chain(scoped)
+    {
+        crate::algorithm::common::database::check_reported_title(
+            DomainRecords::database_of(domain, *rank, (db, scope_next)).seqdb(),
+            bioseq.ordinal(),
+            bioseq.record.replaced_title_bytes(),
+            title_reads,
+            args.app.name(),
+        )?;
+    }
+    refuse_scoped_records(titles, &shown_records, format_plans, args.app.name())?;
+    // A PSSM read that another sequence answers where LOSAT does not know which, or whose
+    // load's texts it does not model (`ListedTitles::pssm_holds`): after the reports'
+    // refusals, as NCBI reads the PSSM after the round's reports.
+    if let Some(refusal) = pssm_refusal {
+        return Err(refusal);
+    }
+    Ok(shown_records)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// LOSAT's refusal of a record that the reports of some query batches only write for a subject
+/// (`database::ShownRecords::scoped`; line DBID hlb) where a format of the run reads a subject's
+/// record by rank for the whole call (`ListedTitles::show_holders`, `HeldLetters::length`,
+/// `tabular_subject_ids`, `stitles`, `SubjectNameCache`), which would write one record for every
+/// batch. The pairwise report and the query-anchored formats (outfmt 0 to 4, `format_plans`'
+/// `BlastpReport::Pairwise`) read it by the pair of a query and a subject
+/// (`HeldLetters::found_records`, `HeldLetters::subject`, `HitLoads::describes_thrown_in`,
+/// `HitLoads::anchored_row_in`) and are not refused. The one place that the later steps of line
+/// DBID hlb narrow as each other format reads a subject's record by query (2c: the tables; 2d:
+/// XML2 and JSON; the archive and the Seq-align formats, 8 to 11, until it is shown that they read
+/// no subject's record).
+pub(super) fn refuse_scoped_records(
+    titles: &database::ListedTitles<'_>,
+    records: &database::ShownRecords,
+    format_plans: &[BlastpReport],
+    program: &str,
+) -> Result<()> {
+    match records.scoped.first() {
+        Some((rank, _, bioseq)) if reads_records_by_rank(format_plans) => Err(crate::algorithm::common::database::parsed_refusal(
+            titles.oid(*rank),
+            &format!(
+                "has the Seq-align id {}, for which the reports of some query batches only write the record of database sequence {}",
+                String::from_utf8_lossy(&bioseq.record.alignment_fasta()),
+                bioseq.source,
+            ),
+            program,
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a format of `format_plans` reads a subject's record by rank for the whole call
+/// (`refuse_scoped_records`): every one but the pairwise report and the query-anchored formats
+/// (outfmt 0 to 4).
+pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
+    format_plans
+        .iter()
+        .any(|outfmt| !matches!(outfmt, BlastpReport::Pairwise(_)))
+}
+
+/// The domain database's records of a call: the subjects whose Seq-align id NCBI's scope finds in
+/// it, and a domain section's subjects that the scope asks `-db`'s loader for.
+fn call_domain_records(
+    args: &ResolvedBlastpArgs,
+    listed_titles: &Option<database::ListedTitles<'_>>,
+    reported_lists: &[Option<BlastpHitList>],
+    (pssm_made, pssm_reads): (bool, &database::PssmReads),
+    (database, scope_next): (
+        Option<&database::BlastpDatabase>,
+        Option<&database::BlastpDatabase>,
+    ),
+    call_reads: &mut crate::report::db_subject::CallReads,
+) -> Result<Option<DomainRecords>> {
+    Ok(
+        match (
+            args.delta
+                .as_deref()
+                .and_then(super::DeltaRun::scope_domain),
+            &listed_titles,
+        ) {
+            (Some(side), Some(titles)) => {
+                // The PSSMs' reads, also of the subjects without parsed Seq-ids that the walk does
+                // not take (`PssmReads::domain_reads`).
+                let after = if pssm_made {
+                    pssm_reads.domain_reads(reported_lists.len())
+                } else {
+                    Vec::new()
+                };
+                let shown = titles.domain_shown(
+                    reported_lists,
+                    (&call_reads.prefetched, &after),
+                    (
+                        side.database(),
+                        database.expect("listed titles are a database's"),
+                    ),
+                )?;
+                (!shown.0.is_empty() || !shown.1.is_empty())
+                    .then(|| DomainRecords::of(side, shown, reported_lists, call_reads))
+            }
+            // A domain section, whose subjects the scope asks `-db`'s loader for where the domain
+            // loader serves no Bioseq for them (`ListedTitles::section_shown`): the walk of the
+            // section's own loads is the domain database's as before.
+            (None, Some(titles)) => match scope_next {
+                Some(main) => {
+                    let records = titles.section_shown(
+                        reported_lists,
+                        (database.expect("listed titles are a database's"), main),
+                    )?;
+                    (!records.is_empty()).then_some(DomainRecords {
+                        side: None,
+                        records,
+                        ordinals: Vec::new(),
+                    })
+                }
+                None => None,
+            },
+            _ => None,
+        },
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at
@@ -1401,7 +2596,10 @@ pub(super) fn prefetch_reported_subjects(
 /// LOSAT's refusal of a read that it does not make as NCBI, for after the reports' refusals.
 fn make_pssms(
     prep: &ReportPrep<'_, '_>,
-    hit_loads: &crate::report::db_subject::HitLoads,
+    (hit_loads, domain): (
+        &crate::report::db_subject::HitLoads,
+        Option<(&database::BlastpDatabase, Vec<(usize, u32)>)>,
+    ),
     files: &mut Option<PssmFiles>,
 ) -> Result<Option<anyhow::Error>> {
     let refusal = match (
@@ -1409,21 +2607,30 @@ fn make_pssms(
         prep.listed_titles.as_ref(),
         prep.database,
     ) {
-        (true, Some(titles), Some(database)) => {
-            titles.pssm_holds(database, prep.pssm_reads, hit_loads, prep.batch_prefetch)?
-        }
+        (true, Some(titles), Some(database)) => titles.pssm_holds(
+            database,
+            prep.pssm_reads,
+            (
+                hit_loads,
+                domain.as_ref().map(|(db, held)| (*db, held.as_slice())),
+            ),
+            prep.batch_prefetch,
+        )?,
         _ => None,
     };
     // LOSAT's refusal of a saved PSSM whose reads take a found query's letters (line RG item X7),
     // asked by the maker of the saved PSSMs query by query (`psiblast_pssms`).
     let check = GeneratedIdCheck::of(prep).filter(|_| prep.pssm_making.files.is_some());
     let found_refusal = |query: usize| check.as_ref().and_then(|check| check.pssm_refusal(query));
+    // NCBI makes a query's PSSM only where its run passes the query's report
+    // (`HitLoads::passes`).
+    let passes = |query: usize| hit_loads.passes(query);
     prep.pssm_making.make(
         prep.args,
         (prep.contexts, prep.gapped_params, prep.database),
         prep.ranges,
         prep.reports.psi_round,
-        (prep.pssm_reads, &found_refusal),
+        (prep.pssm_reads, &found_refusal, &passes),
         files,
     )?;
     Ok(refusal)
@@ -1442,7 +2649,10 @@ fn make_pssms(
 pub(super) fn refuse_unreportable(
     prep: &ReportPrep<'_, '_>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
-    held: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+    (held, scoped): (
+        &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+        &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
+    ),
 ) -> Result<()> {
     let ReportPrep {
         args,
@@ -1452,6 +2662,7 @@ pub(super) fn refuse_unreportable(
         query_batches,
         database,
         listed_titles,
+        finds_queries,
         subject_records,
         subject_titles,
         records_parsed,
@@ -1481,6 +2692,23 @@ pub(super) fn refuse_unreportable(
     let parsed = listed_titles
         .as_ref()
         .map_or(records_parsed, |titles| titles.parsed.as_slice());
+    // A query whose scope finds its own Bioseq, or another query's, for a reported subject of a
+    // database search (line RG item X7-3, `ListedTitles::found_at`): the section's writer reads
+    // the found query's record in that subject's place (`HeldLetters::found_records`), and so do
+    // the models below (`HeldLetters::found_section_records`, one producer); asked only where the
+    // scope finds some reported subject (`finds_queries`).
+    let own_found = database
+        .and(listed_titles.as_ref())
+        .filter(|_| finds_queries);
+    let found_at = |query: usize, rank: usize| own_found?.found_at(query, rank);
+    let found_records = |q_idx: usize| {
+        HeldLetters::found_section_records(
+            q_idx,
+            hit_lists.get(q_idx).and_then(Option::as_ref),
+            own_found.map(|_| &found_at as &dyn Fn(_, _) -> _),
+            args.show_gis,
+        )
+    };
     // Outfmt 1 to 4 of an `-ungapped` search that shows an HSP of length 0: the merge of NCBI's
     // query-anchored section can crash on it (`empty_alignments::refuse_merge_frees`), unless
     // the search ends with an exception first (`-subject`'s mapper).
@@ -1493,7 +2721,7 @@ pub(super) fn refuse_unreportable(
             pairwise_hits.as_deref().map(Vec::as_slice),
             rows_of,
             subject_titles,
-            parsed,
+            (parsed, &found_records),
             super::empty_alignments::subject_start_exception(
                 hit_lists,
                 ranges.subject_placements,
@@ -1502,15 +2730,34 @@ pub(super) fn refuse_unreportable(
             .is_some(),
         )?;
     }
-    if let (Some(view), true, None) = (anchored_view, args.parse_deflines, database) {
+    // Outfmt 1 to 4 of a database search likewise, for a query whose scope finds its own Bioseq
+    // for a reported subject (`own_found`: that subject's rows in the query's section are the
+    // query's, `HeldLetters::found_is_query`), whose own record may find no Bioseq.
+    if let (Some(view), true) = (anchored_view, args.parse_deflines) {
         for (q_idx, record) in query_records.iter().enumerate() {
-            if record.believed().is_none_or(|ids| ids.shared.is_none()) {
+            let is_query = |s_idx: u32| match own_found {
+                Some(titles) => titles
+                    .found_at(q_idx, s_idx as usize)
+                    .is_some_and(|(_, own)| own),
+                None => subject_records.get(s_idx as usize).is_some_and(|subject| {
+                    crate::report::query_anchored::subject_is_query_record(record, subject)
+                }),
+            };
+            let asked = match database {
+                None => record.believed().is_some_and(|ids| ids.shared.is_some()),
+                Some(_) => {
+                    own_found.is_some()
+                        && reports_own(hit_lists.get(q_idx).and_then(Option::as_ref), is_query)
+                }
+            };
+            if !asked {
                 continue;
             }
             let rows: std::borrow::Cow<'_, [PairwiseHit]> = match pairwise_hits.as_deref() {
                 Some(hits) => std::borrow::Cow::Borrowed(hits.as_slice()),
                 None => std::borrow::Cow::Owned(rows_of(q_idx..q_idx + 1)?),
             };
+            let found = found_records(q_idx);
             let aborts = crate::report::pairwise::blastp_section_aborts(
                 view,
                 args.sort,
@@ -1518,15 +2765,9 @@ pub(super) fn refuse_unreportable(
                 q_idx,
                 &rows,
                 subject_titles,
-                parsed,
-                (
-                    |s_idx| {
-                        subject_records.get(s_idx as usize).is_some_and(|subject| {
-                            crate::report::query_anchored::subject_is_query_record(record, subject)
-                        })
-                    },
-                    |_| None,
-                ),
+                (parsed, crate::report::pairwise::FoundRecords::new(&found)),
+                is_query,
+                |_| crate::report::query_anchored::SeqKey::Query,
             )?;
             if aborts {
                 return Err(crate::report::query_anchored::aborted_section(
@@ -1537,7 +2778,7 @@ pub(super) fn refuse_unreportable(
         }
     }
     // The subjects whose description lines the reports of query `q_idx` show, by rank (outfmt 0
-    // to 4; `anchored`: of outfmt 1 to 4 only): the union over the call's pairwise formats of
+    // to 4): the union over the call's pairwise formats of
     // `pairwise::blastp_described_subjects` of the rows that the reports read (sorted by the
     // format's `-sorthits`, none in psiblast and rpsblast; psiblast's round after the first shows
     // the HSPs of its two-part table, `psiblast_round`). Each such line looks its title up again
@@ -1553,13 +2794,10 @@ pub(super) fn refuse_unreportable(
     let listed_parsed = listed_titles
         .as_ref()
         .map_or(&[][..], |titles| titles.parsed.as_slice());
-    let described = |q_idx: usize, anchored: bool| -> Result<Vec<u32>> {
+    let described = |q_idx: usize| -> Result<Vec<u32>> {
         let rows = query_rows(pairwise_hits, rows_of, q_idx)?;
         let mut described: Vec<u32> = Vec::new();
         for &view in &pairwise_views {
-            if anchored && view == crate::report::pairwise::PairwiseView::Pairwise {
-                continue;
-            }
             for s_idx in
                 described_subjects(view, args, &rows, listed_parsed, psi_found_before, q_idx)
             {
@@ -1611,13 +2849,15 @@ pub(super) fn refuse_unreportable(
                         crate::blastinput::query_batch::BatchQueries::Shown(_) => &none,
                     })
                 };
-                check.titles.refuse_display_ids(
-                    hit_lists,
-                    batch.searched.clone(),
-                    batch_scope,
-                    (true, held),
-                    |q_idx| described(q_idx, false),
-                )
+                held_records(held, scoped).try_for_each(|held| {
+                    check.titles.refuse_display_ids(
+                        hit_lists,
+                        batch.searched.clone(),
+                        batch_scope,
+                        (true, &held),
+                        &described,
+                    )
+                })
             })?;
             // A refusal of psiblast's next PSSM alone comes where the round makes that PSSM, after
             // its report (`rounds::RoundOutcome::next`; none where it makes none). In the one
@@ -1655,19 +2895,49 @@ pub(super) fn refuse_unreportable(
     // `lcl|abc`), where NCBI shows the query's title (review 3 of line RG T3a, D1): refused here
     // with the refusals above, before any format is written
     // (`ListedTitles::refuse_display_ids_of_queries`; by its Seq-align id where the reports
-    // resolve it, `ListedTitles::refuse_ids_of_queries`). It runs in the search of all queries, as the
-    // refusal above: before any byte of the call, in a psiblast round after the first after the
-    // earlier rounds' output.
+    // resolve it, `ListedTitles::refuse_ids_of_queries`), except where the pairwise report or
+    // the query-anchored formats (whose description tables are the pairwise report's) show the
+    // line, which write that title or the found query's record
+    // (`ListedTitles::described_records`, `found_records`, line RG item X7-3). It runs in the
+    // search of all queries, as the refusal above: before any byte of the call, in a psiblast
+    // round after the first after the earlier rounds' output.
     if let (false, Some(titles), Some(scopes)) = (
         pairwise_views.is_empty(),
         listed_titles.as_ref(),
         reports.query_scopes,
     ) {
-        titles.refuse_display_ids_of_queries(hit_lists, scopes, held, |q_idx| {
-            described(q_idx, false)
+        let taxdb_found = database.is_some_and(database::BlastpDatabase::taxdb_found);
+        held_records(held, scoped).try_for_each(|held| {
+            titles.refuse_display_ids_of_queries(
+                hit_lists,
+                scopes,
+                (&held, taxdb_found),
+                &described,
+            )
         })?;
     }
     Ok(())
+}
+
+/// The holders' records by rank (ascending) that the refusals of display ids read
+/// (`refuse_unreportable`, `ListedTitles::refuse_display_ids`): the call's (`call`), then, for
+/// each record that the reports of some query batches only write (`scoped`, line DBID hlb), the
+/// call's with that one in its subject's place. So every record that some report writes is checked
+/// against the ids of every query, those of the batches that write it among them (LOSAT refuses
+/// where any matches); nothing more where the call's reports are of one query batch.
+pub(super) fn held_records<'h>(
+    call: &'h [(usize, crate::report::shown_bioseq::ShownBioseq)],
+    scoped: &'h [(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
+) -> impl Iterator<Item = std::borrow::Cow<'h, [(usize, crate::report::shown_bioseq::ShownBioseq)]>> + 'h
+{
+    std::iter::once(std::borrow::Cow::Borrowed(call)).chain(scoped.iter().map(
+        |(rank, _, bioseq)| {
+            let mut held = call.to_vec();
+            let at = held.partition_point(|&(held_rank, _)| held_rank < *rank);
+            held.insert(at, (*rank, bioseq.clone()));
+            std::borrow::Cow::Owned(held)
+        },
+    ))
 }
 
 /// The check of line RG item X7 of a database search whose queries are read without
@@ -1779,6 +3049,7 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             shows: false,
             known: 0..0,
             record: &no_record,
+            skipped: &crate::report::query_bioseq::no_skipped,
             protein: true,
             writers: Some(&self.writers),
             taxdb: self.taxdb,
@@ -1933,10 +3204,46 @@ fn recount_of_call(
 #[derive(Default)]
 pub(super) struct HeldLetters {
     /// By rank, ascending: the holder's residues between two sentinels, as the rows read them at
-    /// the subject's ranges, and its length (`EncodedProtein::aa_len`).
+    /// the subject's ranges (up to their end, `holders`), and its length
+    /// (`EncodedProtein::aa_len`, which the reports write).
     held: Vec<(u32, EncodedProtein)>,
-    /// By (call's query, rank), ascending: the found query's residues, as `held`.
+    /// By (call's query, rank), ascending: the found query's residues, as `held`, or those of the
+    /// holder that the reports of that query's batch only write for the subject (a batch holder,
+    /// `batch_pairs`, line DBID hlb).
     found: Vec<((u32, u32), EncodedProtein)>,
+    /// The found queries' and batch holders' records of the pairs of `found` (and the records of
+    /// the subjects whose description lines write a found query's title), ascending: what the
+    /// pairwise reports write in the subjects' places (line RG item X7-3,
+    /// `report::pairwise::FoundRecords`).
+    found_records: Vec<crate::report::pairwise::FoundRecord>,
+    /// The pairs of `found` whose found query is the call's query of the pair itself, ascending:
+    /// its query-anchored section (outfmt 1 to 4) has that one Bioseq on both rows (line RG item
+    /// X7-3, `report::query_bioseq::FoundShown::of_with_own`).
+    own: Vec<(u32, u32)>,
+}
+
+/// Whether the hit list `hit_list` of a query reports a subject that `is_query` takes for that
+/// query's own Bioseq (`refuse_unreportable`'s check of a database search's query-anchored
+/// sections, line RG item X7-3).
+fn reports_own(hit_list: Option<&BlastpHitList>, is_query: impl Fn(u32) -> bool) -> bool {
+    hit_list.is_some_and(|list| {
+        let count = list.hsplist_count.min(list.hsplist_array.len());
+        list.hsplist_array[..count]
+            .iter()
+            .any(|hsp_list| hsp_list.hsps.first().is_some_and(|hsp| is_query(hsp.s_idx)))
+    })
+}
+
+/// The end (exclusive, 0-based) of the subject's positions that the rows and the recounts read
+/// of `hsp` (`recount_shown_identities`, `build_pairwise_hits`, the query-anchored rows): its own
+/// end, or that of its edit script (of `length` letters without one) where that reaches further:
+/// a PHI-BLAST HSP's Seq-align may end past its own end (`BlastpHsp::seqalign_ends`).
+pub(super) fn subject_read_end(hsp: &crate::algorithm::blastp::hsp::BlastpHsp) -> usize {
+    let implicit = [crate::common::GapEditOp::Sub(hsp.length as u32)];
+    let ops = hsp.gap_info.as_deref().unwrap_or(&implicit);
+    let read =
+        hsp.s_start.saturating_sub(1) + crate::report::row_letters::RowSide::Subject.residues(ops);
+    hsp.s_start.max(hsp.s_end).max(read)
 }
 
 /// The residues `residues` (NCBIstdaa, `len` of them) of a Bioseq that the rows read in a
@@ -1961,23 +3268,41 @@ fn shown_residues(residues: &[u8], end: usize) -> EncodedProtein {
 }
 
 impl HeldLetters {
-    /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`,
+    /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`
+    /// (deltablast's domain sequences from the domain database, `domain`, and the domain
+    /// sequences without parsed Seq-ids shown for subjects without them, `DomainRecords::ordinals`),
     /// and the found queries' letters of the pairs of `hit_lists` (`found(query, rank)`, the call's
-    /// query, `database::ListedTitles::found_at`; `None` where the scope finds no reported
-    /// subject, so that other calls pay one test), with the HSPs of those subjects in `hit_lists`
+    /// query, with whether that query is the call's query itself,
+    /// `database::ListedTitles::found_at`; `None` where the scope finds no reported subject, so
+    /// that other calls pay one test; `described`: the records of the subjects whose
+    /// description lines write a found query's title, `database::ListedTitles::described_records`,
+    /// which join the found queries' records), with the HSPs of those subjects in `hit_lists`
     /// (in the records' coordinates; `query_offsets`: the starts of the queries' `-query_loc`
     /// intervals) counted again on them (`recount_shown_identities`, with the rows' matrix,
     /// `ResolvedBlastpArgs::shown_matrix`; the queries `query_records` of the run `args` and the
     /// subjects' letters `subjects` as the reports read them), and those of PHI-BLAST's occurrence
     /// lists, which its reports read (`phi`: `PhiCall::occurrences_mut`), after the checks of the
-    /// reports and before any of their rows.
+    /// reports and before any of their rows. The holders' records that the reports of some query
+    /// batches only write (`scoped`: `ReportedPrefetch::scoped_records`, with the call's queries
+    /// of a scope, `HitLoads::scope_reports`) join the found queries' by the pair of each query of
+    /// those batches and the subject's rank, with their letters (`batch_pairs`, line DBID hlb).
+    #[allow(clippy::type_complexity)]
     pub(super) fn recounted<'f, F>(
-        (shown_records, found): (
+        (shown_records, scoped, found, described): (
             &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+            (
+                &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
+                &dyn Fn(u32) -> std::ops::Range<usize>,
+            ),
             Option<&F>,
+            Vec<crate::report::pairwise::FoundRecord>,
         ),
         query_offsets: &crate::blastinput::seq_range::Placements,
-        database: Option<&database::BlastpDatabase>,
+        (database, domain, next): (
+            Option<&database::BlastpDatabase>,
+            Option<&DomainRecords>,
+            Option<&database::BlastpDatabase>,
+        ),
         (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
         phi: Option<&mut super::phi_hooks::PhiCall>,
         (query_records, args, subjects): (
@@ -1987,57 +3312,63 @@ impl HeldLetters {
         ),
     ) -> Result<Self>
     where
-        F: Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
+        F: Fn(usize, usize) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
     {
         let program = args.app.name();
-        let found = found.map_or_else(Vec::new, |found| Self::found_pairs(hit_lists, found));
-        let database = database.filter(|_| !shown_records.is_empty());
+        let (mut found, mut found_records, own) = found.map_or_else(Default::default, |found| {
+            Self::found_pairs(hit_lists, found, args.show_gis)
+        });
+        if !described.is_empty() {
+            // A subject found by its Seq-align id writes the found query's record (stable sort:
+            // the found pair comes first and stays).
+            found_records.extend(described);
+            found_records.sort_by_key(|&(pair, _)| pair);
+            found_records.dedup_by_key(|&mut (pair, _)| pair);
+        }
+        // The domain sequences without parsed Seq-ids shown for subjects without them
+        // (`DomainRecords::ordinals`), which are not holders' records.
+        let ordinals = domain.map_or(&[][..], DomainRecords::ordinals);
+        let database = database
+            .filter(|_| !shown_records.is_empty() || !ordinals.is_empty() || !scoped.0.is_empty());
+        if let (false, Some(database)) = (scoped.0.is_empty(), database) {
+            let pairs = Self::batch_pairs(hit_lists, scoped, |rank, ordinal, end| {
+                Self::read_holder((database, domain, next), (rank, ordinal, end), program)
+            })?;
+            Self::join_batch_pairs((&mut found, &mut found_records), pairs);
+        }
         if database.is_none() && found.is_empty() {
-            return Ok(Self::default());
+            return Ok(Self {
+                found_records,
+                own,
+                ..Self::default()
+            });
         }
-        let mut held: Vec<(u32, EncodedProtein)> = Vec::new();
-        for (database, (rank, bioseq)) in database
-            .into_iter()
-            .flat_map(|database| shown_records.iter().map(move |shown| (database, shown)))
-        {
-            let block = database
-                .seqdb()
-                .x_read_sequence_pooled(bioseq.ordinal())
-                .map_err(|error| {
-                    crate::algorithm::common::database::database_error(error, program)
-                })?;
-            let residues = block.protein(0);
-            held.push((
-                *rank as u32,
-                EncodedProtein {
-                    aa_seq: residues.to_vec(),
-                    aa_len: residues.len(),
-                },
-            ));
-        }
-        held.sort_unstable_by_key(|&(rank, _)| rank);
-        // The end (exclusive, 0-based) of each such subject's aligned range, to which the rows read
-        // its holder's letters.
-        let mut ends = vec![0usize; held.len()];
-        for hit_list in hit_lists.iter().flatten() {
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            for hsp in hit_list.hsplist_array[..count]
-                .iter()
-                .flat_map(|list| &list.hsps)
-            {
-                if let Ok(index) = held.binary_search_by_key(&hsp.s_idx, |&(rank, _)| rank) {
-                    ends[index] = ends[index].max(hsp.s_start.max(hsp.s_end));
-                }
-            }
-        }
-        for ((_, holder), end) in held.iter_mut().zip(ends) {
-            *holder = shown_residues(&holder.aa_seq, end);
-        }
-        let held = Self { held, found };
+        let shown: Vec<(usize, u32)> = shown_records
+            .iter()
+            .map(|(rank, bioseq)| (*rank, bioseq.ordinal()))
+            .chain(
+                ordinals
+                    .iter()
+                    .map(|(rank, sequence)| (*rank, sequence.ordinal)),
+            )
+            .collect();
         let is_phi = phi.is_some();
         let (occurrences, phi_shown) = match phi {
             Some(phi) => phi.occurrences_mut(),
             None => (&mut [][..], &[][..]),
+        };
+        let lists = std::iter::once(&*hit_lists).chain(occurrences.iter().map(Vec::as_slice));
+        let held = Self::holders(
+            database.map(|database| (database, domain, next)),
+            &shown,
+            lists,
+            program,
+        )?;
+        let held = Self {
+            held,
+            found,
+            found_records,
+            own,
         };
         let letters = (
             ShownQueries::of_shown(query_records, args, phi_shown),
@@ -2054,6 +3385,167 @@ impl HeldLetters {
         Ok(held)
     }
 
+    /// The holders' letters of the subjects `shown` (rank, ordinal; read from `database`, or the
+    /// domain database's records' from their own, `DomainRecords::database_of`), by rank,
+    /// ascending: each holder's residues between two sentinels up to the end of the subject's
+    /// positions that the rows and the recounts read in `lists` (the call's lists and
+    /// PHI-BLAST's occurrence lists, `subject_read_end`), with the gap residue past the holder's
+    /// end up to there (as `shown_residues` gives them), and the holder's length, in a buffer of
+    /// exactly those bytes (`SeqDb::x_read_protein_head`: none of the pool's, which the reports
+    /// keep for the subjects they show, no copy, and no letter past that end).
+    fn holders<'l>(
+        database: Option<(
+            &database::BlastpDatabase,
+            Option<&DomainRecords>,
+            Option<&database::BlastpDatabase>,
+        )>,
+        shown: &[(usize, u32)],
+        lists: impl Iterator<Item = &'l [Option<BlastpHitList>]>,
+        program: &str,
+    ) -> Result<Vec<(u32, EncodedProtein)>> {
+        let Some((database, domain, next)) = database else {
+            return Ok(Vec::new());
+        };
+        let mut ends: Vec<(u32, usize)> = shown.iter().map(|&(rank, _)| (rank as u32, 0)).collect();
+        ends.sort_unstable_by_key(|&(rank, _)| rank);
+        for hit_list in lists.flatten().flatten() {
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            for hsp in hit_list.hsplist_array[..count]
+                .iter()
+                .flat_map(|list| &list.hsps)
+            {
+                if let Ok(index) = ends.binary_search_by_key(&hsp.s_idx, |&(rank, _)| rank) {
+                    ends[index].1 = ends[index].1.max(subject_read_end(hsp));
+                }
+            }
+        }
+        let mut held = Vec::with_capacity(shown.len());
+        for &(rank, ordinal) in shown {
+            let end = ends
+                .binary_search_by_key(&(rank as u32), |&(rank, _)| rank)
+                .map_or(0, |index| ends[index].1);
+            held.push((
+                rank as u32,
+                Self::read_holder((database, domain, next), (rank, ordinal, end), program)?,
+            ));
+        }
+        held.sort_unstable_by_key(|&(rank, _)| rank);
+        Ok(held)
+    }
+
+    /// The residues of the holder `ordinal` of the subject of rank `rank` (read from `database`,
+    /// or a domain sequence's from its own, `DomainRecords::database_of`) between two sentinels
+    /// up to `end` (`holders`), and its length.
+    fn read_holder(
+        (database, domain, next): (
+            &database::BlastpDatabase,
+            Option<&DomainRecords>,
+            Option<&database::BlastpDatabase>,
+        ),
+        (rank, ordinal, end): (usize, u32, usize),
+        program: &str,
+    ) -> Result<EncodedProtein> {
+        let (mut aa_seq, aa_len) = DomainRecords::database_of(domain, rank, (database, next))
+            .seqdb()
+            .x_read_protein_head(ordinal, end, (super::STORED_GAP, end))
+            .map_err(|error| crate::algorithm::common::database::database_error(error, program))?;
+        // The gap residue past the holder's end up to `end`, then the closing sentinel: both are
+        // `STORED_GAP`, the sentinel byte the read gave.
+        aa_seq.resize(end + 2, super::STORED_GAP);
+        Ok(EncodedProtein { aa_seq, aa_len })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The holders' letters and records that the reports of some query batches only write for
+    /// subjects (`scoped`: by rank, each record with the scopes of those batches;
+    /// `scope_reports`: the call's queries of a scope, `HitLoads::scope_reports`), by the pair of
+    /// each query of those batches whose list reports the subject and its rank, ascending: NCBI's
+    /// formatter empties its scope after each query batch, so the batches that load the holder
+    /// for the subject's Seq-align id write its Bioseq (line DBID hlb). The letters are read by
+    /// `read` (the rank, the holder's ordinal and the end of the positions that the rows read of
+    /// the pair's HSPs, `subject_read_end`), as `holders` reads them; the record is the one that
+    /// `ListedTitles::show_holders` puts in a subject's place for every batch.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn batch_pairs(
+        hit_lists: &[Option<BlastpHitList>],
+        (scoped, scope_reports): (
+            &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
+            &dyn Fn(u32) -> std::ops::Range<usize>,
+        ),
+        mut read: impl FnMut(usize, u32, usize) -> Result<EncodedProtein>,
+    ) -> Result<(
+        Vec<((u32, u32), EncodedProtein)>,
+        Vec<crate::report::pairwise::FoundRecord>,
+    )> {
+        let mut pairs = Vec::new();
+        for (rank, scopes, bioseq) in scoped {
+            for query in scopes.iter().flat_map(|&scope| scope_reports(scope)) {
+                let Some(Some(hit_list)) = hit_lists.get(query) else {
+                    continue;
+                };
+                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                let Some(hsp_list) = hit_list.hsplist_array[..count].iter().find(|hsp_list| {
+                    hsp_list
+                        .hsps
+                        .first()
+                        .is_some_and(|hsp| hsp.s_idx as usize == *rank)
+                }) else {
+                    continue;
+                };
+                let end = hsp_list
+                    .hsps
+                    .iter()
+                    .map(subject_read_end)
+                    .max()
+                    .unwrap_or(0);
+                pairs.push((
+                    (query as u32, *rank as u32),
+                    read(*rank, bioseq.ordinal(), end)?,
+                    std::sync::Arc::clone(&bioseq.record),
+                ));
+            }
+        }
+        pairs.sort_unstable_by_key(|&(pair, ..)| pair);
+        debug_assert!(pairs.windows(2).all(|two| two[0].0 < two[1].0));
+        Ok(pairs
+            .into_iter()
+            .map(|(pair, letters, record)| ((pair, letters), (pair, record)))
+            .unzip())
+    }
+
+    /// Joins the batch holders' pairs `letters` and `records` (`batch_pairs`) to the found
+    /// queries' (`found`, `found_records`, ascending), read through the same lookups (`subject`,
+    /// `found_records`) and apart from the found queries' own sources (`own`,
+    /// `report::query_bioseq::FoundWriters`, whose refusals are of found queries only). A batch
+    /// holder's record takes the place of a description's record of its pair
+    /// (`ListedTitles::described_records`, which leaves out the ranks of the call's holders, whose
+    /// description lines are the holders'); a found query's pair is never one
+    /// (`database::ListedTitles::keep_shown` refuses a holder in a batch that finds the subject
+    /// as a query).
+    #[allow(clippy::type_complexity)]
+    pub(super) fn join_batch_pairs(
+        (found, found_records): (
+            &mut Vec<((u32, u32), EncodedProtein)>,
+            &mut Vec<crate::report::pairwise::FoundRecord>,
+        ),
+        (letters, records): (
+            Vec<((u32, u32), EncodedProtein)>,
+            Vec<crate::report::pairwise::FoundRecord>,
+        ),
+    ) {
+        let batch_pair = |pair: &(u32, u32)| {
+            records
+                .binary_search_by_key(pair, |&(record_pair, _)| record_pair)
+                .is_ok()
+        };
+        debug_assert!(!found.iter().any(|(pair, _)| batch_pair(pair)));
+        found_records.retain(|(pair, _)| !batch_pair(pair));
+        found.extend(letters);
+        found.sort_unstable_by_key(|&(pair, _)| pair);
+        found_records.extend(records);
+        found_records.sort_unstable_by_key(|&(pair, _)| pair);
+    }
+
     /// The holders' letters `held` (by rank, ascending: the residues between two sentinels, as
     /// `encode_protein_sequence` gives them, and the length) as `recounted` keeps them: the unit
     /// tests of the recount.
@@ -2061,45 +3553,138 @@ impl HeldLetters {
     pub(super) fn of_holders(held: Vec<(u32, EncodedProtein)>) -> Self {
         Self {
             held,
-            found: Vec::new(),
+            ..Self::default()
         }
     }
 
+    /// The HSP lists of the hits `hit_list` of the call's query `query` whose subject's Bioseq
+    /// the scope of that query finds as a query (`found(query, rank)`,
+    /// `database::ListedTitles::found_at`), with the subject's rank, that Bioseq and whether it is
+    /// the query's own: the one producer of the found pairs that the reports read
+    /// (`found_pairs`) and that the models of the query-anchored section asked before them read
+    /// (`found_section_records`).
+    #[allow(clippy::type_complexity)]
+    fn found_hits<'h, 'f: 'h>(
+        query: usize,
+        hit_list: &'h BlastpHitList,
+        found: &'h dyn Fn(
+            usize,
+            usize,
+        ) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
+    ) -> impl Iterator<
+        Item = (
+            &'h crate::algorithm::blastp::hsp::BlastpHspList,
+            usize,
+            &'f crate::report::shown_bioseq::FoundBioseq,
+            bool,
+        ),
+    > + 'h {
+        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        hit_list.hsplist_array[..count]
+            .iter()
+            .filter_map(move |hsp_list| {
+                let rank = hsp_list.hsps.first()?.s_idx as usize;
+                let (bioseq, own) = found(query, rank)?;
+                Some((hsp_list, rank, bioseq, own))
+            })
+    }
+
+    /// The records that the reports of the call's query `query` (its hits `hit_list`) write in
+    /// the places of the subjects whose Bioseq that query's scope finds as a query (`found`;
+    /// `found_hits` and `pairwise::found_record`, as `found_pairs` makes them), by (query, subject
+    /// index), ascending: the records that the query-anchored section's writer reads there
+    /// (`HeldLetters::found_records`, `pairwise::FoundRecords::parsed_of`), for the models of that
+    /// section asked before the reports (`pairwise::blastp_section_aborts`,
+    /// `blastp_section_frees`), which skip a subject whose Bioseq NCBI's scope does not get by
+    /// the record in its place. Empty where the scope finds no reported subject (`found` `None`).
+    /// The writer's other records in a subject's place keep the subject's own answer there: a
+    /// found query's title (`ListedTitles::described_records`, `ParsedSubject::set_described_as`
+    /// on the subject's record) and a holder's that a scoped batch writes for a subject whose
+    /// Bioseq NCBI's scope gets (`ReportedPrefetch::scoped_records`).
+    #[allow(clippy::type_complexity)]
+    pub(super) fn found_section_records<'f>(
+        query: usize,
+        hit_list: Option<&BlastpHitList>,
+        found: Option<
+            &dyn Fn(usize, usize) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
+        >,
+        show_gis: bool,
+    ) -> Vec<crate::report::pairwise::FoundRecord> {
+        let (Some(hit_list), Some(found)) = (hit_list, found) else {
+            return Vec::new();
+        };
+        let mut records: Vec<_> = Self::found_hits(query, hit_list, found)
+            .map(|(_, rank, bioseq, _)| {
+                (
+                    (query as u32, rank as u32),
+                    crate::report::pairwise::found_record(bioseq, show_gis),
+                )
+            })
+            .collect();
+        records.sort_unstable_by_key(|&(pair, _)| pair);
+        records.dedup_by_key(|&mut (pair, _)| pair);
+        records
+    }
+
     /// The found queries' residues of the pairs of `hit_lists` whose subject the scope finds as
-    /// a query (`found(query, rank)`), by (query, rank), each to the end of the pair's HSPs
-    /// (`shown_residues`): the Bioseq's letters in NCBIstdaa as the formatter's `CSeqVector`
-    /// reads them (upper case, O stays O, `psiblast::pssm::ncbistdaa_letters`).
+    /// a query (`found(query, rank)`), by (query, rank), each to the end of the positions that the
+    /// rows read of the pair's HSPs (`subject_read_end`, `shown_residues`): the Bioseq's letters
+    /// in NCBIstdaa as the formatter's `CSeqVector` reads them (upper case, O stays O,
+    /// `psiblast::pssm::ncbistdaa_letters`); and their records (`FoundBioseq::record`) in the same
+    /// order, as the pairwise report of a run with or without `-show_gis` shows them
+    /// (`ParsedSubject::showing_gis`: with it NCBI writes no space after a description id that is
+    /// not a GI, line RG item X7-3); and the pairs whose found query is the pair's query itself
+    /// (`HeldLetters::found_is_query`).
+    #[allow(clippy::type_complexity)]
     fn found_pairs<'f>(
         hit_lists: &[Option<BlastpHitList>],
-        found: &dyn Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
-    ) -> Vec<((u32, u32), EncodedProtein)> {
+        found: &dyn Fn(
+            usize,
+            usize,
+        ) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
+        show_gis: bool,
+    ) -> (
+        Vec<((u32, u32), EncodedProtein)>,
+        Vec<crate::report::pairwise::FoundRecord>,
+        Vec<(u32, u32)>,
+    ) {
         let mut pairs = Vec::new();
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            for hsp_list in &hit_list.hsplist_array[..count] {
-                let Some(rank) = hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize) else {
-                    continue;
-                };
-                let Some(bioseq) = found(query, rank) else {
-                    continue;
-                };
+            for (hsp_list, rank, bioseq, own) in Self::found_hits(query, hit_list, found) {
                 let end = hsp_list
                     .hsps
                     .iter()
-                    .map(|hsp| hsp.s_start.max(hsp.s_end))
+                    .map(subject_read_end)
                     .max()
                     .unwrap_or(0);
                 let residues =
                     crate::algorithm::psiblast::pssm::ncbistdaa_letters(bioseq.letters());
-                pairs.push(((query as u32, rank as u32), shown_residues(&residues, end)));
+                pairs.push((
+                    (query as u32, rank as u32),
+                    (
+                        shown_residues(&residues, end),
+                        crate::report::pairwise::found_record(bioseq, show_gis),
+                        own,
+                    ),
+                ));
             }
         }
         pairs.sort_unstable_by_key(|&(pair, _)| pair);
         pairs.dedup_by_key(|&mut (pair, _)| pair);
-        pairs
+        let mut letters = Vec::with_capacity(pairs.len());
+        let mut records = Vec::with_capacity(pairs.len());
+        let mut own_pairs = Vec::new();
+        for (pair, (residues, record, own)) in pairs {
+            letters.push((pair, residues));
+            records.push((pair, record));
+            if own {
+                own_pairs.push(pair);
+            }
+        }
+        (letters, records, own_pairs)
     }
 
     /// The residues (between two sentinels) and length that the reports of the call's query
@@ -2127,6 +3712,23 @@ impl HeldLetters {
             .binary_search_by_key(&(s_idx as u32), |&(rank, _)| rank)
             .ok()
             .map(|index| &self.held[index].1)
+    }
+
+    /// The found queries' records that the pairwise reports write in their subjects' places
+    /// (`report::pairwise::FoundRecords`; empty where the scope finds no reported subject).
+    pub(super) fn found_records(&self) -> crate::report::pairwise::FoundRecords<'_> {
+        crate::report::pairwise::FoundRecords::new(&self.found_records)
+    }
+
+    /// Whether the query Bioseq that the scope of the call's query `q_idx` finds for the subject
+    /// `s_idx` is that query's own (`found_pairs`): the subject's rows in that query's
+    /// query-anchored section are the query's Bioseq (`query_anchored::Hsps::set_query_bioseq`).
+    pub(super) fn found_is_query(&self, q_idx: usize, s_idx: usize) -> bool {
+        !self.own.is_empty()
+            && self
+                .own
+                .binary_search(&(q_idx as u32, s_idx as u32))
+                .is_ok()
     }
 
     /// Whether the reports read no holder's or found query's letters.
@@ -2236,6 +3838,24 @@ use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::report::{OutputFormat, ReportContext};
 use crate::stats::KarlinParams;
 
+/// The cut that a search makes of its hit lists for its formats `numbers` (one for the formats
+/// that cut, `BlastpApp::search_cuts`; `Uncut` where none does), and whether a format of it reads
+/// the lists before that cut (`ReportSetup::keeps_uncut`).
+pub(super) fn search_cut(
+    app: crate::algorithm::blastp::args::BlastpApp,
+    numbers: impl Iterator<Item = i32>,
+) -> (crate::algorithm::blastp::args::ListCut, bool) {
+    use crate::algorithm::blastp::args::ListCut;
+    let (mut cut, mut uncut) = (ListCut::Uncut, false);
+    for number in numbers {
+        match app.list_cut(number) {
+            ListCut::Uncut => uncut = true,
+            other => cut = other,
+        }
+    }
+    (cut, uncut && cut != ListCut::Uncut)
+}
+
 /// What the functions from `read_shown_residues` to `report_labels` read of `run_call`: each
 /// field is `run_call`'s value of the same name, by reference where it is not `Copy`
 /// (`requested_formats` is the requested formats, `run_call`'s `format_plans` after them;
@@ -2252,9 +3872,14 @@ pub(super) struct ReportSetup<'a> {
     pub(super) query_batches: &'a [RangedBatch],
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) requested_formats: &'a [BlastpReport],
-    /// How the formatters cut the hit lists: the first format's (`BlastpApp::list_cut`; the
-    /// library searches formats of other cuts apart, `api::run::search_groups`).
+    /// How the formatters cut the hit lists: that of the formats that cut them, one for the
+    /// search (`BlastpApp::search_cuts`; the library searches formats of other cuts apart,
+    /// `api::run::search_groups`), `Uncut` where none does.
     pub(super) list_cut: crate::algorithm::blastp::args::ListCut,
+    /// Whether a format of the search reads the lists before that cut (the archive after
+    /// formats that cut a copy of them after the round's PSSM, LOSAT_X_PSIARCH): `report_values`
+    /// keeps them (`ReportValues::uncut`).
+    pub(super) keeps_uncut: bool,
     pub(super) contexts: &'a [QueryContext],
     pub(super) gapped_params: &'a KarlinParams,
     pub(super) subject_source: BlastpSubjectSource<'a>,
@@ -2295,11 +3920,12 @@ pub(super) fn read_shown_residues(
 ) -> Result<()> {
     // The residues that the reports read, read from the
     // database again after the redo (`ListedSubjects::x_read_shown`): every listed subject's for
-    // the records; where every report is tabular rows of the default fields or Seq-aligns, which
-    // read the letters only to recount the HSPs whose query or subject has an O, those of the
-    // subjects with an O and of the HSPs whose query has one; every final subject's otherwise.
-    // PHI-BLAST's archive is its round's outfmt 0 report (`BlastpReport::read_as`), which renders
-    // the alignments.
+    // the records; where every report is Seq-aligns or tabular rows that show no alignment
+    // letters (the default fields, or a field list without the fields of the rows,
+    // `tabular::needs_rows`), which read the letters only to recount the HSPs whose query or
+    // subject has an O, those of the subjects with an O and of the HSPs whose query has one; every
+    // final subject's otherwise. PHI-BLAST's archive is its round's outfmt 0 report
+    // (`BlastpReport::read_as`), which renders the alignments.
     if let (Some(listed), Some(database)) = (listed_subjects.as_mut(), database) {
         let residues = if !x_listed_lean {
             database::XShownResidues::Listed
@@ -2307,16 +3933,9 @@ pub(super) fn read_shown_residues(
             && args.psi_pssm.is_none()
             && args.rps_search.is_none()
             && reports.psi_round.is_none()
-            && requested_formats.iter().all(|outfmt| {
-                matches!(
-                    outfmt.read_as(phi.is_some()),
-                    BlastpReport::Seqalign(_)
-                        | BlastpReport::Archive
-                        | BlastpReport::Text(
-                            OutputFormat::Tabular | OutputFormat::TabularWithComments
-                        )
-                )
-            })
+            && requested_formats
+                .iter()
+                .all(|outfmt| recounts_letters_only(outfmt.read_as(phi.is_some()), args.app))
         {
             database::XShownResidues::WithO
         } else {
@@ -2334,6 +3953,31 @@ pub(super) fn read_shown_residues(
         listed.x_read_shown(database, hit_lists, residues, &query_recounted)?;
     }
     Ok(())
+}
+
+/// Whether `report` (as its writer reads the subjects, `BlastpReport::read_as`) of `app` reads the
+/// letters of a database's subjects only to recount the HSPs whose query or subject has an O or a
+/// gap character (`recount_shown_identities`, `XShownResidues::WithO`): the Seq-aligns, the
+/// archive, and the tabular reports that show no alignment letters, those of the default fields
+/// and those of a field list without the fields of the rows (`tabular::needs_rows`: `qseq`,
+/// `sseq`, `btop`, `positive`, `ppos`, and rpsblast's identities). The other reports render the
+/// alignments.
+pub(super) fn recounts_letters_only(
+    report: BlastpReport,
+    app: crate::algorithm::blastp::args::BlastpApp,
+) -> bool {
+    match report {
+        BlastpReport::Seqalign(_)
+        | BlastpReport::Archive
+        | BlastpReport::Text(OutputFormat::Tabular | OutputFormat::TabularWithComments) => true,
+        BlastpReport::CustomTabular(spec) => {
+            !crate::algorithm::blastp::tabular::needs_rows(spec.needs().rows, spec, app)
+        }
+        BlastpReport::Pairwise(_)
+        | BlastpReport::Text(_)
+        | BlastpReport::Xml
+        | BlastpReport::Xml2(_) => false,
+    }
 }
 
 /// NCBI's read of `PRE_FETCH_SEQS_LIMIT` before the first batch's reports
@@ -2502,7 +4146,338 @@ pub(super) struct ReportValues<'a> {
     pub(super) pssm_making: psi_round::PssmMaking<'a>,
     pub(super) psi_found_before: Option<psi_round::FoundBefore>,
     pub(super) psiblast_hits_found: Option<Vec<usize>>,
+    /// The `-subject` records that NCBI's scope reads for each query, by each format's batches
+    /// (`FormatReads`): the batches of `db_subject::refuse_weak_reads` and the records that the
+    /// run's later calls find held (`BlastpReports::record_hits`). `None` where the call reads no
+    /// `-subject` records with parsed ids or the run's reads cannot be refused
+    /// (`BlastpReports::records_reads`): nothing made or moved for each call.
+    pub(super) record_reads: Option<Box<FormatReads>>,
     pub(super) engine_counts: EngineCounts,
+    pub(super) uncut: Option<UncutLists>,
+}
+
+/// The hit lists of a search before the formatters' cut, with their engine counts, kept for the
+/// formats that read them beside formats that cut them (`ReportSetup::keeps_uncut`: the archive,
+/// LOSAT_X_PSIARCH); the steps after `report_values` that change the cut lists change these too
+/// (`shift_and_split_hit_lists`, `HeldLetters::recounted`).
+///
+/// No NCBI counterpart: NCBI's formatters cut a copy of the round's results (`PruneSeqalign`),
+/// whose results the archive writes as they are (`WriteArchive`).
+pub(super) struct UncutLists {
+    pub(super) hit_lists: Vec<Option<BlastpHitList>>,
+    pub(super) engine_counts: EngineCounts,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-776
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-309
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:420-450
+/// The `-subject` records (by subject index) that NCBI's scope reads for each query of a call,
+/// which it holds after the query's batch (`ReportValues::record_reads`), in two parts. Its
+/// loads (`loads`): where the batch prefetches, the records of all of its Seq-aligns before the
+/// formatter's cut (`seq_align_subjects`: `BlastFormatter_PreFetchSequenceData` reads them, as its
+/// count; psiblast's and deltablast's lists longer than `-max_target_seqs`, XML's too, whose cut
+/// comes before the PSSM); where it reads one by one (its prefetch off or failing, or not run for
+/// the format, `BatchPrefetch::loads_one_by_one`), those that the rows of each format's reports
+/// read (`reports`, by the format's rows, the first format's first: the reads that the scope
+/// holds after them), of the lists after the cut, in the Seq-aligns' order
+/// (`ListedTitles::fetched_ranks` of `BlastpReport::report_rows`: none for outfmt 8, 9 and 12 and
+/// a table of fields that read no subject; a library call that writes several formats checks
+/// each format by its own, review 2 of line DBID item s7wk-pscut, S3). Its PSSM's reads (`pssm`): where the call makes a
+/// PSSM (a next round, or `-out_pssm` with `-save_pssm_after_last_round`), the records that the
+/// PSSM, made after the reports, reads by their Seq-align ids, every subject with a Seq-align
+/// below `-inclusion_ethresh`, in their order (`database::pssm_included`), each a lookup that can
+/// find a record held before it weakly (`db_subject::refuse_weak_reads`); in a batch that
+/// prefetches, records that the prefetch loaded, which matter to the archive's check alone (a
+/// later batch's PSSM after the run's first archive, `db_subject::refuse_archive_reads`, line
+/// DBID item VUB: z.ps.sp.VU.B.pm); whether that PSSM reaches a file (`pssm_filed`). Probes of
+/// line DBID item s7wk-pscut (`blastdb-ids-20261021/R/ad70/pscut/i1/probe/`): pscut, pscutx (the prefetch loads a record
+/// beyond the cut, which a later batch that reads one by one finds), psi2off (the PSSM of such a
+/// batch reads one), psw2 (the PSSM takes a weakly found record's letters); review 1
+/// (`R/ad71/pscutrv1/work/p/`): p1 (a record that the PSSM alone reads comes after the reports'),
+/// ge8, pw2f (outfmt 8 and a table of fields that read no subject: the PSSM reads alone). Empty
+/// where the subjects are no `-subject` records with parsed ids.
+#[derive(Debug, Default)]
+pub(super) struct RecordReads {
+    loads: Vec<Vec<usize>>,
+    reports: Vec<(crate::report::tabular::SubjectFetch, Vec<Vec<usize>>)>,
+    pssm: Vec<Vec<usize>>,
+    /// Whether the PSSM of `pssm` reaches a file (`-out_pssm`, `-out_ascii_pssm`): the last
+    /// round's (`-save_pssm_after_last_round`), or the next round's, which NCBI writes at the top
+    /// of that round (`SavePssmToFile`), before the round's archive ends a run of `-subject`
+    /// (exit 3, `Empty reference for CSearchDatabase`). Without a file the PSSM reaches only the
+    /// next round's search, whose archive NCBI does not write: the archive's check leaves its reads
+    /// out (`pssm_reads`).
+    pssm_filed: bool,
+}
+
+/// Pushes the records `subjects` onto `reads`, each once where it follows itself (a subject's
+/// HSPs follow each other in its list).
+fn push_subjects(reads: &mut Vec<usize>, subjects: impl IntoIterator<Item = usize>) {
+    for subject in subjects {
+        if reads.last() != Some(&subject) {
+            reads.push(subject);
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
+/// The subjects of the Seq-aligns of `hit_list`, each once, in their order: those that a batch's
+/// prefetch loads (`BlastFormatter_PreFetchSequenceData`), psiblast's before its formatter's cut.
+/// The one producer of them, of a database's subjects (`ReportValues::psiblast_prefetched`) and
+/// of the `-subject` records (`RecordReads`).
+fn seq_align_subjects(hit_list: &Option<BlastpHitList>) -> Vec<usize> {
+    let mut subjects = Vec::new();
+    push_subjects(
+        &mut subjects,
+        database::ListedTitles::reported_ranks(std::slice::from_ref(hit_list)),
+    );
+    subjects
+}
+
+impl RecordReads {
+    /// The loads of the prefetch of each query's batch, of `hit_lists` before the formatter's
+    /// cut; none yet for a query whose batch reads one by one (`one_by_one`).
+    pub(super) fn prefetched(
+        hit_lists: &[Option<BlastpHitList>],
+        one_by_one: impl Fn(usize) -> bool,
+    ) -> Self {
+        RecordReads {
+            loads: (0..hit_lists.len())
+                .map(|query| {
+                    if one_by_one(query) {
+                        Vec::new()
+                    } else {
+                        seq_align_subjects(&hit_lists[query])
+                    }
+                })
+                .collect(),
+            reports: Vec::new(),
+            pssm: Vec::new(),
+            pssm_filed: false,
+        }
+    }
+
+    /// Adds the reads of a PSSM made from `hit_lists` (as the PSSM takes them) for each query, its
+    /// batch's prefetch on or off: its subjects with a Seq-align below `inclusion_ethresh`, in
+    /// their order; `filed`: whether the PSSM reaches a file (`pssm_filed`).
+    pub(super) fn add_pssm_reads(
+        &mut self,
+        hit_lists: &[Option<BlastpHitList>],
+        (inclusion_ethresh, filed): (f64, bool),
+    ) {
+        self.pssm_filed = filed;
+        self.pssm = (0..self.loads.len())
+            .map(|query| match hit_lists[query].as_ref() {
+                Some(hit_list) => database::pssm_included(hit_list, inclusion_ethresh)
+                    .map(|(_, hsp_list)| hsp_list.oid as usize)
+                    .collect(),
+                None => Vec::new(),
+            })
+            .collect();
+    }
+
+    /// Adds the reads of the reports of each query whose batch reads one by one, of `hit_lists`
+    /// after the formatter's cut, by each of the rows `rows` that the call's formats read the
+    /// subjects by (the first format's first), each once.
+    pub(super) fn add_report_reads(
+        &mut self,
+        hit_lists: &[Option<BlastpHitList>],
+        one_by_one: impl Fn(usize) -> bool,
+        rows: impl IntoIterator<Item = crate::report::tabular::SubjectFetch>,
+    ) {
+        for rows in rows {
+            if self.reports.iter().any(|(added, _)| *added == rows) {
+                continue;
+            }
+            let reads = (0..self.loads.len())
+                .map(|query| {
+                    let mut reads = Vec::new();
+                    if one_by_one(query) {
+                        push_subjects(
+                            &mut reads,
+                            database::ListedTitles::fetched_ranks(
+                                std::slice::from_ref(&hit_lists[query]),
+                                rows,
+                            ),
+                        );
+                    }
+                    reads
+                })
+                .collect();
+            self.reports.push((rows, reads));
+        }
+    }
+
+    /// The loads of the queries `queries` (a query batch) for a format whose reports read the
+    /// subjects by the rows `rows` (`None`: the first format's): its prefetch's or, where it
+    /// reads one by one, its reports' reads in their order.
+    pub(super) fn format_loads(
+        &self,
+        queries: Range<usize>,
+        rows: Option<crate::report::tabular::SubjectFetch>,
+    ) -> impl Iterator<Item = usize> + '_ {
+        let reports = match rows {
+            Some(rows) => self.reports.iter().find(|(added, _)| *added == rows),
+            None => self.reports.first(),
+        };
+        self.loads
+            .get(queries.clone())
+            .into_iter()
+            .chain(reports.and_then(|(_, reads)| reads.get(queries)))
+            .flatten()
+            .flatten()
+            .copied()
+    }
+
+    /// The reads by the run's subject indices, where the call's subject 0 is the run's
+    /// `first_subject`: a call of deltablast's round 1 of a later subject, whose subject set is that
+    /// one record (`DeltaResult::first_subject`; line DBID item s7wk-dl). Every other call's
+    /// subject 0 is the run's (`first_subject` 0: nothing to renumber).
+    pub(super) fn numbered_from(mut self, first_subject: usize) -> Self {
+        if first_subject > 0 {
+            let reports = self.reports.iter_mut().flat_map(|(_, reads)| reads);
+            for subject in self
+                .loads
+                .iter_mut()
+                .chain(reports)
+                .chain(&mut self.pssm)
+                .flatten()
+            {
+                *subject += first_subject;
+            }
+        }
+        self
+    }
+
+    /// The PSSM's reads of the queries `queries` (a query batch), in their order; for the archive's
+    /// check (`archive`), none where the PSSM reaches no file (`pssm_filed`).
+    pub(super) fn pssm_reads(
+        &self,
+        queries: Range<usize>,
+        archive: bool,
+    ) -> impl Iterator<Item = usize> + '_ {
+        self.pssm
+            .get(queries)
+            .filter(|_| !archive || self.pssm_filed)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .copied()
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// The `-subject` records that NCBI's scope reads for each query of a call (`RecordReads`) as
+/// each of the call's formats' own command line's run reads them (a library call that writes
+/// several formats, `api::local_blast`): by the batches of the call's prefetch (`first`, those of
+/// the first format, `ReportValues::batch_prefetch`), or, for a later format whose prefetch reads
+/// nothing where the first's reads or the reverse (`PrefetchFormat::batches_as`: psiblast's
+/// outfmt 8, 9 and 11 below `PRE_FETCH_SEQS_LIMIT=2147483647`), by its own (`other`, the one
+/// other answer of `s_PreFetchSeqs`, `common::database::FormatBatches`, as blastn's, tblastn's and
+/// tblastx's refusals take it). Line DBID item s7wk-pscut, fix round 1d
+/// (`blastdb-ids-20261021/R/ad74/s7dl/fix1d3/p/`, lib.*.pd.f6f8): psiblast's outfmt 8 after
+/// outfmt 6 with `-num_iterations 2` was checked by outfmt 6's prefetch and written, where its
+/// own run's PSSM reads the records one by one and takes one for the other.
+#[derive(Debug, Default)]
+pub(super) struct FormatReads {
+    first: RecordReads,
+    /// The reads by the other answer's batches (`batches`).
+    other: Option<RecordReads>,
+    /// The batches of each format (`common::database::FormatBatches`).
+    batches: crate::algorithm::common::database::FormatBatches,
+}
+
+// Its steps are out of line (`#[inline(never)]`): a call makes the reads only where its run's
+// reads can be refused (`BlastpReports::records_reads`), and `report_values`, which every call
+// runs, keeps none of their code (line DBID s7dl, the Owner's P4 kind K2 of 2026-12-06).
+impl FormatReads {
+    /// The loads of the prefetch of each query's batch of `hit_lists` before the formatter's cut
+    /// (`RecordReads::prefetched`), by the call's batches `call` and, where a later format of the
+    /// prefetch formats `formats` (the call's, in order) answers otherwise at the limit `limit`,
+    /// by the batches that `batches_of` makes for that format.
+    #[inline(never)]
+    pub(super) fn of(
+        hit_lists: &[Option<BlastpHitList>],
+        call: &BatchPrefetch,
+        formats: impl Iterator<Item = crate::algorithm::common::database::PrefetchFormat>,
+        limit: Option<i32>,
+        batches_of: impl Fn(crate::algorithm::common::database::PrefetchFormat) -> BatchPrefetch,
+    ) -> Self {
+        let formats: Vec<_> = formats.collect();
+        let batches =
+            crate::algorithm::common::database::FormatBatches::of(&formats, limit, batches_of);
+        let other = batches.other().map(|batches| {
+            RecordReads::prefetched(hit_lists, |query| batches.loads_one_by_one(query))
+        });
+        FormatReads {
+            first: RecordReads::prefetched(hit_lists, |query| call.loads_one_by_one(query)),
+            other,
+            batches,
+        }
+    }
+
+    /// Each reads' `RecordReads::add_pssm_reads` (the same reads, whatever the batches).
+    #[inline(never)]
+    pub(super) fn add_pssm_reads(
+        &mut self,
+        hit_lists: &[Option<BlastpHitList>],
+        call: &BatchPrefetch,
+        pssm: (f64, bool),
+    ) {
+        for (_, reads) in self.reads_mut(call) {
+            reads.add_pssm_reads(hit_lists, pssm);
+        }
+    }
+
+    /// Each reads' `RecordReads::add_report_reads` of the rows `rows`, the first's by the call's
+    /// batches `call`.
+    #[inline(never)]
+    pub(super) fn add_report_reads(
+        &mut self,
+        hit_lists: &[Option<BlastpHitList>],
+        call: &BatchPrefetch,
+        rows: impl IntoIterator<Item = crate::report::tabular::SubjectFetch>,
+    ) {
+        let rows: Vec<_> = rows.into_iter().collect();
+        for (batches, reads) in self.reads_mut(call) {
+            reads.add_report_reads(
+                hit_lists,
+                |query| batches.loads_one_by_one(query),
+                rows.iter().copied(),
+            );
+        }
+    }
+
+    fn reads_mut<'a>(
+        &'a mut self,
+        call: &'a BatchPrefetch,
+    ) -> impl Iterator<Item = (&'a BatchPrefetch, &'a mut RecordReads)> {
+        std::iter::once((call, &mut self.first))
+            .chain(self.batches.other().zip(self.other.as_mut()))
+    }
+
+    /// `RecordReads::numbered_from` of each reads.
+    #[inline(never)]
+    pub(super) fn numbered_from(mut self, first_subject: usize) -> Self {
+        self.first = self.first.numbered_from(first_subject);
+        self.other = self.other.map(|reads| reads.numbered_from(first_subject));
+        self
+    }
+
+    /// The batches and the reads of the call's format `index`: the call's batches `call` and the
+    /// first's reads, or the other's.
+    pub(super) fn format<'a>(
+        &'a self,
+        index: usize,
+        call: &'a BatchPrefetch,
+    ) -> (&'a BatchPrefetch, &'a RecordReads) {
+        match &self.other {
+            Some(reads) if self.batches.by_other(index) => {
+                (self.batches.format(index, call), reads)
+            }
+            _ => (call, &self.first),
+        }
+    }
 }
 
 /// The first format of a call (of `requested_formats`, its reports) as NCBI's prefetch of
@@ -2522,12 +4497,40 @@ pub(super) fn prefetch_format(
     )
 }
 
+/// Which rows of the reports of a call's first format `first` (as its writer reads the subjects,
+/// `BlastpReport::read_as`; `None`: none, whose batches prefetch as `prefetch_format`) read the
+/// subjects' Bioseqs (`BlastpReport::report_rows`): the one answer for the loads of a database's
+/// subjects (`prefetch_reported_subjects`) and the reads of the `-subject` records
+/// (`RecordReads::add_report_reads`).
+fn first_report_rows(
+    first: Option<BlastpReport>,
+    prefetch_format: crate::algorithm::common::database::PrefetchFormat,
+    archive_after_prefetch: bool,
+) -> crate::report::tabular::SubjectFetch {
+    first.map_or(
+        prefetch_format.report_rows(crate::report::tabular::SubjectFetch::Every),
+        |first| first.report_rows(archive_after_prefetch),
+    )
+}
+
+/// Which rows of the reports of a call's format `outfmt` read the subjects' Bioseqs, as its
+/// writer reads them (`BlastpReport::read_as` of `phi`, `BlastpReport::report_rows`): the reads of
+/// the `-subject` records of each format after the first (`RecordReads::add_report_reads`, whose
+/// reads `prefetch_call`'s refusals take by it).
+pub(super) fn format_report_rows(
+    outfmt: BlastpReport,
+    phi: bool,
+    archive_after_prefetch: bool,
+) -> crate::report::tabular::SubjectFetch {
+    outfmt.read_as(phi).report_rows(archive_after_prefetch)
+}
+
 /// What the reports read of the Seq-aligns of the final hit lists, made from them before any
 /// report: the lists in the Seq-aligns' order, whether and how each batch prefetches the
-/// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (staged, `PssmFiles`) and a psiblast
-/// round's outcome, psiblast's cut of the lists to the formatter's (after the prefetch's ranks and
-/// the PSSMs, which read the lists before it), and the identities that the reports show
-/// (`recount_shown_identities`).
+/// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (`PssmFiles`, each saved after its
+/// query's report) and a psiblast round's outcome, psiblast's cut of the lists to the formatter's
+/// (after the prefetch's ranks and the PSSMs, which read the lists before it), and the identities
+/// that the reports show (`recount_shown_identities`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1549-1551
 pub(super) fn report_values<'a>(
@@ -2547,6 +4550,7 @@ pub(super) fn report_values<'a>(
         database,
         requested_formats,
         list_cut,
+        keeps_uncut,
         contexts,
         gapped_params,
         ..
@@ -2625,31 +4629,23 @@ pub(super) fn report_values<'a>(
         }
         _ => Vec::new(),
     };
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678 (cited at
+    // `seq_align_subjects`)
     // NCBI's prefetch reads the subject of every Seq-align of a batch's results, which are
     // psiblast's before its formatter's cut: the subjects of the traceback hit lists, also those
-    // beyond `max_target_seqs` that no report shows. Their ranks, by query, for the prefetch
-    // (`ListedTitles::prefetched_ranks`).
-    let psiblast_prefetched: Option<Vec<Vec<usize>>> =
-        (args.app.prunes_after_traceback() && batches_prefetch).then(|| {
-            hit_lists
-                .iter()
-                .map(|hit_list| {
-                    let mut ranks: Vec<usize> =
-                        database::ListedTitles::reported_ranks(std::slice::from_ref(hit_list))
-                            .collect();
-                    ranks.dedup();
-                    ranks
-                })
-                .collect()
-        });
+    // beyond `max_target_seqs` that no report shows (`seq_align_subjects`). Their ranks, by
+    // query, for the prefetch (`ListedTitles::prefetched_ranks`).
+    let psiblast_prefetched: Option<Vec<Vec<usize>>> = (args.app.prunes_after_traceback()
+        && batches_prefetch)
+        .then(|| hit_lists.iter().map(seq_align_subjects).collect());
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:291-309
     // psiblast's PSSM is made from the Seq-aligns of the round's results, before the
-    // formatter's cut (kept here, `psi_round::PssmMaking`); its files are staged after the call's
-    // walk of the loads (`psiblast_pssms`, `prefetch_reported_subjects`) and written after the
-    // reports (`run_call`'s `output_result`). A refusal between there and the reports
-    // (`refuse_unreportable` in `run_call`) or a report write error drops them: no PSSM file has
-    // changed (`PssmFiles`).
+    // formatter's cut (kept here, `psi_round::PssmMaking`); its files are made after the call's
+    // walk of the loads (`psiblast_pssms`, `prefetch_reported_subjects`), and each query's file is
+    // saved after that query's report, among its posts (`report_call`'s `pssm_posts_after`,
+    // `PssmFiles::take_read_warnings`; psiblast_app.cpp:319-321). A refusal before the reports
+    // (`refuse_unreportable` in `prefetch_call`) leaves every PSSM file as it was; a report write
+    // error ends the run after the files of the queries already reported (`PssmFiles`).
     // Whether each query's batch prefetches (`shared::BatchPrefetch`), by the first format and
     // the Seq-aligns of its results, one for each HSP or, `-ungapped`, for each subject
     // (`blastp_seq_aligns`; psiblast's and rpsblast's before the cut, as `psiblast_hits_found`
@@ -2663,6 +4659,42 @@ pub(super) fn report_values<'a>(
         .iter()
         .map(|batch| batch.searched.clone())
         .collect();
+    // A call of deltablast's round 1 counts its whole batch's
+    // (`BlastpReports::batch_seq_aligns`).
+    let seq_aligns = |span: Range<usize>| {
+        setup.reports.batch_seq_aligns(|| {
+            blastp_seq_aligns(&hit_lists[span.clone()], !args.ungapped)
+                + setup
+                    .unlisted
+                    .get(span)
+                    .map_or(0, |counts| counts.iter().sum())
+        })
+    };
+    // The prefetch reads the subjects of the batch's results before the cut, as the count;
+    // deltablast's one prefetch of a batch fails at another call's too
+    // (`BlastpReports::batch_others`).
+    let fails = |span: Range<usize>| {
+        setup.reports.batch_others.prefetch_fails
+            || listed_titles.as_ref().is_some_and(|titles| {
+                crate::algorithm::common::database::BatchPrefetch::prefetch_fails_among(
+                    database::ListedTitles::reported_ranks(&hit_lists[span])
+                        .map(|rank| titles.parsed_subject(rank)),
+                )
+            })
+    };
+    let batches_of = |format| {
+        crate::algorithm::common::database::BatchPrefetch::at(
+            prefetch_limit,
+            format,
+            hit_lists.len(),
+            0,
+            &batch_ranges,
+            (&seq_aligns, &fails),
+        )
+    };
+    // The call's own batches: an instance of `BatchPrefetch::at` of their own (its closures by
+    // value), whose one caller inlines it as dev's does; `batches_of` (the same closures by
+    // reference) makes only a later format's other answer (`FormatReads::of`).
     let batch_prefetch = crate::algorithm::common::database::BatchPrefetch::at(
         prefetch_limit,
         prefetch_format,
@@ -2670,25 +4702,30 @@ pub(super) fn report_values<'a>(
         0,
         &batch_ranges,
         (
-            |span: Range<usize>| {
-                blastp_seq_aligns(&hit_lists[span.clone()], !args.ungapped)
-                    + setup
-                        .unlisted
-                        .get(span)
-                        .map_or(0, |counts| counts.iter().sum())
-            },
-            // The prefetch reads the subjects of the batch's results before the cut, as the
-            // count.
-            |span: Range<usize>| {
-                listed_titles.as_ref().is_some_and(|titles| {
-                    crate::algorithm::common::database::BatchPrefetch::prefetch_fails_among(
-                        database::ListedTitles::reported_ranks(&hit_lists[span])
-                            .map(|rank| titles.parsed_subject(rank)),
-                    )
-                })
-            },
+            |span: Range<usize>| seq_aligns(span),
+            |span: Range<usize>| fails(span),
         ),
     );
+    // The `-subject` records that NCBI's scope reads for each query, where `-parse_deflines` read
+    // their ids (`prefetch_call`'s `records_parsed`; none otherwise), by the batches of each
+    // format's own run (`FormatReads`): first those that a batch's prefetch loads, before the
+    // formatter's cut (`RecordReads`); those that the reports of a batch that reads one by one
+    // read, by the rows of each format (`first_report_rows`), below. None where the run's reads
+    // cannot be refused (`BlastpReports::records_reads`).
+    let mut record_reads = (args.parse_deflines
+        && listed_titles.is_none()
+        && setup.reports.records_reads())
+    .then(|| {
+        Box::new(FormatReads::of(
+            hit_lists,
+            &batch_prefetch,
+            requested_formats
+                .iter()
+                .map(|outfmt| outfmt.prefetch_format(archive_after_prefetch)),
+            prefetch_limit,
+            batches_of,
+        ))
+    });
     // The numbers of HSPs of psiblast's lists before the formatter's cut (`# N hits found` of
     // outfmt 7), and the cut: here for psiblast's XML report, after the PSSMs otherwise.
     let mut psiblast_hits_found: Option<Vec<usize>> = None;
@@ -2733,8 +4770,15 @@ pub(super) fn report_values<'a>(
             &batch_prefetch,
             args.inclusion_ethresh,
             // The PSSM's own loads look the taxids up whatever the first format
-            // (`prefetch_reported_subjects`'s `pssm_loads`).
-            database.taxdb_found(),
+            // (`prefetch_reported_subjects`'s `pssm_loads`); deltablast's scope with a domain
+            // database's loader asked first (`ListedTitles::domain_shown`).
+            (
+                database.taxdb_found(),
+                args.delta
+                    .as_deref()
+                    .and_then(super::DeltaRun::scope_domain)
+                    .is_some(),
+            ),
             &|query| match psiblast_kept.as_ref() {
                 _ if !prunes_lists => usize::MAX,
                 Some(kept) => kept[query],
@@ -2798,18 +4842,40 @@ pub(super) fn report_values<'a>(
     }
     // Whether this call makes a PSSM: `-out_pssm`'s, or a round's for the next round.
     let pssm_made = args.psi_pssm.is_some() || next_aligns.is_some();
-    let pssm_making = psi_round::PssmMaking {
-        files: psiblast_aligns,
-        next: next_aligns,
-        shown_subjects,
-        listed_ordinals: listed_subjects
-            .as_ref()
-            .map(|listed| listed.ordinals.as_slice()),
-        parsed,
-        made: pssm_made,
-    };
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248
+    // A PSSM reads its subjects from the lists as they stand here (XML's cut, the others' not
+    // yet), after the reports, which read them after the cut. It reaches a file where it is
+    // `-out_pssm`'s (`psi_pssm`) or where the rounds write their PSSMs (the next round's, made
+    // here, at the top of that round).
+    if let (true, Some(record_reads)) = (pssm_made, record_reads.as_mut()) {
+        let filed = args.psi_pssm.is_some()
+            || args
+                .psi_rounds
+                .as_deref()
+                .and_then(crate::algorithm::psiblast::rounds::PsiRoundPlan::file_request)
+                .is_some();
+        record_reads.add_pssm_reads(hit_lists, &batch_prefetch, (args.inclusion_ethresh, filed));
+    }
+    // The lists before the cut, for the formats that read them (the archive beside formats
+    // that cut after the PSSM): as the search of those formats alone keeps them, the cut being
+    // the formatters' (`PruneSeqalign` of a copy).
+    let uncut_lists = (keeps_uncut && !cuts_before_pssm).then(|| hit_lists.to_vec());
     if prunes_lists && !cuts_before_pssm {
         cut_lists(hit_lists);
+    }
+    if let Some(record_reads) = record_reads.as_mut() {
+        record_reads.add_report_reads(
+            hit_lists,
+            &batch_prefetch,
+            std::iter::once(first_report_rows(
+                first_read,
+                prefetch_format,
+                archive_after_prefetch,
+            ))
+            .chain(requested_formats.iter().skip(1).map(|&outfmt| {
+                format_report_rows(outfmt, args.phi.is_some(), archive_after_prefetch)
+            })),
+        );
     }
     // `-db_hard_mask`: the search read `X` over the masks of the database sequences, and the
     // reports count their stored letters (series NP, M4b).
@@ -2822,16 +4888,37 @@ pub(super) fn report_values<'a>(
         // A domain section of deltablast's `-show_domain_hits` counts its positives with the
         // formatter's matrix (deltablast's `-matrix`), not the domain search's.
         || args.shown_matrix() != args.scoring.matrix;
-    let engine_counts = recounted_call_counts(
-        setup.phi.is_some(),
-        hit_lists,
-        (
-            ShownQueries::of(query_records, args, setup.phi),
-            shown_subjects,
-            args.shown_matrix(),
-        ),
-        searched_other_letters,
-    );
+    let recounted = |hit_lists: &mut [Option<BlastpHitList>]| {
+        recounted_call_counts(
+            setup.phi.is_some(),
+            hit_lists,
+            (
+                ShownQueries::of(query_records, args, setup.phi),
+                shown_subjects,
+                args.shown_matrix(),
+            ),
+            searched_other_letters,
+        )
+    };
+    let engine_counts = recounted(hit_lists);
+    let uncut = uncut_lists.map(|mut hit_lists| {
+        let engine_counts = recounted(&mut hit_lists);
+        UncutLists {
+            hit_lists,
+            engine_counts,
+        }
+    });
+    // The reads by the run's subject indices (`DeltaResult::first_subject`).
+    let record_reads = record_reads.map(|mut reads| {
+        let first_subject = setup
+            .reports
+            .delta_result
+            .map_or(0, |result| result.first_subject);
+        // The reads leave their box to be numbered (by value) and go back into it.
+        let record_reads = std::mem::take(&mut *reads);
+        *reads = record_reads.numbered_from(first_subject);
+        reads
+    });
     Ok(ReportValues {
         prefetch_format,
         batches_prefetch,
@@ -2843,10 +4930,23 @@ pub(super) fn report_values<'a>(
         batch_prefetch,
         pssm_reads,
         psiblast_pssms: stopped_pssms,
-        pssm_making,
+        // Made where it is returned: made before the reads above, it held the round's outcome
+        // (`next_aligns`) in a place of its own, copied once more on every call.
+        pssm_making: psi_round::PssmMaking {
+            files: psiblast_aligns,
+            next: next_aligns,
+            shown_subjects,
+            listed_ordinals: listed_subjects
+                .as_ref()
+                .map(|listed| listed.ordinals.as_slice()),
+            parsed,
+            made: pssm_made,
+        },
         psi_found_before,
         psiblast_hits_found,
+        record_reads,
         engine_counts,
+        uncut,
     })
 }
 

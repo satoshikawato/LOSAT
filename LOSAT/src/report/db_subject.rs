@@ -57,15 +57,19 @@ pub struct ParsedSubject {
     /// line of the Bioseq that its second lookup, by the display id, gives (`described_by`; the
     /// target but where a holder's record names another, [`HitLoads::described_line`]).
     described: u32,
-    /// The record of another Bioseq whose title the description line writes, and whether that
-    /// Bioseq is a protein, where its second lookup, by the display id, finds a Bioseq that LOSAT
-    /// holds as a record, not a line of this sequence (`set_described_as`: a query of the request,
-    /// in blast_formatter, whose molecule is not the database's in tblastn and blastx); `None` for
-    /// the lines' own title (`described`). The record is shared with its maker (a found query's
-    /// Bioseq, `report::shown_bioseq::FoundBioseq`), not copied (line RG item X7-3 b-6b P4).
+    /// The record of another Bioseq whose title the description line writes, with that Bioseq's
+    /// molecule ([`ParsedSubject::with_molecule`]), where its second lookup, by the display id,
+    /// finds a Bioseq that LOSAT holds as a record, not a line of this sequence
+    /// (`set_described_as`: a query of the request, in blast_formatter, whose molecule is not the
+    /// database's in tblastn and blastx); `None` for the lines' own title (`described`). The
+    /// record is shared with its maker (a found query's Bioseq, `report::shown_bioseq::FoundBioseq`),
+    /// not copied (line RG item X7-3 b-6b P4), and carries that Bioseq's molecule.
     described_other: Option<std::sync::Arc<ParsedSubject>>,
-    /// Whether the Bioseq of `described_other` is a protein.
-    described_protein: bool,
+    /// Whether this record's Bioseq is a protein where that is not the database's molecule
+    /// ([`ParsedSubject::with_molecule`]: a query's record found in a subject's place or written
+    /// for its description); `None` for a Bioseq of the database's (or `-subject`'s) molecule,
+    /// which the callers pass ([`ParsedSubject::bioseq_protein`]).
+    molecule: Option<bool>,
     /// Whether NCBI's formatters find no Bioseq by the Seq-align id whatever its lookup gives
     /// (`new`, `fetched`).
     unfetchable: bool,
@@ -4989,7 +4993,7 @@ impl ParsedSubject {
             target: target as u32,
             described: target as u32,
             described_other: None,
-            described_protein: false,
+            molecule: None,
             unfetchable,
             resolution: ScopeResolution::default(),
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
@@ -5037,7 +5041,7 @@ impl ParsedSubject {
             target: line as u32,
             described: line as u32,
             described_other: None,
-            described_protein: false,
+            molecule: holder.molecule,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -5072,16 +5076,33 @@ impl ParsedSubject {
         Ok(self)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     /// Sets this record so its description line (outfmt 0 to 4) keeps the id of this sequence and
     /// writes the title of `record`: the Bioseq that the description's second lookup, by the
     /// display id, gives where that is not a Bioseq of this sequence (a query of the request that
     /// has the display id: its title, the id and the heading, `Length=` and rows staying the
-    /// subject's). `protein`: whether that Bioseq is a protein, whose rules `GenerateDefline`
-    /// applies to its title ([`ParsedSubject::description_protein`]).
-    pub fn set_described_as(&mut self, record: std::sync::Arc<ParsedSubject>, protein: bool) {
+    /// subject's). `record` carries that Bioseq's molecule ([`ParsedSubject::with_molecule`]),
+    /// whose rules `GenerateDefline` applies to its title ([`ParsedSubject::description_protein`]).
+    pub fn set_described_as(&mut self, record: std::sync::Arc<ParsedSubject>) {
         self.described_other = Some(record);
-        self.described_protein = protein;
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4075-4093
+    /// This record as a Bioseq whose molecule is `protein` whatever the database's: a query of
+    /// the request written in a subject's place or for its description (`FoundBioseq::of_query`,
+    /// [`ParsedSubject::set_described_as`]), whose title `GenerateDefline` makes by its own
+    /// Bioseq's molecule ([`ParsedSubject::bioseq_protein`]).
+    pub fn with_molecule(mut self, protein: bool) -> Self {
+        self.molecule = Some(protein);
+        self
+    }
+
+    /// Whether this record's Bioseq is a protein: its own molecule where it has one
+    /// ([`ParsedSubject::with_molecule`]), else `protein` (the database's, which the callers pass).
+    /// The one rule by which its title ([`ParsedSubject::bioseq_title`]), its description and
+    /// heading checks read the molecule.
+    pub fn bioseq_protein(&self, protein: bool) -> bool {
+        self.molecule.unwrap_or(protein)
     }
 
     /// Whether the description line writes the title of another Bioseq
@@ -5092,13 +5113,13 @@ impl ParsedSubject {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4075-4093
     /// Whether the Bioseq whose title the description line writes is a protein: that of
-    /// [`ParsedSubject::set_described_as`], else this sequence's (`protein`, the database's).
+    /// [`ParsedSubject::set_described_as`], else this record's own
+    /// ([`ParsedSubject::bioseq_protein`] of `protein`, the database's).
     pub fn description_protein(&self, protein: bool) -> bool {
-        if self.described_other.is_some() {
-            self.described_protein
-        } else {
-            protein
-        }
+        self.described_other
+            .as_deref()
+            .unwrap_or(self)
+            .bioseq_protein(protein)
     }
 
     /// The record whose title the description line writes ([`ParsedSubject::described_by`]): this
@@ -5165,7 +5186,7 @@ impl ParsedSubject {
             target: 0,
             described: 0,
             described_other: None,
-            described_protein: false,
+            molecule: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -5218,7 +5239,7 @@ impl ParsedSubject {
             target: 0,
             described: 0,
             described_other: None,
-            described_protein: false,
+            molecule: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: true,
@@ -6438,8 +6459,10 @@ impl ParsedSubject {
         facts
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:730, 4075-4095
     /// `GenerateDefline` of the subject Bioseq: for the alignment heading
-    /// (`leave_prefix_suffix` false) or the description table (true).
+    /// (`leave_prefix_suffix` false) or the description table (true), by the rules of the
+    /// Bioseq's own molecule ([`ParsedSubject::bioseq_protein`] of `protein`, the database's).
     pub fn bioseq_title(
         &self,
         protein: bool,
@@ -6449,7 +6472,12 @@ impl ParsedSubject {
             return titles.get(leave_prefix_suffix);
         }
         let title = self.target().title.as_deref().unwrap_or_default();
-        generate_bioseq_defline(title, protein, leave_prefix_suffix, &self.bioseq_facts())
+        generate_bioseq_defline(
+            title,
+            self.bioseq_protein(protein),
+            leave_prefix_suffix,
+            &self.bioseq_facts(),
+        )
     }
 
     /// Whether the subject Bioseq has a source: some definition line has a positive taxid
@@ -6630,7 +6658,8 @@ impl ParsedSubject {
             return Ok(None);
         };
         // A nucleotide title stops at the end of the string (approved exception 2 of
-        // PD-LOSAT-NCBI-DEFECTS for BLASTN, TBLASTN and TBLASTX).
+        // PD-LOSAT-NCBI-DEFECTS for BLASTN, TBLASTN and TBLASTX). `protein` is the database's, or
+        // a found query's own molecule, which `shown_bioseq::FoundBioseq`'s makers pass.
         if protein && defline.reads_past_end {
             return Err(concat!(
                 "a title ",
@@ -7178,6 +7207,18 @@ impl ParsedSubject {
             label::content(&self.alignment_id, false, &mut id);
             id
         })
+    }
+
+    /// This record with `id` as the Seq-id text of the Seq-align id (`skipped_id`): a query's
+    /// record written in the place of a subject that NCBI's scope finds as that query
+    /// (`report::pairwise::found_record`) keeps the subject's Seq-align id, which the line in
+    /// place of each alignment names (`GetSeqIdString` of the alignment's id, not of the Bioseq
+    /// that the scope finds; showalign.cpp:1976-1981, quoted at `heading_skipped_id`).
+    pub(crate) fn with_skipped_id(self, id: Vec<u8>) -> Self {
+        Self {
+            skipped_id: std::sync::OnceLock::from(id),
+            ..self
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407

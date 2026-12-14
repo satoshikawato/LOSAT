@@ -225,6 +225,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         &queries,
         &subjects,
         SubjectLetters::Records(&subjects),
+        Default::default(),
         &[super::super::blast_engine::TblastxQueryStats::default()],
         &code,
         &code,

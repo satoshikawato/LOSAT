@@ -1,0 +1,83 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= pir||KCPIR7 q weak_pir pos1
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+pir||KCPIR7 q weak_pir pos1                                           329     4e-94  1
+
+
+
+For reading frame +1 of query sequence:
+
+KCPIR7  1    FNSIECYHAEHKRKVCMTQLIIMTTGKWREHMTAFEDHPWSFWGLCCEKVQGIPPTEREH  180
+
+KCPIR7  181  WHQIDLCSAMVADCYYVWDNVNTCLVYDGDYMFGQWPSKQGYPSHAQVTLFPVYQMTWPP  360
+
+For reading frame +2 of query sequence:
+
+KCPIR7  38   VKFA*ps*ss*ppVNGVNT*PLSKTTRGLSGVCAAKKFRVSRRPNVNTGTRStcallwll  217
+
+KCPIR7  218  tattfgttltpawfttVTTCSVSGrlnrvtrltlrlPCSRFTR*PGR  358
+KCPIR7  266                  VTTCSVSGRLNRVTRLTLRLPCSRFTR*PGR  358
+
+For reading frame +3 of query sequence:
+
+KCPIR7  3    QLYRMLPR*TQT*SLHDPADHHDHR*MA*THDRFRRPPVVFLGSVLRKSSGYPADRT*TL  182
+
+KCPIR7  183  APDRPVLCYGC*lllrlgqr*hlpglrr*lhvrSVAV*TGLPVSRSGYPVPGLPDD  350
+KCPIR7  282                                   SVAV*TGLPVSRSGYPVPGLPDD  350
+
+For reading frame -1 of query sequence:
+
+KCPIR7  351  GHLVNREQGNLSVRRVTLFRRPLTEHvvtvvnqagvnvvpnvvavsNHSRAQVDLVPVFT  172
+KCPIR7  351  GHLVNREQGNLSVRRVTLFRRPLTEH                                    274
+
+KCPIR7  171  FGRRDTLNFFAAQTPERPRVVFESGHVFTPFTGGHDDQLGHANFTFVFSVVAFDRVE  1
+
+For reading frame -2 of query sequence:
+
+KCPIR7  359  GGQVIW*TGNRVT*A*DG*PCLDGH*PNM*SPS*TRQVLTLSQT**QSATIAEHRSIWCQ  180
+
+KCPIR7  179  CSRSVGGIP*TFSQHRPQKDHGWSSKAVMCSRHLPVVMMISWVMQTLRLCSAW*HSIEL  3
+
+For reading frame -3 of query sequence:
+
+KCPIR7  358  AARSSGKPGTG*PERETGNPV*TATDRTCSHrrkpgrc*rcpkrsssqqp*qstgrsGAS  179
+KCPIR7  358  AARSSGKPGTG*PERETGNPV*TATDRTCSH                               266
+
+KCPIR7  178  VHVRSAGYPELFRSTDPRKTTGGLRKRSCVHAIYRWS**SAGSCKLYVCVQRGSIR*S*  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 375380
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

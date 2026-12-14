@@ -184,6 +184,7 @@ fn the_sorthits_refusal_is_not_a_write_failure() {
             None,
             &[],
             &[],
+            crate::report::pairwise::FoundRecords::default(),
             None,
             None,
             0,

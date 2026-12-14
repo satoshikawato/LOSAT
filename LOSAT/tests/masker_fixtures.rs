@@ -843,7 +843,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 179] = [
+const REFUSED_ROWS: [RefusedRow; 183] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1039,6 +1039,42 @@ const REFUSED_ROWS: [RefusedRow; 179] = [
         ncbi_status: 255,
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    // A BLASTX archive of query locations whose protein database sequence holds the query's
+    // Seq-id (line RG-KB item X7-3 PR-D f1b, review D3 L3): NCBI's scope finds that protein for
+    // the nucleotide query and writes the report (exit status 0); a translated query row past
+    // the end of that sequence is refused.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_0p0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
     },
     RefusedRow {
         program: "blast_formatter",

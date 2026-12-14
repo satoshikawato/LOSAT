@@ -4977,15 +4977,16 @@ pub(crate) fn refuse_display_id_of_a_query(
     ))
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 /// The ranks among `ranks` (a query's description table) whose display ids
 /// [`refuse_display_ids_of_queries`] still asks of the scope, where the pairwise report (outfmt 0)
 /// and the query-anchored formats (outfmt 1 to 4, whose description tables are its) write a found
 /// query's record or title (line RG item X7-3, `report::pairwise::FoundRecords`): a rank without
 /// such a record (`shown`, by rank), or one that `refused` keeps refused (the subject's loads give
 /// another sequence, line DBID hr2dl D-6). Each written record is checked as a shown title
-/// ([`check_shown_parsed_subject`], `protein` for a protein query, `oid_of` a rank's OID: NCBI
-/// crashes on a title of punctuation). The one filter of BLASTP's and BLASTN's.
+/// ([`check_shown_parsed_subject`], `protein` for a protein database, which a found query's
+/// record replaces by its own molecule, `ParsedSubject::bioseq_protein`; `oid_of` a rank's OID:
+/// NCBI crashes on a title of punctuation). The one filter of BLASTP's and BLASTN's.
 pub(crate) fn pairwise_unshown_ranks<R>(
     ranks: Vec<u32>,
     refused: impl Fn(u32) -> bool,
@@ -5361,11 +5362,14 @@ const LONG_DESCRIPTION_ID: &str = "has an outfmt 0 description id longer than 65
 
 /// LOSAT's refusals of the outfmt 0 description and alignment heading of the subject with
 /// parsed Seq-ids `subject` (`oid` gives its OID, which a refusal names; `protein` for a protein
-/// database)
+/// database, the program's; a query found in the subject's place writes its titles by the rules
+/// of its own molecule, `ParsedSubject::bioseq_protein`)
 /// that it does not write as NCBI: a protein title of punctuation that NCBI's `x_CleanAndCompress`
 /// reads past the end of (NCBI BLAST+ 2.17.0 crashes or does not end; approved exception 2 of
-/// PD-LOSAT-NCBI-DEFECTS has BLASTN, TBLASTN and TBLASTX stop such a nucleotide title at the end
-/// of the string, as for a database without parsed Seq-ids), a title
+/// PD-LOSAT-NCBI-DEFECTS has BLASTN, TBLASTN and TBLASTX, the programs of a nucleotide database,
+/// stop such a nucleotide title at the end of the string, as for a database without parsed
+/// Seq-ids; BLASTX and RPSTBLASTN refuse a found nucleotide query's, decision KB-F1-5 of line
+/// RG-KB), a title
 /// that NCBI makes from a source that LOSAT refuses (`ParsedSubject::source`,
 /// `SourceTaxname::Refused`; `SourceTaxname::NullMapped`, where NCBI crashes at the sequence's
 /// load, is the load's refusal, [`null_mapped_refusal`], which fails the query batch that shows
@@ -5388,12 +5392,20 @@ pub(crate) fn check_shown_parsed_subject(
     // `x_CleanAndCompress` reads past the end of; the `> 65`-byte description-id check lives in
     // `description_line_refusal` so it runs only where a report prints the description line. The
     // description writes a protein's title where the Bioseq it describes is one
-    // (`description_protein`: a query that the display id names, line RG-KB X7-3); a
-    // nucleotide title stops at the end of the string (approved exception 2 of
-    // PD-LOSAT-NCBI-DEFECTS) only where the subjects are nucleotides (BLASTN, TBLASTX, TBLASTN).
-    let description_reads_past_end = (protein || subject.description_protein(protein))
+    // (`description_protein`: a query that the display id names, line RG-KB X7-3), and a query
+    // found in a subject's place its own molecule's (`bioseq_protein`, which its title and
+    // heading follow, `ParsedSubject::bioseq_title`). A nucleotide title stops at the end of the
+    // string only in the programs that approved exception 2 of PD-LOSAT-NCBI-DEFECTS names,
+    // BLASTN, TBLASTX and TBLASTN, those of a nucleotide database (`protein` false), and only
+    // where the subject's own Bioseq is a nucleotide too (a protein query found in a TBLASTN
+    // subject's place keeps the refusal). The exception is the program's and the cleaning the
+    // molecule's (decision KB-F1-5 of line RG-KB): BLASTX and RPSTBLASTN, of a protein
+    // database, refuse a nucleotide query's title of punctuation found in a subject's place or
+    // written on a sequence's description line, where NCBI BLAST+ 2.17.0 crashes.
+    let outside_exception_2 = protein || subject.bioseq_protein(protein);
+    let description_reads_past_end = (outside_exception_2 || subject.description_protein(protein))
         && subject.description_line(protein).1.reads_past_end;
-    let heading_reads_past_end = protein
+    let heading_reads_past_end = outside_exception_2
         && generated
         && subject
             .bioseq_title(protein, false)
@@ -10595,9 +10607,10 @@ pub(crate) fn prefetch_messages<'s>(
     Ok(reads.into_iter().flat_map(|read| read.text).collect())
 }
 
-/// The `found` of [`subject_read_texts`] where no subject is found as a query (a program whose
-/// found subjects are refused: BLASTX, TBLASTN, RPSTBLASTN, `query_bioseq::check`), or the
-/// caller drops them itself ([`prefetch_messages`]' callers).
+/// The `found` of [`subject_read_texts`] where no read of a found subject writes a text (BLASTX's
+/// and RPSTBLASTN's, whose reports write a found query only where its read writes none,
+/// `query_bioseq::check`; TBLASTN's, whose found subjects are refused), or the caller drops them
+/// itself ([`prefetch_messages`]' callers).
 pub(crate) fn nothing_found(_: u32) -> bool {
     false
 }
@@ -11639,8 +11652,8 @@ pub(crate) struct PrefetchQueries<'a> {
     /// positive taxid throws ([`PrefetchQueries::where_reports_unchanged_by_load_throws`]).
     reports_unchanged_by_load_throws: bool,
     /// The query Bioseqs that the scopes of the run's queries find for reported subjects (none:
-    /// the default, and BLASTX's and TBLASTN's, whose found subjects are refused, line RG item
-    /// X7-4).
+    /// the default; BLASTX's and TBLASTN's, whose reports note them in their own walk,
+    /// `ReportedSubjects::seen_of` and `ShownSubjects::reported_finds`, line RG item X7-3).
     found: crate::report::query_bioseq::FoundFrom<'a>,
     /// `found` narrowed to this batch's searched queries (`FoundFrom::narrow`).
     batch_found: crate::report::query_bioseq::FoundFrom<'a>,

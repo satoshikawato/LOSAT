@@ -6704,12 +6704,13 @@ fn a_record_describes_the_title_of_the_bioseq_that_its_display_lookup_finds() {
     let same = lines(vec![vec![gb("AAA00001", 1)]]);
     assert_eq!(same.display_other_id(), None);
     assert!(same.display_keys().is_none());
-    let query = std::sync::Arc::new(ParsedSubject::of_record(&ids, b"q disp pos1"));
+    let query =
+        std::sync::Arc::new(ParsedSubject::of_record(&ids, b"q disp pos1").with_molecule(true));
     let (_, query_title, _) = query.description_line(true);
     let (start, title, caught) = subject.description_line(true);
     assert_eq!(title.text, b"t");
     let mut described = subject.clone();
-    described.set_described_as(std::sync::Arc::clone(&query), true);
+    described.set_described_as(std::sync::Arc::clone(&query));
     // The description line reads the query's record itself, not a copy (line RG item X7-3 b-6b
     // P4: `pairwise::described_record` shares a found query's Bioseq record).
     assert!(std::ptr::eq(&*described.described_record(), &*query));
@@ -6735,7 +6736,7 @@ fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
     let title_of = |query_title: &[u8], query_protein: bool, db_protein: bool| {
         let query = ParsedSubject::of_record(&ids, query_title);
         let mut described = subject.clone();
-        described.set_described_as(std::sync::Arc::new(query), query_protein);
+        described.set_described_as(std::sync::Arc::new(query.with_molecule(query_protein)));
         assert_eq!(described.description_protein(db_protein), query_protein);
         described.description_line(db_protein).1.text
     };
@@ -6745,6 +6746,69 @@ fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
     assert_eq!(title_of(b"", false, true), b"");
     assert!(!subject.description_protein(false));
     assert!(subject.description_protein(true));
+}
+
+// Line RG-KB item X7-3 PR-D fix round 1 (review D2b MEDIUM-1; NCBI's `GenerateDefline` cleans a
+// title by the rules of its own Bioseq's molecule, create_defline.cpp:730, 4095): a query found in
+// a subject's place keeps its molecule (`with_molecule`) whatever the database's that the callers
+// pass, so its description and heading titles take the query's rules. The shown-title check
+// refuses a protein query's title of punctuation (TBLASTN) and lets a nucleotide title stop at its
+// end only in the programs of approved exception 2 of PD-LOSAT-NCBI-DEFECTS, BLASTN, TBLASTX and
+// TBLASTN (a nucleotide database): BLASTX and RPSTBLASTN refuse a found nucleotide query's, where
+// NCBI BLAST+ 2.17.0 crashes (review D4 NEW MEDIUM-1, decision KB-F1-5 of line RG-KB; row
+// db.x73.bx.own_lcl.punct.f0.reject).
+#[test]
+fn a_found_query_title_takes_the_rules_of_its_own_molecule() {
+    use crate::algorithm::common::database::check_shown_parsed_subject;
+    let (_, ids) = kcd8_display_subject();
+    let found =
+        |title: &[u8], protein: bool| ParsedSubject::of_record(&ids, title).with_molecule(protein);
+    let description = |title: &[u8], protein: bool, db_protein: bool| {
+        found(title, protein).description_line(db_protein).1.text
+    };
+    assert_eq!(description(b"q, [y]", true, false), b"q [y]");
+    assert_eq!(description(b"", true, false), b"unnamed protein product");
+    assert_eq!(description(b"q. [y]", false, true), b"q. [y]");
+    assert_eq!(description(b"", false, true), b"");
+    assert_eq!(
+        found(b"", true).bioseq_title(false, false).unwrap().text,
+        b"unnamed protein product"
+    );
+    assert!(found(b"", true).bioseq_protein(false));
+    assert!(!found(b"", false).bioseq_protein(true));
+    assert!(ParsedSubject::of_record(&ids, b"").bioseq_protein(true));
+    let check = |subject: &ParsedSubject, db_protein: bool, program: &str| {
+        check_shown_parsed_subject(
+            subject,
+            db_protein,
+            false,
+            || crate::seqdb::Oid::of_unrestricted(0),
+            program,
+        )
+    };
+    assert!(check(&found(b", ,", true), false, "TBLASTN").is_err());
+    assert!(check(&ParsedSubject::of_record(&ids, b", ,"), false, "TBLASTN").is_ok());
+    for program in ["BLASTN", "TBLASTX"] {
+        assert!(
+            check(&found(b", ,", false), false, program).is_ok(),
+            "{program}"
+        );
+    }
+    for program in ["BLASTX", "RPSTBLASTN"] {
+        let error = check(&found(b", ,", false), true, program)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "database sequence 0 has a title {}; this is not supported by LOSAT's {program}",
+                crate::report::defline::punctuation_title!(
+                    "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
+                )
+            )
+        );
+    }
+    assert!(check(&found(b"q own_lcl", false), true, "BLASTX").is_ok());
 }
 
 // Line DBID hr2dl (probe `R/ad51/hr2dl/probe`, `-db "dlpA dlpB dlpC"`): the holder that the

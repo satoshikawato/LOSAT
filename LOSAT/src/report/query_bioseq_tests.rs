@@ -1538,13 +1538,25 @@ fn the_pairwise_report_writes_blastp_finds() {
         assert_eq!(narrower.finds_of(&FoundWriter::Pairwise), finds);
         assert!(!narrower.shows_shown(), "{finds:?}");
     }
-    for program in [Program::Blastx, Program::Tblastn, Program::Tblastx] {
-        let other = pairwise(program, WrittenFinds::All);
-        assert_eq!(
-            other.finds_of(&FoundWriter::Pairwise),
-            WrittenFinds::Refused
+    // BLASTX's (and RPSTBLASTN's) pairwise report writes them (PR-D slice d-1), and its
+    // query-anchored formats (d-4a); TBLASTX's pairwise report too (d-2), and TBLASTN's (d-3),
+    // and their query-anchored formats (d-4b).
+    for program in [Program::Blastx, Program::Tblastx, Program::Tblastn] {
+        let lifted = pairwise(program, WrittenFinds::All);
+        assert_eq!(lifted.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
+        assert!(lifted.shows_shown(), "{program:?}");
+        assert!(lifted.describes_found(), "{program:?}");
+        let anchored = writers(
+            program,
+            vec![FoundWriter::Anchored],
+            WrittenFinds::All,
+            SearchReads::None,
         );
-        assert!(!other.shows_shown(), "{program:?}");
+        assert_eq!(
+            anchored.finds_of(&FoundWriter::Anchored),
+            WrittenFinds::All,
+            "{program:?}"
+        );
     }
     // The structured reports keep LOSAT's refusal (X7-2c).
     assert_eq!(
@@ -1575,8 +1587,8 @@ fn the_pairwise_report_writes_blastp_finds() {
 // psiblast, deltablast, rpsblast) and BLASTN's write own and weak finds from the found query's
 // Bioseq (`blastp::blast_engine::anchored::AnchoredSequences`,
 // `blastn::anchored::AnchoredSequences`), and their description tables, which are the pairwise
-// report's, the titles that display ids name; the mixed-molecule programs' anchored formats,
-// PHI-BLAST's narrower rule, generated-id finds and PSSM rounds keep LOSAT's refusal.
+// report's, the titles that display ids name, as every program's (PR-D); PHI-BLAST's narrower
+// rule, generated-id finds and PSSM rounds keep LOSAT's refusal.
 #[test]
 fn a_blastp_anchored_report_writes_finds() {
     use crate::blastinput::app::Program;
@@ -1586,7 +1598,14 @@ fn a_blastp_anchored_report_writes_finds() {
         search_reads,
         finds,
     };
-    for program in [Program::Blastp, Program::Blastn] {
+    // Every program's, BLASTX's (PR-D slice d-4a), TBLASTN's and TBLASTX's (d-4b) too.
+    for program in [
+        Program::Blastp,
+        Program::Blastn,
+        Program::Blastx,
+        Program::Tblastn,
+        Program::Tblastx,
+    ] {
         let writes = anchored(program, WrittenFinds::All, SearchReads::None);
         assert_eq!(
             writes.finds_of(&FoundWriter::Anchored),
@@ -1614,17 +1633,6 @@ fn a_blastp_anchored_report_writes_finds() {
         let rounds = anchored(Program::Blastp, WrittenFinds::All, search_reads);
         assert!(!rounds.shows_shown());
         assert!(!rounds.describes_found());
-    }
-    // The mixed-molecule programs' anchored formats keep the refusal (PR-D).
-    for program in [Program::Blastx, Program::Tblastn, Program::Tblastx] {
-        let other = anchored(program, WrittenFinds::All, SearchReads::None);
-        assert_eq!(
-            other.finds_of(&FoundWriter::Anchored),
-            WrittenFinds::Refused,
-            "{program:?}"
-        );
-        assert!(!other.shows_shown(), "{program:?}");
-        assert!(!other.describes_found(), "{program:?}");
     }
 }
 

@@ -478,7 +478,9 @@ impl TblastnDatabase {
                 reported.parsed_subject(rank),
             )
         });
-        // TBLASTN's found subjects are of the other molecule, refused (line RG item X7-4).
+        // A subject that the scope finds as a query is read as the others: the reports write the
+        // found query only where that read writes no text (`SeenRun::loads_found` of
+        // `report::query_bioseq::check`, line RG item X7-3), so none is left out here.
         shared::subject_read_texts(
             &self.db,
             &self.taxdb,

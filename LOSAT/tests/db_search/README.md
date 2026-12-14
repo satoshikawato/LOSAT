@@ -3526,6 +3526,13 @@ query's title on its line; the heading `>`, `Length=` and the rows stay the sequ
   `db.x73.rps.weak_unver.mp1d.*` (`../db_search_manifest/rpsblast.x73.tsv`; review B1 of X7-3 PR-B, F3, 2026-12-05,
   against `rps_mini` with `../rps/wk101.*`, whose profile 101 has the unversioned `ref|XP_000101|`): NCBI's scope finds
   the query weakly by the profile's id and writes the query (its ids, title, length and letters), as for an own id.
+- `bx_punct_q.fna` (`>lcl|kco1 , ,`, the letters of `bx_rt1_q.fna`): row `db.x73.bx.own_lcl.punct.f0.reject`
+  (`../db_search_manifest/blastx.x73.tsv`; line RG-KB item X7-3 PR-D review fix f1c, 2026-12-07, review D4 NEW
+  MEDIUM-1), BLASTX against `../kb12c/kcp`: NCBI's scope finds the query for `kco1`, and NCBI BLAST+ 2.17.0 crashes on
+  its title (exit status 139). LOSAT refuses it in BLASTX and RPSTBLASTN, whose databases hold proteins: approved
+  exception 2 of PD-LOSAT-NCBI-DEFECTS, which lets a nucleotide title of punctuation stop at the end of the string, is
+  BLASTN's, TBLASTX's and TBLASTN's, and the title's cleaning follows its Bioseq's molecule (DECISIONS KB-F1-5,
+  Owner-delegated under the standing rule of 2026-09-29 and 2026-10-07; rejected: extending exception 2 to BLASTX).
 
 ## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
 
@@ -3786,3 +3793,24 @@ writes the line's sequence; LOSAT refuses both (DECISIONS KB-12ic-1).
 The outfmt 0 rows `db.kb12ic.blastp.al4.f0` and `db.kb12ic.deltablast.g2.f0` refuse where LOSAT reads the
 reported subjects before the reports, after the search, so they first write the prolog that NCBI writes before the first
 batch: their stdout cells are the first bytes of NCBI's run of the row's own command (`ncbi-first: N bytes`).
+
+## `kbx73/` variant sets and the `kb12c/` mixed-molecule queries (line RG-KB item X7-3 PR-D)
+
+The inputs of the mixed-molecule rows `db.x73.{bx,tbn,tbx,rtbn}.*` of `../db_search_manifest/{blastx,tblastn,tblastx,rpstblastn}.x73.tsv`
+(NCBI BLAST+ 2.17.0 official, 2026-12-05; probe `remaining-gaps-20261112/K/kb/ix73/d3/`: `p_d3.py` prep/run/sum, `job_d3.sh`,
+1,099 cells, each run twice, all deterministic). Rows are made from the probe's `cells.tsv` and `ncbi_d3.tgz` by `ix73/d0/rows_d.py`.
+
+- `kb12c/qpn_<k>_{1,2,x}.fna` (blastx queries: nucleotides that translate to the protein `kcp` record of kind `<k>`), `kb12c/qnp_<k>_{1,2,x}.faa`
+  (tblastn queries: proteins, searched in the nucleotide database `kcn`), `kb12c/qnn_<k>_*.fna` (tblastx queries) for the kinds
+  `own_lcl own_ref own_pdb weak_unver weak_name weak_alone weak_pir disp ctl_none` that `kb12c/` did not have: copies of the probe's
+  `fx/` files (the same record forms as the existing `qpp_*`/`qnn_*`; the `_x` files are the holder queries, named `... holder`, whose
+  record carries the id of a database record). `kb12c/rq_gnl.fna` is the `rpstblastn` query `gnl|CDD|101 rps query holding the first profile's id`. Made by the
+  probe's `fx` generator of item X7-3 (`ix73/ws/fx`); the databases `kcp`/`kcn` are the existing `kb12c/kcp.*`, `kb12c/kcn.*`.
+- `kbx73/kcm_n.*` and `kbx73/kcm_p.*` (`kcm_n.fa`: `lcl|kcm1 kcm minus subject`, the reverse complement of the `kcn` record;
+  `kcm_p.fa`: `lcl|kcm1 kcm protein subject`, the protein of `lcl|kco1`): made by `p_d3.py prep` and then, in `job_d3.sh`,
+  `makeblastdb -in kcm_n.fa -dbtype nucl -parse_seqids -out kcm_n -title kcm_n` and
+  `makeblastdb -in kcm_p.fa -dbtype prot -parse_seqids -out kcm_p -title kcm_p` (official 2.17.0, 2026-12-05 18:07).
+  `kcm1_n.fna` (blastx query, the minus-strand nucleotides of `kcm1`, rows `v_minus`), `tbn_{p300,p359,p480}.faa` and
+  `tbn_{m160,m300,m480}.faa` (tblastn queries of 300/359/480 and 160/300/480 residues of the plus-strand `kco1` and minus-strand
+  `kcm1` records, rows `v_p*`/`v_m*`: a clipped slice that is not whole codons), `tbx_short.fna` (tblastx query: a 300-base holder
+  of `kco1` and a reporter, rows `v_short`).

@@ -6,9 +6,12 @@
 //!   records' letters, a database's reported sequences), upper case, in their records' positions
 //!   (the searched letters start at the `-query_loc` or `-subject_loc` interval); the section
 //!   translates a query row with the query's genetic code (`query_genetic_code`, NCBI's
-//!   `m_MasterGeneticCode`, `-query_gencode`).
+//!   `m_MasterGeneticCode`, `-query_gencode`). A reported database sequence whose Bioseq NCBI's
+//!   scope finds as a query (line RG item X7-3) reads that query's nucleotides, untranslated, in
+//!   the protein row's positions, a query's own Bioseq taking the query's row
+//!   (`subject_is_query`, `subject_proteins`).
 //! - Labels: `x_FillSeqid` of the Bioseq's Seq-ids (`query_anchored::seq_id_label`,
-//!   `query_anchored::database_label`).
+//!   `query_anchored::database_label`; a found query's record, `FoundRecords`).
 //! - Masks: the query's masks of every frame (`blast_xml::query_masks`, NCBI's
 //!   `TMaskedQueryRegions` with each context's frame, which a group's query row shows where it is
 //!   that group's frame), and each subject's `-lcase_masking` runs of its HSP list with the query
@@ -42,6 +45,9 @@ pub(super) struct AnchoredSequences<'a> {
     pub(super) subject_masks: HashMap<(u32, u32), Vec<(i32, i32)>>,
     /// The query's genetic code.
     pub(super) code: DisplayCode,
+    /// The reported sequences whose Bioseq NCBI's scope finds as a query (line RG item X7-3,
+    /// `report::pairwise::AnchoredFinds`): their records, found Bioseqs and molecules.
+    pub(super) found: crate::report::pairwise::AnchoredFinds<'a>,
 }
 
 impl<'a> AnchoredSequences<'a> {
@@ -87,17 +93,35 @@ fn record_letters(record: &FastaRecord, from: u64, to: u64, out: &mut Vec<u8>) {
 }
 
 impl ReportSequences for AnchoredSequences<'_> {
-    /// A nucleotide query is never a protein subject's Bioseq.
-    fn subject_is_query(&self, _q_idx: usize, _s_idx: u32) -> bool {
-        false
+    /// A database sequence for which the scope of the query finds the query's own Bioseq
+    /// (`AnchoredFinds::is_query`, line RG item X7-3); a `-subject` record, a protein, never is
+    /// the nucleotide query's.
+    fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
+        self.found.is_query(q_idx, s_idx)
     }
 
     fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         record_letters(&self.queries[q_idx], from, to, out);
     }
 
-    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
-        record_letters(&self.subjects[s_idx as usize], from, to, out);
+    /// The subject's residues, or the letters of the query Bioseq that the scope of the query finds
+    /// for it (`AnchoredFinds::letters`), a nucleotide sequence that the protein row's positions
+    /// read untranslated.
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
+        if !self.found.letters(q_idx, s_idx, from, to, out) {
+            record_letters(&self.subjects[s_idx as usize], from, to, out);
+        }
+    }
+
+    /// The length of the query Bioseq that the scope of the query finds for the subject
+    /// (`AnchoredFinds::size`), whose rows can read past its end; a subject's own residues hold
+    /// every row.
+    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u64> {
+        self.found.size(q_idx, s_idx)
+    }
+
+    fn subject_proteins(&self, q_idx: usize) -> Option<&[bool]> {
+        self.found.proteins(q_idx)
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
@@ -105,10 +129,16 @@ impl ReportSequences for AnchoredSequences<'_> {
         seq_id_label(query.believed(), query.seq_id(), self.show_gis, out);
     }
 
-    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         match self.names {
+            // The found query's record where the scope of the query finds one (its Bioseq's
+            // Seq-ids, `FoundRecords`, line RG item X7-3), else the sequence's parsed Seq-ids, else
+            // its OID (`database_label`).
             SeqalignSubjects::Database { oids, .. } => database_label(
-                self.names.parsed_subject(s_idx as usize),
+                self.found
+                    .record(q_idx, s_idx)
+                    .map(std::sync::Arc::as_ref)
+                    .or_else(|| self.names.parsed_subject(s_idx as usize)),
                 oids[s_idx as usize],
                 out,
             ),

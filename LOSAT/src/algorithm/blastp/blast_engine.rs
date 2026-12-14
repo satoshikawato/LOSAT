@@ -13342,7 +13342,11 @@ fn prefetch_call<'a>(
         }
         finding = None;
     }
-    let found_at = |query: usize, rank: usize| finding?.found_at(query, rank);
+    let found_at = |query: usize, rank: usize| {
+        let titles = finding?;
+        let (bioseq, own) = titles.found_at(query, rank)?;
+        Some((bioseq, own, titles.alignment_id_text(rank)))
+    };
     let found = finding.map(|_| &found_at);
     // And the subjects' records whose description lines write a found query's title (line RG item
     // X7-3, `ListedTitles::described_records`).

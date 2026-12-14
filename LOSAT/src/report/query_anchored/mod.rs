@@ -113,8 +113,9 @@ pub(crate) struct Hsp<'a> {
     pub(crate) strands: HspStrands,
     /// Whether the Bioseq of the query row (`query`) is a protein: its own where it is of the
     /// other molecule (`Hsps::set_query_not_protein`, `Hsps::set_other_query_row`), else the
-    /// query's (another query's, `SeqKey::Row`, is of the query's molecule) or the subject's
-    /// whose Bioseq it is (`Hsps::set_subject_proteins`).
+    /// query's (the Bioseq that NCBI's scope finds, `Hsps::set_found`, else the program's; another
+    /// query's, `SeqKey::Row`, is of the program's query molecule) or the subject's whose Bioseq
+    /// it is (`Hsps::set_subject_proteins`).
     pub(crate) query_protein: bool,
     /// Whether the subject's Bioseq is a protein (`Hsps::set_subject_proteins`).
     pub(crate) subject_protein: bool,
@@ -165,6 +166,10 @@ pub(crate) struct Hsps {
     /// Whether the query's Bioseq is a protein (`IsProtein`, `CAlnMixSeq::m_IsAA`): the
     /// program's query's. A query row of `other_queries` has its own (`Hsps::hsp`).
     query_protein: bool,
+    /// Whether the Bioseq that NCBI's scope finds for this section's query is a protein, where the
+    /// report's sequences tell (`set_found`); the section's query row (`SeqKey::Query`) reads it
+    /// after `other_queries` and before `query_protein` (`Hsps::hsp`).
+    found_query: Option<bool>,
     /// Whether the subjects' Bioseqs are proteins as the program's are: each HSP's
     /// `Hsp::subject_protein` unless NCBI's scope finds another's (`subject_proteins`).
     subject_protein: bool,
@@ -195,6 +200,7 @@ impl Default for Hsps {
             subject_width: 1,
             translate_nuc_to_nuc: false,
             query_protein: true,
+            found_query: None,
             subject_protein: true,
             subject_proteins: Vec::new(),
             other_queries: Vec::new(),
@@ -297,10 +303,23 @@ impl Hsps {
         self.query_bioseq = Some(subject);
     }
 
-    /// Marks the query's Bioseq as not a protein (`other_queries`): a PSSM query of the molecule
-    /// `other` (`pairwise::UnreadableQuery`), whose Dense-seg rows are those of a protein query.
+    /// Marks the query's Bioseq as not a protein (`other_queries`, which `Hsps::hsp` reads before
+    /// a found query's, `found_query`): a PSSM query of the molecule `other`
+    /// (`pairwise::UnreadableQuery`), whose Dense-seg rows are those of a protein query.
     pub(crate) fn set_query_not_protein(&mut self) {
         self.other_queries.push((SeqKey::Query, false));
+    }
+
+    /// Sets the molecules of the Bioseqs that NCBI's scope finds for the section's query and
+    /// subjects (`found`, `OfQuery::molecules`): the query's (`found_query`) and the subjects'
+    /// (`set_subject_proteins`) where the report's sequences tell; the rest keep the program's.
+    pub(crate) fn set_found(&mut self, found: FoundMolecules<'_>) {
+        if let Some(protein) = found.query {
+            self.found_query = Some(protein);
+        }
+        if let Some(subjects) = found.subjects {
+            self.set_subject_proteins(subjects);
+        }
     }
 
     /// Marks the Bioseq of the query rows `query` (`Hsp::query`) as of the other molecule than
@@ -386,9 +405,17 @@ impl Hsps {
             .iter()
             .find(|&&(other, _)| other == query)
             .map(|&(_, protein)| protein);
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+        // A row of another query (`SeqKey::Row`) not marked in `other_queries` reads the program's
+        // query molecule, as `OfQuery::is_protein` does, not this section's found query's: NCBI's
+        // `m_IsAA` of such a row is its own Bioseq's (blast_formatter's
+        // `QueryEntry::found_protein`), which differs from the program's only where a location row
+        // names a database sequence of the other kind (not probed; line RG-KB item X7-3 PR-D
+        // review D1b NIT-2).
         let query_protein = match (other, query) {
             (Some(protein), _) => protein,
-            (None, SeqKey::Query | SeqKey::Row(_)) => self.query_protein,
+            (None, SeqKey::Query) => self.found_query.unwrap_or(self.query_protein),
+            (None, SeqKey::Row(_)) => self.query_protein,
             (None, SeqKey::Subject(run)) => self.subject_is_protein(run),
         };
         Hsp {
@@ -855,6 +882,18 @@ pub(crate) trait Sequences {
 /// context frame 0; the subjects' masks, seqinfosrc_seqvec.cpp:142, seqinfosrc_seqdb.cpp:118).
 pub(crate) type Mask = (u32, u32, i8);
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+/// Whether the Bioseqs that NCBI's scope finds for a section's query and subjects are proteins
+/// (`IsProtein`, `CAlnMixSeq::m_IsAA`), where they can be of another kind than the program's
+/// (`ReportSequences::query_protein`, `ReportSequences::subject_proteins`); `None` keeps the
+/// program's. The one input of the section's merge (`Hsps::set_found`) for the report and for
+/// the check before it (`pairwise::anchored_section_stop`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FoundMolecules<'a> {
+    pub(crate) query: Option<bool>,
+    pub(crate) subjects: Option<&'a [bool]>,
+}
+
 /// What a program's report gives the sections of its queries: [`Sequences`] by the query's and
 /// the subjects' indices in the report (a subject's masks are those of its HSP list with the
 /// query, `GetSubjectMasks` of the query's results).
@@ -876,12 +915,23 @@ pub(crate) trait ReportSequences: Sync {
         None
     }
 
-    /// Whether the Bioseq that NCBI's scope finds for each subject's Seq-id is a protein, by
-    /// subject index (`IsProtein`, `Hsps::set_subject_proteins`, `Sequences::is_protein`), where
-    /// it can be of another kind than the program's subjects (`blast_formatter`'s archive: a
-    /// database's or a query's Bioseq), read once per section; `None` where every subject is the
-    /// program's (the searches: their HSPs and rows keep the program's molecule without a read).
-    fn subject_proteins(&self) -> Option<&[bool]> {
+    /// Whether the Bioseq that NCBI's scope of query `q_idx` finds for each subject's Seq-id is a
+    /// protein, by subject index (`IsProtein`, `Hsps::set_subject_proteins`,
+    /// `Sequences::is_protein`), where it can be of another kind than the program's subjects
+    /// (`blast_formatter`'s archive: a database's or a query's Bioseq; BLASTX's search: a
+    /// nucleotide query's Bioseq found for a protein database sequence, line RG item X7-3), read
+    /// once per section; `None` where every subject is the program's (the HSPs and rows keep the
+    /// program's molecule without a read).
+    fn subject_proteins(&self, _q_idx: usize) -> Option<&[bool]> {
+        None
+    }
+
+    /// Whether the Bioseq that NCBI's scope finds for query `q_idx`'s Seq-id is a protein
+    /// (`IsProtein`, `Hsps::set_found`, `Sequences::is_protein`), where it can be of another kind
+    /// than the program's query (`blast_formatter`'s archive: a query location whose Seq-id names
+    /// a database sequence or a `-subject` Bioseq, line RG item X7-3); `None` where the query is
+    /// the program's (the searches' query records, `FoundBioseq::of_query`).
+    fn query_protein(&self, _q_idx: usize) -> Option<bool> {
         None
     }
 
@@ -944,8 +994,8 @@ pub(crate) trait ReportSequences: Sync {
 pub(crate) struct OfQuery<'a> {
     sequences: &'a dyn ReportSequences,
     q_idx: usize,
-    /// `ReportSequences::subject_proteins`, read once for the section.
-    subject_proteins: Option<&'a [bool]>,
+    /// `ReportSequences::query_protein` and `subject_proteins`, read once for the section.
+    found: FoundMolecules<'a>,
 }
 
 impl<'a> OfQuery<'a> {
@@ -953,14 +1003,17 @@ impl<'a> OfQuery<'a> {
         Self {
             sequences,
             q_idx,
-            subject_proteins: sequences.subject_proteins(),
+            found: FoundMolecules {
+                query: sequences.query_protein(q_idx),
+                subjects: sequences.subject_proteins(q_idx),
+            },
         }
     }
 
-    /// Whether NCBI's scope finds each subject's Bioseq a protein, where the report's sequences
-    /// tell (`ReportSequences::subject_proteins`).
-    pub(crate) fn subject_proteins(&self) -> Option<&'a [bool]> {
-        self.subject_proteins
+    /// Whether NCBI's scope finds the query's and each subject's Bioseq a protein, where the
+    /// report's sequences tell (`ReportSequences::query_protein`, `subject_proteins`).
+    pub(crate) fn molecules(&self) -> FoundMolecules<'a> {
+        self.found
     }
 }
 
@@ -982,14 +1035,18 @@ impl Sequences for OfQuery<'_> {
         }
     }
 
-    /// A subject's Bioseq as NCBI's scope finds it (`ReportSequences::subject_proteins`); the
-    /// query's (and a query row's of another Bioseq, `SeqKey::Row`) and the program's subjects'
-    /// rows keep the reading they have without it.
+    /// The query's and a subject's Bioseq as NCBI's scope finds it
+    /// (`ReportSequences::query_protein`, `subject_proteins`); a query row's of another Bioseq
+    /// (`SeqKey::Row`), the program's query's and the program's subjects' rows keep the reading
+    /// they have without it (`false`: read only on minus rows, which a protein row has none of;
+    /// `Hsps::hsp` gives such a row the program's query molecule, the same rule).
     fn is_protein(&self, seq: SeqKey) -> bool {
         match seq {
-            SeqKey::Query | SeqKey::Row(_) => false,
+            SeqKey::Query => self.found.query.unwrap_or(false),
+            SeqKey::Row(_) => false,
             SeqKey::Subject(s_idx) => self
-                .subject_proteins
+                .found
+                .subjects
                 .and_then(|found| found.get(s_idx as usize).copied())
                 .unwrap_or(false),
         }
@@ -1140,16 +1197,17 @@ pub(crate) fn subject_is_query_record(
     }
 }
 
-/// The refusal of a run whose query `record` (one record as a query and as a subject under
-/// `-parse_deflines`) has a query-anchored section that NCBI BLAST+ aborts on (`merge_stop`,
-/// asked by `pairwise::section_aborts`), named by its Seq-align id (`label::fasta`;
-/// `FastaRecord::seq_loc_believed`).
+/// The refusal of a run whose query, of the ids `believed` (one record as a query and as a subject
+/// under `-parse_deflines`, or a query whose own Bioseq NCBI's scope finds for a database
+/// sequence), has a query-anchored section that NCBI BLAST+ aborts on (`merge_stop`, asked by
+/// `pairwise::section_aborts` and `pairwise::anchored_section_stop`), named by its Seq-align id
+/// (`label::fasta`; the callers pass `FastaRecord::seq_loc_believed`).
 pub(crate) fn aborted_section(
-    record: &crate::blastinput::fasta_reader::FastaRecord,
+    believed: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
     program: &str,
 ) -> anyhow::Error {
     let mut fasta = Vec::new();
-    if let Some(ids) = record.seq_loc_believed() {
+    if let Some(ids) = believed {
         crate::seqid::label::fasta(&ids.best, &mut fasta);
     }
     anyhow::anyhow!(

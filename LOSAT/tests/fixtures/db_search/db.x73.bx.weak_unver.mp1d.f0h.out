@@ -1,0 +1,73 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcp
+           20 sequences; 3,200 total letters
+
+
+
+<b>Query=</b> KCW91004.1 q weak_unver pos1
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for KCW91004.1" href="https://www.ncbi.nlm.nih.gov/protein/KCW91004.1?report=genbank&log$=prottop&blast_rank=1&RID=" >KCW91004.1 </a>q weak_unver pos1                                          <a href=#KCW91004.1>258</a>     8e-94
+
+
+><a title="Show report for KCW91004.1" href="https://www.ncbi.nlm.nih.gov/protein/KCW91004.1?report=genbank&log$=protalign&blast_rank=1&RID=0" >KCW91004.1</a><a name=KCW91004></a> q weak_unver pos1
+Length=480
+
+ Score = 258 bits (659),  Expect = 8e-94, Method: Compositional matrix adjust.
+ Identities = 2/120 (2%), Positives = 4/120 (3%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKR  180
+                                  +                           T         
+Sbjct  1    TTCAACAAACACAACCTGATGAAACCGGCTCCGCACGACAACAAACTGGGTTCTTGCCGT  60
+
+Query  181  YIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA  360
+                                  A      +                              
+Sbjct  61   AAAAACTCTTGGAACTTCCACTACCGTGAACACCCGGAACAGAACTCTAACGTTACCTGC  120
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 302580
+
+
+  Database: kc12c kcp
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

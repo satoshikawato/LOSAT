@@ -1,0 +1,72 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcp
+           20 sequences; 3,200 total letters
+
+
+
+Query= NP_912002.1 q own_ref holder
+
+Length=360
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 216720
+
+
+Query= kcz1 q own_ref reporter
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_912002.1 q own_ref holder                                          253     5e-92
+
+
+
+kcz1         1    CGTGGTCAGGCTATGAAACGTTACGAAGTTGGTGTTGACATGTTCCTGCACAAAATGATC  60
+NP_912002.1  1    TTCTTCG.ACAC.CC.TC....CTA..CAGACC.G..GTGACCA.TGCG.AG.CTG..C.  60
+
+kcz1         61   TGGATGCACAAAGACATCGAATGGGACCGTTGGACCGCTAAAATGATGACCATGCACTAC  120
+NP_912002.1  61   CA.GGTTCTTTCCGTTA..TT...C.GGAAGCT...CACGGTC..TGCCGTTGCAC.CCG  120
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 302580
+
+
+  Database: kc12c kcp
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

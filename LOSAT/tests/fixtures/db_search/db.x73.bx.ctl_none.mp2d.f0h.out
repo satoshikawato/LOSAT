@@ -1,0 +1,98 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcp
+           20 sequences; 3,200 total letters
+
+
+
+<b>Query=</b> kcn9 q ctl_none pos2
+
+Length=960
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb8 kc12c ctl_none better                                            <a href=#kcb8>412</a>     9e-151
+<a title="Show report for NP_912009.1" href="https://www.ncbi.nlm.nih.gov/protein/NP_912009.1?report=genbank&log$=prottop&blast_rank=2&RID=" >NP_912009.1 </a>kc12c ctl_none subject                                    <a href=#NP_912009.1>253</a>     3e-89 
+
+
+>kcb8<a name=kcb8></a> kc12c ctl_none better
+Length=200
+
+ Score = 412 bits (1058),  Expect = 9e-151, Method: Compositional matrix adjust.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+ Frame = +1
+
+Query  1    NGPKSKNARPASDHGIIYMTDQHLQDPKPKQVMSTVFWRRGNNAEYAIGIQEMSK<font color="#000000">cmccc</font>  180
+            NGPKSKNARPASDHGIIYMTDQHLQDPKPKQVMSTVFWRRGNNAEYAIGIQEMSKCMCCC
+Sbjct  1    NGPKSKNARPASDHGIIYMTDQHLQDPKPKQVMSTVFWRRGNNAEYAIGIQEMSKCMCCC  60
+
+Query  181  <font color="#000000">cKHSQIPDYERCGPIPWWNNKDSETHQEQHDCWNLWTNHSSWYIRVMKRASHTVVCSMDC</font>  360
+            CKHSQIPDYERCGPIPWWNNKDSETHQEQHDCWNLWTNHSSWYIRVMKRASHTVVCSMDC
+Sbjct  61   CKHSQIPDYERCGPIPWWNNKDSETHQEQHDCWNLWTNHSSWYIRVMKRASHTVVCSMDC  120
+
+Query  361  YKFFLCCWWAHFLMCGPRFHPEFTGYVNIKRHSNRVDYHAGPYIIMQTPPRPDCMTLQVN  540
+            YKFFLCCWWAHFLMCGPRFHPEFTGYVNIKRHSNRVDYHAGPYIIMQTPPRPDCMTLQVN
+Sbjct  121  YKFFLCCWWAHFLMCGPRFHPEFTGYVNIKRHSNRVDYHAGPYIIMQTPPRPDCMTLQVN  180
+
+Query  541  EVLYLLKNGNYYTNISKQHD  600
+            EVLYLLKNGNYYTNISKQHD
+Sbjct  181  EVLYLLKNGNYYTNISKQHD  200
+
+
+><a title="Show report for NP_912009.1" href="https://www.ncbi.nlm.nih.gov/protein/NP_912009.1?report=genbank&log$=protalign&blast_rank=2&RID=0" >NP_912009.1</a><a name=NP_912009.1></a> kc12c ctl_none subject
+Length=120
+
+ Score = 253 bits (645),  Expect = 3e-89, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  601  NNQWNLQIAHMRDWMQAHECDAIHRHADLELPSYFQNPTANQPRLNINQKSWMHTNFHND  780
+            NNQWNLQIAHMRDWMQAHECDAIHRHADLELPSYFQNPTANQPRLNINQKSWMHTNFHND
+Sbjct  1    NNQWNLQIAHMRDWMQAHECDAIHRHADLELPSYFQNPTANQPRLNINQKSWMHTNFHND  60
+
+Query  781  CSRSRWVLGQTNATSSNKEWMTWSVPYNLRTWHGDQAFWHMMQLIWDQFWFVGMRLQALR  960
+            CSRSRWVLGQTNATSSNKEWMTWSVPYNLRTWHGDQAFWHMMQLIWDQFWFVGMRLQALR
+Sbjct  61   CSRSRWVLGQTNATSSNKEWMTWSVPYNLRTWHGDQAFWHMMQLIWDQFWFVGMRLQALR  120
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+  Database: kc12c kcp
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

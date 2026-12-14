@@ -1,0 +1,71 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= 9KC3_A q own_pdb pos2
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb2kc12c own_pdb better                                              419     1e-153
+
+
+>kcb2 kc12c own_pdb better
+Length=600
+
+ Score = 419 bits (1077),  Expect = 1e-153, Method: Compositional matrix adjust.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+ Frame = +1
+
+Query  1    ATQVFWWTFFIKGQDGITSPETIEWPISFLTNKGSNYLPWTKIKEMPNYLTPHRPEISRR  60
+            ATQVFWWTFFIKGQDGITSPETIEWPISFLTNKGSNYLPWTKIKEMPNYLTPHRPEISRR
+Sbjct  1    ATQVFWWTFFIKGQDGITSPETIEWPISFLTNKGSNYLPWTKIKEMPNYLTPHRPEISRR  180
+
+Query  61   TTFHYIMHKNPQHDFWIWRRQQQTFRIENNNWSLWQPMDAMVWMLNAGCCPWHQPLPWLR  120
+            TTFHYIMHKNPQHDFWIWRRQQQTFRIENNNWSLWQPMDAMVWMLNAGCCPWHQPLPWLR
+Sbjct  181  TTFHYIMHKNPQHDFWIWRRQQQTFRIENNNWSLWQPMDAMVWMLNAGCCPWHQPLPWLR  360
+
+Query  121  SAPWDLRKPFTFWPKMPSRREYGYMKKWVADWEPYVYGKIYHMNYTQTWSNIQQWVHWME  180
+            SAPWDLRKPFTFWPKMPSRREYGYMKKWVADWEPYVYGKIYHMNYTQTWSNIQQWVHWME
+Sbjct  361  SAPWDLRKPFTFWPKMPSRREYGYMKKWVADWEPYVYGKIYHMNYTQTWSNIQQWVHWME  540
+
+Query  181  WLMIIFGCWVTQMLNQFLSM  200
+            WLMIIFGCWVTQMLNQFLSM
+Sbjct  541  WLMIIFGCWVTQMLNQFLSM  600
+
+
+Sequence with id 9KC3_A no longer exists in database...alignment skipped
+
+Lambda      K        H        a         alpha
+   0.326    0.136    0.516    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

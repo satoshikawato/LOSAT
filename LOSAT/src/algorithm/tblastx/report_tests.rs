@@ -54,6 +54,7 @@ fn rows_keep_the_seqalign_identities_of_their_hsps() {
         &queries,
         &subjects,
         SubjectLetters::Records(&subjects),
+        Default::default(),
         &[TblastxQueryStats::default()],
         &code,
         &code,

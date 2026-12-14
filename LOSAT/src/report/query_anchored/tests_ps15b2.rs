@@ -380,6 +380,68 @@ fn the_abort_check_of_a_failed_other_row_merge_gives_the_writers_refusal() {
 }
 
 #[test]
+fn widths_follow_the_found_query_molecule() {
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+    // blast_formatter's TBLASTN archive whose query location's Seq-id names a nucleotide
+    // database sequence (line RG item X7-3, review8 probe n1/n2): NCBI's scope finds a nucleotide
+    // query, so the mix holds nucleotides only and its rows have no widths (NCBI shows the
+    // subjects' rows as untranslated nucleotides).
+    let mut found = Hsps::of_translated_subjects();
+    found.set_found(FoundMolecules {
+        query: Some(false),
+        subjects: None,
+    });
+    assert_eq!(merged_widths(found, None), Vec::<u32>::new());
+    // The searches' sequences tell nothing (`None`): the program's protein query, 1 and 3.
+    let mut program = Hsps::of_translated_subjects();
+    program.set_found(FoundMolecules::default());
+    assert_eq!(merged_widths(program, None), [1, 3]);
+    // A found query of the program's molecule changes nothing.
+    let mut same = Hsps::of_translated_subjects();
+    same.set_found(FoundMolecules {
+        query: Some(true),
+        subjects: None,
+    });
+    assert_eq!(merged_widths(same, None), [1, 3]);
+    // BLASTX's archive whose query location names a protein database sequence: proteins only.
+    let mut blastx = Hsps::of_translated_query();
+    blastx.set_found(FoundMolecules {
+        query: Some(true),
+        subjects: None,
+    });
+    assert_eq!(merged_widths(blastx, None), Vec::<u32>::new());
+}
+
+#[test]
+fn a_row_of_another_query_keeps_the_program_molecule() {
+    // Line RG-KB item X7-3 PR-D fix round 1 (review D1b NIT-2): the molecule of the Bioseq that
+    // NCBI's scope finds for the section's query is its query row's only (`Hsps::set_found`); a
+    // row of another query (`SeqKey::Row`) reads the program's query molecule, as
+    // `OfQuery::is_protein` does, and a PSSM query of the molecule `other`
+    // (`Hsps::set_query_not_protein`, `other_queries`) replaces the found one on the query row.
+    let mut hsps = Hsps::of_translated_query();
+    for query in [SeqKey::Query, SeqKey::Row(1)] {
+        hsps.push_dense_seg(
+            query,
+            0,
+            Stored::of(&[0, 0]).view(),
+            &[1],
+            0,
+            0,
+            HspStrands::default(),
+        );
+    }
+    hsps.set_found(FoundMolecules {
+        query: Some(true),
+        subjects: None,
+    });
+    let molecules = |hsps: &Hsps| [hsps.hsp(0).query_protein, hsps.hsp(1).query_protein];
+    assert_eq!(molecules(&hsps), [true, false]);
+    hsps.set_query_not_protein();
+    assert_eq!(molecules(&hsps), [false, false]);
+}
+
+#[test]
 fn empty_hsps_write_a_line_feed() {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2000-2095
     // When every aligned subject in a non-empty alignment set has no Bioseq handle,

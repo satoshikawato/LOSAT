@@ -4446,3 +4446,22 @@ d65_bctrl2_11	-archive in/d65_bctrl2.xml -outfmt 11
 6j_bn_tn_7mis	-archive in/6j_bn_tn.asn -outfmt '7 qseqid mismatch evalue'
 6j_bn_tn_nid	-archive in/6j_bn_tn.asn -outfmt '6 qseqid nident'
 6j_bn_tn_frs	-archive in/6j_bn_tn.asn -outfmt '6 qseqid sstart sframe'
+# Rows from kbd4c_tn_n1_0 on (line RG-KB item X7-3 PR-D d-4c, 12g review 8 MEDIUM-1, 2026-12-07): NCBI BLAST+ 2.17.0 (makeblastdb, tblastn and blast_formatter of the official release build on the local machine), every NCBI run twice with identical bytes under unshare -rn, prlimit and timeout, in this directory, with NCBI_CONFIG_PATH = this directory and BLAST_USAGE_REPORT=false, by remaining-gaps-20261112/K/kb/ix73/t6a/probe/ncbi.sh: in/db/kbd4c_n1 and kbd4c_n2 by makeblastdb -in in/<name>.fna -dbtype nucl -parse_seqids -blastdb_version 5 (kbd4c_n1: sp|P0E1A2.1|, the Seq-id of the protein query of in/kbd4c_q.faa (40 letters), on a nucleotide entry of 180 letters coding it, and lcl|other; kbd4c_n2: the same Seq-id on an entry of 300 letters with a second copy on the minus strand, and lcl|other), in/kbd4c_tn_n1.asn and in/kbd4c_tn_n2.asn by tblastn -query in/kbd4c_q.faa -db in/db/<name> -parse_deflines -outfmt 11 (the query saved as a location on its Seq-id). NCBI's scope finds the database's nucleotide entry for the query location sp|P0E1A2.1|, and each report reads that Bioseq: outfmt 0 shows the entry's title and length as the query's; the merge of the query-anchored formats (1 to 4) holds no protein and sets no widths, so every row shows nucleotides (the query's row the entry's first letters, each subject's row untranslated).
+kbd4c_tn_n1_0	-archive in/kbd4c_tn_n1.asn -outfmt 0
+kbd4c_tn_n1_1	-archive in/kbd4c_tn_n1.asn -outfmt 1
+kbd4c_tn_n1_2	-archive in/kbd4c_tn_n1.asn -outfmt 2
+kbd4c_tn_n1_3	-archive in/kbd4c_tn_n1.asn -outfmt 3
+kbd4c_tn_n1_4	-archive in/kbd4c_tn_n1.asn -outfmt 4
+kbd4c_tn_n2_0	-archive in/kbd4c_tn_n2.asn -outfmt 0
+kbd4c_tn_n2_1	-archive in/kbd4c_tn_n2.asn -outfmt 1
+kbd4c_tn_n2_2	-archive in/kbd4c_tn_n2.asn -outfmt 2
+kbd4c_tn_n2_3	-archive in/kbd4c_tn_n2.asn -outfmt 3
+kbd4c_tn_n2_4	-archive in/kbd4c_tn_n2.asn -outfmt 4
+# Rows e6_bx_x_0 on (line RG-KB item X7-3 PR-D f1b, review D3 L3, 2026-12-07): the BLASTX twin of the kbd4c_tn rows, from the NCBI BLAST+ 2.17.0 probe of remaining-gaps-20261112/K/kb/ix73/t6a/probe/bx (in/e6_bx_x.asn of agent 6E10's probe: the query is the location 0 to 399 of AB000011.1, whose Seq-id the protein database in/db/e6bxq (133 letters) holds). NCBI writes the report (exit status 0, ncbi/e6_bx_x_*); LOSAT refuses it (refused/e6_bx_x_*.err): the Seq-align's query row of a translated search reaches past the end of the query's sequence there, a known difference for made-up input (RGCUT-1), refused in src/blast_formatter/pairwise.rs. -outfmt 0 (with and without PRE_FETCH_SEQS_LIMIT=0), 1 and 3.
+e6_bx_x_0	-archive in/e6_bx_x.asn -outfmt 0
+e6_bx_x_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_bx_x.asn -outfmt 0
+e6_bx_x_1	-archive in/e6_bx_x.asn -outfmt 1
+e6_bx_x_3	-archive in/e6_bx_x.asn -outfmt 3
+# Rows kbd4c_tn_n1r_1 and kbd4c_tn_n1r_3 (line RG-KB item X7-3 PR-D f1b, review D1 LOW-1; f1d, 2026-12-07): in/kbd4c_tn_n1r.asn is in/kbd4c_tn_n1.asn with the query row of its first Seq-align (the lcl|other hit) renamed to lcl|other. The results are cut per query where the first row's Seq-id changes (GetSeqAlignSets): the first Seq-align's lcl|other does not match the query location P0E1A2.1, so the query takes no Seq-align and its report shows no hits (NCBI BLAST+ 2.17.0 blast_formatter, run twice with identical bytes under unshare -rn, exit status 0: ncbi/kbd4c_tn_n1r_*; LOSAT writes the same bytes, CI debug build of 660661ffd2).
+kbd4c_tn_n1r_1	-archive in/kbd4c_tn_n1r.asn -outfmt 1
+kbd4c_tn_n1r_3	-archive in/kbd4c_tn_n1r.asn -outfmt 3

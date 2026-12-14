@@ -1449,7 +1449,9 @@ impl ReportedSubjects {
                 let subjects = ranks
                     .into_iter()
                     .map(|rank| (rank as u32, self.ordinals[rank], self.parsed_subject(rank)));
-                // BLASTX's found subjects are of the other molecule, refused (line RG item X7-4).
+                // A subject that the scope finds as a query is read as the others: the reports
+                // write the found query only where that read writes no text (`SeenRun::loads_found`
+                // of `report::query_bioseq::check`, line RG item X7-3), so none is left out here.
                 let reads = shared::subject_read_texts(
                     &database.db,
                     &database.taxdb,
@@ -1811,7 +1813,7 @@ impl ReportedSubjects {
     }
 
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of
-    /// the reader batch's query `ordinal` (`report::query_bioseq::FoundFrom::of`).
+    /// the reader batch's query `ordinal` (`report::pairwise::ReportedFinds::of`).
     pub(crate) fn seen_of(
         &self,
         ordinal: usize,
@@ -1820,9 +1822,19 @@ impl ReportedSubjects {
         if self.seen.is_empty() {
             return None;
         }
-        self.seen
-            .numbered_from(self.seen_first)
-            .of(ordinal, *self.ordinals.get(rank)?)
+        self.reported_finds().of(ordinal, rank)
+    }
+
+    /// The finds of the reader batch's queries, numbered as the call's
+    /// (`FoundShown::numbered_from`), of the reported sequences by rank: the one owner of what
+    /// the reports write for a sequence that the scope finds or describes as a query
+    /// (`report::pairwise::ReportedFinds`, line RG item X7-3).
+    pub(crate) fn reported_finds(&self) -> crate::report::pairwise::ReportedFinds<'_> {
+        crate::report::pairwise::ReportedFinds::new(
+            self.seen.numbered_from(self.seen_first),
+            &self.ordinals,
+            &self.parsed,
+        )
     }
 
     /// The sequences with parsed Seq-ids by rank (empty when the batch reports none).

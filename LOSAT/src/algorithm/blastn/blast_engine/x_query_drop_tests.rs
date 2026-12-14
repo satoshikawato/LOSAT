@@ -219,7 +219,10 @@ fn a_held_batch_keeps_the_letters_of_the_positions_kept_alone() {
                 &[]
             };
             assert_eq!(record.sequence, letters, "keep {keep:?}, record {at}");
-            assert_eq!(record.local_id, original.local_id, "keep {keep:?}, record {at}");
+            assert_eq!(
+                record.local_id, original.local_id,
+                "keep {keep:?}, record {at}"
+            );
         }
     }
     let mut shared = BatchQueries::Shared(batch);

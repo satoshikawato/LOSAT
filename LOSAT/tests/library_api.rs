@@ -1526,8 +1526,20 @@ fn a_call_of_several_formats_refuses_a_subject_find_only_where_its_formats_mix()
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
     let words = "a query and a subject record have the Seq-id lcl|kco1 under -parse_deflines";
     for (program, query, subject, written, refused) in [
-        (Program::Blastp, "qpp_own_lcl_2.faa", "kcp.fa", ["6", "7"], ["0", "6"]),
-        (Program::Blastn, "qnn_own_lcl_2.fna", "kcn.fa", ["0", "6"], ["0", "5"]),
+        (
+            Program::Blastp,
+            "qpp_own_lcl_2.faa",
+            "kcp.fa",
+            ["6", "7"],
+            ["0", "6"],
+        ),
+        (
+            Program::Blastn,
+            "qnn_own_lcl_2.fna",
+            "kcn.fa",
+            ["0", "6"],
+            ["0", "5"],
+        ),
     ] {
         let case = Case {
             program,

@@ -5005,7 +5005,10 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         (("lcl|kco1", "/ lcl|kco1"), "lcl|kco1"),
         // A record whose id is generated, and a weak pair that the weak keys alone make (review
         // RR-a3 of #1991, N3).
-        (("~lcl|Subject_1", "lcl|qa / lcl|Subject_1"), "lcl|Subject_1"),
+        (
+            ("~lcl|Subject_1", "lcl|qa / lcl|Subject_1"),
+            "lcl|Subject_1",
+        ),
         (("pir|AB12|", "lcl|qa / pir||AB12"), "pir||AB12"),
     ] {
         assert_eq!(

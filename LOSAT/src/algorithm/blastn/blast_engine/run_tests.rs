@@ -2832,7 +2832,10 @@ fn a_run_with_subject_finds_keeps_the_related_records_of_the_batches_taken() {
     use crate::seqid::id_scope::{IdScope, RecordMark};
     let read = |text: &[u8]| {
         let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
-        read_all(&mut FastaInputSource::from_bytes(text, config), &mut |_| Ok(())).unwrap()
+        read_all(&mut FastaInputSource::from_bytes(text, config), &mut |_| {
+            Ok(())
+        })
+        .unwrap()
     };
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", false, letters, std::iter::empty()));
     let scope = IdScope::new();

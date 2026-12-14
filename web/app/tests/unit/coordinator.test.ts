@@ -1652,6 +1652,30 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     expect(runTool).not.toHaveBeenCalled();
   });
 
+  // PR #2072 review round 4, R4-1: a Download asked before the columns are read is decided once they are read, so a value
+  // served then is not made by blast_formatter (and saved again later).
+  it('decides served or made once the columns are read, when a value is asked before they are', async () => {
+    const engine = new FakeEngine();
+    const runTool = vi.spyOn(engine, 'runTool');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const describeTool = engine.describeTool.bind(engine);
+    vi.spyOn(engine, 'describeTool').mockImplementation(async (tool) => {
+      if (tool === 'blast_formatter') await held;
+      return describeTool(tool);
+    });
+    const { coordinator } = setup(engine);
+    const own = (await coordinator.enqueue({ ...request, extra: ['-outfmt', '6 qseqid foo'] })).runId!;
+    await waitFor(coordinator, own, 'completed');
+    const served = coordinator.format(own, '6 qseqid');
+    await tick();
+    expect(coordinator.state.get().outfmtFields).toBeUndefined();
+    expect(coordinator.state.get().formats ?? []).toEqual([]);
+    release();
+    expect(await served).toEqual({ kind: 'stored', output: CUSTOM_OUTPUT });
+    expect(runTool).not.toHaveBeenCalled();
+  });
+
   it('serves 0, 6, 7, the own -outfmt and 11 as stored, and makes the others with the command of the Command: line', async () => {
     const engine = new FakeEngine();
     const runTool = vi.spyOn(engine, 'runTool');
@@ -1730,6 +1754,8 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     const running = (await coordinator.enqueue(request)).runId!;
     await waitFor(coordinator, running, 'running');
     const queued = coordinator.format(runId, '5');
+    // Queued once blast_formatter's columns are read (`format` decides then, R4-1).
+    while ((coordinator.state.get().formats ?? []).length === 0) await tick();
     coordinator.cancelFormat(runId, '5');
     await expect(queued).rejects.toBeInstanceOf(RunCancelledError);
     engine.finish(running);
@@ -1882,6 +1908,8 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     await waitFor(coordinator, running, 'running');
     const made = coordinator.format(runId, '5');
     const other = coordinator.format(runId, '6 qseqid');
+    // Queued in the order asked, once blast_formatter's columns are read (`format` decides then, R4-1).
+    while ((coordinator.state.get().formats ?? []).length < 2) await tick();
     expect(coordinator.state.get().formats).toEqual([
       { runId, runNumber: 1, value: '5' },
       { runId, runNumber: 1, value: '6 qseqid' },

@@ -161,7 +161,7 @@ const panel = computed(() => (tabbed.value ? { id: `${ids}-panel`, role: 'tabpan
  * output holds it, `archiveOutput`; a lost one is not offered, `sessionArchiveOf`).
  */
 const archive = computed(() =>
-  storedOutputOf(props.run.snapshot.argv, value.value) === archiveOutput(props.run.snapshot.argv) ? sessionArchiveOf(props.run) : undefined,
+  storedOutputOf(props.run.snapshot.argv, value.value, fields.value) === archiveOutput(props.run.snapshot.argv) ? sessionArchiveOf(props.run) : undefined,
 );
 
 const reader = new OutputReader(props.coordinator);

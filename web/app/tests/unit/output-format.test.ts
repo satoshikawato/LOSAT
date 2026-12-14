@@ -187,6 +187,9 @@ describe('storedOutputOf', () => {
     ['5 qseqid', '5'],
     ['6 qseqid\tsseqid', '6'],
     ['17 XX', '17'],
+    // A word that holds `=` or starts with `delim` names no column, the list read or not (PR #2072 review round 4, R4-2).
+    ['6  delim=, qseqid', '6 qseqid'],
+    ['6 qseqid delimx a=b', '6 qseqid'],
   ])('serves its own value %j for %j, which the engine reads the same', (own, value) => {
     expect(storedOutputOf(argv('-outfmt', own), value)).toBe(CUSTOM_OUTPUT);
   });
@@ -292,9 +295,11 @@ describe('outfmtWords and outfmtValue', () => {
   const read = (number: number, delimiter: string, columns: string[], tags: string[] = []) => ({ number, delimiter, columns, tags });
   it.each([
     // An empty word names nothing; a `delim=` token after it is not the delimiter (the engine writes tabs), only a word
-    // that names no column.
+    // that names no column: no column's name holds `=` or starts with `delim` (PR #2072 review round 4, R4-2).
     ['6  qseqid sseqid', read(6, '', ['qseqid', 'sseqid'])],
-    ['6  delim=, qseqid sseqid', read(6, '', ['delim=,', 'qseqid', 'sseqid'])],
+    ['6  delim=, qseqid sseqid', read(6, '', ['qseqid', 'sseqid'])],
+    ['6 qseqid delim=; delimx sseqid a=b -delim=,', read(6, '', ['qseqid', 'sseqid'])],
+    ['6 delim=, qseqid delim=; sseqid', read(6, ',', ['qseqid', 'sseqid'])],
     // A word with a tab in it names no column or tag: the engine writes std, and reads no tag.
     ['6 qseqid\tsseqid', read(6, '', [])],
     [' 6  qseqid\tsseqid ', read(6, '', [])],
@@ -322,7 +327,7 @@ describe('outfmtWords and outfmtValue', () => {
     ['6 qseqid foo', read(6, '', ['qseqid']), read(6, '', ['qseqid', 'foo'])],
     ['6 foo', read(6, '', []), read(6, '', ['foo'])],
     ['6 std -evalue -foo -std --evalue -', read(6, '', ['std', '-evalue']), read(6, '', ['std', '-evalue', '-foo', '-std', '--evalue', '-'])],
-    ['6  delim=, qseqid sseqid', read(6, '', ['qseqid', 'sseqid']), read(6, '', ['delim=,', 'qseqid', 'sseqid'])],
+    ['6  delim=, qseqid sseqid', read(6, '', ['qseqid', 'sseqid']), read(6, '', ['qseqid', 'sseqid'])],
     ['10 delim=; qseqid Qseqid sseqid', read(10, ';', ['qseqid', 'sseqid']), read(10, ';', ['qseqid', 'Qseqid', 'sseqid'])],
     ['20 qseqid foo', read(20, '', ['qseqid']), read(20, '', ['qseqid', 'foo'])],
     ['17 SR foo', read(17, '', [], ['SR']), read(17, '', [], ['SR'])],
@@ -331,13 +336,16 @@ describe('outfmtWords and outfmtValue', () => {
     expect(outfmtWords(value)).toEqual(unread);
   });
 
-  // The Outputs show the words of the value that the words chosen make, read again (OutputsView's `words`): a `delim=` word
-  // of an own `6  delim=, qseqid sseqid` that an edit puts first is the delimiter of the value made.
+  // The Outputs show the words of the value that the words chosen make, read again (OutputsView's `words`). A `delim=` word
+  // of an own `6  delim=, qseqid sseqid` (after an empty word) is no column, before the list is read too, so that no edit
+  // puts it first and makes it the delimiter of the value made (PR #2072 review round 4, R4-2).
   it('read the value of chosen words as the engine reads it', () => {
     const own = outfmtWords('6  delim=, qseqid sseqid')!;
-    const edited = outfmtValue({ ...own, columns: removedColumn(own.columns, 2) });
-    expect(edited).toBe('6 delim=, qseqid');
-    expect(outfmtWords(edited)).toEqual(read(6, ',', ['qseqid']));
+    expect(own.columns).toEqual(['qseqid', 'sseqid']);
+    const edited = outfmtValue({ ...own, columns: removedColumn(own.columns, 1) });
+    expect(edited).toBe('6 qseqid');
+    expect(outfmtWords(edited)).toEqual(read(6, '', ['qseqid']));
+    expect(outfmtValue({ ...own, columns: removedColumn(own.columns, 0) })).toBe('6 sseqid');
   });
 
   it.each(['0', '6', '7 qseqid sseqid', '10 delim=@ qacc sacc score', '6 delim=; std', '20 qseqid evalue', '17 SQ SR', '17', '5'])(

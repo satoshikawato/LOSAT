@@ -103,8 +103,8 @@ function nativeSteps(steps: readonly (readonly string[])[], inputs: { readonly q
 }
 
 /**
- * SAM (`-outfmt 17`) without its `@PG` line's `CL:` tag: the command line writes the process's own command line there
- * (NCBI's `CL:`, before `PN:`), as blast-formatter-tool.spec.ts and web/adapter/tests/v_abi.js strip it.
+ * SAM (`-outfmt 17`) without its `@PG` line's `CL:` tag (NCBI's `CL:`, before `PN:`): the command line writes the process's
+ * own command line there, the Web `losat blast_formatter` and the run's words (#2014; the test of `CL:` below).
  */
 function withoutSamCommandLine(bytes: Buffer): Buffer {
   return Buffer.from(bytes.toString('latin1').replace(/^(@PG\t[^\n]*?)\tCL:[^\n]*?(\tPN:)/m, '$1$2'), 'latin1');
@@ -187,9 +187,9 @@ test('blastn: made 5, 6 with a delimiter and columns, and 17 SQ are the bytes of
   await expect(page.getByTestId('result-output')).toContainText('Blast4-archive');
 });
 
-// The engine's blast_formatter writes `CL:losat blast_formatter <words> ` in the Web's SAM (PR-1, #2014, E2): until #2014 is on
-// this branch, the Web's SAM has no `CL:` tag.
-test.fixme('blastn: a made 17 carries CL:losat blast_formatter and the Command: line\'s words', async ({ page }) => {
+// The engine's blast_formatter writes `CL:losat blast_formatter <words> ` in the Web's SAM (PR-1, #2014, E2), each word
+// followed by one space: those of the Command: line's blast_formatter step.
+test('blastn: a made 17 carries CL:losat blast_formatter and the Command: line\'s words', async ({ page }) => {
   await archiveRun(page, 1, 'blastn', NUCLEOTIDE);
   const sam = await made(page, 1, 'blastn', NUCLEOTIDE, () => page.getByTestId('output-format').selectOption('17'), '17');
   const words = sam.steps[1]!.slice(sam.steps[1]!.indexOf('blast_formatter') + 1);

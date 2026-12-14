@@ -975,12 +975,15 @@ export class Coordinator {
    * one tool path of Tools (`runStagedTool`), in the queue of the runs. A value already made, or being made, is served
    * by that one (the same value twice joins the first request); a refusal of blast_formatter rejects with its words, and
    * stays the value's answer. The archive and the made outputs are read only through `archiveOf`: a run whose archive is
-   * lost rejects, and runs no tool.
+   * lost rejects, and runs no tool. Served or made is decided once blast_formatter's description is read (or could not
+   * be read): the words of a value are read with its columns (`servedNow`), so a value that is served once they are read
+   * is never made (PR #2072 review round 4, R4-1).
    */
-  format(runId: string, value: string): Promise<FormatServed> {
+  async format(runId: string, value: string): Promise<FormatServed> {
+    await this.formatterDescription().catch(() => undefined);
     const now = this.servedNow(runId, value);
-    if (now instanceof Error) return Promise.reject(now);
-    if (now !== undefined) return Promise.resolve(now);
+    if (now instanceof Error) throw now;
+    if (now !== undefined) return now;
     const key = madeKey(runId, value);
     let job = this.made.get(key);
     if (job === undefined) {

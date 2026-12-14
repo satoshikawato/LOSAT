@@ -154,7 +154,9 @@ export function outfmtChoices(number: number): { readonly columns: boolean; read
  * the words are the text after it. Where that text starts with `delim`, its first word is the delimiter's token (the text
  * after its `=`), which the engine takes out of the text wherever it is. Only 6, 7, 10, 17 and 20 keep their words
  * (CONFIGURABLE). The words are split at ' ' alone (report/tabular.rs `parse_fields`, report/sam.rs `SamSpec`): an empty
- * word, and a word with other white space in it (`qseqid\tsseqid`), name nothing and are left out. SAM (17) reads no
+ * word, a word with other white space in it (`qseqid\tsseqid`), and a word other than the delimiter's token that holds
+ * `=` or starts with `delim` (no column's name does: `6  delim=, qseqid`, whose token is not right after the number's
+ * space, is `6 qseqid`) name nothing and are left out, whether the columns' list is read or not. SAM (17) reads no
  * delimiter, and of its words only its tags (SAM_TAGS), each once. Of a tabular format's words, given the names of the
  * columns that the engine knows (`fields`: blast_formatter's list, `outfmtFieldNames`), those that name none are left
  * out, as the engine writes no column for them (`6 qseqid foo` is `6 qseqid`); `std` and a column taken out (`-evalue`)
@@ -171,13 +173,19 @@ export function outfmtWords(value: string, fields?: ReadonlySet<string>): Outfmt
   let rest = space < 0 ? '' : trimmed.slice(space + 1);
   let delimiter = '';
   const token = rest.startsWith(DELIMITER_START) ? rest.split(' ', 1)[0]! : '';
-  // A token without `=` is refused by the engine ("Delimiter format is invalid"): it stays a word of the value, one that
-  // names no column.
+  // A token without `=` is refused by the engine ("Delimiter format is invalid"): it stays the value's first word, one
+  // that names no column.
+  let refused = token;
   if (token.includes('=')) {
+    refused = '';
     delimiter = token.slice(token.indexOf('=') + 1);
     rest = rest.split(token).join('').replace(NCBI_SPACE, '');
   }
-  const words = rest.split(' ').filter((word) => word !== '' && !SPACE_IN_WORD.test(word));
+  // No other word that holds `=` or starts with `delim` names a column (no column's name does): it is left out, so that
+  // no edit of the words makes it the delimiter's token (PR #2072 review round 4, R4-2).
+  const kept = (word: string, at: number) =>
+    word !== '' && !SPACE_IN_WORD.test(word) && ((at === 0 && word === refused) || (!word.includes('=') && !word.startsWith(DELIMITER_START)));
+  const words = rest.split(' ').filter(kept);
   if (number === SAM_FORMAT) return { number, delimiter: '', columns: [], tags: [...new Set(words.filter((word) => SAM_TAGS.has(word)))] };
   const names = (known: ReadonlySet<string>, word: string) => word === STD_KEYWORD || known.has(word.startsWith(NOT_COLUMN) ? word.slice(NOT_COLUMN.length) : word);
   return { number, delimiter, columns: fields === undefined ? words : words.filter((word) => names(fields, word)), tags: [] };

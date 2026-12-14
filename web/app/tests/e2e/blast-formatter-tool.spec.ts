@@ -40,11 +40,15 @@ function runNativeBf(
 }
 
 /**
- * SAM (`-outfmt 17`) of the command line without its `@PG` line's `CL:` tag: the command line writes the
- * process's own command line there (NCBI's `CL:`, before `PN:`) and a run of LOSAT Web has none.
+ * SAM (`-outfmt 17`) of the command line with `line` in its `@PG` line's `CL:` tag (NCBI's `CL:`, before `PN:`): the
+ * command line writes the process's own command line there, a run of LOSAT Web `losat blast_formatter` and the run's
+ * words, each followed by one space.
  */
-function withoutSamCommandLine(bytes: Buffer): Buffer {
-  return Buffer.from(bytes.toString('latin1').replace(/^(@PG\t[^\n]*?)\tCL:[^\n]*?(\tPN:)/m, '$1$2'), 'latin1');
+function withSamCommandLine(bytes: Buffer, line: string): Buffer {
+  const text = bytes.toString('latin1');
+  const replaced = text.replace(/^(@PG\t[^\n]*?\tCL:)[^\n]*?(\tPN:)/m, (_match, head: string, tail: string) => `${head}${line}${tail}`);
+  expect(replaced, 'the @PG line of the command line has a CL: tag').not.toBe(text);
+  return Buffer.from(replaced, 'latin1');
 }
 
 function trackNet(page: Page): string[] {
@@ -236,7 +240,14 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
     const webBytes = await downloadActiveToolOutput(page);
     const native = runNativeBf(['-archive', 'in/bn.asn', '-outfmt', outfmt], BF_DIR);
     expect(native.status).toBe(0);
-    expect(sha256(webBytes), `bn.asn outfmt ${outfmt}`).toBe(sha256(outfmt === '17' ? withoutSamCommandLine(native.stdout) : native.stdout));
+    let expected = native.stdout;
+    if (outfmt === '17') {
+      // The Web's command line (`CL:`) is `losat blast_formatter` and the run's words, as a Web search's SAM.
+      const line = `losat blast_formatter -archive bn.asn -outfmt ${outfmt} `;
+      expect(webBytes.toString('latin1'), 'bn.asn outfmt 17 CL:').toContain(`\tCL:${line}\tPN:`);
+      expected = withSamCommandLine(native.stdout, line);
+    }
+    expect(sha256(webBytes), `bn.asn outfmt ${outfmt}`).toBe(sha256(expected));
   }
 
   // Capture results view screenshot at 1280 px and 390 px if requested.

@@ -74,10 +74,20 @@ function apply(): void {
   props.results.setFilters(next);
 }
 
-function clear(): void {
+/**
+ * Empties every box and drops its message, also text typed and not applied yet: Reset, and "Clear the
+ * filters" of the results notice, which then sets the filters itself.
+ */
+function emptyBoxes(): void {
   evalue.value = '';
   bits.value = '';
   subject.value = '';
+  problem.value = '';
+}
+defineExpose({ emptyBoxes });
+
+function clear(): void {
+  emptyBoxes();
   apply();
 }
 </script>

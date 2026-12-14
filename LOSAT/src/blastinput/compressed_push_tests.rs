@@ -447,3 +447,39 @@ fn pushed_pieces_end_and_fail_as_the_reader_does() {
         read(Compression::Gzip, &gz)
     );
 }
+
+#[test]
+fn zstd_frames_above_128_mib_window_are_refused_before_allocation() {
+    let block_header = |kind: u32, size: u32| (1 | (kind << 1) | (size << 3)).to_le_bytes();
+    let empty_raw = &block_header(0, 0)[..3];
+
+    // Window_Descriptor 136 gives window log 27, i.e. 128 MiB (accepted).
+    let at_limit = [
+        &0xFD2F_B528u32.to_le_bytes()[..],
+        &[0x00, 17 << 3],
+        empty_raw,
+    ]
+    .concat();
+    assert_eq!(checked(Compression::Zstd, &at_limit), Ok(Vec::new()));
+
+    // Window_Descriptor 168 gives window log 31, i.e. 2 GiB (refused).
+    let multi_seg_2gib = [
+        &0xFD2F_B528u32.to_le_bytes()[..],
+        &[0x00, 21 << 3],
+        empty_raw,
+    ]
+    .concat();
+    let multi_msg = words(checked(Compression::Zstd, &multi_seg_2gib));
+    assert!(multi_msg.contains("134217728"), "{multi_msg}");
+
+    // Single-segment frame with an 8-byte content size declaring 4 GiB (refused).
+    let single_seg_4gib = [
+        &0xFD2F_B528u32.to_le_bytes()[..],
+        &[0xE0],
+        &(1u64 << 32).to_le_bytes(),
+        empty_raw,
+    ]
+    .concat();
+    let single_msg = words(checked(Compression::Zstd, &single_seg_4gib));
+    assert!(single_msg.contains("134217728"), "{single_msg}");
+}

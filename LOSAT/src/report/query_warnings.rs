@@ -59,12 +59,19 @@ pub struct QueryWarnings<'a> {
 /// posts: the reports of a database without such a title hold one pointer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[allow(clippy::box_collection)] // the box keeps the field one pointer in every moved report
-pub struct TitleDecodes(Option<Box<std::collections::HashMap<u32, Vec<u8>>>>);
+pub struct TitleDecodes(
+    Option<Box<std::collections::HashMap<u32, crate::report::serial::encoder::ReplacedPosts>>>,
+);
 
 impl TitleDecodes {
-    /// Sets the posts `text` of one read of the subject `key`.
-    pub(crate) fn insert(&mut self, key: u32, text: Vec<u8>) {
-        self.0.get_or_insert_with(Box::default).insert(key, text);
+    /// Sets the posts `posts` of one read of the subject `key` (their texts are made where they
+    /// are written).
+    pub(crate) fn insert(
+        &mut self,
+        key: u32,
+        posts: crate::report::serial::encoder::ReplacedPosts,
+    ) {
+        self.0.get_or_insert_with(Box::default).insert(key, posts);
     }
 
     /// Whether no subject's read posts.
@@ -72,12 +79,12 @@ impl TitleDecodes {
         self.0.as_ref().is_none_or(|decodes| decodes.is_empty())
     }
 
-    /// The posts of one read of the subject `key` (empty where it posts nothing).
-    pub fn of(&self, key: u32) -> &[u8] {
+    /// The posts of one read of the subject `key` (`None` where it posts nothing).
+    pub fn of(&self, key: u32) -> Option<&crate::report::serial::encoder::ReplacedPosts> {
         self.0
             .as_ref()
             .and_then(|decodes| decodes.get(&key))
-            .map_or(&[][..], Vec::as_slice)
+            .filter(|posts| !posts.is_empty())
     }
 
     /// Writes the posts of one read of the subject `key` to `sink`, after the report written so
@@ -88,12 +95,11 @@ impl TitleDecodes {
         report: &mut dyn Write,
         sink: &mut dyn Write,
     ) -> io::Result<()> {
-        let text = self.of(key);
-        if text.is_empty() {
+        let Some(posts) = self.of(key) else {
             return Ok(());
-        }
+        };
         report.flush()?;
-        sink.write_all(text)?;
+        posts.write_to(sink)?;
         sink.flush()
     }
 }
@@ -998,7 +1004,9 @@ impl HitPosts {
 #[cold]
 #[inline(never)]
 fn push_title_posts(texts: &mut Vec<u8>, titles: &TitleDecodes, subject: u32) {
-    texts.extend_from_slice(titles.of(subject));
+    if let Some(posts) = titles.of(subject) {
+        posts.extend_text(texts);
+    }
 }
 
 /// Writes `report`, a part of a structured document that holds no `Hit` of its own (the end of the
@@ -1490,7 +1498,7 @@ impl<'a> QueryWarnings<'a> {
     /// before `title_read` only then.
     pub fn title_posts(&self, subject: u32) -> bool {
         self.titles
-            .is_some_and(|titles| !titles.of(subject).is_empty())
+            .is_some_and(|titles| titles.of(subject).is_some())
     }
 
     /// The report's formatter reads the definition line of the subject `subject` (the key of its

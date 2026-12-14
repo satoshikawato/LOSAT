@@ -665,20 +665,52 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         // the number of the first overflow page follows the local bytes
         let mut next = be_uint(&pg.data[local_end..local_end + 4]);
         let chunk = (self.usable - 4) as u64;
-        let mut b4 = [0u8; 4];
         while (out.len() as u64) < want {
-            if next == 0 || next > self.page_count {
+            if next == 0 {
                 return Err(corrupt("overflow chain ends early").into());
             }
-            let at = (next - 1) * self.page_size as u64;
-            self.src.read_exact_at(&mut b4, at)?;
             let take = (want - out.len() as u64).min(chunk) as usize;
             let old = out.len();
             out.resize(old + take, 0);
-            self.src.read_exact_at(&mut out[old..], at + 4)?;
-            next = be_uint(&b4);
+            next = self.overflow_page(next, &mut out[old..])?;
         }
         Ok(out)
+    }
+
+    /// Reads the first `bytes.len()` payload bytes of overflow page `pgno` into `bytes`, which
+    /// hold zeros, and returns the number of the next page of its chain, as SQLite 3.26.0 (which
+    /// NCBI BLAST+ 2.17.0 links) reads an overflow page: through its pager, with no check against
+    /// the b-tree's page count (`read_page` makes that check for b-tree pages, as SQLite does). A
+    /// page past the end of the file reads as zeros, so its chain ends there; a last page that the
+    /// file holds in part reads as zeros past the end.
+    fn overflow_page(&self, pgno: u64, bytes: &mut [u8]) -> Result<u64, ReadError> {
+        // SQLite reference (version-3.26.0): src/btree.c:4693-4822 (accessPayload),
+        // src/pager.c:5468-5528 (getPageNormal), src/pager.c:3046-3050 (readDbPage),
+        // src/pager.c:3305-3320 (pagerPagecount: the file's pages rounded up, and `mxPgno`, which
+        // `SQLITE_MAX_PAGE_COUNT` sets, raised to them)
+        const PAGER_MAX_PGNO: u64 = 2_147_483_647;
+        const PENDING_BYTE: u64 = 0x4000_0000;
+        const SQLITE_MAX_PAGE_COUNT: u64 = 1_073_741_823;
+        let ps = self.page_size as u64;
+        if pgno > PAGER_MAX_PGNO || pgno == PENDING_BYTE / ps + 1 {
+            return Err(corrupt("overflow page number out of range").into());
+        }
+        let len = self.src.len();
+        let at = (pgno - 1) * ps;
+        if at >= len {
+            if pgno > SQLITE_MAX_PAGE_COUNT.max(len.div_ceil(ps)) {
+                return Err("[13] database or disk is full".to_string().into());
+            }
+            return Ok(0);
+        }
+        let mut b4 = [0u8; 4];
+        let head = (len - at).min(4) as usize;
+        self.src.read_exact_at(&mut b4[..head], at)?;
+        let held = (len - at).saturating_sub(4).min(bytes.len() as u64) as usize;
+        if held > 0 {
+            self.src.read_exact_at(&mut bytes[..held], at + 4)?;
+        }
+        Ok(be_uint(&b4))
     }
 
     // -----------------------------------------------------------------------

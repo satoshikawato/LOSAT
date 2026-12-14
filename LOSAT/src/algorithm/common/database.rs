@@ -6797,11 +6797,15 @@ fn prefetch_title_posts(
     let prefix = program.to_ascii_lowercase();
     let mut seen = std::collections::HashSet::new();
     // Each subject once, with its place and what a read of its title posts.
-    let subjects: Vec<(u32, Option<crate::seqdb::SeqLocation>, Vec<Vec<u8>>)> = reads
+    let subjects: Vec<(
+        u32,
+        Option<crate::seqdb::SeqLocation>,
+        crate::report::serial::encoder::ReplacedPosts,
+    )> = reads
         .filter(|&ordinal| seen.insert(ordinal))
         .map(|ordinal| {
             let at = db.location_of(ordinal);
-            let texts = at.map_or_else(Vec::new, |at| db.title_posts_at(at, &prefix));
+            let texts = at.map_or_else(Default::default, |at| db.title_posts_at(at, &prefix));
             (ordinal, at, texts)
         })
         .collect();
@@ -6879,14 +6883,10 @@ fn prefetch_title_posts(
         }
         // An error (`eDiag_Error`), which a BLAST archive saves as one message.
         if read {
-            for text in texts {
-                posts.post(crate::report::diag_log::ERROR, text.clone());
-            }
+            posts.replaced(texts.clone());
         }
         if !db.rewrites_header_at(*at) {
-            for text in texts {
-                posts.post(crate::report::diag_log::ERROR, text.clone());
-            }
+            posts.replaced(texts.clone());
         }
     }
     Ok(unasked)
@@ -6973,7 +6973,7 @@ fn title_decode_reads(
         };
         let texts = db.title_posts_at(at, &prefix);
         if !texts.is_empty() && !db.rewrites_header_at(at) {
-            decodes.insert(key, texts.concat());
+            decodes.insert(key, texts);
         }
     }
     decodes
@@ -6994,10 +6994,8 @@ fn seq_align_title_reads(
             continue;
         };
         if db.read_header_record(at) {
-            for text in db.title_posts_at(at, &prefix) {
-                // An error (`eDiag_Error`), which a BLAST archive saves as one message.
-                posts.post(crate::report::diag_log::ERROR, text);
-            }
+            // Errors (`eDiag_Error`), which a BLAST archive saves as one message each.
+            posts.replaced(db.title_posts_at(at, &prefix));
         }
     }
     posts

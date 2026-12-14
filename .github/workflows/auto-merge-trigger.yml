@@ -28,4 +28,6 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
       - name: Signal ready pull request
-        run: echo "Signalling auto-merge check for pull request #$PR_NUMBER."
+        # A plain scalar ends at " #" (a YAML comment), so the command is a block scalar.
+        run: |
+          echo "Signalling auto-merge check for pull request #$PR_NUMBER."

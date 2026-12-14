@@ -381,13 +381,17 @@ pub(crate) enum Lookup {
 // No NCBI counterpart: buffer reuse only (the pooled build, tblastx/lookup/x_lut_direct.rs): a
 // dropped table's vectors are kept for the next build instead of freed, where the table was built
 // pooled (not in diagnostics mode, whose reference builder makes the tables, nor with
-// LOSAT_X_BXPOOLN1 in a search on one thread) and no panic unwinds.
+// LOSAT_X_BXPOOLN1 in a search on one thread) and no panic unwinds. A table not built pooled (the
+// table of 4-letter words, `x_pair_lut_wide.rs`) gives its mapped backbone and overflow to the
+// next build of 4-letter words (`x_wide_give_back`).
 impl Drop for Lookup {
     fn drop(&mut self) {
         match self {
             Self::Standard(table, kept) => {
                 if kept.pooled && !std::thread::panicking() {
                     crate::algorithm::tblastx::lookup::x_give_back_pooled(table);
+                } else {
+                    crate::algorithm::tblastx::lookup::x_wide_give_back(table);
                 }
             }
             Self::Compressed(table) => x_give_back_compressed(table),

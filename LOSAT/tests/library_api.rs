@@ -1653,9 +1653,7 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
             "qid -outfmt {outfmt}"
         );
     }
-    let refusal = run_collect(&search, inputs, &["0"])
-        .err()
-        .expect("qid -outfmt 0 alone: written");
+    let refusal = run_collect(&search, inputs, &["0"]).expect_err("qid -outfmt 0 alone: written");
     let output = command(env!("CARGO_BIN_EXE_losat"))
         .args(["blastp", "-query", query_name.as_str(), "-db", db.as_str()])
         .args(["-outfmt", "0"])
@@ -1669,9 +1667,7 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
         "qid -outfmt 0\n--- api\n{refusal}\n--- cli\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let error = run_collect(&search, inputs, &["6", "0", "7"])
-        .err()
-        .expect("qid [6, 0, 7]: written");
+    let error = run_collect(&search, inputs, &["6", "0", "7"]).expect_err("qid [6, 0, 7]: written");
     assert_eq!(error.to_string(), refusal.to_string(), "qid [6, 0, 7]");
 }
 

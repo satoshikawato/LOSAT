@@ -48,7 +48,9 @@ import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.json';
 import type { Downloader } from '../../src/ports/download';
+import { windowMaskerFormModel } from '../../src/ui/form-model';
 import { NodeInflater } from './support/node-inflater';
+import { shownField } from './support/ssr';
 
 const WM_DESC = parseToolDescription(WINDOWMASKER_XMLHELP_DOC.xml);
 const NCBI_RULE = '='.repeat(72);
@@ -321,6 +323,29 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
     const combined = req.directory.find((d) => d.name === 'combined_input.fa');
     expect(combined?.origin).toEqual({ kind: 'combined', parts: ['a.fa', 'b.fa'] });
     expect(await combined!.file.text()).toBe('>a\nACGT\n>b\nTGCA\n');
+  });
+
+  it('keeps an option box that the user empties empty, the default as its placeholder, until a value is typed (B-1)', async () => {
+    const { draft } = setupDraft();
+    await vi.waitFor(() => expect(draft.state.get().description).toBeDefined());
+    const shown = () => shownField(windowMaskerFormModel(draft, draft.state.get()), '-mem', 'wm-param-mem');
+    expect(await shown()).toEqual({ value: '1536', placeholder: '1536', changed: false });
+    // Emptied, the box stays empty (it showed 1536 again, and typing 512 gave 1536512), and the argv keeps the default.
+    draft.setField('-mem', '');
+    expect(await shown()).toEqual({ value: '', placeholder: '1536', changed: false });
+    expect(draft.previewArgv()).not.toContain('-mem');
+    draft.setField('-mem', '512');
+    expect(await shown()).toEqual({ value: '512', placeholder: '1536', changed: true });
+    expect(draft.previewArgv().join(' ')).toContain('-mem 512');
+    // An emptied -sformat names the counts file by the default format again.
+    draft.setField('-sformat', 'obinary');
+    expect(draft.state.get().outNames.mk_counts).toBe('wmasker.obinary');
+    draft.setField('-sformat', '');
+    expect(draft.state.get().outNames.mk_counts).toBe('wmasker.ascii');
+    expect(draft.previewArgv()).not.toContain('-sformat');
+    // Restore default options shows the default again.
+    draft.resetOptions();
+    expect(await shown()).toEqual({ value: '1536', placeholder: '1536', changed: false });
   });
 
   // Line WQA's D33 R1 (M3): the WindowMasker button counts one run for a help or version word, as the press starts one print request.

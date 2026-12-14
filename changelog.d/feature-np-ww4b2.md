@@ -4,9 +4,10 @@
   `-mask_data`, `-taxid_map`, `-gi_mask`, `-logfile` and the rest. The command beside Run LOSAT is the
   command line that runs, and a refused option is marked in its field. A finished run lists the files it
   made with their sizes; each one downloads, or all of them as one `.tar`. "Use as Database (-db)" opens
-  the Search tab with the new database chosen (blastn for nucleotide, blastp for protein), in a folder
-  named for its run (`run2/mydb`), and "Use as Repeats database (-filtering_db)" does the same for a
-  nucleotide database. A WindowMasker run that writes mask data that makeblastdb reads (`-outfmt
+  the Search tab with the new database chosen, in a folder named for its run (`run2/mydb`), keeping the
+  program chosen when it searches that kind of database (blastn, tblastn or tblastx for nucleotide;
+  blastp, blastx or psiblast for protein), else opening blastn or blastp, and "Use as Repeats database
+  (-filtering_db)" opens blastn with a nucleotide database as its repeats database. A WindowMasker run that writes mask data that makeblastdb reads (`-outfmt
   maskinfo_asn1_bin` or `maskinfo_asn1_text`) has "Use as -mask_data in makeblastdb", which adds its file
   to the makeblastdb form, or puts it in place of an earlier run's file of the same name.
   A makeblastdb run is marked Supported when its options match a run that LOSAT's tests compare byte for

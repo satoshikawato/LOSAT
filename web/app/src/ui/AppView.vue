@@ -214,12 +214,12 @@ async function formatArchiveFromRun(entry: SessionArchiveEntry): Promise<void> {
 
 /**
  * "Use as Database (-db)" on a makeblastdb run's database: Search with the run's files as the database folder, the
- * database selected, in BLASTN for a nucleotide database and BLASTP for a protein one (line WW, WW4b2).
+ * database selected, in the program chosen when it searches a database of that kind, else in BLASTN for a nucleotide
+ * database and BLASTP for a protein one (line WW, WW4b2; SearchDraft.useMadeDatabase).
  */
 async function useAsDatabase(made: MadeDatabase): Promise<void> {
-  props.draft.setProgram(made.kind === 'nucleotide' ? 'blastn' : 'blastp');
   tab.value = 'search';
-  await props.draft.setSubjectDatabaseFiles(made.files, made.names, { madeBy: made.runNumber });
+  await props.draft.useMadeDatabase(made);
   await nextTick();
   searchPanel.value?.focusDatabase();
 }

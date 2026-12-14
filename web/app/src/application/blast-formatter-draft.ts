@@ -114,7 +114,7 @@ export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState>
 
   setField(flag: string, value: FieldValue): void {
     const next: Record<string, FieldValue> = { ...this.state.get().values };
-    if (value === undefined || value === '' || value === false) delete next[flag];
+    if (value === undefined || value === false) delete next[flag];
     else next[flag] = value;
     this.set({ values: Object.freeze(next), message: undefined });
     this.scheduleValidation();

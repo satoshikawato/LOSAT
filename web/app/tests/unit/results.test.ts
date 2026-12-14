@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
 import type { HspRecord, ProgramDescription } from 'losat/ports';
-import type { AppState, RunView, ToolRunView } from '../../src/application/coordinator';
+import type { AppState, Coordinator, RunView, ToolRunView } from '../../src/application/coordinator';
 import { noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
@@ -37,6 +37,8 @@ import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
 import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
+import ResultsPanel from '../../src/ui/ResultsPanel.vue';
+import { optionText, renderHtml } from './support/ssr';
 
 // --- a small run: two queries (the second without hits), three subjects ----------------------
 
@@ -631,6 +633,25 @@ describe('archiveOf', () => {
     expect(text({ reason: 'failed', error: 'diagnostics' })).toBe(
       'The archive of this run was not written (its error is under Warnings in Run details), so other formats cannot be made.',
     );
+  });
+});
+
+describe("the Run select's options (ResultsPanel)", () => {
+  it('name each run by its number, its Job Title when it has one, the program and the inputs (B-4)', async () => {
+    const { results } = setup();
+    const run = (number: number, title: string | undefined, status: RunView['status'] = 'completed'): RunView => ({
+      snapshot: { ...snapshot(`r${number}`), number, ...(title === undefined ? {} : { title }) },
+      status,
+      record: {},
+    });
+    const runs = [run(1, undefined), run(2, 'Strict E-value 1e-10'), run(3, '   '), run(4, '  Live compare ', 'running')];
+    // The panel reads `coordinator.state` (the formats being made) when it is set up: a state without any.
+    const coordinator = { state: new Store<AppState>({ runs }) } as unknown as Coordinator;
+    const html = await renderHtml(ResultsPanel, { coordinator, results, runs });
+    expect(optionText(html, 'run-1-option')).toBe('Run 1 · BLASTN · x.fa vs x.fa');
+    expect(optionText(html, 'run-2-option')).toBe('Run 2 · Strict E-value 1e-10 · BLASTN · x.fa vs x.fa');
+    expect(optionText(html, 'run-3-option')).toBe('Run 3 · BLASTN · x.fa vs x.fa');
+    expect(optionText(html, 'run-4-option')).toBe('Run 4 · Live compare · BLASTN · x.fa vs x.fa (running)');
   });
 });
 

@@ -200,16 +200,15 @@ fn remove_extn(s: &[u8]) -> &[u8] {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:284-295
 pub(super) fn fix_delimiters(name: &[u8]) -> Vec<u8> {
-    name.iter().map(|&byte| fixed_delimiter(byte)).collect()
-}
-
-/// A byte of a name as [`fix_delimiters`] writes it: a `/` or a `\` is the host's separator.
-fn fixed_delimiter(byte: u8) -> u8 {
-    if byte == b'/' || byte == b'\\' {
-        SEPARATOR
-    } else {
-        byte
-    }
+    name.iter()
+        .map(|&byte| {
+            if byte == b'/' || byte == b'\\' {
+                SEPARATOR
+            } else {
+                byte
+            }
+        })
+        .collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181
@@ -436,6 +435,10 @@ pub struct SearchPath {
     cwd: Vec<u8>,
     /// The string of `CSeqDBAtlas::GenerateSearchPath`.
     path: Vec<u8>,
+    /// The length of the working directory's part of `path` (its `NormalizePath`), which the
+    /// splitter after it ends: the directories of the path that start in it are the working
+    /// directory's ([`Self::along_cwd`]).
+    cwd_end: usize,
     /// Files that every look-up along this path takes for absent ([`Self::without_files`]);
     /// none (an empty list, never allocated) except on the path of makeprofiledb's look-ups
     /// after its removal.
@@ -555,14 +558,13 @@ impl OutputFolder {
 
     /// The output's folder of the database name `name` where the database that the look-up of
     /// the name found (`found`, [`find_volume_paths`] along this process's search path) lies
-    /// outside it; `None` where it lies there, and where the look-up found it along the working
-    /// directory as NCBI's look-up spells it, removed as NCBI removes it (on Unix a working
-    /// directory `c\d` is searched as `c/d`). Where the found path names the name relative to the
-    /// working directory ([`Found::spelled_as`]) the folder is neither built nor read; else the
-    /// folders' identities tell (a directory of `BLASTDB` or of the registry's entry may also be
-    /// the output's folder).
+    /// outside it; `None` where it lies there, and where the look-up found it by the name's
+    /// spelling, removed as NCBI removes it ([`Found::by_spelling`]: a name from the root, or one
+    /// found along the working directory as NCBI's look-up spells it, on Unix `c\d` searched as
+    /// `c/d`). Then the folder is neither built nor read; else the folders' identities tell (a
+    /// directory of `BLASTDB` or of the registry's entry may also be the output's folder).
     pub(crate) fn outside(name: &[u8], found: &Found) -> Option<Self> {
-        if found.spelled_as(name) {
+        if found.by_spelling {
             return None;
         }
         let mut output = Self::of(name);
@@ -622,68 +624,26 @@ impl OutputFolder {
 }
 
 /// Where [`SearchPath::find_db`] found a database name, which it hands to its caller's `take`
-/// before it drops the search path ([`Self::into_path`]): a look-up takes nothing, makeprofiledb's
-/// removal the output's folder ([`OutputFolder::outside`]).
+/// ([`Self::into_path`]) before it drops the search path: a look-up takes nothing,
+/// makeprofiledb's removal the output's folder ([`OutputFolder::outside`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Found {
     /// The name (fixed delimiters) joined with the directory of the search path that holds it;
     /// a rooted name itself.
     pub(crate) path: Vec<u8>,
-    /// The search path along which the look-up found it (`None`: a rooted name found where it
-    /// names, without one).
-    search: Option<SearchPath>,
+    /// Whether the look-up found the name by its spelling, as the look-up's walk tells it: a
+    /// name from the root, or a name found along a directory of the working directory's part of
+    /// the search path ([`SearchPath::along_cwd`]), which NCBI's removal removes and which is
+    /// removed whole here too. A name found in a directory of `BLASTDB` or of the registry's
+    /// entry is not: then only the folders tell ([`OutputFolder::outside`]).
+    by_spelling: bool,
 }
 
 impl Found {
-    /// The found path and what `take` takes from where it was found; the search path is
-    /// dropped here, at the end of the look-up as on dev, before the name's files are read.
+    /// The found path and what `take` takes from where it was found.
     fn into_path<T>(self, take: impl FnOnce(&Self) -> T) -> (Vec<u8>, T) {
         let taken = take(&self);
         (self.path, taken)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-376
-    // `s_SeqDB_TryPaths` splits the search path at the splitter and joins the name with
-    // `SeqDB_MakeOSPath` of each piece, so the working directory's piece is searched as its
-    // pieces with fixed delimiters: on Unix `/x/c\d` as `/x/c/d`, `/x/a:b` as `/x/a` and `b`.
-    // A database that these find is removed by NCBI's and dev's removal; the Owner's exception
-    // #2082 is about a folder of `BLASTDB` or of the registry's entry, so it is removed whole
-    // here too, wherever that spelling leads.
-    /// Whether the found path names the database name `name` relative to the working directory
-    /// by its spelling alone, compared byte by byte without building a path: the name itself as
-    /// NCBI's look-up spells it ([`fix_delimiters`]; a rooted name), or the name joined with the
-    /// working directory of the search path as the look-up spells and joins them
-    /// ([`split_search_dirs`], [`fix_delimiters`], [`combine_path`]). Along this process's
-    /// search path (`SearchPath::from_environment`), the working directory is the folder's name as
-    /// `CDir::GetCwd` gives it, without symbolic links, as `normalize_path` leaves it. A name
-    /// found in a directory of `BLASTDB` or of the registry's entry is not: then only the folders
-    /// tell ([`OutputFolder::outside`]).
-    fn spelled_as(&self, name: &[u8]) -> bool {
-        let is_name = |path: &[u8]| {
-            !path.is_empty()
-                && path.len() == name.len()
-                && path
-                    .iter()
-                    .zip(name)
-                    .all(|(&byte, &named)| byte == fixed_delimiter(named))
-        };
-        is_name(&self.path)
-            || self.search.as_ref().is_some_and(|search| {
-                split_search_dirs(&search.cwd).any(|road| {
-                    let Some((head, rest)) = self.path.split_at_checked(road.len()) else {
-                        return false;
-                    };
-                    let joined = if road.last().copied().map(fixed_delimiter) == Some(SEPARATOR) {
-                        Some(rest)
-                    } else {
-                        rest.strip_prefix(&[SEPARATOR])
-                    };
-                    head.iter()
-                        .zip(road)
-                        .all(|(&byte, &spelled)| byte == fixed_delimiter(spelled))
-                        && joined.is_some_and(is_name)
-                })
-            })
     }
 }
 
@@ -711,6 +671,7 @@ impl SearchPath {
         let blastdb = blastdb.map(os_str_bytes).unwrap_or_default();
         let splitter = path_splitter();
         let mut path = normalize_path(&cwd);
+        let cwd_end = path.len();
         path.push(splitter);
         path.extend_from_slice(&normalize_path(&blastdb));
         path.push(splitter);
@@ -721,6 +682,7 @@ impl SearchPath {
         Self {
             cwd,
             path,
+            cwd_end,
             absent: AbsentFiles::default(),
         }
     }
@@ -777,6 +739,23 @@ impl SearchPath {
         &self.cwd
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-376
+    // `s_SeqDB_TryPaths` splits the search path at the splitter and joins the name with
+    // `SeqDB_MakeOSPath` of each piece, so the working directory's part is searched as its
+    // pieces with fixed delimiters: on Unix `/x/c\d` as `/x/c/d`, `/x/a:b` as `/x/a` and `b`.
+    // A database that these find is removed by NCBI's and dev's removal; the Owner's exception
+    // #2082 is about a folder of `BLASTDB` or of the registry's entry, so it is removed whole
+    // here too, wherever that spelling leads ([`Found::by_spelling`]).
+    /// Whether `road`, a directory that a look-up along this path walks (a piece of this path's
+    /// string, as [`split_search_dirs`] gives it), is one of the working directory's: whether it
+    /// starts in the working directory's part of the string. A splitter ends that part, so no
+    /// directory of the path crosses its end; no byte of either is read.
+    fn along_cwd(&self, road: &[u8]) -> bool {
+        self.path[..self.cwd_end]
+            .as_ptr_range()
+            .contains(&road.as_ptr())
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:330-374
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:232-262
     // `fSplit_Tokenize` is `fSplit_MergeDelimiters` and `fSplit_Truncate` together
@@ -793,13 +772,27 @@ impl SearchPath {
     /// [`Self::find`], optionally recording every candidate file path tested (`record`), with
     /// the alias file `written` there before it is written ([`WrittenAlias`]). When `record` and
     /// `written` are `None` (the default engine path), nothing is recorded or allocated.
+    #[inline]
     fn find_recording(
+        &self,
+        dbname: &[u8],
+        seqtype: Option<SeqType>,
+        record: Option<&mut Vec<Vec<u8>>>,
+        written: Option<&WrittenAlias<'_>>,
+    ) -> Option<Vec<u8>> {
+        self.find_road(dbname, seqtype, record, written)
+            .map(|(path, _)| path)
+    }
+
+    /// [`Self::find_recording`], with the directory of this path along which it found the name
+    /// (a piece of its string, as the walk has it: [`Self::along_cwd`]).
+    fn find_road(
         &self,
         dbname: &[u8],
         seqtype: Option<SeqType>,
         mut record: Option<&mut Vec<Vec<u8>>>,
         written: Option<&WrittenAlias<'_>>,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<(Vec<u8>, &[u8])> {
         let mut record_path = |path: &Path| {
             if let Some(log) = record.as_deref_mut() {
                 push_unique(log, path_bytes(path).into_owned());
@@ -824,7 +817,7 @@ impl SearchPath {
                 }
             };
             if found {
-                return Some(attempt);
+                return Some((attempt, road));
             }
         }
         None
@@ -868,10 +861,11 @@ impl SearchPath {
     /// that `make` makes (`from_environment` or `current_dir`), made only where the answer
     /// depends on its directories; `cwd_reads` says whether `CDir::GetCwd` reads the working
     /// directory (the first directory of that path), asked for a rooted name that is there only.
-    /// Where the database is, with what `take` takes from it and from the search path if the
-    /// lookup made it ([`Found`]; the search path is dropped before this returns, as on dev), else
-    /// that search path (`None`: a rooted name that is not there), which NCBI's not-found message
-    /// names.
+    /// Where the database is, with what `take` takes from where the look-up found it ([`Found`]:
+    /// also whether by the name's spelling, which the walk of the search path tells without
+    /// reading a directory's bytes again; the search path is dropped after `take`, before this
+    /// returns, as on dev), else that search path (`None`: a rooted name that is not there),
+    /// which NCBI's not-found message names.
     pub(crate) fn find_db<T>(
         make: &dyn Fn() -> SearchPath,
         cwd_reads: &dyn Fn() -> bool,
@@ -879,7 +873,8 @@ impl SearchPath {
         seqtype: SeqType,
         take: impl FnOnce(&Found) -> T,
     ) -> Result<(Vec<u8>, T), Option<SearchPath>> {
-        if is_rooted(&dbname) {
+        let rooted = is_rooted(&dbname);
+        if rooted {
             let there = {
                 let base = path_of_bytes(&dbname);
                 DB_LOOKUP_EXTNS
@@ -892,18 +887,17 @@ impl SearchPath {
             if cwd_reads() {
                 return Ok(Found {
                     path: dbname,
-                    search: None,
+                    by_spelling: true,
                 }
                 .into_path(take));
             }
         }
         let search = make();
-        match search.resolve_db(&dbname, seqtype) {
-            Some(path) => Ok(Found {
-                path,
-                search: Some(search),
-            }
-            .into_path(take)),
+        let found = search
+            .find_road(&dbname, Some(seqtype), None, None)
+            .map(|(path, road)| (path, rooted || search.along_cwd(road)));
+        match found {
+            Some((path, by_spelling)) => Ok(Found { path, by_spelling }.into_path(take)),
             None => Err(Some(search)),
         }
     }
@@ -2163,8 +2157,8 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //   remove are those the alias file sits beside.
 /// The files of the one database `db_base` for its removal: what `take` takes from where the name
 /// was found (the directory of the search path joined with it, without the extension of its alias
-/// or index file, with the search path if the look-up made it: [`Found`]), before the files are
-/// read and the search path dropped, its volumes (paths without extension, in NCBI's order) and
+/// or index file, and whether by the name's spelling: [`Found`]), before the files are read and
+/// the search path dropped, its volumes (paths without extension, in NCBI's order) and
 /// the paths of the alias files that name them (`CSeqDB::FindVolumePaths` with `dbname`,
 /// `seqtype`, `paths` and `alias_paths`, with the two differences above), `db_base` found in the
 /// directories of the search path that `search` makes; `None` where the search path does not

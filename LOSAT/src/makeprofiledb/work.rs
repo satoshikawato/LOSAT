@@ -635,8 +635,8 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
 // output's own folder (the folder of `-out` as NCBI's look-up spells it, `OutputFolder`: the
 // working directory for `db`, `b` for `b/db` and, on Unix, for `b\db`, the named one for a
 // rooted name; also where a directory of `BLASTDB` is that folder) LOSAT removes as NCBI does.
-// The folders are read only where the found path's spelling does not place the database there
-// (a find through a directory of `BLASTDB` or of the registry's entry, `OutputFolder::outside`).
+// The folders are read only where the look-up did not find the name by its spelling (a find
+// through a directory of `BLASTDB` or of the registry's entry, `OutputFolder::outside`).
 // Of a database found elsewhere, a folder of `BLASTDB` or of the registry's entry that the
 // command line did not name, LOSAT removes only the volumes and alias files in the output's
 // folder (volumes that its alias file names there, which NCBI removes too) and keeps the others,

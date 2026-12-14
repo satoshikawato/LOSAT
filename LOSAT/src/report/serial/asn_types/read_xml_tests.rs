@@ -321,6 +321,7 @@ fn control_characters_are_replaced_and_posted_with_their_line() {
             byte,
             position: StreamPosition::Line(line as u64),
             string: Vec::new().into(),
+            fixed: 0,
         })
     };
     assert_eq!(
@@ -646,6 +647,7 @@ fn the_delayed_member_is_kept_unparsed_and_read_on_a_write_of_another_format() {
             byte: 1,
             position: StreamPosition::Line(line),
             string: Vec::new().into(),
+            fixed: 0,
         }]
     );
     // The same read alone.

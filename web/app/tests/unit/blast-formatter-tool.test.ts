@@ -13,6 +13,8 @@ import {
 } from '../../src/domain/tools';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import BLAST_FORMATTER_XMLHELP_DOC from '../../src/infra/fake/blast_formatter-xmlhelp.json';
+import { blastFormatterFormModel } from '../../src/ui/form-model';
+import { shownField } from './support/ssr';
 
 const BF_DESC = parseToolDescription(BLAST_FORMATTER_XMLHELP_DOC.xml);
 
@@ -160,6 +162,35 @@ describe('BlastFormatterDraft', () => {
       '2',
     ]);
     expect(queued[0]!.directory.map((d) => d.name)).toEqual(['db.asn', 'in/db/s3.nin']);
+  });
+
+  it('keeps an option box that the user empties empty, the default as its placeholder, until a value is typed (B-1)', async () => {
+    // LOSAT's -xmlhelp gives no default to the options of this form; this one gives -line_length the 60 of its help text.
+    const { engine } = setup();
+    const draft = new BlastFormatterDraft({
+      engine: {
+        ...engine,
+        describeTool: async (tool: string) => {
+          const description = await engine.describeTool(tool);
+          return { ...description, parameters: description.parameters.map((p) => (p.flag === '-line_length' ? { ...p, defaultValue: '60' } : p)) };
+        },
+      },
+      enqueueToolAll: async (): Promise<EnqueueAllResult> => ({ ok: true, runIds: [] }),
+      getSessionArchiveFile: async (_runId: string, name: string) => new File([''], name),
+      debounceMs: 0,
+    });
+    draft.ensureLoaded();
+    await waitDescribed(draft);
+    const shown = () => shownField(blastFormatterFormModel(draft, draft.state.get()), '-line_length', 'bf-param-line_length');
+    expect(await shown()).toEqual({ value: '60', placeholder: '60', changed: false });
+    draft.setField('-line_length', '');
+    expect(await shown()).toEqual({ value: '', placeholder: '60', changed: false });
+    expect(draft.previewArgv()).not.toContain('-line_length');
+    draft.setField('-line_length', '32');
+    expect(await shown()).toEqual({ value: '32', placeholder: '60', changed: true });
+    expect(draft.previewArgv().join(' ')).toContain('-line_length 32');
+    draft.resetOptions();
+    expect(await shown()).toEqual({ value: '60', placeholder: '60', changed: false });
   });
 
   it('supports session -outfmt 11 shortcut and refuses -rid via validateTool', async () => {

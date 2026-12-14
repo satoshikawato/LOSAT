@@ -5028,19 +5028,23 @@ impl SeqDb {
     }
 
     /// What NCBI's read of the header record of the sequence at `at` posts for the bytes outside
-    /// ' ' ..= '~' of its titles (`seqid::ber::title_replaced_chars`), one text for each post,
-    /// with the post prefix `prefix` (`blastp`); none where the record cannot be read (its reader
-    /// fails elsewhere).
+    /// ' ' ..= '~' of its titles (`seqid::ber::title_replaced_chars`), with the post prefix
+    /// `prefix` (`blastp`), each text made where it is written; none where the record cannot be
+    /// read (its reader fails elsewhere).
     #[cold]
     #[inline(never)]
-    pub fn title_posts_at(&self, at: SeqLocation, prefix: &str) -> Vec<Vec<u8>> {
+    pub fn title_posts_at(
+        &self,
+        at: SeqLocation,
+        prefix: &str,
+    ) -> crate::report::serial::encoder::ReplacedPosts {
         let Ok(record) = self.volumes[at.volume].header_bytes(at.vol_oid) else {
-            return Vec::new();
+            return Default::default();
         };
-        crate::seqid::ber::title_replaced_chars(&record)
-            .iter()
-            .map(|replaced| replaced.post(Some(prefix)))
-            .collect()
+        crate::report::serial::encoder::ReplacedPosts::new(
+            prefix,
+            crate::seqid::ber::title_replaced_chars(&record),
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2318-2347

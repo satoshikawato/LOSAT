@@ -1630,7 +1630,7 @@ test('many queries; view filters change the view, not the search; the notices te
       }
     }).observe(document.body, { subtree: true, childList: true });
   });
-  await page.getByTestId('filter-evalue').focus();
+  await page.getByTestId('filter-evalue').fill('xyz');
   await page.getByTestId('filter-clear').click();
   await expect(page.getByTestId('filter-evalue')).toHaveValue('');
   expect(await page.evaluate(() => (window as unknown as { filterProblems: number }).filterProblems)).toBe(0);

@@ -1505,6 +1505,7 @@ fn x_build_direct_sel(
     }
     let mask = compute_mask(word_length, charsize);
     let backbone_size = compute_backbone_size(word_length, alphabet_size, charsize);
+    let pv_size = x_pv_words(backbone_size, mask);
     let PreparedLookupQuery {
         concat_query,
         lookup_locations,
@@ -1564,7 +1565,7 @@ fn x_build_direct_sel(
         let shared = x_shared_memo(key, backbone_size);
         let built = x_partitioned_passes(
             parts,
-            backbone_size,
+            (backbone_size, pv_size),
             &shared.lists,
             &|first: usize| {
                 x_target_list(
@@ -1653,7 +1654,6 @@ fn x_build_direct_sel(
     }
 
     // Layout: BlastAaLookupFinalize's rule applied to the counts.
-    let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
     let mut overflow_size = 0usize;
     let mut longest_chain: i32 = 0;
     let (mut hits, mut used) = (0u64, 0u64);
@@ -1756,6 +1756,8 @@ fn x_laid_out<C: XVec>(
 #[inline(never)]
 fn x_layout_pass<C: XCell>(counts: &[u32], backbone: &mut [C], pv: &mut [u32]) {
     let backbone = &mut backbone[..counts.len()];
+    // The bits go through NCBI's entries (`x_pv_ncbi_words`).
+    let pv = &mut pv[..x_pv_ncbi_words(counts.len())];
     let mut overflow_cursor = 0usize;
     for (idx, (&count, cell)) in counts.iter().zip(backbone.iter_mut()).enumerate() {
         if count == 0 {
@@ -2025,7 +2027,7 @@ pub(super) fn x_build_lean_in(
     };
 
     // Layout: BlastAaLookupFinalize's rule applied to the counts, which become the fill cursors.
-    let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
+    let pv_size = x_pv_words(backbone_size, mask);
     let mut overflow_size = 0usize;
     let mut longest_chain: i32 = 0;
     for &count in &counts {
@@ -2053,21 +2055,11 @@ pub(super) fn x_build_lean_in(
         crate::utils::x_mapped::x_unthresholded_capacity(overflow_size, std::mem::size_of::<i32>()),
     );
     overflow.resize(overflow_size, 0);
-    let mut overflow_cursor = 0usize;
-    for (idx, slot) in counts.iter_mut().enumerate() {
-        let count = *slot as usize;
-        if count == 0 {
-            continue;
-        }
-        pv_set(&mut pv, idx);
-        backbone[idx].num_used = count as i32;
-        if count > AA_HITS_PER_CELL {
-            backbone[idx].set_cursor(overflow_cursor);
-            overflow_cursor += count;
-        }
-        // The fill's position in the cell's entries or its run of the overflow.
-        *slot = 0;
-    }
+    // The layout pass of `x_laid_out` (its own function: the loop's registers do not depend on
+    // the rest of this build). A cell's count then tells how many of its entries the fill has
+    // still to write, so the fill's position in the cell's entries or its run of the overflow is
+    // the cell's `num_used` (its whole count) less that.
+    x_layout_pass(&counts, &mut backbone, &mut pv);
 
     // Fill pass: the reference's appends, in the reference's order.
     let mut from = 0usize;
@@ -2076,14 +2068,15 @@ pub(super) fn x_build_lean_in(
         let to = ends[i] as usize;
         for &w in &targets[from..to] {
             let w = w as usize;
-            let at = counts[w] as usize;
-            if backbone[w].num_used as usize <= AA_HITS_PER_CELL {
+            let used = backbone[w].num_used as usize;
+            let at = used - counts[w] as usize;
+            if used <= AA_HITS_PER_CELL {
                 backbone[w].entries[at..at + source.len()].copy_from_slice(source);
             } else {
                 let at = backbone[w].cursor() + at;
                 overflow[at..at + source.len()].copy_from_slice(source);
             }
-            counts[w] += source.len() as u32;
+            counts[w] -= source.len() as u32;
         }
         from = to;
     }
@@ -2442,7 +2435,7 @@ fn x_counted_sources(
 ))]
 fn x_partitioned_passes(
     parts: usize,
-    backbone_size: usize,
+    (backbone_size, pv_size): (usize, usize),
     lists: &[std::sync::OnceLock<Box<[u16]>>],
     target_list: &(dyn Fn(usize) -> Box<[u16]> + Sync),
     temps: &mut XBuildTemps,
@@ -2504,7 +2497,6 @@ fn x_partitioned_passes(
     let list = |i: usize| -> &[u16] { lists[cells[i] as usize].get().expect("made in (a)") };
     // (b) The stripes' counts: their overflow sizes, longest counts, hits and used cells.
     let stripe = backbone_size.div_ceil(parts).next_multiple_of(32);
-    let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
     let columns = x_stripe_columns(&mut per_range, backbone_size, stripe, parts);
     let summed: Vec<_> = x_claimed(columns, &|column: Vec<&mut [u32]>| {
         let (mut overflow_size, mut longest_chain) = (0usize, 0i32);

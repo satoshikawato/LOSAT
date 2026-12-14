@@ -1,0 +1,202 @@
+//! No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): the walk of a blastn subject
+//! chunk's scan ranges in segments, with a hook (`ScanHook`) that may stop the walk before any
+//! segment and that says where a later walk starts (`ScanPoint`). The reference scans
+//! (`scan_subject_kmers_with_ranges`, `scan_subject_disc_words_with_ranges`) and the kernels of one
+//! chunk that call them (`two_stage_scan::scan_two_stage_lookup`, `na_scan::scan_na_lookup`) take
+//! the hook as a generic parameter; every caller passes `()`, the hook that never splits, whose
+//! walk is the reference's (`x_scan_segments`).
+//!
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684 (the loop of
+//! `BlastNaWordFinder`): when the offset array is full, the scanner returns with the next offset
+//! to scan in `scan_range[1]`, any point of the range's grid, and the loop extends the batch and
+//! calls the scanner again from there. A segment's start is such a point.
+//!
+//! Exactness. A walk that does not stop calls the range's kernel once per segment, with the
+//! segment's first and last grid points and the range's `s_range`; the kernels already start at
+//! any grid point (the strips of PAIRPAR do), so the words are the same, in the same order, passed
+//! to the same closures, and the pipelines and the pending batch of offset pairs carry over from
+//! one segment to the next as from one word to the next. A walk that stops does so before a
+//! segment: the words before it went to the closures as in the reference, the kernel's existing
+//! tail drains the pipelines and extends the last batch, and a batch's boundary does not change
+//! the steps of a pair (`pair_extend::extend_offset_pairs`), so the state is the reference's after
+//! the words before the stop. A walk from that point (`ScanHook::from`) visits the rest: the ranges
+//! before it are skipped, its range starts at the point, the later ranges whole.
+
+/// A point of a chunk's walk: the ordinal of a scan range (the count of the ranges that
+/// `scan_subject_kmers_with_offsets` hands to its closure before it, the count `plan_strips`'
+/// `ranges` closure keeps too) and the first grid point of that range not scanned. `START` is the
+/// walk from its first range's start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ScanPoint {
+    pub(super) range: usize,
+    pub(super) s: usize,
+}
+
+impl ScanPoint {
+    pub(super) const START: ScanPoint = ScanPoint { range: 0, s: 0 };
+
+    /// Where a walk from this point starts in the range of ordinal `ordinal`, whose grid starts at
+    /// `start` and whose last word starts at or before `end`: `None` for a range before the point
+    /// (and for the point's range when the point is past its end), the point itself in its range
+    /// (or the range's start, if the point is before it), and `start` in a later range. The one
+    /// owner of what a walk "from" a point scans.
+    #[inline(always)]
+    pub(super) fn clip(self, ordinal: usize, start: usize, end: usize) -> Option<usize> {
+        if ordinal < self.range {
+            None
+        } else if ordinal == self.range {
+            let first = self.s.max(start);
+            (first <= end).then_some(first)
+        } else {
+            Some(start)
+        }
+    }
+}
+
+/// The hook of a chunk's walk. `SPLITS` false (`()`): the walk is the reference's, one call of the
+/// range's kernel per range, and nothing below is asked. Otherwise each range (from `from()`) is
+/// walked in segments of `seg()` grid points, and `split()` is asked before every segment, the
+/// first one included; `true` stops the walk before that segment, and `out` turns where it stopped
+/// (`None`: it walked to the end) into what the kernel returns.
+pub(super) trait ScanHook {
+    const SPLITS: bool;
+    type Out;
+    fn seg(&self) -> usize;
+    fn from(&self) -> ScanPoint;
+    fn split(&mut self) -> bool;
+    fn out(stop: Option<ScanPoint>) -> Self::Out;
+}
+
+/// The hook of every caller: the reference walk, no segments, nothing returned.
+impl ScanHook for () {
+    const SPLITS: bool = false;
+    type Out = ();
+    #[inline(always)]
+    fn seg(&self) -> usize {
+        usize::MAX
+    }
+    #[inline(always)]
+    fn from(&self) -> ScanPoint {
+        ScanPoint::START
+    }
+    #[inline(always)]
+    fn split(&mut self) -> bool {
+        false
+    }
+    #[inline(always)]
+    fn out(_stop: Option<ScanPoint>) -> Self::Out {}
+}
+
+/// The walk of a chunk's scan ranges (from the scan range `scan_range`, `first_scan_range`'s) with
+/// `hook`, calling `scan_fn(seg_start, seg_end, range_end)` for each part scanned: its first and
+/// last grid points and the range's end (`s_range` is the range's, not the segment's). Without
+/// `H::SPLITS` it is `scan_subject_kmers_with_offsets` with each range whole (`seg_end` =
+/// `range_end`) and returns `None`. With it, the ranges before `hook.from()` are skipped, the
+/// point's range starts at the point (`ScanPoint::clip`), and each range is cut, from where it
+/// starts, into segments of `hook.seg()` grid points as `plan_strips` cuts its strips (the last
+/// segment ends at the range's end). `hook.split()` is asked before each segment; on `true` the walk
+/// returns the point of that segment's start and scans nothing more. A segment starts a whole
+/// number of segments after where its range's walk started, so a walk from a stop point cuts the
+/// rest of that range where the walk that stopped would have cut it.
+#[inline(always)]
+pub(super) fn x_scan_segments<H: ScanHook, G: FnMut(usize, usize, usize)>(
+    seq_ranges: &[(i32, i32)],
+    word_length: usize,
+    lut_word_length: usize,
+    scan_range: [i32; 3],
+    scan_step: usize,
+    hook: &mut H,
+    mut scan_fn: G,
+) -> Option<ScanPoint> {
+    if !H::SPLITS {
+        super::scan_subject_kmers_with_offsets(
+            seq_ranges,
+            word_length,
+            lut_word_length,
+            scan_range,
+            |start, end| scan_fn(start, end, end),
+        );
+        return None;
+    }
+    let seg = hook.seg().max(1);
+    let from = hook.from();
+    let step = scan_step.max(1);
+    let mut ordinal = 0usize;
+    let mut stop = None;
+    super::scan_subject_kmers_with_offsets(
+        seq_ranges,
+        word_length,
+        lut_word_length,
+        scan_range,
+        |start, end| {
+            let range = ordinal;
+            ordinal += 1;
+            if stop.is_some() {
+                return;
+            }
+            let Some(first) = from.clip(range, start, end) else {
+                return;
+            };
+            debug_assert_eq!((first - start) % step, 0, "a point off the range's grid");
+            let n = if first > end {
+                0
+            } else {
+                (end - first) / step + 1
+            };
+            let mut j = 0usize;
+            while j < n {
+                let seg_start = first + j * step;
+                if hook.split() {
+                    stop = Some(ScanPoint {
+                        range,
+                        s: seg_start,
+                    });
+                    return;
+                }
+                let next = j.saturating_add(seg);
+                let seg_end = if next >= n {
+                    end
+                } else {
+                    first + (next - 1) * step
+                };
+                scan_fn(seg_start, seg_end, end);
+                j = next;
+            }
+        },
+    );
+    stop
+}
+
+/// The tests' hook: segments of `seg` grid points from `from`, stopping at the check numbered `at`
+/// (from 0; `usize::MAX`: never). `checks` counts the checks asked.
+#[cfg(test)]
+pub(super) struct SplitAt {
+    pub(super) seg: usize,
+    pub(super) at: usize,
+    pub(super) from: ScanPoint,
+    pub(super) checks: usize,
+}
+
+#[cfg(test)]
+impl ScanHook for SplitAt {
+    const SPLITS: bool = true;
+    type Out = Option<ScanPoint>;
+    fn seg(&self) -> usize {
+        self.seg
+    }
+    fn from(&self) -> ScanPoint {
+        self.from
+    }
+    fn split(&mut self) -> bool {
+        let hit = self.checks == self.at;
+        self.checks += 1;
+        hit
+    }
+    fn out(stop: Option<ScanPoint>) -> Self::Out {
+        stop
+    }
+}
+
+#[cfg(test)]
+#[path = "x_bnunits_tests.rs"]
+mod tests;

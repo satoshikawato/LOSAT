@@ -359,6 +359,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                     disc,
                     &c.seq_ranges,
                     c.masked,
+                    (),
                     |s_off, s_range, index, index2| {
                         lookup.for_each_hit(index, |q_off_1| {
                             if q_off_1 != 0 {
@@ -761,6 +762,7 @@ fn disc_two_hit_array_stage_on_strips_equals_one_scan() {
                     disc,
                     &c.seq_ranges,
                     c.masked,
+                    (),
                     |s_off, s_range, index, index2| {
                         lookup.for_each_hit(index, |q_off_1| {
                             if q_off_1 != 0 {
@@ -1075,6 +1077,7 @@ fn all_seeds(c: &Case, lookup: &TwoStageLookup, x: &Inputs<'_>) -> Vec<Seed> {
         disc,
         &c.seq_ranges,
         c.masked,
+        (),
         |s_off, s_range, index, index2| {
             lookup.for_each_hit(index, |q_off_1| {
                 if q_off_1 != 0 {

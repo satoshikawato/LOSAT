@@ -472,6 +472,7 @@ fn scan_na_lookup(
         subject_seq_ranges,
         subject_masked,
         mb_scan_kind,
+        (),
         |kmer_start, _s_range, current_kmer| {
             let matches_slice: &[u32] = if scan.use_direct_lookup {
                 scan.pv_direct_lookup_ref
@@ -605,6 +606,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
                 dbg_gapped_attempted: &mut gapped,
             },
             &mut *table,
+            (),
         );
     } else {
         scan_na_lookup(

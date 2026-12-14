@@ -5750,4 +5750,100 @@ mod each_format_alone {
             assert_eq!(noted(&polluted), noted(&fresh), "{is_generated}");
         }
     }
+    // REVIEW_CHECKLIST 4 for `shows_one`: `check` of an own id, a weak id that NCBI's pair rule
+    // takes (`gb|AAQ00001|` for `gb|AAQ00001.1|`), a superset-only id (`gb|AAQ00003.1|` for the
+    // query `gb|AAQ00003|`) and one found by several queries (`gb|AAQ00002|`) passes for a set of
+    // formats if and only if it passes for each format of the set alone; a format that writes no
+    // find (the `-subject` archive) fails the own and weak finds alone and in its sets.
+    #[test]
+    fn an_own_weak_superset_or_several_find_passes_for_a_set_if_and_only_if_for_each_format() {
+        use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+        let input = parsed_queries(
+            b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n>gb|AAQ00003| four\nMKV\n",
+        );
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+        scopes.add_batch(&input, &[false; 4], 0).unwrap();
+        let queries = [
+            (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
+            (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
+            (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
+            (believed("gb|AAQ00003|"), &b"four"[..], 3),
+        ];
+        let record = records(&queries);
+        let hsps = ReportedHsps {
+            num_ident: 1,
+            ranges: &Vec::new,
+            minus: false,
+        };
+        let oid = || crate::seqdb::Oid::of_unrestricted(5);
+        let checked = |id: &str, writers: &FoundWriters<'_>| {
+            let run = SeenRun {
+                shows: writers.shows_shown(),
+                known: 0..usize::MAX,
+                record: &record,
+                skipped: &no_skipped,
+                protein: true,
+                writers: Some(writers),
+                taxdb: false,
+                loads_found: false,
+                load_texts: false,
+                found: NOT_COMPARED,
+            };
+            check(
+                &mut FoundShown::default(),
+                &db_record(&[(id, "subject", None)]),
+                Named::Database(&oid),
+                (0, 1),
+                &hsps,
+                &BatchQueries::Shown(&scopes),
+                &run,
+                "BLASTP",
+            )
+            .map_err(|refusal| refusal.to_string())
+        };
+        let ids = [
+            "gb|AAQ00001.1|",
+            "gb|AAQ00001|",
+            "gb|AAQ00003.1|",
+            "gb|AAQ00002|",
+            "gb|AAQ00002.1|",
+        ];
+        let sets = [
+            vec![FoundWriter::Annots, FoundWriter::SubjectArchive],
+            vec![FoundWriter::Annots, FoundWriter::Pairwise],
+            vec![FoundWriter::Pairwise, FoundWriter::Structured],
+            vec![FoundWriter::Table(None), FoundWriter::Anchored],
+            vec![FoundWriter::SubjectArchive, FoundWriter::Pairwise],
+        ];
+        for set in sets {
+            let writers = call(set);
+            for id in ids {
+                let union = checked(id, &writers);
+                let each: Vec<_> = (0..writers.writers.len())
+                    .map(|index| checked(id, &writers.view(|other| other == index)))
+                    .collect();
+                assert_eq!(
+                    union.is_ok(),
+                    each.iter().all(Result::is_ok),
+                    "{id} in {:?}: {union:?} / {each:?}",
+                    writers.writers
+                );
+            }
+        }
+        // The archive of a `-subject` search writes no find: an own and a weak find fail in its
+        // sets and alone, and the other format passes alone.
+        let both = call(vec![FoundWriter::Annots, FoundWriter::SubjectArchive]);
+        for id in ["gb|AAQ00001.1|", "gb|AAQ00001|"] {
+            let refusal = checked(id, &both).unwrap_err();
+            assert!(refusal.contains("has the Seq-id of"), "{id}: {refusal}");
+            assert!(
+                checked(id, &both.view(|format| format == 0)).is_ok(),
+                "{id}"
+            );
+            assert!(
+                checked(id, &both.view(|format| format == 1)).is_err(),
+                "{id}"
+            );
+        }
+    }
 }

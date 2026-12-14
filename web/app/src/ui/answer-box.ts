@@ -26,9 +26,14 @@ export interface AnswerBox {
   readonly width: number;
 }
 
-/** The line's answer box now, taken as the line leaves its answer (answerHeight). */
+/**
+ * The line's answer box now, taken as the line leaves its answer (answerHeight). The page's width is read now too: the
+ * kept one follows a resize only when its event comes, after the layout.
+ */
 export function answerBox(line: Element): AnswerBox {
-  return { height: answerHeight(line), width: layoutWidth() };
+  const page = pageWidth();
+  page.value = layoutWidth();
+  return { height: answerHeight(line), width: page.value };
 }
 
 /**
@@ -37,7 +42,7 @@ export function answerBox(line: Element): AnswerBox {
  * Read in a render or a computed, it follows the page's width.
  */
 export function boxHeight(box: AnswerBox | undefined): number | undefined {
-  return box !== undefined && box.width === pageWidth() ? box.height : undefined;
+  return box !== undefined && box.width === pageWidth().value ? box.height : undefined;
 }
 
 /**
@@ -49,9 +54,12 @@ function layoutWidth(): number {
   return document.documentElement.clientWidth;
 }
 
-/** The page's width, kept by one `resize` listener for every line (a resized window, a turned phone, a zoom). */
+/**
+ * The page's width, kept by one `resize` listener for every line (a resized window, a turned phone, a zoom), added as the
+ * first box is taken. Only the width counts: a phone's keyboard, which opens as an ID is typed, changes the height alone.
+ */
 let width: Ref<number> | undefined;
-function pageWidth(): number {
+function pageWidth(): Ref<number> {
   if (width === undefined) {
     const now = ref(layoutWidth());
     window.addEventListener('resize', () => {
@@ -59,5 +67,5 @@ function pageWidth(): number {
     });
     width = now;
   }
-  return width.value;
+  return width;
 }

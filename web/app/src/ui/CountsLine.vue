@@ -109,7 +109,7 @@ const help = computed(
  * 3 of #2023).
  */
 const LOOKING = 'Looking for saved counts…';
-/** The words while this tab's Delete removes the copy: a download pressed meanwhile waits for it (CountsLoader.load). */
+/** The words while this tab's Delete removes the copy, until which the line offers no Download or Continue (press). */
 const DELETING = 'Deleting the saved counts…';
 const sentence = computed(() => {
   if (saving.value !== undefined) {

@@ -5101,8 +5101,7 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         vec![FoundWriter::Table(None)],
         blastp,
     )
-    .err()
-    .expect("refused");
+    .expect_err("refused");
     assert_eq!(
         (unseen.query, unseen.error.to_string()),
         (None, words("lcl|kco1", "BLASTP"))

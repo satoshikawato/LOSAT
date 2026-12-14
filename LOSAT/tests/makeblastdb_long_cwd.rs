@@ -627,7 +627,7 @@ fn makeprofiledb_of_two_volumes_does_not_open_the_kept_database() {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
 /// makeprofiledb of two volumes in a working directory of 4095 bytes that holds an old version 5
 /// profile database `db` of two volumes, `BLASTDB` being `.` (makeprofiledb 2.17.0, probe of
-/// 2026-12-14, line WQA-LOG item D41-OA, case B5). The search path has no working directory
+/// 2026-12-14, line WQA-LOG item D41-OA, case B5-f4). The search path has no working directory
 /// there, and its directory `.` is the output's folder: NCBI finds `db` in it, removes its alias
 /// file and the LMDB files of its volumes and writes "Deleted existing BLAST database with
 /// identical name."; it looks for the other volume files through the working directory that it

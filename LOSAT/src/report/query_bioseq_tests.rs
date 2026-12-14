@@ -1504,9 +1504,9 @@ fn a_generated_id_is_refused_where_a_report_differs() {
 // Line RG item X7-3 (RG-XT's Q-XT2): the pairwise report (outfmt 0, with `-html` and `-show_gis`)
 // writes BLASTP's engine's own and weak finds (blastp, psiblast's first round, deltablast) from
 // the found query's record and letters, and so do its query-anchored formats (PR-C,
-// `a_blastp_anchored_report_writes_finds`); other programs, the structured reports beside them
-// (which write the found query only where every report of the call does, `writes_found`, line RG
-// item X7-2c), and the programs' narrower rules keep LOSAT's refusal.
+// `a_blastp_anchored_report_writes_finds`); other programs and the programs' narrower rules keep
+// LOSAT's refusal. The structured reports write the found query where the program's rows read it
+// (`writes_one`, line RG item X7-2c), each format of a call alone (line RG item X7-2h).
 #[test]
 fn the_pairwise_report_writes_blastp_finds() {
     use crate::blastinput::app::Program;
@@ -1557,7 +1557,14 @@ fn the_pairwise_report_writes_blastp_finds() {
         WrittenFinds::All,
         SearchReads::None,
     );
-    assert!(!structured.shows_shown());
+    // Line RG item X7-2h: each format of one call is judged as its own command line (the pairwise
+    // report writes the find alone, `db.x73.bp.own_lcl.mp1d.f0`, and so does the structured
+    // report alone, `db.x7.bp.qid.f5`), so `[0, 5]` shows it where the union used to keep the
+    // refusal (`finds_of` still answers `Refused` for the structured report: the verdict reads
+    // `writes_one` for it).
+    assert!(structured.shows_shown());
+    assert!(structured.shows_one(&FoundWriter::Pairwise));
+    assert!(structured.shows_one(&FoundWriter::Structured));
     assert_eq!(blastp.finds_of(&FoundWriter::Annots), WrittenFinds::All);
     // A round that makes a PSSM of the found letters refuses an own-id find at once.
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
@@ -1676,7 +1683,9 @@ fn the_pairwise_report_writes_blastn_finds() {
         WrittenFinds::Refused
     );
     let run = pairwise(vec![FoundWriter::Pairwise, FoundWriter::Structured]);
-    assert!(!run.shows_shown());
+    // Line RG item X7-2h: `[0, 5]` of BLASTN shows the find as each format alone does (the pairwise
+    // report, `db.x73.bn.own_lcl.mp1d.f0`, the structured report, `db.x7.bn.qid.f5`).
+    assert!(run.shows_shown());
     // The pairwise writer's description lines still read the described titles; the structured
     // writer refuses them on its own (`refuse_display_id_of_a_query`).
     assert!(run.describes_found());
@@ -5211,4 +5220,534 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         subject_find_refusal(&named, "BLASTP").to_string()
     );
     assert!(seen.is_empty());
+}
+
+// Line RG item X7-2h (step 2): the verdict of each format of one call apart, `shows_one`,
+// `writes_one` and `per_format`.
+mod each_format_alone {
+    use super::*;
+    use crate::api::local_blast::FormatRefusal;
+    use crate::blastinput::app::Program;
+
+    const PROGRAMS: [Program; 5] = [
+        Program::Blastp,
+        Program::Blastn,
+        Program::Tblastx,
+        Program::Tblastn,
+        Program::Blastx,
+    ];
+    const FINDS: [WrittenFinds; 4] = [
+        WrittenFinds::All,
+        WrittenFinds::GeneratedOnly,
+        WrittenFinds::WithoutRows,
+        WrittenFinds::Refused,
+    ];
+    const SEARCH_READS: [SearchReads; 3] = [
+        SearchReads::None,
+        SearchReads::Psiblast,
+        SearchReads::Deltablast,
+    ];
+
+    fn spec(text: &str) -> crate::report::tabular::TabularSpec {
+        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
+        crate::report::tabular::TabularSpec::of_app(
+            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+            &choice,
+            crate::report::archive::options::RequestKind::Psiblast,
+        )
+        .expect("a field list")
+    }
+
+    fn call(writers: Vec<FoundWriter<'_>>) -> FoundWriters<'_> {
+        FoundWriters {
+            program: Program::Blastp,
+            writers,
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+        }
+    }
+
+    /// A walk that fails (with the writers it was given in its text) where `fails` says so and
+    /// counts its calls.
+    fn walk<'c>(
+        fails: impl Fn(&FoundWriters<'_>) -> bool + 'c,
+        calls: &'c std::cell::RefCell<Vec<FormatWalk>>,
+    ) -> impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<usize> + 'c {
+        move |writers, which| {
+            calls.borrow_mut().push(which);
+            if fails(writers) {
+                Err(anyhow::anyhow!("refuses {:?}", writers.writers))
+            } else {
+                Ok(writers.writers.len())
+            }
+        }
+    }
+
+    fn has_pairwise(writers: &FoundWriters<'_>) -> bool {
+        writers
+            .writers
+            .iter()
+            .any(|writer| matches!(writer, FoundWriter::Pairwise))
+    }
+
+    // `[0, 6]` and `[0, 5]` of BLASTP: the format alone writes the find (`db.x73.bp.own_lcl.mp1d.f0`
+    // the pairwise report, `db.x7.bp.qid.same.f6` the table, `db.x7.bp.qid.f5` the structured
+    // report), so each format of a call that has them both shows it too.
+    #[test]
+    fn a_format_beside_another_is_judged_as_itself() {
+        let ids = spec("6 qseqid sseqid");
+        let letters = spec("6 qseqid sseq");
+        let pairs = |first, second| call(vec![first, second]);
+        for (first, second) in [
+            (FoundWriter::Pairwise, FoundWriter::Table(None)),
+            (FoundWriter::Pairwise, FoundWriter::Table(Some(&letters))),
+            (FoundWriter::Pairwise, FoundWriter::Structured),
+            (FoundWriter::Anchored, FoundWriter::Structured),
+            (FoundWriter::Pairwise, FoundWriter::Annots),
+            (FoundWriter::Pairwise, FoundWriter::Table(Some(&ids))),
+        ] {
+            let both = pairs(first, second);
+            assert!(both.shows_one(&first), "{first:?} beside {second:?}");
+            assert!(both.shows_one(&second), "{second:?} beside {first:?}");
+            assert!(both.shows_shown(), "{first:?} beside {second:?}");
+        }
+        // A writer that does not write the find still refuses it beside the others.
+        let archive = pairs(FoundWriter::Annots, FoundWriter::SubjectArchive);
+        assert!(archive.shows_one(&FoundWriter::Annots));
+        assert!(!archive.shows_one(&FoundWriter::SubjectArchive));
+        assert!(!archive.shows_shown());
+        // Other programs keep their narrower rules for the pairwise report (`finds_of`).
+        let tblastx = FoundWriters {
+            program: Program::Tblastx,
+            ..pairs(FoundWriter::Pairwise, FoundWriter::Table(None))
+        };
+        assert!(!tblastx.shows_one(&FoundWriter::Pairwise));
+        assert!(tblastx.shows_one(&FoundWriter::Table(None)));
+        assert!(!tblastx.shows_shown());
+    }
+
+    #[test]
+    fn a_view_keeps_the_formats_named() {
+        let both = call(vec![
+            FoundWriter::Pairwise,
+            FoundWriter::Annots,
+            FoundWriter::Structured,
+        ]);
+        let view = both.view(|format| format != 1);
+        assert_eq!(view.writers.len(), 2);
+        assert!(matches!(view.writers[0], FoundWriter::Pairwise));
+        assert!(matches!(view.writers[1], FoundWriter::Structured));
+        assert_eq!(view.finds, both.finds);
+        assert_eq!(view.program, both.program);
+        assert!(both.view(|_| false).writers.is_empty());
+    }
+
+    // The ordinary path: one walk of the call's formats, whatever their number.
+    #[test]
+    fn the_formats_that_pass_are_walked_once() {
+        for formats in 1..=3 {
+            let writers = call(vec![FoundWriter::Annots; formats]);
+            let mut refusals: Vec<_> = (0..formats).map(|_| FormatRefusal::FailsCall).collect();
+            let calls = std::cell::RefCell::new(Vec::new());
+            let walked = per_format(&writers, &mut refusals[..], walk(|_| false, &calls));
+            assert_eq!(walked.unwrap(), formats);
+            assert_eq!(*calls.borrow(), [FormatWalk::Live]);
+        }
+    }
+
+    // An error that no format can change (psiblast's next PSSM, made after the round's reports)
+    // is the call's, with no other walk.
+    #[test]
+    fn a_search_wide_error_is_given_unchanged() {
+        let writers = call(vec![FoundWriter::Pairwise, FoundWriter::Annots]);
+        let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
+        let calls = std::cell::RefCell::new(Vec::new());
+        let error = per_format(
+            &writers,
+            &mut refusals[..],
+            |_, which| -> anyhow::Result<()> {
+                calls.borrow_mut().push(which);
+                Err(AfterRoundReport(anyhow::anyhow!("next PSSM")).into())
+            },
+        )
+        .unwrap_err();
+        assert!(error.is::<AfterRoundReport>());
+        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
+        assert!(refusals.iter().all(|refusal| !refusal.refused()));
+    }
+
+    // The Web's setting: the format that cannot write the find fails alone, the others stay.
+    #[test]
+    fn a_format_that_fails_alone_is_refused_and_the_rest_stay() {
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Pairwise,
+            FoundWriter::Structured,
+        ]);
+        let mut refusals = [
+            FormatRefusal::FailsCall,
+            FormatRefusal::FailsAlone,
+            FormatRefusal::FailsAlone,
+        ];
+        let calls = std::cell::RefCell::new(Vec::new());
+        let stays = per_format(&writers, &mut refusals[..], walk(has_pairwise, &calls)).unwrap();
+        assert_eq!(stays, 2);
+        assert_eq!(
+            *calls.borrow(),
+            [
+                FormatWalk::Live,
+                FormatWalk::Alone(0),
+                FormatWalk::Alone(1),
+                FormatWalk::Alone(2),
+                FormatWalk::Passing
+            ]
+        );
+        let refused = refusals[1].take_refused().expect("refused alone");
+        assert_eq!(refused.to_string(), "refuses [Pairwise]");
+        assert!(!refusals[0].refused() && !refusals[2].refused());
+        // The next call (batch) leaves the refused format out of its walks, with one walk when
+        // the others pass.
+        let calls = std::cell::RefCell::new(Vec::new());
+        let mut refusals = [
+            FormatRefusal::FailsCall,
+            FormatRefusal::Refused(anyhow::anyhow!("earlier")),
+            FormatRefusal::FailsAlone,
+        ];
+        let stays = per_format(&writers, &mut refusals[..], walk(has_pairwise, &calls)).unwrap();
+        assert_eq!(stays, 2);
+        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
+    }
+
+    // The library's setting: the call's error is the error of the first format that fails
+    // alone, which is that format's command line run alone.
+    #[test]
+    fn the_call_fails_with_the_error_of_the_first_format_that_fails_alone() {
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Structured,
+            FoundWriter::Pairwise,
+            FoundWriter::Anchored,
+        ]);
+        let calls = std::cell::RefCell::new(Vec::new());
+        let mut refusals: Vec<_> = (0..4).map(|_| FormatRefusal::FailsCall).collect();
+        let fails = |writers: &FoundWriters<'_>| {
+            writers
+                .writers
+                .iter()
+                .any(|writer| matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored))
+        };
+        let error = per_format(&writers, &mut refusals[..], walk(fails, &calls)).unwrap_err();
+        assert_eq!(error.to_string(), "refuses [Pairwise]");
+        assert_eq!(calls.borrow().len(), 4);
+        // Where every format fails: the first one's.
+        let mut refusals: Vec<_> = (0..4).map(|_| FormatRefusal::FailsCall).collect();
+        let error = per_format(&writers, &mut refusals[..], walk(|_| true, &calls)).unwrap_err();
+        assert_eq!(error.to_string(), "refuses [Annots]");
+        // A refusal before the round's reports comes before one after them.
+        let mut refusals: Vec<_> = (0..4).map(|_| FormatRefusal::FailsCall).collect();
+        let error = per_format(
+            &writers,
+            &mut refusals[..],
+            |writers, _| -> anyhow::Result<()> {
+                match writers.writers.first() {
+                    None => Ok(()),
+                    Some(FoundWriter::Annots) if writers.writers.len() == 1 => {
+                        Err(AfterRoundReport(anyhow::anyhow!("after")).into())
+                    }
+                    Some(_) => Err(anyhow::anyhow!("before")),
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "before");
+    }
+
+    // Every format fails alone: none stays, the walk of the formats that stay is the empty one.
+    #[test]
+    fn no_format_stays_where_every_format_fails_alone() {
+        let writers = call(vec![FoundWriter::Pairwise, FoundWriter::Anchored]);
+        let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
+        let calls = std::cell::RefCell::new(Vec::new());
+        let stays = per_format(&writers, &mut refusals[..], |writers, which| {
+            calls.borrow_mut().push(which);
+            if writers.writers.is_empty() {
+                Ok(0)
+            } else {
+                Err(anyhow::anyhow!("refuses"))
+            }
+        });
+        assert_eq!(stays.unwrap(), 0);
+        assert!(refusals.iter().all(FormatRefusal::refused));
+        assert_eq!(calls.borrow().last(), Some(&FormatWalk::Passing));
+        // One format: its error is the union's, no second walk of it.
+        let writers = call(vec![FoundWriter::Pairwise]);
+        let mut refusals = [FormatRefusal::FailsAlone];
+        let calls = std::cell::RefCell::new(Vec::new());
+        per_format(&writers, &mut refusals[..], walk(has_pairwise, &calls)).unwrap_err();
+        assert!(refusals[0].refused());
+        assert_eq!(*calls.borrow(), [FormatWalk::Live, FormatWalk::Passing]);
+        let mut refusals = [FormatRefusal::FailsCall];
+        let calls = std::cell::RefCell::new(Vec::new());
+        let error =
+            per_format(&writers, &mut refusals[..], walk(has_pairwise, &calls)).unwrap_err();
+        assert_eq!(error.to_string(), "refuses [Pairwise]");
+        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
+    }
+
+    // A walk that is not monotone (the union fails where every format alone passes) is an error
+    // of the call, the union's: a refusal, never other bytes.
+    #[test]
+    fn a_union_that_fails_beside_formats_that_pass_is_an_error_of_the_call() {
+        let writers = call(vec![FoundWriter::Annots, FoundWriter::Structured]);
+        for refusal in [FormatRefusal::FailsCall, FormatRefusal::FailsAlone] {
+            let mut refusals = [refusal, FormatRefusal::FailsAlone];
+            let calls = std::cell::RefCell::new(Vec::new());
+            let error = per_format(
+                &writers,
+                &mut refusals[..],
+                walk(|writers| writers.writers.len() > 1, &calls),
+            )
+            .unwrap_err();
+            assert_eq!(error.to_string(), "refuses [Annots, Structured]");
+            assert!(refusals.iter().all(|refusal| !refusal.refused()));
+            assert_eq!(calls.borrow().len(), 3);
+        }
+    }
+
+    /// The old verdict, `shows_shown` of the call as one set (before line RG item X7-2h).
+    fn union_shows(writers: &FoundWriters<'_>) -> bool {
+        matches!(writers.finds, WrittenFinds::All | WrittenFinds::WithoutRows)
+            && !writers.search_reads.reads()
+            && (writers.writes_found()
+                || writers.writers.iter().all(|writer| match *writer {
+                    FoundWriter::Annots | FoundWriter::TaxReport => true,
+                    FoundWriter::Table(spec) => tabular_shows(spec, writers.program),
+                    FoundWriter::Pairwise | FoundWriter::Anchored => {
+                        writers.finds_of(writer) == WrittenFinds::All
+                    }
+                    _ => false,
+                }))
+    }
+
+    /// Every subset of the writers of the table, for each program, rule of finds and search.
+    fn each_call(mut each: impl FnMut(&FoundWriters<'_>)) {
+        let ids = spec("6 qseqid sseqid");
+        let letters = spec("6 qseqid sseq");
+        let all = [
+            FoundWriter::Pairwise,
+            FoundWriter::Anchored,
+            FoundWriter::Structured,
+            FoundWriter::Table(None),
+            FoundWriter::Table(Some(&ids)),
+            FoundWriter::Table(Some(&letters)),
+            FoundWriter::TaxReport,
+            FoundWriter::Sam {
+                target_letters: false,
+            },
+            FoundWriter::Sam {
+                target_letters: true,
+            },
+            FoundWriter::Annots,
+            FoundWriter::SubjectArchive,
+        ];
+        for program in PROGRAMS {
+            for finds in FINDS {
+                for search_reads in SEARCH_READS {
+                    for mask in 1u32..(1 << all.len()) {
+                        let writers = all
+                            .iter()
+                            .enumerate()
+                            .filter(|&(index, _)| mask >> index & 1 == 1)
+                            .map(|(_, writer)| *writer)
+                            .collect();
+                        each(&FoundWriters {
+                            program,
+                            writers,
+                            search_reads,
+                            finds,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Design section 7: the verdict of a set is the AND of its writers' alone, and what the old
+    // union admitted every writer admits alone.
+    #[test]
+    fn the_verdict_of_a_set_is_the_and_of_its_formats_alone() {
+        each_call(|writers| {
+            let set = format!("{writers:?}");
+            let alone: Vec<bool> = (0..writers.writers.len())
+                .map(|index| writers.view(|other| other == index).shows_shown())
+                .collect();
+            for (index, writer) in writers.writers.iter().enumerate() {
+                assert_eq!(writers.shows_one(writer), alone[index], "{set}");
+                assert_eq!(
+                    writers.writes_one(writer),
+                    writers.view(|other| other == index).writes_found(),
+                    "{set}"
+                );
+            }
+            assert_eq!(
+                writers.shows_shown(),
+                alone.iter().all(|&shows| shows),
+                "{set}"
+            );
+            assert_eq!(
+                writers.writes_found(),
+                writers
+                    .writers
+                    .iter()
+                    .all(|writer| writers.writes_one(writer)),
+                "{set}"
+            );
+            if union_shows(writers) {
+                assert!(writers.shows_shown(), "{set}");
+            }
+            // The one-writer set is what it was.
+            if writers.writers.len() == 1 {
+                assert_eq!(writers.shows_shown(), union_shows(writers), "{set}");
+            }
+        });
+    }
+
+    // The verdict of a generated id is `generated_effect` (or the early return of
+    // `writes_found` where the found query's record is given): over every subset, the walk of the
+    // set passes if and only if the walk of each of its formats alone passes, for the comparisons
+    // of a found query that a report reads.
+    #[test]
+    fn a_generated_id_passes_for_a_set_if_and_only_if_it_passes_for_each_format() {
+        let with_taxid = db_record(&[("lcl|Query_1", "subject", Some(9606))]);
+        let without = db_record(&[("lcl|Query_1", "subject", None)]);
+        let matches = [
+            FoundMatch::default(),
+            FoundMatch {
+                length: true,
+                aligned: false,
+                unstraddled: true,
+            },
+            FoundMatch {
+                length: false,
+                aligned: true,
+                unstraddled: true,
+            },
+            FoundMatch {
+                length: true,
+                aligned: true,
+                unstraddled: true,
+            },
+        ];
+        let passes = |writers: &FoundWriters<'_>,
+                      subject: &ParsedSubject,
+                      found: FoundMatch,
+                      record: bool,
+                      taxdb: bool| {
+            if record && writers.writes_found() {
+                return writers.search_reads.effect().is_none() || found.aligned;
+            }
+            writers
+                .generated_effect(subject, 1, (taxdb, true, false), &|| found)
+                .is_none()
+        };
+        each_call(|writers| {
+            let set = format!("{writers:?}");
+            for subject in [&with_taxid, &without] {
+                for found in matches {
+                    for (record, taxdb) in [(false, false), (true, true), (false, true)] {
+                        let union = passes(writers, subject, found, record, taxdb);
+                        let each = (0..writers.writers.len()).all(|index| {
+                            passes(
+                                &writers.view(|other| other == index),
+                                subject,
+                                found,
+                                record,
+                                taxdb,
+                            )
+                        });
+                        assert_eq!(union, each, "{set} {found:?} record {record} taxdb {taxdb}");
+                    }
+                }
+            }
+        });
+    }
+
+    /// The finds that `seen` holds, as its `Debug` text (the maps hash with `FxHash`: the same
+    /// walks give the same text).
+    fn noted(seen: &FoundShown) -> String {
+        format!("{seen:?}")
+    }
+
+    // The walks of one call share the caller's notes (`FoundShown`): the walk of a union that
+    // fails, then of the formats that pass, leaves what the walk of the formats that pass alone
+    // leaves, for a find by an own id and by a generated id.
+    #[test]
+    fn the_notes_of_a_failed_union_walk_are_those_of_the_formats_that_pass() {
+        use crate::blastinput::query_batch::{
+            index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
+        };
+        let input = parsed_queries(b">gb|AAQ00001.1| one\nMKV\n");
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+        scopes.add_batch(&input, &[false; 1], 0).unwrap();
+        let queries = [(believed("gb|AAQ00001.1|"), &b"one"[..], 3)];
+        let record = records(&queries);
+        let make = || index_of_generated_ids(["Query_1"]);
+        let own = db_record(&[("gb|AAQ00001.1|", "subject", None)]);
+        let generated = db_record(&[("lcl|Query_1", "subject", None)]);
+        let hsps = ReportedHsps {
+            num_ident: 1,
+            ranges: &Vec::new,
+            minus: false,
+        };
+        let oid = || crate::seqdb::Oid::of_unrestricted(5);
+        // `[Annots, SubjectArchive]` fails as a set (the archive writes no find), `Annots` passes.
+        let set = call(vec![FoundWriter::Annots, FoundWriter::SubjectArchive]);
+        let run_of = |writers: &FoundWriters<'_>| SeenRun {
+            shows: writers.shows_shown(),
+            known: 0..usize::MAX,
+            record: &record,
+            skipped: &no_skipped,
+            protein: true,
+            writers: Some(writers),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: NOT_COMPARED,
+        };
+        for is_generated in [false, true] {
+            let walk_of = |seen: &mut FoundShown, writers: &FoundWriters<'_>| {
+                let run = run_of(writers);
+                if is_generated {
+                    check(
+                        seen,
+                        &generated,
+                        Named::Database(&oid),
+                        (0, 1),
+                        &hsps,
+                        &BatchQueries::Generated(GeneratedQueries::new(&make, None, 1)),
+                        &run,
+                        "BLASTP",
+                    )
+                } else {
+                    check(
+                        seen,
+                        &own,
+                        Named::Database(&oid),
+                        (0, 1),
+                        &hsps,
+                        &BatchQueries::Shown(&scopes),
+                        &run,
+                        "BLASTP",
+                    )
+                }
+            };
+            let mut polluted = FoundShown::default();
+            assert!(walk_of(&mut polluted, &set).is_err(), "{is_generated}");
+            walk_of(&mut polluted, &set.view(|format| format == 0)).unwrap();
+            let mut fresh = FoundShown::default();
+            walk_of(&mut fresh, &set.view(|format| format == 0)).unwrap();
+            assert!(fresh.finds_in(0..1, 1), "{is_generated}");
+            assert_eq!(noted(&polluted), noted(&fresh), "{is_generated}");
+        }
+    }
 }

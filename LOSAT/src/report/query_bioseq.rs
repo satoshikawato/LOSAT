@@ -1046,21 +1046,51 @@ impl FoundWriters<'_> {
     /// (`check`, [`AfterRoundReport`]): psiblast's and deltablast's own-id check compares no
     /// found letters over the HSPs (`blastp::blast_engine::resolve_seen_queries`, whose
     /// `SeenRun::found` is [`NOT_COMPARED`]). The callers add the run's conditions
-    /// (`-query_loc`, the taxonomy database's texts of a load).
+    /// (`-query_loc`, the taxonomy database's texts of a load). The verdict is the AND of
+    /// [`Self::shows_one`] over the writers (line RG item X7-2h): each report shows NCBI's bytes
+    /// as its own command line would, whatever the other formats of the call are; [`per_format`]
+    /// asks the formats apart where the call's set fails.
     pub(crate) fn shows_shown(&self) -> bool {
+        self.finds_gate()
+            && self
+                .writers
+                .iter()
+                .all(|writer| self.writes_one(writer) || self.shows_per_writer(writer))
+    }
+
+    /// Whether the report `writer` of the call alone shows NCBI's bytes for a sequence that the
+    /// scope finds by its own Seq-align id ([`Self::shows_shown`] of the one-writer set, line RG
+    /// item X7-2h): the verdict of that format's command line run alone, which
+    /// [`Self::shows_shown`] ANDs over the call's writers and [`per_format`] reads for each
+    /// format apart.
+    pub(crate) fn shows_one(&self, writer: &FoundWriter<'_>) -> bool {
+        self.finds_gate() && (self.writes_one(writer) || self.shows_per_writer(writer))
+    }
+
+    /// The program's rule and the call's search that every writer's own-id verdict shares: the
+    /// program writes own-id and weak finds ([`WrittenFinds::All`] or [`WrittenFinds::WithoutRows`])
+    /// and its search makes no PSSM of the found letters.
+    fn finds_gate(&self) -> bool {
         matches!(self.finds, WrittenFinds::All | WrittenFinds::WithoutRows)
             && !self.search_reads.reads()
-            && (self.writes_found()
-                || self.writers.iter().all(|writer| match *writer {
-                    FoundWriter::Annots | FoundWriter::TaxReport => true,
-                    FoundWriter::Table(spec) => tabular_shows(spec, self.program),
-                    FoundWriter::Pairwise | FoundWriter::Anchored => {
-                        self.finds_of(writer) == WrittenFinds::All
-                    }
-                    // Not written: the `-subject` archive (`SubjectFinds::resolve`).
-                    FoundWriter::SubjectArchive => false,
-                    _ => false,
-                }))
+    }
+
+    /// The writer's own arm of [`Self::shows_one`] where it does not write the found query's
+    /// Bioseq ([`Self::writes_one`]): the tables that read no letter of it, the organism report,
+    /// the Seq-annots and, where [`Self::finds_of`] gives [`WrittenFinds::All`], the pairwise
+    /// report and the query-anchored formats.
+    fn shows_per_writer(&self, writer: &FoundWriter<'_>) -> bool {
+        match *writer {
+            FoundWriter::Annots | FoundWriter::TaxReport => true,
+            FoundWriter::Table(spec) => tabular_shows(spec, self.program),
+            FoundWriter::Pairwise | FoundWriter::Anchored => {
+                self.finds_of(writer) == WrittenFinds::All
+            }
+            // The `-subject` archive writes no find (`SubjectFinds::resolve`): the one arm that
+            // line RG-XT item X7-6c changes together with `finds_of`.
+            FoundWriter::SubjectArchive => false,
+            _ => false,
+        }
     }
 
     /// Which finds the writer `writer` of the call writes as the found query (line RG item X7-3,
@@ -1071,8 +1101,9 @@ impl FoundWriters<'_> {
     /// and length for the rows ([`pairwise_reads_found`]); their generated-id finds keep
     /// [`PAIRWISE_EFFECT`] and [`QUERY_ANCHORED_EFFECT`] ([`Self::writes_found`]). The structured
     /// reports (BLAST XML, XML2 and JSON) answer [`WrittenFinds::Refused`] here: they write the
-    /// found query only where every report of the call does ([`Self::writes_found`], line RG item
-    /// X7-2c), so beside a pairwise or query-anchored report they keep LOSAT's refusal.
+    /// found query where the program's rows read it ([`Self::writes_one`], line RG item X7-2c),
+    /// which [`Self::shows_one`] reads for them, each format of a call alone (line RG item
+    /// X7-2h).
     pub(crate) fn finds_of(&self, writer: &FoundWriter<'_>) -> WrittenFinds {
         match writer {
             FoundWriter::Pairwise | FoundWriter::Anchored if pairwise_reads_found(self.program) => {
@@ -1121,19 +1152,34 @@ impl FoundWriters<'_> {
     /// writes no find
     /// ([`WrittenFinds::Refused`]).
     pub(crate) fn writes_found(&self) -> bool {
+        self.writes_here() && self.writers.iter().all(Self::in_written_family)
+    }
+
+    /// Whether the report `writer` alone writes the found query's Bioseq ([`Self::writes_found`]
+    /// of the one-writer set, line RG item X7-2h): [`Self::shows_one`]'s letter-reading arm.
+    pub(crate) fn writes_one(&self, writer: &FoundWriter<'_>) -> bool {
+        self.writes_here() && Self::in_written_family(writer)
+    }
+
+    /// The program's side of [`Self::writes_found`]: it writes the finds by generated (and, with
+    /// [`WrittenFinds::All`], own) ids and its rows read the found query's letters.
+    fn writes_here(&self) -> bool {
         matches!(self.finds, WrittenFinds::All | WrittenFinds::GeneratedOnly)
             && rows_read_found(self.program)
-            && self.writers.iter().all(|writer| {
-                // Not `FoundWriter::SubjectArchive`, which writes no find.
-                matches!(
-                    writer,
-                    FoundWriter::Annots
-                        | FoundWriter::TaxReport
-                        | FoundWriter::Sam { .. }
-                        | FoundWriter::Table(_)
-                        | FoundWriter::Structured
-                )
-            })
+    }
+
+    /// The reports whose rows write the found query's Bioseq where the program's rows read it
+    /// (not `FoundWriter::SubjectArchive`, which writes no find, nor the pairwise report and the
+    /// query-anchored formats, whose own-id arm is [`Self::finds_of`]).
+    fn in_written_family(writer: &FoundWriter<'_>) -> bool {
+        matches!(
+            writer,
+            FoundWriter::Annots
+                | FoundWriter::TaxReport
+                | FoundWriter::Sam { .. }
+                | FoundWriter::Table(_)
+                | FoundWriter::Structured
+        )
     }
 
     /// What NCBI does that LOSAT does not for the reported database sequence `subject` that the
@@ -1234,6 +1280,169 @@ impl FoundWriters<'_> {
                 FoundWriter::SubjectArchive => Some(SUBJECT_ARCHIVE_EFFECT),
             })
             .or_else(|| self.search_reads.effect().filter(|_| !found().aligned))
+    }
+}
+
+impl<'s> FoundWriters<'s> {
+    /// The call's reports `keep` names by their position in the call's format list (the writers
+    /// are built 1:1 from it in every program), for the walks of [`per_format`]: a copy of the
+    /// small writer list, made on the cold path only.
+    pub(crate) fn view(&self, keep: impl Fn(usize) -> bool) -> FoundWriters<'s> {
+        FoundWriters {
+            program: self.program,
+            writers: self
+                .writers
+                .iter()
+                .enumerate()
+                .filter(|&(index, _)| keep(index))
+                .map(|(_, writer)| *writer)
+                .collect(),
+            search_reads: self.search_reads,
+            finds: self.finds,
+        }
+    }
+}
+
+/// The refusals of a call's formats, by their position in its format list ([`per_format`]): the
+/// call's `FormatOutput`s, or the refusals alone where a program keeps them apart.
+pub(crate) trait FormatRefusals {
+    /// The number of formats.
+    fn len(&self) -> usize;
+    /// Whether format `format` failed alone (`FormatRefusal::refused`).
+    fn refused(&self, format: usize) -> bool;
+    /// `FormatRefusal::check` of format `format`.
+    fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool>;
+}
+
+impl FormatRefusals for [crate::api::local_blast::FormatOutput<'_>] {
+    fn len(&self) -> usize {
+        <[_]>::len(self)
+    }
+    fn refused(&self, format: usize) -> bool {
+        self[format].refusal.refused()
+    }
+    fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
+        self[format].refusal.check(checked)
+    }
+}
+
+impl FormatRefusals for [&mut crate::api::local_blast::FormatRefusal] {
+    fn len(&self) -> usize {
+        <[_]>::len(self)
+    }
+    fn refused(&self, format: usize) -> bool {
+        self[format].refused()
+    }
+    fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
+        self[format].check(checked)
+    }
+}
+
+impl FormatRefusals for [crate::api::local_blast::FormatRefusal] {
+    fn len(&self) -> usize {
+        <[_]>::len(self)
+    }
+    fn refused(&self, format: usize) -> bool {
+        self[format].refused()
+    }
+    fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
+        self[format].check(checked)
+    }
+}
+
+/// Which formats of the call a walk of [`per_format`] stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FormatWalk {
+    /// Every format that has not failed alone: the one walk of the ordinary path.
+    Live,
+    /// Format `n` of the call's format list alone: NCBI's command line of that format.
+    Alone(usize),
+    /// The formats that stay after the singleton walks (possibly none): the walk whose notes the
+    /// report reads.
+    Passing,
+}
+
+/// The verdict of line RG item X7-2h: each format of one call decides its finds alone, as NCBI's
+/// command line of that format would, where LOSAT used to judge once for the union of the call's
+/// formats. `walk` is a program's pre-pass over the hit lists of a batch (or over the `-subject`
+/// records), which notes the finds the reports write and returns `Err` where `writers` cannot
+/// write one ([`FoundWriters::shows_shown`], [`check`], `SubjectFinds::resolve`); it is given the
+/// writers it stands for and [`FormatWalk`].
+/// 1. `walk` of the formats that have not failed alone: `Ok` is returned at once, which is the one
+///    call of the ordinary path (no copy, no allocation: a call without a find, or with one
+///    format that writes it, walks once).
+/// 2. A search-wide error ([`AfterRoundReport`]: psiblast's and deltablast's next PSSM, made after
+///    the round's reports) is returned unchanged.
+/// 3. Else each live format is walked alone (the union's error stands for the one live format of
+///    a call with one): `FormatRefusal::check` of its error, which fails the call
+///    (`FailsCall`: the error of that format's command line alone) or the format only
+///    (`FailsAlone`: dropped from now on).
+/// 4. `walk` of the formats that stay (possibly none) is returned, its notes being the ones
+///    their reports read. A union that fails where every format alone passes is an error of the
+///    call (a refusal, never other bytes).
+///
+/// The walks only add finds to what the caller notes (the pairs of a query and a sequence), and a
+/// failed walk adds only what the formats that pass add too, so the walks of one call can share
+/// the caller's notes. `refusals` is the call's formats, 1:1 with `writers.writers`.
+pub(crate) fn per_format<T, R: FormatRefusals + ?Sized>(
+    writers: &FoundWriters<'_>,
+    refusals: &mut R,
+    mut walk: impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let formats = writers.writers.len();
+    debug_assert_eq!(formats, refusals.len());
+    let union = if (0..formats).any(|format| refusals.refused(format)) {
+        walk(
+            &writers.view(|format| !refusals.refused(format)),
+            FormatWalk::Live,
+        )
+    } else {
+        walk(writers, FormatWalk::Live)
+    };
+    let union = match union {
+        Err(error) if !error.is::<AfterRoundReport>() => error,
+        done => return done,
+    };
+    let live: Vec<usize> = (0..formats)
+        .filter(|&format| !refusals.refused(format))
+        .collect();
+    let mut stays = vec![false; formats];
+    let mut union = Some(union);
+    let mut after_round = None;
+    let mut any_failed = false;
+    for &format in &live {
+        let alone = if live.len() == 1 {
+            Err(union.take().expect("the union's error is kept"))
+        } else {
+            walk(
+                &writers.view(|other| other == format),
+                FormatWalk::Alone(format),
+            )
+            .map(|_| ())
+        };
+        match alone {
+            Ok(()) => stays[format] = true,
+            Err(error) => {
+                any_failed = true;
+                match refusals.check(format, Err(error)) {
+                    Ok(_) => {}
+                    // The error of the call: a refusal before the round's reports comes before
+                    // one after them.
+                    Err(error) if error.is::<AfterRoundReport>() => {
+                        after_round.get_or_insert(error);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    if let Some(error) = after_round {
+        return Err(error);
+    }
+    match union {
+        // Every format passes alone and the union does not: an error of the call.
+        Some(error) if !any_failed => Err(error),
+        _ => walk(&writers.view(|format| stays[format]), FormatWalk::Passing),
     }
 }
 

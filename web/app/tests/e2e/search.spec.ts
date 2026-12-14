@@ -324,11 +324,11 @@ test('cancel a running search; the next one runs', async ({ page }) => {
 });
 
 // Numbers shown in columns or that change in place keep the width of each figure (tabular figures):
-// the records' lengths line up, and the Example line's sizes do not shift.
-test("the records' lengths and the Example line use figures of one width", async ({ page }) => {
+// the records' numbers line up, and the Example line's sizes do not shift.
+test("the records' numbers and the Example line use figures of one width", async ({ page }) => {
   await openFiles(page, 'query', [{ name: 'q.fa', text: '>q1\nACGT\n>q2\nACGTACGTACGT\n' }]);
   await showRecords(page, 'query');
-  for (const element of [page.getByTestId('example-line'), page.getByTestId('query-source-0').locator('.record-length').first()]) {
+  for (const element of [page.getByTestId('example-line'), page.getByTestId('query-source-0').locator('.record-number').first()]) {
     expect(await element.evaluate((node) => getComputedStyle(node).fontVariantNumeric)).toBe('tabular-nums');
   }
 });

@@ -42,6 +42,7 @@ fn records<'a>(
                 title,
                 length: *length,
                 letters: &[],
+                source: None,
             })
     }
 }
@@ -213,6 +214,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
                         title,
                         length: *length,
                         letters: &[],
+                        source: None,
                     },
                 )
             })
@@ -840,6 +842,7 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
             title: b"q",
             length: 5,
             letters: b"ACGTA",
+            source: None,
         })
     };
     let batch = GeneratedQueries::new(&make, None, 2).with_records(&records, false);
@@ -915,7 +918,10 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
     );
     let indexed = open(&["pP"]);
     assert_eq!(refusal(&indexed, "lcl|Query_1"), Ok(None));
-    assert_eq!(refusal(&indexed, "ref|NP_100001.1|"), Ok(Some((0, 1))));
+    assert_eq!(
+        refusal(&indexed, "ref|NP_100001.1|"),
+        Ok(Some(DroppedLoad::Find(0, 1)))
+    );
     // A query of the batch whose result makes the report (the scope then) holds the id or matches
     // it weakly: that query is found before the database (review of line PS item PS15b-6,
     // `C.dup.it1.15`; weak match probes of PR #1875 R2). A versioned accession does not match
@@ -971,7 +977,7 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
     assert_eq!(later("ref|NP_999999.2|"), Ok(None));
     // Versioned accession does not weakly match an unversioned accession in scope.
     assert_eq!(later("gb|AB111111.1|"), Ok(None));
-    assert_eq!(later("ref|NP_100001.1|"), Ok(Some((0, 1))));
+    assert_eq!(later("ref|NP_100001.1|"), Ok(Some(DroppedLoad::Find(0, 1))));
     // The domain database, then `-db`: each finds the ids that it holds.
     let domain_db = SeqDb::open(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1003,8 +1009,14 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
         found_dropped_query(&id(text), None, &databases, 1, "DELTABLAST")
             .map_err(|error| error.to_string())
     };
-    assert_eq!(with_domain("lcl|Query_2"), Ok(Some((0, 2))));
-    assert_eq!(with_domain("ref|NP_100001.1|"), Ok(Some((1, 1))));
+    assert_eq!(
+        with_domain("lcl|Query_2"),
+        Ok(Some(DroppedLoad::Find(0, 2)))
+    );
+    assert_eq!(
+        with_domain("ref|NP_100001.1|"),
+        Ok(Some(DroppedLoad::Find(1, 1)))
+    );
     assert_eq!(with_domain("lcl|Query_3"), Ok(None));
 }
 
@@ -1041,11 +1053,18 @@ fn a_dropped_querys_find_is_the_lookups_first_holder_with_that_definition_line()
             .map_err(|error| error.to_string())
     };
     for batches in [1, 2] {
-        assert_eq!(found("gb|FFF00032.1|", batches), Ok(Some((0, 3))));
+        assert_eq!(
+            found("gb|FFF00032.1|", batches),
+            Ok(Some(DroppedLoad::Find(0, 3)))
+        );
         assert_eq!(found("lcl|zzz", batches), Ok(None));
     }
     for (text, first) in [("lcl|555", 0), ("lcl|abc", 4), ("lcl|ABC", 4)] {
-        assert_eq!(found(text, 1), Ok(Some((0, first))), "{text}");
+        assert_eq!(
+            found(text, 1),
+            Ok(Some(DroppedLoad::Find(0, first))),
+            "{text}"
+        );
     }
     for (text, other) in [("lcl|555", 1), ("lcl|abc", 5), ("lcl|ABC", 5)] {
         let refusal = found(text, 2).expect_err(text);
@@ -1464,7 +1483,9 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         delta_rounds.generated_effect(&found, 1, (false, true, false), &aligned),
         None
     );
-    assert!(!delta_rounds.shows_shown());
+    // An own-id find writes the round, and the next PSSM reads the found query's letters
+    // (`WrittenFinds::pssm_reads_found`, `ListedTitles::pssm_holds`).
+    assert!(delta_rounds.shows_shown());
     // The PSSM reads the found query's letters over the HSPs only (`ps1.ptail.save`).
     assert_eq!(
         rounds.generated_effect(&found, 1, (false, true, false), &aligned),
@@ -1482,7 +1503,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         reported.generated_effect(&found, 1, (false, true, false), &differs),
         Some(XML_EFFECT)
     );
-    assert!(!rounds.shows_shown());
+    assert!(rounds.shows_shown());
     // KB-12's substitution of a `-parse_deflines` id: the tables of ids and the Seq-annots.
     assert!(writers(
         Program::Blastn,
@@ -1559,7 +1580,8 @@ fn the_pairwise_report_writes_blastp_finds() {
     );
     assert!(!structured.shows_shown());
     assert_eq!(blastp.finds_of(&FoundWriter::Annots), WrittenFinds::All);
-    // A round that makes a PSSM of the found letters refuses an own-id find at once.
+    // A round that makes a PSSM writes an own-id find as any call: the PSSM reads the found
+    // query's letters (NCBI's `CSeqVector` of the scope's Bioseq, `ListedTitles::pssm_holds`).
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
         let rounds = writers(
             Program::Blastp,
@@ -1567,7 +1589,7 @@ fn the_pairwise_report_writes_blastp_finds() {
             WrittenFinds::All,
             search_reads,
         );
-        assert!(!rounds.shows_shown());
+        assert!(rounds.shows_shown());
     }
 }
 
@@ -1609,10 +1631,11 @@ fn a_blastp_anchored_report_writes_finds() {
         assert!(!narrower.shows_shown(), "{finds:?}");
         assert!(!narrower.describes_found(), "{finds:?}");
     }
-    // A round that makes a PSSM of the found letters refuses at once.
+    // A round that makes a PSSM of the found letters writes an own-id find (its PSSM reads them)
+    // and refuses a title that a display id names.
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
         let rounds = anchored(Program::Blastp, WrittenFinds::All, search_reads);
-        assert!(!rounds.shows_shown());
+        assert!(rounds.shows_shown());
         assert!(!rounds.describes_found());
     }
     // The mixed-molecule programs' anchored formats keep the refusal (PR-D).
@@ -1630,8 +1653,8 @@ fn a_blastp_anchored_report_writes_finds() {
 
 // Line RG item X7-3 (review B1, F2): a psiblast or deltablast round that makes a PSSM of the
 // found letters (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) writes no title
-// that a display id names; the description line refuses it (`refuse_display_id_of_a_query`), as
-// its own-id finds.
+// that a display id names; the description line refuses it (`refuse_display_id_of_a_query`),
+// while its own-id finds are written (their PSSM reads the found query's letters).
 #[test]
 fn a_pssm_round_describes_no_found_query() {
     use crate::blastinput::app::Program;
@@ -1646,7 +1669,7 @@ fn a_pssm_round_describes_no_found_query() {
         let pssm = round(search_reads);
         assert_eq!(pssm.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
         assert!(!pssm.describes_found());
-        assert!(!pssm.shows_shown());
+        assert!(pssm.shows_shown());
     }
 }
 
@@ -2321,6 +2344,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
             title,
             length: 5,
             letters: b"mkLvA",
+            source: None,
         })
     };
     let batch = GeneratedQueries::new(&make, None, 2).with_records(&records, true);
@@ -2418,6 +2442,7 @@ fn the_check_of_a_generated_find() {
             title: b"pq",
             length: 5,
             letters: b"MKLVA",
+            source: None,
         })
     };
     let with_records =
@@ -2473,7 +2498,9 @@ fn the_check_of_a_generated_find() {
         check_with(&with_records, SearchReads::None, WrittenFinds::All, false),
         Ok(())
     );
-    // psiblast's next PSSM reads the letters: they differ, the refusal follows the round's report.
+    // psiblast's next PSSM reads the found query's letters where the find keeps its Bioseq
+    // (`WrittenFinds::pssm_reads_found`, `ListedTitles::pssm_holds`): no refusal, also where they
+    // differ from the sequence's.
     assert_eq!(
         check_with(
             &with_records,
@@ -2481,7 +2508,7 @@ fn the_check_of_a_generated_find() {
             WrittenFinds::All,
             false
         ),
-        Err(true)
+        Ok(())
     );
     assert_eq!(
         check_with(
@@ -2503,6 +2530,196 @@ fn the_check_of_a_generated_find() {
             Err(false)
         );
         assert_eq!(check_with(queries, SearchReads::None, finds, true), Ok(()));
+    }
+}
+
+/// A found PSSM query of `-in_pssm` whose whole Bioseq's titles LOSAT does not make
+/// (`QuerySource::titles` `Err`), as the generated id finds it.
+fn untitled_pssm_query() -> QuerySource {
+    QuerySource {
+        taxonomy: Default::default(),
+        titles: Some(Err(
+            crate::writedb::asn_source::LoneTitleEnd::Makeblastdb.reason()
+        )),
+    }
+}
+
+/// The reports that write the title of a found query's whole Bioseq, and those that do not
+/// (`FoundWriters::reads_found_title`).
+const TITLE_WRITERS: [FoundWriter<'static>; 4] = [
+    FoundWriter::Pairwise,
+    FoundWriter::Anchored,
+    FoundWriter::Structured,
+    FoundWriter::TaxReport,
+];
+const UNTITLED_WRITERS: [FoundWriter<'static>; 2] = [FoundWriter::Table(None), FoundWriter::Annots];
+
+/// A PSSM query whose whole Bioseq's titles LOSAT does not make, found by its generated id
+/// (`note_generated_titled`): refused where a report writes that title, whose reports would
+/// write the database sequence's own record in the query's place (also the organism report,
+/// which differs in nothing else for a sequence without a taxid); noted with the record of its
+/// title where no report writes it, the tables, Seq-annots and the archive.
+#[test]
+fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_written() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::{index_of_generated_ids, BatchQueries, GeneratedQueries};
+    let source = untitled_pssm_query();
+    let make = || index_of_generated_ids(["myprot"]);
+    let record = |item: usize| {
+        (item == 0).then_some(
+            QueryRecordRef {
+                believed: None,
+                local_id: "myprot",
+                title: b"pq",
+                length: 5,
+                letters: b"MKLVA",
+                source: None,
+            }
+            .with_source(Some(&source)),
+        )
+    };
+    let found = subject("lcl|myprot");
+    let ranges = || vec![0..5];
+    let hsps = ReportedHsps {
+        num_ident: 5,
+        ranges: &ranges,
+        minus: false,
+    };
+    let check_with = |writer: FoundWriter<'static>| {
+        let queries = BatchQueries::Generated(
+            GeneratedQueries::new(&make, None, usize::MAX).with_records(&record, true),
+        );
+        let writers = FoundWriters {
+            program: Program::Blastp,
+            writers: vec![writer],
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+        };
+        let compare =
+            |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
+                length: true,
+                aligned: true,
+                unstraddled: true,
+            };
+        let run = SeenRun {
+            shows: false,
+            known: 0..usize::MAX,
+            record: &record,
+            skipped: &no_skipped,
+            protein: true,
+            writers: Some(&writers),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: &compare,
+        };
+        let mut seen = FoundShown::default();
+        let checked = check(
+            &mut seen,
+            &found,
+            || crate::seqdb::OidMap::unrestricted().oid(7),
+            (0, 7),
+            &hsps,
+            &queries,
+            &run,
+            "blastp",
+        )
+        .map_err(|refusal| refusal.to_string());
+        (checked, seen.of(0, 7).map(FoundBioseq::length))
+    };
+    let words = "NCBI BLAST+ writes that query in its place with its title, a PSSM query whose \
+                 title LOSAT's makeblastdb does not make either";
+    for writer in TITLE_WRITERS {
+        let (checked, noted) = check_with(writer);
+        let refusal = checked.unwrap_err();
+        assert!(refusal.contains(words), "{writer:?}: {refusal}");
+        assert_eq!(noted, None, "{writer:?}");
+    }
+    for writer in UNTITLED_WRITERS {
+        assert_eq!(check_with(writer), (Ok(()), Some(5)), "{writer:?}");
+    }
+}
+
+/// The same PSSM query found by its own id (`-parse_deflines`, `QueryRecordRef::titles_read`):
+/// noted with the record of its title where no report writes the title of its whole Bioseq;
+/// refused where one does, and where the caller does not give the run's reports.
+#[test]
+fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_written() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let input = {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(b">gb|AAQ00001.1| one\nMKV\n", config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    scopes.add_batch(&input, &[false; 1], 0).unwrap();
+    let source = untitled_pssm_query();
+    let ids = believed("gb|AAQ00001.1|");
+    let record = |h: usize| {
+        (h == 0).then_some(
+            QueryRecordRef {
+                believed: Some(&ids),
+                local_id: "",
+                title: b"one",
+                length: 3,
+                letters: &[],
+                source: None,
+            }
+            .with_source(Some(&source)),
+        )
+    };
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let subject = db_record(&[("gb|AAQ00001.1|", "subject", None)]);
+    let check_with = |writer: Option<FoundWriter<'static>>| {
+        let writers = writer.map(|writer| FoundWriters {
+            program: Program::Blastp,
+            writers: vec![writer],
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+        });
+        let run = SeenRun {
+            shows: true,
+            known: 0..usize::MAX,
+            record: &record,
+            skipped: &no_skipped,
+            protein: true,
+            writers: writers.as_ref(),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: NOT_COMPARED,
+        };
+        let mut seen = FoundShown::default();
+        let checked = check(
+            &mut seen,
+            &subject,
+            || crate::seqdb::Oid::of_unrestricted(5),
+            (0, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string());
+        (checked, seen.of(0, 1).map(FoundBioseq::length))
+    };
+    for writer in TITLE_WRITERS.map(Some).into_iter().chain([None]) {
+        let (checked, noted) = check_with(writer);
+        let refusal = checked.unwrap_err();
+        assert!(
+            refusal.contains("has the Seq-id of"),
+            "{writer:?}: {refusal}"
+        );
+        assert_eq!(noted, None, "{writer:?}");
+    }
+    for writer in UNTITLED_WRITERS {
+        assert_eq!(check_with(Some(writer)), (Ok(()), Some(3)), "{writer:?}");
     }
 }
 
@@ -3469,9 +3686,15 @@ fn a_dropped_query_is_found_in_the_database_by_a_weak_id() {
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
             .map_err(|error| error.to_string())
     };
-    assert_eq!(found("ref|NP_100001.1|", 1), Ok(Some((0, 1))));
+    assert_eq!(
+        found("ref|NP_100001.1|", 1),
+        Ok(Some(DroppedLoad::Find(0, 1)))
+    );
     for batches in [1, 3] {
-        assert_eq!(found("ref|NP_100001|", batches), Ok(Some((0, 1))));
+        assert_eq!(
+            found("ref|NP_100001|", batches),
+            Ok(Some(DroppedLoad::Find(0, 1)))
+        );
         assert_eq!(found("ref|NP_100001.2|", batches), Ok(None));
     }
 }
@@ -3528,7 +3751,7 @@ fn a_dropped_query_whose_kept_bioseq_the_run_decides_is_refused() {
     assert_eq!(
         found_dropped_query(&id("pir|AB12|"), None, &databases, 1, "psiblast")
             .map_err(|error| error.to_string()),
-        Ok(Some((0, 0)))
+        Ok(Some(DroppedLoad::Find(0, 0)))
     );
 }
 
@@ -4012,7 +4235,7 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
     );
     assert_eq!(
         found_dropped_query(&id("lcl|555"), None, &[main()], 1, "deltablast").unwrap(),
-        Some((0, 0))
+        Some(DroppedLoad::Find(0, 0))
     );
     assert!(
         found_dropped_query(&id("lcl|555"), None, &[main()], 2, "deltablast")
@@ -4064,7 +4287,7 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
             "deltablast"
         )
         .unwrap(),
-        Some((1, 3))
+        Some(DroppedLoad::Find(1, 3))
     );
 }
 
@@ -4078,8 +4301,7 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
 /// `-db`'s find past the domain database (M1, cell `ab.pd.f15`: NCBI shows `-db`'s
 /// `lcl|AB000001`), and a reported `lcl|AB000001` is `-db`'s past the domain database in the
 /// report of a dropped query (M2, cell `ab2.pd.f15`); the domain database's `gb|AB000001.1|` is
-/// its own find and the domain database's answer, and its find's refusals name it as the domain
-/// database's sequence.
+/// its own find and the domain database's answer.
 #[test]
 fn a_scope_database_serves_only_what_its_loader_keeps() {
     let main_db = open_protein_db("dlz/pq");
@@ -4125,8 +4347,14 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
     };
     assert_eq!(found(std::slice::from_ref(&main), "gb|AB000001|"), Ok(None));
     let both = [domain, main];
-    assert_eq!(found(&both, "lcl|AB000001"), Ok(Some((1, 1))));
-    assert_eq!(found(&both, "gb|AB000001.1|"), Ok(Some((0, 1))));
+    assert_eq!(
+        found(&both, "lcl|AB000001"),
+        Ok(Some(DroppedLoad::Find(1, 1)))
+    );
+    assert_eq!(
+        found(&both, "gb|AB000001.1|"),
+        Ok(Some(DroppedLoad::Find(0, 1)))
+    );
     let find = DroppedFind::read(&both[1], 1, &id("lcl|AB000001"), "DELTABLAST").unwrap();
     assert_eq!(
         (&find.id[..], &find.title[..]),
@@ -4136,16 +4364,6 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
     assert_eq!(
         (&find.id[..], &find.title[..]),
         (&b"AB000001.1"[..], &b"dom gb one"[..])
-    );
-    let refusal = DroppedFind::read(&both[0], 1, &id("lcl|Query_2"), "DELTABLAST")
-        .unwrap_err()
-        .to_string();
-    assert!(
-        refusal.starts_with(
-            "the query lcl|Query_2 has the Seq-id of the domain database (-rpsdb) sequence 1, \
-             which no definition line of it holds"
-        ),
-        "{refusal}"
     );
     let report = DroppedReport {
         domain: Some(&both[0]),
@@ -4481,15 +4699,14 @@ fn a_dropped_hits_refusals_name_the_domain_database() {
     }
 }
 
-/// `DroppedFind::read`'s refusals that no row reaches (rows `db.ps15b4.r.x72c.{nodefl,several,
-/// taxname}.15` pin the line without the id, the several and the taxonomy name of a parsed
-/// record): a database without parsed Seq-ids (`multidb/pU`, makeblastdb without
-/// `-parse_seqids`) for an id that its ordinal lines do not hold, while its sequence 1 is the
-/// Bioseq of `gnl|BL_ORD_ID|1` (`common::database::bioseq_lines`), which NCBI BLAST+ 2.17.0
-/// shows as `BL_ORD_ID:1` with the title `ptitle 3 of the protein set` (probe `o1.15` of slice
-/// M5 of line RG item X7-2c: `psiblast -query` of `>gnl|BL_ORD_ID|1` with `-parse_deflines -db
-/// multidb/pU -outfmt 15`; LOSAT refuses that query id where it reads it,
-/// `believed::refused_id`); the title of a record that NCBI's generator reads past the end of
+/// `DroppedFind::read`'s refusals that no row reaches (rows `db.ps15b4.r.x72c.{several,
+/// taxname}.15` pin the several and the taxonomy name of a parsed record), with the Bioseq of
+/// `gnl|BL_ORD_ID|1` of a database without parsed Seq-ids (`multidb/pU`, makeblastdb without
+/// `-parse_seqids`; `common::database::bioseq_lines`), which NCBI BLAST+ 2.17.0 shows as
+/// `BL_ORD_ID:1` with the title `ptitle 3 of the protein set` (probe `o1.15` of slice M5 of line
+/// RG item X7-2c: `psiblast -query` of `>gnl|BL_ORD_ID|1` with `-parse_deflines -db multidb/pU
+/// -outfmt 15`; LOSAT refuses that query id where it reads it, `believed::refused_id`): the
+/// title of a record that NCBI's generator reads past the end of
 /// (`, ,` of `gnl|TEST|punct1` in `ids/refuse_v5`); the title that NCBI makes from the taxonomy
 /// database's name of the source (an empty title with a taxid: `emb|CAA55502.1|` of
 /// `ids/refuse_v5`, `gb|EEE00006.1|` of `ids/pdupe_t`); a letter outside NCBIstdaa (the first
@@ -4515,12 +4732,6 @@ fn a_dropped_finds_refusals_name_the_cause_in_the_sequence() {
     };
     // No parsed Seq-ids: the Bioseq of the ordinal lines, which hold `gnl|BL_ORD_ID|1` alone.
     let unparsed = open_protein_db("multidb/pU");
-    check(
-        refusal(&unparsed, 0, "lcl|Query_1"),
-        0,
-        "lcl|Query_1",
-        "which no definition line of it holds",
-    );
     let ordinal = DroppedFind::read(
         &db_database(&unparsed),
         1,
@@ -4587,4 +4798,64 @@ fn a_dropped_finds_refusals_name_the_cause_in_the_sequence() {
         "ref|XP_700001.1|",
         "with a letter outside NCBIstdaa",
     );
+}
+
+/// A dropped query whose Seq-id the loader keeps in a sequence none of whose definition lines
+/// holds the id (`ScopeDatabase::served`, `Served::Throws`; line PS item PS-FQB-O3): `pdbdual`'s
+/// `dual` record (OID 1, the 1AB1 chains 321 and 65 without chain-ids) is the lookup's first OID
+/// for `pdb|1AB1|A` and `x_GetOid` keeps it, but its load throws (NCBI BLAST+ 2.17.0, probes
+/// `o3.*` and `dl.*`: psiblast and deltablast `-query q_pdb1ab1.faa -parse_deflines -db pdbdual`
+/// write the catch form, exit 0), with one query batch or several. `found_dropped_query` answers
+/// `DroppedLoad::Throws` with the database's index and that OID, and the throw ends the walk of
+/// the scope's loaders: with the domain database first (deltablast's `-show_domain_hits`), its
+/// throw is the answer and `-db` is not asked.
+#[test]
+fn a_dropped_querys_load_that_throws_ends_the_walk_of_the_loaders() {
+    let dual = open_protein_db("pdbchain/pdbdual");
+    let lookup = dual.seqid_lookup().unwrap();
+    let query = id("pdb|1AB1|A");
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &dual,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    };
+    for several_batches in [false, true] {
+        assert_eq!(
+            database
+                .serves(&query, LoaderLoads::of_batches(several_batches))
+                .unwrap(),
+            Served::Throws(1),
+            "several batches: {several_batches}"
+        );
+    }
+    let alone = [database];
+    let with_domain = [
+        ScopeDatabase {
+            sequence: DOMAIN_DATABASE_SEQUENCE,
+            seqdb: &dual,
+            lookup: Some(&lookup),
+            indexed: None,
+            other_database: Some(&dual),
+        },
+        ScopeDatabase {
+            sequence: DATABASE_SEQUENCE,
+            seqdb: &dual,
+            lookup: Some(&lookup),
+            indexed: None,
+            other_database: Some(&dual),
+        },
+    ];
+    for batches in [1, 2] {
+        for databases in [&alone[..], &with_domain[..]] {
+            assert_eq!(
+                found_dropped_query(&query, None, databases, batches, "PSIBLAST")
+                    .map_err(|error| error.to_string()),
+                Ok(Some(DroppedLoad::Throws(0, 1))),
+                "batches: {batches}, databases: {}",
+                databases.len()
+            );
+        }
+    }
 }

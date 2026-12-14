@@ -1227,12 +1227,12 @@ fn tblastx_query_anchored_ends_with_ncbi_s_exception_where_its_merge_throws() {
 }
 
 /// DELTABLAST `-save_pssm_after_last_round` (one round) against a database sequence `lcl|Query_1`
-/// whose letters differ from the query's inside the HSP: NCBI writes the round-1 CDD PSSM and the
-/// batch's report before calling `ComputePssmForNextPsiBlastIteration`, which then reads the found
-/// query's letters from the scope (`deltablast_app.cpp:353-398`). LOSAT writes the round-1 report
-/// (matching NCBI) and refuses the last PSSM after the batch's reports.
+/// whose letters differ from the query's inside the HSP: NCBI writes the batch's report, then
+/// `ComputePssmForNextPsiBlastIteration` reads the found query's letters from the scope for the
+/// saved PSSM (`deltablast_app.cpp:353-398`). LOSAT writes the same report and saves the same PSSM
+/// (NCBI 2.17.0's bytes of row db.x7.dl.save.sub).
 #[test]
-fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
+fn deltablast_save_last_pssm_reads_the_found_querys_letters() {
     let dir = temp_dir("deltablast_save_last_pssm_x7");
     let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
     let pssm_path = dir.path().join("out.pssm");
@@ -1254,18 +1254,15 @@ fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
         ])
         .output()
         .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let frozen =
+        |name: &str| std::fs::read(tests_dir.join("fixtures/db_search").join(name)).unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
-    assert_eq!(stdout, "anything\tQuery_1\t8.31e-63\n");
-    assert!(
-        stderr.contains(
-            "has the Seq-id lcl|Query_1, the id of a query (generated, or the PSSM's) in the query batch that reports it: NCBI BLAST+ makes the next round's PSSM, or the PSSM it saves, from that query's letters in its place (deltablast)"
-        ),
-        "unexpected stderr: {stderr}"
-    );
-    assert!(
-        pssm_path.exists() && std::fs::metadata(&pssm_path).unwrap().len() > 0,
-        "round-1 CDD PSSM should have been written before the batch's reports"
+    assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
+    assert_eq!(output.stdout, frozen("db.x7.dl.save.sub.out"));
+    assert_eq!(output.stdout, b"anything\tQuery_1\t8.31e-63\n");
+    assert!(output.stderr.is_empty(), "stderr: {stderr}");
+    assert_eq!(
+        std::fs::read(&pssm_path).unwrap(),
+        frozen("db.x7.dl.save.sub.pssm")
     );
 }

@@ -10433,6 +10433,7 @@ fn run_in_pool(
                             record.seq_loc_believed(),
                             &record.title,
                             false,
+                            None,
                         )
                     })
                 };

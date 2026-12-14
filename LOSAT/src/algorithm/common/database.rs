@@ -11892,6 +11892,7 @@ impl<'a> XmlCuts<'a> {
                 record.seq_loc_believed(),
                 &record.title,
                 false,
+                None,
             )
         })
     }

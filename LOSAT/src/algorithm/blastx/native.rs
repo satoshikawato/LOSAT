@@ -1715,6 +1715,7 @@ fn xml_report_cut(
             record.seq_loc_believed(),
             &record.title,
             false,
+            None,
         )
     })
 }
@@ -1796,6 +1797,7 @@ pub(super) fn reported_batch(
                 title: &record.title,
                 length: record.sequence.len(),
                 letters: &record.sequence,
+                source: None,
             })
         };
         let writers = super::report::found_writers(options);

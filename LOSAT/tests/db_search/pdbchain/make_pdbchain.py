@@ -70,6 +70,18 @@ the query-anchored views (exit 134), as it does for `../of1/bself81`, whose reco
 with `-parse_deflines`, its Bioseq holds the id of the handle of `1AB1` chain 321 (chain 65), so NCBI's scope finds the
 query for that sequence in `pdbonly` and `pdbtwo`.
 
+`q_gbpdb1ab1.faa` (line PS, PS-FQB) is the query `gb|AB999999.1|ABNAME|pdb|1AB1|A` of the same letters, and
+`q_gbpdb1ab1_n0.faa` that query followed by `q_norm0.faa`'s: read with `-parse_deflines`, the query holds the Seq-align id
+`pdb|1AB1|A` of `pdbdual`'s first record, so NCBI's scope finds the query for that sequence in the reports of PSIBLAST and
+DELTABLAST (rows `db.fqb.*`).
+
+`q_pdb1ab1_n0.faa` (line PS, PS-FQB-O3) is `q_pdb1ab1.faa`'s query followed by `q_norm0.faa`'s (`qn0`, whose hits
+include the dual record), `q_n0_pdb1ab1.faa` the same two queries the other way round, and `q_pdb1ab1_z.faa` and
+`q_z_pdb1ab1.faa` that query with `qz`, letters with no hit in `pdbdual`: PSIBLAST reads them in batches of one query,
+so the prefetch of `qn0`'s batch loads the dual record without the query that holds its Seq-align id and stops the run
+(exit 2), while with `qz` the query's report writes the dual record's `Hit` as the catch of its load (rows
+`db.fqb.o3.*`).
+
 `q_pdbonly_two.faa` (line RG-KB item 12-exc, review L1) holds two queries: `qd4`, the letters of `pdbonly`'s `1AB4` record
 (chain 65, which loads), whose best hit is that record, then `pdq`, the duplicated record's letters, whose best hit is
 `1AB3` (chain 383, an empty Bioseq handle): with `-max_target_seqs 1` the first query's report is written in full before
@@ -79,6 +91,11 @@ the second query's row stops.
 per letter, BACK), with the Seq-ids `pdb|1AB1|A` and `pdb|1AB2|A` as makeblastdb writes them (no rewrite), and
 `q_pdb1ab1.fna` the query `pdb|1AB1|A` of the duplicated record's letters back-translated: NCBI's scope finds the query
 (`q_pdb1ab1.faa` in TBLASTN, `q_pdb1ab1.fna` in BLASTN and TBLASTX) for `1AB1`.
+
+`pdbdualdom` (line PS, PS-FQB-O3) is `pdbdual`'s sequence files (`.phr .pin .pjs .pog .psd .psi .psq`) with the RPS files
+(`.aux .freq .loo .obsr .rps .wcounts`) of `../x7r/domqid`, copied (not made by makeblastdb, as `../dlz/wdom2`): DELTABLAST's
+domain database and -db at once, so that `-show_domain_hits` meets the dual record's throwing load in the domain loader
+too (row `db.fqb.o3.dl.dom.it1.15`: the `Hit` is NCBI's catch form, the query by its Seq-loc id).
 
 `pdbtagdual` (line DBID pf9b, review of the merge of item pfoff-9, M1) holds the three records of
 `../ids/pordtagc.faa` (`gnl|BL_ORD_ID|x051`, a packed text tag whose lookup throws on its id) and `pdbdual`'s `dual`
@@ -127,6 +144,7 @@ inputs, under the caller's `flock` on the oracle lock).
 """
 import os
 import random
+import shutil
 import struct
 import subprocess
 import sys
@@ -302,7 +320,14 @@ DATABASES = {
     "pdbntagdualx": False,
     "pdbdual2x": False,
     "pdbdualy": False,
+    "pdbdualdom": False,
 }
+
+# `pdbdualdom` (line PS, PS-FQB-O3): `pdbdual`'s sequence files with the RPS files of `../x7r/domqid` (not made by
+# makeblastdb: copied as `../dlz/wdom2` is), so that it serves as DELTABLAST's -rpsdb and -db at once.
+DOM_SEQ_EXTENSIONS = ("phr", "pin", "pjs", "pog", "psd", "psi", "psq")
+DOM_RPS_EXTENSIONS = ("aux", "freq", "loo", "obsr", "rps", "wcounts")
+DOM_RPS_SOURCE = os.path.join("tests", "db_search", "x7r", "domqid")
 
 # The seed of the letters of `pdbnthrow`'s first record (`random.Random`, A C G T, three per query letter).
 NOHIT_SEED = 20261128
@@ -519,6 +544,18 @@ def main(ncbi_bin, names):
         f.write(">pdb|1ab6|A the letters before pdbnnself's first record\n" + fasta_records(BSELF81_Q)[0][1] + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1.faa"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + seq + "\n")
+    with open(os.path.join(HERE, "q_gbpdb1ab1.faa"), "w") as f:
+        f.write(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n" + seq + "\n")
+    with open(os.path.join(HERE, "q_gbpdb1ab1_n0.faa"), "w") as f:
+        f.write(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n" + seq + "\n")
+        f.write(">qn0 the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n")
+    pdb_query = ">pdb|1AB1|A query title\n" + seq + "\n"
+    for name, other in (("n0", ">qn0 the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n"),
+                        ("z", ">qz a query of no hit\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ\n")):
+        for query_file, records in ((f"q_pdb1ab1_{name}.faa", pdb_query + other),
+                                    (f"q_{name}_pdb1ab1.faa", other + pdb_query)):
+            with open(os.path.join(HERE, query_file), "w") as f:
+                f.write(records)
     with open(os.path.join(HERE, "q_pdb1ab1.fna"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + back(seq) + "\n")
     with open(os.path.join(HERE, "q_pdbn_minus.faa"), "w") as f:
@@ -565,6 +602,12 @@ def main(ncbi_bin, names):
             f.write("".join(f">{line}\n{translate(letters_q)}\n" for line, letters_q in stop_queries))
     for db in names:
         fasta = os.path.join(work, f"{db}.faa")
+        if db == "pdbdualdom":
+            for ext in DOM_SEQ_EXTENSIONS:
+                shutil.copyfile(os.path.join(HERE, f"pdbdual.{ext}"), os.path.join(HERE, f"{db}.{ext}"))
+            for ext in DOM_RPS_EXTENSIONS:
+                shutil.copyfile(f"{DOM_RPS_SOURCE}.{ext}", os.path.join(HERE, f"{db}.{ext}"))
+            continue
         if db in DUAL_DATABASES:
             nucl = db in ("pdbndual", "pdbndualx", "pdbntagdual", "pdbntagdualx")
             rows, other = {"pdbdualx": (DUALX, alt_x), "pdbndualx": (DUALX, alt_x), "pdbdual2x": (DUAL2X, alt_x),

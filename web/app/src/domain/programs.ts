@@ -729,6 +729,18 @@ export function programById(id: ProgramId): ProgramDescriptor {
   return program;
 }
 
+/** The program that a database of each kind is searched with when the program chosen searches the other kind. */
+const DATABASE_PROGRAMS: Readonly<Record<SequenceKind, ProgramId>> = Object.freeze({ nucleotide: 'blastn', protein: 'blastp' });
+
+/**
+ * The program that searches a database of `kind` handed to Search ("Use as Database (-db)" on a makeblastdb run): the
+ * program chosen (`current`) when its subjects are of that kind (PROGRAM_INPUTS), else BLASTN for a nucleotide database
+ * and BLASTP for a protein one.
+ */
+export function programForDatabase(current: ProgramId, kind: SequenceKind): ProgramId {
+  return PROGRAM_INPUTS[current].subject === kind ? current : DATABASE_PROGRAMS[kind];
+}
+
 /** The program's sequence kind for an input role. */
 export function sequenceKind(program: ProgramDescriptor, role: InputRole): SequenceKind {
   return role === 'query' ? program.query : program.subject;

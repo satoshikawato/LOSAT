@@ -93,7 +93,7 @@ import { parseTaxid, type CountsOrigin } from '../domain/counts';
 import type { ExampleId } from '../domain/examples';
 import { inputLead, type InputLead } from '../domain/input-format';
 import { describedSections, formControlOf, formParameters, setFields, type FieldValue, type FormValues } from '../domain/parameters';
-import { fastaParser, programById, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
+import { fastaParser, programById, programForDatabase, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
 import type { DataGateway, SourceRef } from '../ports/data';
@@ -101,7 +101,7 @@ import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { failureSentence, withRemedy } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
 import { registryName, unreadableConffile } from './conffile';
-import type { EnqueueAllResult, SearchRequest } from './coordinator';
+import type { EnqueueAllResult, MadeDatabase, SearchRequest } from './coordinator';
 import { SourceRace, type RaceStanding } from './source-race';
 import { SourceRefs } from './source-refs';
 import { Store } from './store';
@@ -764,6 +764,16 @@ export class SearchDraft {
     } finally {
       this.refs.release(holder);
     }
+  }
+
+  /**
+   * "Use as Database (-db)" on a makeblastdb run's database: the program stays when it searches a database of that kind,
+   * with its options, else Search switches to BLASTN or BLASTP (programForDatabase); the run's files become the database
+   * folder, with the run's database selected.
+   */
+  async useMadeDatabase(made: MadeDatabase): Promise<void> {
+    this.setProgram(programForDatabase(this.state.get().program, made.kind));
+    await this.setSubjectDatabaseFiles(made.files, made.names, { madeBy: made.runNumber });
   }
 
   /**

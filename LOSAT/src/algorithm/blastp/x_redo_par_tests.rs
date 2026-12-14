@@ -130,6 +130,10 @@ fn replay(
         batches,
         &mut XSwBatch::new(&[], &FetchNotes::none()),
         &mut None,
+        &mut |lists, _, matched| {
+            let local_match = x_local_match(lists, matched);
+            redone(local_match.oid, local_match.best_evalue).into()
+        },
     )
 }
 
@@ -318,14 +322,18 @@ fn the_replay_inserts_in_stream_order_and_counts_ended_results() {
     }
 }
 
+/// A match without a result whose early termination test is false at its replay is redone
+/// there, as the one-thread loop redoes it; one whose test is true is ended.
 #[test]
-#[should_panic(expected = "ended before its window, not ended at its replay")]
-fn a_match_without_a_result_is_ended_at_its_replay() {
+fn a_match_without_a_result_is_redone_at_its_replay_where_its_test_is_false() {
     let (lists, mut heaps, batches) = two_query_batch();
     let matches = stream(&lists);
-    // The first match cannot be ended (no heap is filled): it needs its result.
     let results = vec![None, None, None, None];
-    let _ = replay(&matches, results, &lists, &mut heaps, &batches);
+    assert_eq!(
+        replay(&matches, results, &lists, &mut heaps, &batches).expect("no error"),
+        replayed(1, 0, &[])
+    );
+    assert_eq!((heaps[0].n, heaps[1].n), (1, 1));
 }
 
 #[test]
@@ -468,7 +476,7 @@ fn drive_expanding(
     expand: Option<&mut XExpandAhead<'_>>,
     mut window_seen: impl FnMut(&[Option<BlastpHitList>], &XWindow),
 ) -> (XCounts, usize) {
-    let mut computed = 0;
+    let computed = std::cell::Cell::new(0);
     let counts = x_redo_windows::<false>(
         lists,
         heaps,
@@ -486,16 +494,21 @@ fn drive_expanding(
                 .zip(&window.ended)
                 .map(|(&matched, &ended)| {
                     (!ended).then(|| {
-                        computed += 1;
+                        computed.set(computed.get() + 1);
                         let local_match = x_local_match(lists, matched);
                         redone(local_match.oid, local_match.best_evalue).into()
                     })
                 })
                 .collect()
         },
+        &mut |lists, _, matched| {
+            computed.set(computed.get() + 1);
+            let local_match = x_local_match(lists, matched);
+            redone(local_match.oid, local_match.best_evalue).into()
+        },
     )
     .expect("no error");
-    (counts, computed)
+    (counts, computed.get())
 }
 
 #[test]
@@ -527,6 +540,121 @@ fn a_query_alone_in_its_batch_computes_one_window_of_jobs_at_risk_once_its_heap_
     assert_eq!((counts.windows, counts.split), (3, 2));
     assert_eq!((counts.matches, counts.released), (MATCHES as usize, 1));
     assert_eq!(heaps[0].n, 1);
+}
+
+/// The subjects that a query's heap keeps, best first.
+fn kept_subjects(heaps: &mut [BlastCompoHeap]) -> Vec<Vec<u32>> {
+    fill_results_from_compo_heaps(1, heaps)
+        .iter()
+        .map(|hit_list| {
+            let hit_list = hit_list.as_ref().expect("a hit list per query");
+            hit_list.hsplist_array[..hit_list.hsplist_count]
+                .iter()
+                .map(|list| list.oid)
+                .collect()
+        })
+        .collect()
+}
+
+/// A match left out of its window (its early termination test true on the heaps at the window's
+/// start) whose test is false at its replay is redone there, as the one-thread loop redoes it.
+/// The test can turn so only through a NaN E-value: a redone match with a NaN E-value and a higher
+/// score replaces the root of a heap filled to its cutoff (the comparison of the E-values falls
+/// to the scores), and the heap's worst E-value, its root's, is then NaN, not within the cutoff
+/// (`BlastCompoHeap::insert`). The replay panicked here before.
+#[test]
+fn a_left_out_match_whose_test_turns_false_is_redone_at_its_replay() {
+    // Query 0 alone, one subject to keep; windows of one job (four matches). Window 1: match 0
+    // fills the heap, matches 1-3 are computed and dropped. Window 2: match 4 is computed (its
+    // preliminary E-value is within the stretch of the cutoff) and matches 5-7 are left out;
+    // match 4's redo gives a NaN E-value and replaces the root, so match 5's test is false.
+    let preliminary = [1e-10, 1.0, 1.0, 1.0, 1e-5, 1.0, 1.0, 1.0];
+    // The redo's (E-value, score) per match.
+    let redo = [
+        (1e-10, 40),
+        (1.0, 10),
+        (1.0, 10),
+        (1.0, 10),
+        (f64::NAN, 50),
+        (f64::NAN, 60),
+        (1.0, 10),
+        (1.0, 10),
+    ];
+    let lists = || {
+        vec![hit_list(
+            (0..preliminary.len())
+                .map(|oid| list(oid as u32, preliminary[oid], false))
+                .collect(),
+        )]
+    };
+    let result = |oid: u32| -> XComputed {
+        let (best_evalue, best_score) = redo[oid as usize];
+        Ok(BlastpPostprocessResult {
+            hsp_list: Some(list(oid, best_evalue, false)),
+            best_score,
+            best_evalue,
+        })
+        .into()
+    };
+    // The one-thread loop.
+    let mut heaps = heaps_of(1, 1);
+    let mut loop_redone = Vec::new();
+    for local_match in &lists()[0].as_ref().expect("a list").hsplist_array {
+        if blast_compo_early_termination(local_match.best_evalue, &heaps) {
+            continue;
+        }
+        let oid = local_match.oid;
+        loop_redone.push(oid);
+        let (evalue, score) = redo[oid as usize];
+        if heaps[0].would_insert(evalue, score, oid) {
+            heaps[0].insert(list(oid, evalue, false), evalue, score, oid);
+        }
+    }
+    assert_eq!(loop_redone, [0, 4, 5, 6, 7]);
+    let expected = kept_subjects(&mut heaps);
+    assert_eq!(expected, [vec![5]]);
+    // The windows.
+    let mut lists = lists();
+    let mut heaps = heaps_of(1, 1);
+    let in_jobs = std::cell::RefCell::new(Vec::new());
+    let at_replay = std::cell::RefCell::new(Vec::new());
+    let counts = x_redo_windows::<false>(
+        &mut lists,
+        &mut heaps,
+        &alone(1),
+        XWindowLimits {
+            jobs: 1,
+            at_risk_jobs: 1,
+        },
+        false,
+        None,
+        &[],
+        &FetchNotes::none(),
+        &mut |lists, _, window, _| {
+            window
+                .matches
+                .iter()
+                .zip(&window.ended)
+                .map(|(&matched, &ended)| {
+                    (!ended).then(|| {
+                        let oid = x_local_match(lists, matched).oid;
+                        in_jobs.borrow_mut().push(oid);
+                        result(oid)
+                    })
+                })
+                .collect()
+        },
+        &mut |lists, _, matched| {
+            let oid = x_local_match(lists, matched).oid;
+            at_replay.borrow_mut().push(oid);
+            result(oid)
+        },
+    )
+    .expect("no error");
+    assert_eq!(*in_jobs.borrow(), [0, 1, 2, 3, 4]);
+    assert_eq!(*at_replay.borrow(), [5, 6, 7]);
+    assert_eq!((counts.windows, counts.skipped, counts.wasted), (2, 0, 3));
+    assert_eq!(kept_subjects(&mut heaps), expected);
 }
 
 /// The windows of a search where the heaps can be filled but are not: the cap on jobs at risk
@@ -1583,7 +1711,10 @@ fn sw_job_match(test: XSwTest<'_>, oid: u32, case: SwCase) -> XComputed {
         }
         XSwTest::Continued => true,
     };
-    let result = if case.kind == SwKind::NotAsked || !answer(&mut deferred) {
+    let asked = case.kind != SwKind::NotAsked;
+    let inserts = asked && answer(&mut deferred);
+    let sw_false = asked && !inserts && deferred.is_none();
+    let result = if !inserts {
         no_alignment()
     } else {
         match case.kind {
@@ -1602,6 +1733,7 @@ fn sw_job_match(test: XSwTest<'_>, oid: u32, case: SwCase) -> XComputed {
         result,
         deferred,
         resume: None,
+        sw_false,
     }
 }
 
@@ -1654,7 +1786,7 @@ fn sw_drive_expanding(
     excluded: &[FetchExcludedMatch],
     mut window_seen: impl FnMut(&[Option<BlastpHitList>], &XWindow),
 ) -> (Result<XCounts>, usize) {
-    let mut computed = 0;
+    let computed = std::cell::Cell::new(0);
     let counts = x_redo_windows::<true>(
         lists,
         heaps,
@@ -1673,7 +1805,7 @@ fn sw_drive_expanding(
                 .map(|index| {
                     let matched = window.matches[index];
                     (!window.ended[index]).then(|| {
-                        computed += 1;
+                        computed.set(computed.get() + 1);
                         let first = window
                             .matches
                             .partition_point(|other| other.q_idx < matched.q_idx);
@@ -1699,8 +1831,16 @@ fn sw_drive_expanding(
                 })
                 .collect()
         },
+        &mut |lists, heaps, matched| {
+            computed.set(computed.get() + 1);
+            sw_job_match(
+                XSwTest::Heap(&heaps[matched.q_idx], 0),
+                x_local_match(lists, matched).oid,
+                cases[matched.q_idx][matched.position],
+            )
+        },
     );
-    (counts, computed)
+    (counts, computed.get())
 }
 
 /// NCBI's one-thread Smith-Waterman redo of the synthetic matches (the steps of
@@ -2912,6 +3052,7 @@ fn smith_waterman_jobs_equal_the_one_thread_call_on_the_window_start_heaps() {
                                 result: no_alignment(),
                                 deferred: Some(asked.expect("asked")),
                                 resume: kept,
+                                sw_false: false,
                             });
                             stop_at(index, results);
                         }

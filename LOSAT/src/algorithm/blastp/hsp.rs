@@ -445,6 +445,12 @@ pub(crate) struct BlastCompoHeap {
     /// No NCBI counterpart: `false` for a heap of a redo that ends no match early
     /// ([`BlastCompoHeap::without_early_end`]); `filled_to_cutoff` and `may_fill` are then `false`.
     pub x_ends_early: bool,
+    /// No NCBI counterpart: whether a record with a NaN E-value was ever inserted. The comparison
+    /// of records (`compo_heap_record_compare`) orders every other E-value, so without such a
+    /// record the heap's root is its worst record and an answer of `would_insert` or
+    /// `filled_to_cutoff` changes only as the parallel redo's windows expect
+    /// (`x_redo_par.rs`, module header); with one it may change either way.
+    pub x_holds_nan: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:50-57
@@ -822,6 +828,7 @@ impl BlastCompoHeap {
             array: Some(array),
             heap_array: None,
             x_ends_early: true,
+            x_holds_nan: false,
         }
     }
 
@@ -949,6 +956,7 @@ impl BlastCompoHeap {
             array: self.array.as_ref().map(keys),
             heap_array: self.heap_array.as_ref().map(keys),
             x_ends_early: self.x_ends_early,
+            x_holds_nan: self.x_holds_nan,
         }
     }
 
@@ -960,6 +968,7 @@ impl BlastCompoHeap {
         score: i32,
         subject_index: u32,
     ) {
+        self.x_holds_nan |= evalue.is_nan();
         if self.array.is_some() && self.n >= self.heap_threshold {
             self.convert_to_heap();
         }

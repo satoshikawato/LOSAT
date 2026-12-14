@@ -80,18 +80,25 @@ const button = computed<Offer | undefined>(() => (lookedUp.value ? offered.value
  * the next ID is looked up the line keeps it as its least height, as it keeps the button's place: the look-up's words are
  * shorter than an answer's, and where the answer wraps (at 390 px "Downloads wmasker.obinary for 96 from" and
  * "ftp.ncbi.nlm.nih.gov" are two rows, the look-up's words one) the form below the line rose 21 px at each digit typed
- * and fell back at its answer (round 3 of #2023, 2026-12-14). A new line has drawn no answer and keeps none.
+ * and fell back at its answer (round 3 of #2023, 2026-12-14). A new line has drawn no answer and keeps none. The answer
+ * is the button and the sentence: a message under them (.error, .muted: a failed download, a refused Delete) belongs to
+ * the ID it was for and leaves with it, so its row is not kept (it stood blank until the next ID's answer).
  */
 const lastHeight = ref<number | undefined>(undefined);
 const keptHeight = computed(() => (lookedUp.value || busy.value ? undefined : lastHeight.value));
 let sizes: ResizeObserver | undefined;
 onMounted(() => {
-  if (typeof ResizeObserver === 'undefined' || root.value === null) return;
-  // The content box, as min-height sets it.
-  sizes = new ResizeObserver(([entry]) => {
-    if (entry !== undefined && lookedUp.value) lastHeight.value = entry.contentRect.height;
+  const line = root.value;
+  if (typeof ResizeObserver === 'undefined' || line === null) return;
+  sizes = new ResizeObserver(() => {
+    if (!lookedUp.value) return;
+    // From the line's top (it has no padding or border, so this is the content box min-height sets) to the bottom of
+    // its lowest row that is not a message.
+    const top = line.getBoundingClientRect().top;
+    const rows = [...line.children].filter((child) => !child.matches('.error, .muted'));
+    lastHeight.value = Math.max(0, ...rows.map((child) => child.getBoundingClientRect().bottom - top));
   });
-  sizes.observe(root.value);
+  sizes.observe(line);
 });
 onBeforeUnmount(() => sizes?.disconnect());
 /**

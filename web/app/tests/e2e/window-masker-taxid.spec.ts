@@ -609,7 +609,15 @@ test('a site with no counts for the ID, and one that fails, are named and leave 
   await page.getByTestId('counts-download').click();
   await expect(page.getByTestId('counts-error')).toHaveText('ftp.ncbi.nlm.nih.gov has no WindowMasker counts for 12345.');
   await expect(page.getByTestId('counts-download')).toBeVisible();
+  // The message belongs to the ID it was for and leaves with it: while the next ID is looked up, the line keeps the box
+  // of its answer (the button's place and the sentence), not the message's row, so nothing moves at that answer
+  // (round 3 of #2023).
+  await page.evaluate(recordLine);
   await typeTaxid(page, TAXID);
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
+  const retyped = await lineStates(page);
+  expect(retyped.map((state) => state.text)).toContain(LOOKING);
+  expectSteady(retyped);
   site.status = 500;
   await page.getByTestId('counts-download').click();
   await expect(page.getByTestId('counts-error')).toHaveText('ftp.ncbi.nlm.nih.gov answered HTTP 500: try again in a moment.');

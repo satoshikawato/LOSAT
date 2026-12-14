@@ -4417,23 +4417,23 @@ fn blastx_mapped_empty_rows(remaps: bool, hits: &[&PairwiseHit]) -> bool {
 /// HSP among its aligned subjects. What NCBI writes before the crash is what its stream had flushed
 /// (no prefix of it is NCBI's, as for `query_anchored::merge_stop`): the program refuses the
 /// report before the call's first byte (`unported_anchored_free`), unless a query
-/// before it ends the run with an exception.
+/// before it ends the run with an exception. `sort` is the report's (`PairwiseConfig::sort`),
+/// `num_descriptions` and `num_alignments` its counts (`BlastxPairwiseOptions`); blast_formatter
+/// asks the same before its object's first byte (`blastx_archive_anchored_stop`).
 fn blastx_anchored_stop(
-    config: &PairwiseConfig,
-    options: &BlastxPairwiseOptions,
+    sort: super::hit_sort::ReportSort,
+    [num_descriptions, num_alignments]: [usize; 2],
     group: &super::x_pairwise_par::QueryGroup<'_>,
     remaps: bool,
 ) -> io::Result<Option<EmptyRowsStop>> {
     let (grouped, order) = (&group.subject_hits, &group.subject_order);
-    let aligned = group.aligned(options.num_alignments);
-    if let Some(stop) = sort_stop(config.sort, remaps, order, grouped) {
+    let aligned = group.aligned(num_alignments);
+    if let Some(stop) = sort_stop(sort, remaps, order, grouped) {
         return Ok(Some(stop));
     }
-    if let Some(error) = described_row_range(
-        remaps,
-        &order[..order.len().min(options.num_descriptions)],
-        grouped,
-    ) {
+    if let Some(error) =
+        described_row_range(remaps, &order[..order.len().min(num_descriptions)], grouped)
+    {
         return Ok(Some(EmptyRowsStop::RowRange(error)));
     }
     if aligned
@@ -4446,12 +4446,44 @@ fn blastx_anchored_stop(
         .iter()
         .any(|s_idx| grouped[s_idx].iter().any(|hit| hit.rows_empty()))
         && super::query_anchored::section_frees(&blastx_section_hsps(
-            options.num_alignments,
+            num_alignments,
             group,
             (&[], None),
             |_| false,
         ))?;
     Ok(frees.then_some(EmptyRowsStop::MergeFreesSegment))
+}
+
+/// `blastx_anchored_stop` of the query-anchored section (`view`) of query `q_idx` of a BLASTX
+/// archive, asked by blast_formatter before its object's first byte (`validate_object_hits`):
+/// the model of the BLASTX writer's own check (`write_blastx_pairwise_report`), so that the
+/// section NCBI's merge frees a segment in is refused before any byte, as NCBI's crash leaves
+/// only what its stream had flushed. `rows` the rows of the call's hits in the final order, with
+/// the `seq_` scores that `-sorthits 3` compares (`PairwiseConfig::seq_scores`), grouped by the
+/// report's joins of `parsed` (`section_joins`) and sorted by `sort` (`PairwiseView::report_sort`)
+/// as the writer's group (`QueryGroup::for_sections`); `counts` = `[num_descriptions,
+/// num_alignments]`; `remaps`: `-subject`'s Seq-loc mapper (no database). `None` for a section
+/// without an HSP of length 0.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn blastx_archive_anchored_stop(
+    view: PairwiseView,
+    sort: super::hit_sort::ReportSort,
+    counts: [usize; 2],
+    q_idx: usize,
+    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    remaps: bool,
+) -> io::Result<Option<EmptyRowsStop>> {
+    if view == PairwiseView::Pairwise || !rows.0.iter().any(PairwiseHit::rows_empty) {
+        return Ok(None);
+    }
+    let sort = view.report_sort(sort);
+    let Some(group) = blastp_report_group(sort, q_idx, rows, subject_titles, section_joins(parsed))
+    else {
+        return Ok(None);
+    };
+    blastx_anchored_stop(sort, counts, &group, remaps)
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
@@ -8184,7 +8216,12 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
             else {
                 continue;
             };
-            match blastx_anchored_stop(config, options, &group, database.is_none())? {
+            match blastx_anchored_stop(
+                config.sort,
+                [options.num_descriptions, options.num_alignments],
+                &group,
+                database.is_none(),
+            )? {
                 Some(EmptyRowsStop::MergeFreesSegment) => {
                     return Err(io::Error::other(EmptyRowsStop::MergeFreesSegment))
                 }

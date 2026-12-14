@@ -4660,9 +4660,8 @@ Scheduling (each value computed by one thread with the original function; order 
   table with templates, so its word extension never runs there), `s_range` through a reference, the form of the
   query's context index (`LOSAT_X_CTXO1`'s `Div` or `Blocks`, chosen per offset and its fields read again), the
   subject's bound test, and a strip list's length and capacity for each push. Now the form is made once per strip
-  as a value (`x_ctx_o1::CtxO1::x_view`, the single owner of `CtxO1::get`'s arithmetic) and chosen once per run
-  (once per block of 32 words since the scan hands its words to the ring and the emit in blocks, `x_csr_words`),
-  each form with its own loop, the subject's bound is tested once per word, the context is read with checked
+  as a value (`x_ctx_o1::CtxO1::x_view`, the single owner of `CtxO1::get`'s arithmetic) and chosen once per block
+  of 32 words (the scan hands its words to the ring and the emit in blocks, `x_csr_words`), each form with its own loop, the subject's bound is tested once per word, the context is read with checked
   indexing (`&contexts[context_idx]`), and a strip's list writes directly into spare capacity when room fits the
   run and falls back to `Vec::push` on growth (`SeedOut::x_push_run`, keeping allocation growth identical to
   `Vec::push`); a word's presence bit is not tested again (every word in the ring passed it).

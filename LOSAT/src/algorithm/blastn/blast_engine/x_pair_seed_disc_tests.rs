@@ -2611,9 +2611,11 @@ fn the_hoisted_csr_scan_gives_the_seeds_and_stops_of_the_csr_scan() {
         layouts.push(contexts);
     }
     let (mut seeds_n, mut stops_in_runs) = (0usize, 0usize);
-    for (word_type, template_length) in
-        [(DiscWordType::Optimal, 18usize), (DiscWordType::Coding, 21)]
-    {
+    for (word_type, template_length) in [
+        (DiscWordType::Optimal, 18usize),
+        (DiscWordType::Coding, 18),
+        (DiscWordType::Coding, 21),
+    ] {
         let lookup = build_disc_mb_lookup(
             &ctx_refs(&c),
             &c.offsets,
@@ -2834,9 +2836,11 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
     // block, in the flush; and the strips' word counts seen)
     let mut stops = [0usize; 4];
     let mut counts = std::collections::BTreeSet::new();
-    for (word_type, template_length) in
-        [(DiscWordType::Optimal, 18usize), (DiscWordType::Coding, 21)]
-    {
+    for (word_type, template_length) in [
+        (DiscWordType::Optimal, 18usize),
+        (DiscWordType::Coding, 18),
+        (DiscWordType::Coding, 21),
+    ] {
         let lookup = build_disc_mb_lookup(
             &ctx_refs(&c),
             &c.offsets,

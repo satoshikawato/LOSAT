@@ -1050,8 +1050,8 @@ pub(crate) const SUBJECT_ARCHIVE_EFFECT: &str =
 pub(crate) const LOAD_EFFECT: &str =
     "loads nothing of it, where LOSAT's load writes the taxonomy database's messages";
 
-/// Opens `FoundWriters::archive_writes_finds` for the test's thread (unit tests of the rules that
-/// apply where a program's archive writes finds, before a program's plumbing lands).
+// Opens `FoundWriters::archive_writes_finds` for the test's thread (unit tests of the rules that
+// apply where a program's archive writes finds, before a program's plumbing lands).
 #[cfg(test)]
 thread_local! {
     pub(crate) static ARCHIVE_GATE_IN_TESTS: std::cell::Cell<bool> =

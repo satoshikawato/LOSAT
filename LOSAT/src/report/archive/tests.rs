@@ -1696,6 +1696,44 @@ fn a_found_subject_slot_holds_the_found_querys_bioseq() {
             "{text}"
         );
     }
+    // NCBI probe P1 (X7-6c): a record that the archive lists in an earlier record's place
+    // (`gb|DUP01|` for `gb|DUP01.1|`) holds the found query's Bioseq where that earlier record is
+    // found (slots 0 and 1), and its own where only it is found, the earlier keeping its own
+    // (slot 1 alone).
+    let believed = |text: &str| {
+        crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .collect(),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        )
+    };
+    let ids = [
+        believed("gb|DUP01.1|"),
+        believed("gb|DUP01|"),
+        believed("lcl|dupz9"),
+    ];
+    let listing = crate::report::db_subject::ArchiveListing::of_run(ids.iter().map(Some), true);
+    assert_eq!(listing.listed(1), 0);
+    // How often each title is written, in units of one Bioseq's (`sub two`'s).
+    let slots = |found: &[(u32, usize)]| {
+        let requests = RunRequests::new(policy, Some(&subjects[..]))
+            .with_listing(&listing)
+            .with_found(found, |item| queries.get(item));
+        let text = written(&requests, &queries[..1]);
+        let unit = text.matches("sub two").count();
+        assert!(unit > 0, "{text}");
+        ["query one", "sub zero", "sub one", "sub two"]
+            .map(|title| text.matches(title).count() / unit)
+    };
+    // Subject 0 found: slots 0 and 1 are the query, 2 its own.
+    assert_eq!(slots(&[(0, 1)]), [2, 0, 0, 1]);
+    // Subject 1 found: slot 0 its own, slot 1 the query, 2 its own.
+    assert_eq!(slots(&[(1, 1)]), [1, 1, 0, 1]);
+    // No find: slot 1 lists the first record's Bioseq again.
+    assert_eq!(slots(&[]), [0, 2, 0, 1]);
     // No find: the archive is the records' own.
     let none =
         RunRequests::new(policy, Some(&subjects[..])).with_found(&[], |item| queries.get(item));

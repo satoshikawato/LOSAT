@@ -599,14 +599,18 @@ impl RequestSource for BatchRequest<'_> {
     fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize, _: &mut dyn FnMut(&mut E)) {
         let listed = self.batch.listed_subjects.listed(index);
         let found = self.batch.found_subjects;
-        // The record that the archive lists is the one NCBI's scope finds by its id: where that
-        // is a query, the query's Bioseq stands in the slot (`RunRequests::with_found`).
+        // NCBI's scope gives the slot the found query's Bioseq where the subject's own id finds a
+        // query (`index`: its own id wins), else where the record the archive lists in its place
+        // does (`listed`, NCBI probe P1 of X7-6c); else the listed record's own Bioseq.
         let query = if found.is_empty() {
             None
         } else {
-            found
-                .binary_search_by_key(&(listed as u32), |&(subject, _)| subject)
-                .ok()
+            let at = |subject: usize| {
+                found
+                    .binary_search_by_key(&(subject as u32), |&(subject, _)| subject)
+                    .ok()
+            };
+            at(index).or_else(|| at(listed))
         };
         match query {
             Some(at) => write_bioseq(enc, &found[at].1),

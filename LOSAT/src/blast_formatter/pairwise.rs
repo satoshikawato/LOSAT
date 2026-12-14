@@ -357,6 +357,12 @@ struct PlannedQuery<'a> {
     /// Whether a run's subject id can `Match` one of an earlier run (`MatchingRuns`): the writer's
     /// headings then compare the HSPs' Seq-align ids (`seq_align_ids`).
     ids_shared: bool,
+    /// Whether a Seq-align's subject id is another text than its subject's parsed id: than the
+    /// Seq-align's before it in its run (`lcl|AB` after `lcl|ab`), or than the parsed id of the
+    /// subject it finds (`Subjects::other_ids`: `gi|900011` of a database sequence parsed as
+    /// `gb|AB000011.1|`). NCBI's lines in place of the alignments then name the Seq-aligns' own
+    /// ids (`seq_align_ids`, `report::pairwise::AlignIds`).
+    ids_differ: bool,
     /// Whether `table_steps` held and `table_end` was deferred because the query had neither
     /// discontinuous segments nor an `end` (`validate_object_hits` reads every Seq-align's
     /// segments and scores, the first of each run that the table reads with its scores,
@@ -410,13 +416,15 @@ impl PlannedQuery<'_> {
     }
 
     /// The Seq-align ids that the writer compares (`PairwiseConfig::seq_align_ids`) where a
-    /// run's id can `Match` one of an earlier run (`ids_shared`), else none: each stretch of
-    /// equal ids once, by the index of its first Seq-align, which is its HSP's index in the
-    /// query's hits (`build_query_hits` makes one hit of each Seq-align, in order).
+    /// run's id can `Match` one of an earlier run (`ids_shared`), or that NCBI's lines in place
+    /// of the alignments name where one is another text than its subject's (`ids_differ`), else
+    /// none: each stretch of equal ids once, by the index of its first Seq-align, which is its
+    /// HSP's index in the query's hits (`build_query_hits` makes one hit of each Seq-align, in
+    /// order).
     /// (Most queries share no ids: their call leaves `out` empty, inlined.)
     #[inline(always)]
     fn seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
-        if !self.ids_shared {
+        if !self.ids_shared && !self.ids_differ {
             if !out.is_empty() {
                 out.clear();
             }
@@ -439,8 +447,9 @@ impl PlannedQuery<'_> {
         }
     }
 
-    /// The parsed Seq-ids of each subject of the query (`runs`, from `shown`), by which the
-    /// writers join following subjects in one hit (`db_subject::rank_joins_in_hit`). Where a hit
+    /// The parsed Seq-ids of each subject of the query (`runs`, from `shown`, each run's as its
+    /// first Seq-align's id shows it: `run_parsed`), by which the writers join following
+    /// subjects in one hit (`db_subject::rank_joins_in_hit`). Where a hit
     /// shows the Seq-aligns of other `-subject` Bioseqs or one Bioseq is the subject of several
     /// hits (`hits_by_runs`), each subject is that of its hit ([`ParsedSubject::in_hit`]): the
     /// hits are the runs of matching Seq-align ids, which a Bioseq found by several ids does not
@@ -450,9 +459,9 @@ impl PlannedQuery<'_> {
         shown: &'s [SourceShown],
     ) -> impl Iterator<Item = Option<Arc<ParsedSubject>>> + 's {
         self.runs.iter().enumerate().map(move |(at, &source)| {
-            let parsed = shown[source as usize].parsed.as_ref()?;
+            let parsed = run_parsed(&shown[source as usize], self.run_ids[at])?;
             if !self.hits_by_runs {
-                return Some(Arc::clone(parsed));
+                return Some(parsed);
             }
             let hit = match at.checked_sub(self.hits) {
                 None => at,
@@ -1014,6 +1023,9 @@ pub(super) fn print_object(
         let mut row_ids = HashMap::new();
         let mut joined = JoinedBioseqs::default();
         let mut previous: Option<(&ParsedSeqId, usize)> = None;
+        // A Seq-align id of the query that is another text than the one before it in its run
+        // (`PlannedQuery::ids_differ`).
+        let mut ids_differ = false;
         // The runs of subject ids among the query's Seq-aligns before this one.
         let mut runs_before = 0usize;
         // Whether the query has discontinuous segments, and whether a run that the description
@@ -1196,6 +1208,7 @@ pub(super) fn print_object(
                 // Another id of the run (`MatchingRuns`): an id equal to the one before adds no keys.
                 if previous.is_some_and(|(last, _)| last != id) {
                     matching.note(id);
+                    ids_differ = true;
                 }
                 runs.len() - 1
             } else {
@@ -1371,6 +1384,7 @@ pub(super) fn print_object(
             query_id: first_query_id,
             run_ids,
             ids_shared: matching.take(),
+            ids_differ: ids_differ || subjects.other_ids,
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             sort_unchecked: sort.sorts() && !sort_checked,
             table_rows: if table_steps { num_descriptions } else { 0 },
@@ -2218,6 +2232,21 @@ fn plan_std_align(
         }
     }
     Ok(())
+}
+
+/// The parsed subject of a run (or of a Bioseq joined in a run's hit, `JoinedBioseqs`) of the
+/// source `shown` whose first Seq-align's subject id is `id`: the source's, but for a source that
+/// no Bioseq holds (`scope_finds_none`) whose parsed id is another text of `id` (`lcl|nowhere` of
+/// `lcl|NOWHERE`, one `FoundKey`), the subject of `id` alone: NCBI's description line and its
+/// line in place of an alignment name each Seq-align's own id (showalign.cpp:1976-1981).
+#[inline]
+fn run_parsed(shown: &SourceShown, id: &ParsedSeqId) -> Option<Arc<ParsedSubject>> {
+    match &shown.parsed {
+        Some(parsed) if parsed.scope_finds_none() && parsed.alignment_id() != id => Some(Arc::new(
+            ParsedSubject::no_bioseq(id.clone()).showing_gis(parsed.shows_gis()),
+        )),
+        parsed => parsed.clone(),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559

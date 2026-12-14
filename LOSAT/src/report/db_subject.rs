@@ -12646,10 +12646,9 @@ impl HitLoads {
 
     /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`).
     pub fn thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
-        if self.shown.contains_key(&key) {
-            return None;
-        }
-        self.throws.get(&key)
+        // `throws` first: a run without a load that throws asks no map.
+        let exception = self.throws.get(&key)?;
+        (!self.shown.contains_key(&key)).then_some(exception)
     }
 
     /// Whether the throw at subject `key` ends the query's report or the run

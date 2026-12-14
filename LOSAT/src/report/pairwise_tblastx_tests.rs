@@ -1299,7 +1299,7 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
     write_subject_alignments_part(
         &mut out,
         None,
-        0,
+        (0, AlignIds::NONE),
         &[],
         &titles[&0],
         false,
@@ -1469,7 +1469,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         false,
         &parsed,
         None,
-        1,
+        (1, AlignIds::NONE),
         &hits[&1],
         &[1, 2],
         0..2,

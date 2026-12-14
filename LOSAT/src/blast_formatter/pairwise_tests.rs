@@ -252,13 +252,16 @@ fn translated_rows_show_the_masks_of_their_frame() {
 }
 
 /// A plan of one query whose Seq-aligns are in the runs `align_s_idx`, the sources of `runs` (the
-/// first `hits` the runs'), and the `joined_aligns`.
+/// first `hits` the runs'), and the `joined_aligns`; each run's first Seq-align id is `RUN_ID`
+/// (the run's source's parsed subject, `run_parsed`).
 fn plan_of(
     align_s_idx: Vec<u32>,
     runs: Vec<u32>,
     hits: usize,
     joined_aligns: Vec<(usize, usize)>,
 ) -> PlannedQuery<'static> {
+    static RUN_ID: ParsedSeqId = ParsedSeqId::Gi(1);
+    let run_ids = vec![&RUN_ID; runs.len()];
     let hits_by_runs =
         !joined_aligns.is_empty() || bioseq_in_hits(runs[..hits].iter().copied().enumerate());
     PlannedQuery {
@@ -277,8 +280,9 @@ fn plan_of(
         unread_from: usize::MAX,
         placeholders: Vec::new(),
         query_id: None,
-        run_ids: Vec::new(),
+        run_ids,
         ids_shared: false,
+        ids_differ: false,
         table_unchecked: false,
         sort_unchecked: false,
         table_rows: 0,
@@ -1153,4 +1157,34 @@ fn a_read_error_of_a_query_named_database_subject_keeps_the_reader_s_refusal() {
         );
         assert_eq!(got, other, "outfmt {outfmt}");
     }
+}
+
+#[test]
+fn run_parsed_gives_another_text_of_a_no_bioseq_id_its_own_subject() {
+    // A source that no Bioseq holds (`lcl|nowhere`) whose run's first Seq-align id is another
+    // text of it (`lcl|NOWHERE`): the run's subject is that id's alone; the source's own text
+    // keeps the source's subject.
+    use crate::seqid::model::ObjectId;
+    let local = |text: &[u8]| ParsedSeqId::Local(ObjectId::Str(text.to_vec()));
+    let source = Arc::new(ParsedSubject::no_bioseq(local(b"nowhere")));
+    let shown = SourceShown {
+        title: Arc::from(&b""[..]),
+        parsed: Some(Arc::clone(&source)),
+        source: SourceTaxname::default(),
+        length: 0,
+        oid: None,
+    };
+    let own = run_parsed(&shown, &local(b"NOWHERE")).unwrap();
+    assert!(!Arc::ptr_eq(&own, &source));
+    assert!(own.scope_finds_none());
+    assert_eq!(own.alignment_id(), &local(b"NOWHERE"));
+    assert_eq!(own.skipped_id(), b"NOWHERE");
+    let same = run_parsed(&shown, &local(b"nowhere")).unwrap();
+    assert!(Arc::ptr_eq(&same, &source));
+    // A source without a parsed subject stays without one.
+    let unparsed = SourceShown {
+        parsed: None,
+        ..shown
+    };
+    assert!(run_parsed(&unparsed, &local(b"NOWHERE")).is_none());
 }

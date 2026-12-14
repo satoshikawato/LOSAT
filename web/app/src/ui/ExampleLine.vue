@@ -3,7 +3,7 @@
 // mode, each with its in-place sentence: what pressing it sends ("Downloads 8.0 MB from
 // ftp.ncbi.nlm.nih.gov"), or the copy saved in this browser with "Save to folder…" (or
 // "Download", line WF-3) and Delete, or the download's progress with Cancel; until the storage
-// has looked the set up, that it opens the saved copy. The rest waits
+// has looked the set up, that it looks for a saved copy. The rest waits
 // behind "?" (stop-describing-ui). A set that loads, or that cannot, is told to a screen reader
 // (WA2-AX-03), and a button that cannot be pressed for a while is marked aria-disabled, so that it
 // keeps the focus (WA2-AX-04).
@@ -49,8 +49,10 @@ function querySources(sources: readonly string[]): string {
 
 /**
  * Whether the storage has answered the look-up of the set's saved copy (null: none). Until it has, the sentence says that
- * it opens the saved copy: drawn as "nothing saved", a saved set read "Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov"
- * without Delete for as long as the browser took to open its storage after a page load, as the counts line did.
+ * it looks for a saved copy, which is true whether one is found or not: drawn as "nothing saved", a saved set read
+ * "Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov" without Delete for as long as the browser took to open its storage after a
+ * page load, as the counts line did. Only the set's button comes before the sentence, and it always does, so no place is
+ * kept meanwhile (CountsLine.vue, lastOffered): Save and Delete come after the words.
  */
 const lookedUp = (set: ExampleSet) => state.value.saved[set.id] !== undefined;
 
@@ -77,7 +79,7 @@ function sentence(set: ExampleSet): string {
     const version = copy.version ?? `saved ${new Date(copy.savedAt).toISOString().slice(0, 10)}`;
     return `Saved in this browser (${version}, ${formatBytes(copy.bytes)})`;
   }
-  if (!lookedUp(set)) return 'Opening the saved copy…';
+  if (!lookedUp(set)) return 'Looking for a saved copy…';
   return `Downloads ${formatBytes(set.downloadBytes)} from ${exampleHost(set)}`;
 }
 

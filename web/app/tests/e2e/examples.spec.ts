@@ -94,15 +94,16 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   }
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
 
-  // After a page load the line looks the saved copy up: until the storage answers, it says that it opens the saved copy,
-  // and it never reads as if nothing were saved ("Downloads 8.0 MB …" without Delete; review r1 M1 of #2023, 2026-12-14).
+  // After a page load the line looks the saved copy up: until the storage answers, it says that it looks for a saved copy
+  // (true whether one is found or not; review r2 N1 of #2023), and it never reads as if nothing were saved ("Downloads
+  // 8.0 MB …" without Delete; review r1 M1 of #2023, 2026-12-14).
   // A found copy waits for the session's check of the storage, which the storage status follows (saved-store.ts).
   await recordNotes(page, 'example-refseq-16s-bacteria-note');
   await reload(page);
   await page.getByTestId('storage-status').getAttribute('data-backend');
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
   // The texts as they are: the size and its unit are joined by a no-break space, which toHaveText reads as a space.
-  expect(await notesSeen(page)).toEqual(['Opening the saved copy…', 'Saved in this browser (2026-10-27, 111\u00a0bytes)']);
+  expect(await notesSeen(page)).toEqual(['Looking for a saved copy…', 'Saved in this browser (2026-10-27, 111\u00a0bytes)']);
   await page.getByTestId('example-refseq-16s-bacteria').click();
   await settled(page, 'subject');
   await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna');

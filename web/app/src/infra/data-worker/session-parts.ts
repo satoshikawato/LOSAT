@@ -13,7 +13,10 @@ import type { DataWorkerParts } from './serve';
 /** How the stores of saved copies open on the site's storage (in the worker: OPFS examples/ and windowmasker/). */
 export interface SavedStoreOpeners {
   readonly examples: () => Promise<ExampleStore>;
-  /** `kept`: whether the session keeps its data in OPFS, once its check of the storage has ended (saved-store.ts). */
+  /**
+   * `kept`: whether the session keeps its data in OPFS, once its check of the storage has ended (saved-store.ts). The
+   * store must wait for it before a look-up deletes an interrupted made copy; opfsCountsStore requires it.
+   */
   readonly counts: (kept: Promise<boolean>) => Promise<CountsStore>;
 }
 

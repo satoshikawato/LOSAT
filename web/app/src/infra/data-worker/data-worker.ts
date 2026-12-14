@@ -91,7 +91,7 @@ const parts = sessionParts(
   { scanner, inflater, checker, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
   {
     examples: () => opfsExampleStore(heldLocks()),
-    counts: (kept) => opfsCountsStore(heldLocks(), estimateStorage, kept),
+    counts: (kept) => opfsCountsStore(heldLocks(), kept, estimateStorage),
   },
 );
 

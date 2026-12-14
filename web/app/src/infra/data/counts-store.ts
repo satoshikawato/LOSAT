@@ -310,11 +310,15 @@ export class OpfsCountsStore implements CountsStore {
   }
 }
 
-/** The saved counts in this origin's OPFS (windowmasker/). Rejects when this browser has no usable OPFS. */
+/**
+ * The saved counts in this origin's OPFS (windowmasker/). Rejects when this browser has no usable OPFS. `kept` is the
+ * session's verdict (saved-store.ts) and has no default here, so that a store opened without it is a type error: the
+ * constructor's default (true) would let a look-up delete an interrupted made copy before the session's check.
+ */
 export async function opfsCountsStore(
   locks: SessionLocks,
+  kept: Promise<boolean>,
   estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>,
-  kept?: Promise<boolean>,
 ): Promise<OpfsCountsStore> {
   const storage = (globalThis.navigator as Navigator | undefined)?.storage;
   if (typeof storage?.getDirectory !== 'function') throw new Error('this browser has no Origin Private File System');

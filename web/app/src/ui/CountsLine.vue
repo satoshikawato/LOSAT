@@ -29,10 +29,9 @@ watch(
 const copy = computed(() => state.value.saved[props.taxid] ?? undefined);
 /**
  * Whether the storage has answered the look-up of this taxonomy ID (null: nothing saved). Until it has, the line says
- * that it opens the saved counts and offers no button: drawn as "nothing saved", it showed a saved copy as missing for
+ * that it looks for saved counts and offers no button: drawn as "nothing saved", it showed a saved copy as missing for
  * as long as the browser took to open its storage after a page load (Firefox on a busy machine, load 28-52: a median of
- * 1.4 s, up to 18 s; line WUX, 2026-12-09). Download keeps its place meanwhile, hidden: each digit typed is an ID of its
- * own that is looked up, and the sentence stays where it is.
+ * 1.4 s, up to 18 s; line WUX, 2026-12-09). Its words are true whether a copy is found or not.
  */
 const lookedUp = computed(() => state.value.saved[props.taxid] !== undefined);
 /** The download of this taxonomy ID, or the failure of it. */
@@ -53,6 +52,28 @@ const note = computed(() => (state.value.note?.taxid === props.taxid ? state.val
 /** A download that stopped after some bytes was saved. */
 const partial = computed(() => (copy.value !== undefined && !copy.value.complete && copy.value.savedBytes > 0 ? copy.value : undefined));
 const saved = computed(() => (copy.value?.complete === true ? copy.value : undefined));
+type Offer = 'download' | 'continue';
+/** The button before the sentence of a state the storage has answered: Download (nothing saved), Continue (a part saved). */
+const offered = computed<Offer | undefined>(() => {
+  if (!lookedUp.value || busy.value || saved.value) return undefined;
+  return partial.value ? 'continue' : 'download';
+});
+/**
+ * The button of the line's last drawn answer. While the next ID is looked up (each digit typed is an ID of its own), it
+ * keeps that button's place, hidden, so that the sentence after it stays where it was; a line whose last answer had no
+ * button there (a saved copy, a download) keeps none, and so does a new line, which has drawn no answer (after a page
+ * load, or the first digit in an empty box): the button the answer brings then appears once (review r2 N2 of #2023).
+ */
+const lastOffered = ref<Offer | undefined>(undefined);
+watch(
+  [lookedUp, offered],
+  ([answered, now]) => {
+    if (answered) lastOffered.value = now;
+  },
+  { immediate: true },
+);
+/** The button drawn before the sentence: the state's own once looked up, else the kept place (or none while busy). */
+const button = computed<Offer | undefined>(() => (lookedUp.value ? offered.value : busy.value ? undefined : lastOffered.value));
 /**
  * The inline link action after the sentence, if any; drives `<wbr>` and the button choice together. A download that was
  * stopped keeps its progress until it has read back what it saved, without Cancel: there is nothing left to cancel.
@@ -90,7 +111,7 @@ const sentence = computed(() => {
     // A browser that keeps nothing across sessions: the file is this tab's.
     return `${state.value.inTab[props.taxid] ? 'Kept in this tab only' : 'Saved in this browser'} (${date}, ${formatBytes(saved.value.size)})`;
   }
-  if (!lookedUp.value) return 'Opening the saved counts…';
+  if (!lookedUp.value) return 'Looking for saved counts…';
   if (partial.value) return `Downloaded ${formatBytes(partial.value.savedBytes)} of ${formatBytes(partial.value.size)}`;
   return `Downloads ${COUNTS_FILE} for ${props.taxid} from ${COUNTS_HOST}`;
 });
@@ -135,7 +156,7 @@ onUpdated(() => {
 <template>
   <div ref="root" class="counts-line" data-testid="counts-line">
     <button
-      v-if="!busy && !saved && !partial"
+      v-if="button === 'download'"
       type="button"
       :class="{ 'counts-place': !lookedUp }"
       data-testid="counts-download"
@@ -143,7 +164,15 @@ onUpdated(() => {
     >
       Download
     </button>
-    <button v-else-if="!busy && partial" type="button" data-testid="counts-continue" @click="press">Continue</button>
+    <button
+      v-else-if="button === 'continue'"
+      type="button"
+      :class="{ 'counts-place': !lookedUp }"
+      data-testid="counts-continue"
+      @click="press"
+    >
+      Continue
+    </button>
     <span class="hint-line">
       <span class="hint" data-testid="counts-note"><LosatLoader v-if="busy || !lookedUp" />{{ sentence }}</span><wbr v-if="linkAction !== undefined" />
       <button v-if="linkAction === 'cancel'" type="button" class="link" data-testid="counts-cancel" @click="counts.cancel()">Cancel</button>

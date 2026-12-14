@@ -60,9 +60,14 @@ const choice = computed(() => choices.value.find((option) => option.key === chos
 /** The words chosen for the format (columns, delimiter, SAM's tags); undefined while they are the choice's own. */
 const edited = ref<OutfmtWords>();
 watch([() => props.run.snapshot.runId, () => choice.value?.key], () => (edited.value = undefined));
-const words = computed(() => edited.value ?? (choice.value === undefined ? undefined : outfmtWords(choice.value.value)));
 /** The -outfmt value shown: the choice's own, or the one that the words chosen make. */
 const value = computed(() => (edited.value !== undefined ? outfmtValue(edited.value) : (choice.value?.value ?? '')));
+/**
+ * The words of the value shown as the engine reads them (`outfmtWords`), which the Columns, Delimiter and Tags show: the
+ * words chosen read again, so that they show what the value makes (a `delim=` word moved first is the delimiter; PR #2072
+ * review round 3).
+ */
+const words = computed(() => outfmtWords(value.value));
 /**
  * The words that can be chosen for the format: only where the run keeps an archive to make the value from (`archiveOf`; a
  * lost one says why). A run with none (a failed run, a run whose engine wrote no archive: line WUX's D-33-1, 2026-12-09)
@@ -72,7 +77,7 @@ const configure = computed(() => (archiveOf(props.run) === undefined ? outfmtCho
 function change(next: Partial<OutfmtWords>): void {
   if (words.value !== undefined) edited.value = { ...words.value, ...next };
 }
-/** SAM's tags of the run's own -outfmt value (the `own` choice, `formatChoices`), in its order. */
+/** SAM's tags of the run's own -outfmt value (the `own` choice, `formatChoices`) as the engine reads them (`outfmtWords`), in its order. */
 const ownTags = computed(() => outfmtWords(choices.value.find((option) => option.own)?.value ?? '')?.tags ?? []);
 /** SAM's tags with `name` ticked or not (`tickedTags`): the run's own tags in their place in its value, others in the order ticked. */
 function toggleTag(name: string, ticked: boolean): void {

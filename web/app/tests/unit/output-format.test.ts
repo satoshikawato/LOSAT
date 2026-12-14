@@ -172,6 +172,28 @@ describe('storedOutputOf', () => {
     // A plain 6 of the argv is the 6 that every run writes.
     expect(storedOutputOf(argv('-outfmt', '6'), '6')).toBe(6);
   });
+
+  // PR #2072 review round 3: the run's own value and the value chosen are compared as the engine reads them (`outfmtWords`).
+  it.each([
+    ['17  SR SQ', '17 SR SQ'],
+    ['6  qseqid sseqid', '6 qseqid sseqid'],
+    [' 6 delim=;  qseqid  sseqid', '6 delim=; qseqid sseqid'],
+    ['6 delimiter=; qseqid', '6 delim=; qseqid'],
+    ['+06 qseqid', '6 qseqid'],
+    // The engine wrote the format alone: its own output is that format.
+    ['5 qseqid', '5'],
+    ['6 qseqid\tsseqid', '6'],
+  ])('serves its own value %j for %j, which the engine reads the same', (own, value) => {
+    expect(storedOutputOf(argv('-outfmt', own), value)).toBe(CUSTOM_OUTPUT);
+  });
+
+  it('makes a value that the engine reads otherwise than the own value', () => {
+    // A delimiter after an empty word is a word (the engine writes tabs); the columns' order; a tag less.
+    expect(storedOutputOf(argv('-outfmt', '6  delim=, qseqid'), '6 delim=, qseqid')).toBeUndefined();
+    expect(storedOutputOf(argv('-outfmt', '6 qseqid sseqid'), '6 sseqid qseqid')).toBeUndefined();
+    expect(storedOutputOf(argv('-outfmt', '17 SR SQ'), '17 SR')).toBeUndefined();
+    expect(storedOutputOf(argv('-outfmt', '17 SR SQ'), '17')).toBeUndefined();
+  });
 });
 
 describe('FORMAT_NAMES', () => {
@@ -240,10 +262,47 @@ describe('outfmtWords and outfmtValue', () => {
 
   it('split a value into its number, its delim= token, its columns or SAM tags', () => {
     expect(outfmtWords('6')).toEqual({ number: 6, delimiter: '', columns: [], tags: [] });
-    expect(outfmtWords(' 6  qseqid\tsseqid ')).toEqual({ number: 6, delimiter: '', columns: ['qseqid', 'sseqid'], tags: [] });
+    expect(outfmtWords(' 6  qseqid sseqid ')).toEqual({ number: 6, delimiter: '', columns: ['qseqid', 'sseqid'], tags: [] });
     expect(outfmtWords('10 delim=@ qacc sacc score')).toEqual({ number: 10, delimiter: '@', columns: ['qacc', 'sacc', 'score'], tags: [] });
     expect(outfmtWords('17 SQ SR')).toEqual({ number: 17, delimiter: '', columns: [], tags: ['SQ', 'SR'] });
     expect(outfmtWords('qseqid')).toBeUndefined();
+  });
+
+  // PR #2072 review round 3: the words as the engine reads them (LOSAT/src/blastinput/app.rs `parse_formatting_string`, then
+  // report/tabular.rs `parse_fields` and report/sam.rs `SamSpec`), so that the Columns, Delimiter and Tags show what the
+  // search wrote: the words split at ' ' alone, `delim` only right after the number's space.
+  const read = (number: number, delimiter: string, columns: string[], tags: string[] = []) => ({ number, delimiter, columns, tags });
+  it.each([
+    // An empty word names nothing; a `delim=` token after it is not the delimiter (the engine writes tabs), only a word
+    // that names no column.
+    ['6  qseqid sseqid', read(6, '', ['qseqid', 'sseqid'])],
+    ['6  delim=, qseqid sseqid', read(6, '', ['delim=,', 'qseqid', 'sseqid'])],
+    // A word with a tab in it names no column or tag: the engine writes std, and reads no tag.
+    ['6 qseqid\tsseqid', read(6, '', [])],
+    [' 6  qseqid\tsseqid ', read(6, '', [])],
+    ['6 qseqid\tsseqid evalue', read(6, '', ['evalue'])],
+    ['17 SR\tSQ', read(17, '', [], [])],
+    // The delimiter's token: the first word after the number's space that starts with `delim`, taken out wherever it is;
+    // one without `=` (which the engine refuses) stays a word.
+    ['6 delimiter=; qseqid', read(6, ';', ['qseqid'])],
+    ['6 delim=, qseqid delim=,', read(6, ',', ['qseqid'])],
+    ['6 delim=;  qseqid  sseqid ', read(6, ';', ['qseqid', 'sseqid'])],
+    ['6 delim qseqid', read(6, '', ['delim', 'qseqid'])],
+    // SAM reads no delimiter, and a tag once; the formats that are not configured read no words.
+    ['17 delim=, SR', read(17, '', [], ['SR'])],
+    ['17 SR SR SQ', read(17, '', [], ['SR', 'SQ'])],
+    ['5 qseqid', read(5, '', [])],
+  ])('read %j as the engine does', (value, words) => {
+    expect(outfmtWords(value)).toEqual(words);
+  });
+
+  // The Outputs show the words of the value that the words chosen make, read again (OutputsView's `words`): a `delim=` word
+  // of an own `6  delim=, qseqid sseqid` that an edit puts first is the delimiter of the value made.
+  it('read the value of chosen words as the engine reads it', () => {
+    const own = outfmtWords('6  delim=, qseqid sseqid')!;
+    const edited = outfmtValue({ ...own, columns: removedColumn(own.columns, 2) });
+    expect(edited).toBe('6 delim=, qseqid');
+    expect(outfmtWords(edited)).toEqual(read(6, ',', ['qseqid']));
   });
 
   it.each(['0', '6', '7 qseqid sseqid', '10 delim=@ qacc sacc score', '6 delim=; std', '20 qseqid evalue', '17 SQ SR', '17', '5'])(
@@ -261,6 +320,14 @@ describe('outfmtWords and outfmtValue', () => {
 });
 
 describe('movedColumn and removedColumn', () => {
+  // PR #2072 review round 3: an own value with repeated spaces is served again after a column is moved and moved back.
+  it.each(['6  qseqid sseqid', '7 qseqid  sseqid evalue', '6 delim=,  qseqid sseqid'])('serve the own value %j again after a move and back', (own) => {
+    const words = outfmtWords(own)!;
+    const back = movedColumn(movedColumn(words.columns, 0, 1), 1, -1);
+    expect(back).toEqual(words.columns);
+    expect(storedOutputOf(argv('-outfmt', own), outfmtValue({ ...words, columns: back }))).toBe(CUSTOM_OUTPUT);
+  });
+
   it('move a column one place up or down, and leave the columns where it cannot move', () => {
     const columns = ['qseqid', 'sseqid', 'evalue'];
     expect(movedColumn(columns, 1, -1)).toEqual(['sseqid', 'qseqid', 'evalue']);
@@ -289,6 +356,22 @@ describe('tickedTags', () => {
       expect(value).toBe(own);
       expect(storedOutputOf(argv('-outfmt', own), value)).toBe(CUSTOM_OUTPUT);
     }
+  });
+
+  // PR #2072 review round 3: an own value with repeated spaces is served again after an edit and back, and a repeated tag
+  // of the own value is read once (the engine reads SR and SQ as flags, report/sam.rs `SamSpec`).
+  it.each(['17  SR SQ', ' 17 SQ  SR ', '17 SR SR SQ'])('serve the own value %j again when a tag is unticked and ticked again', (own) => {
+    const words = outfmtWords(own)!;
+    for (const name of words.tags) {
+      const value = outfmtValue({ ...words, tags: tickedTags(tickedTags(words.tags, name, false, words.tags), name, true, words.tags) });
+      expect(storedOutputOf(argv('-outfmt', own), value), `${own}: ${name}`).toBe(CUSTOM_OUTPUT);
+    }
+  });
+
+  it('read a tag that the own value repeats once', () => {
+    const own = outfmtWords('17 SR SR SQ')!.tags;
+    expect(outfmtValue({ number: 17, delimiter: '', columns: [], tags: tickedTags([], 'SR', true, own) })).toBe('17 SR');
+    expect(tickedTags(['SQ'], 'SR', true, own)).toEqual(['SR', 'SQ']);
   });
 
   it('put a tag that the run did not ask for after its own, in the order ticked', () => {

@@ -60,6 +60,12 @@ describe('formatChoices', () => {
     expect(words[0]).toEqual({ key: 'own', value: '6 qseqid sseqid', label: '6 qseqid sseqid — Tabular', own: true });
     expect(keys(words)).toContain('6');
     expect(words).toHaveLength(ALL.length + 1);
+    // Words that the engine does not read leave the number alone (`outfmtWords`, PR #2072 review round 3): offered once.
+    for (const outfmt of ['5 qseqid', '6 qseqid\tsseqid']) {
+      const alone = formatChoices(view({ outfmt }));
+      expect(alone[0], outfmt).toMatchObject({ key: 'own', value: outfmt, own: true });
+      expect(alone, outfmt).toHaveLength(ALL.length);
+    }
     // The run's own 11 is its archive, offered as its own value.
     expect(formatChoices(view({ outfmt: '11' }))[0]).toMatchObject({ key: 'own', value: '11' });
   });

@@ -6390,10 +6390,12 @@ fn the_subject_archive_predicates_follow_the_programs_finds() {
             );
         }
     }
-    // The sets: the archive alone and beside the Seq-annots show what resolve handed them (where
-    // the program's rule writes own finds); beside a table that reads the found letters, or the
-    // structured reports of a program whose rows read them, they do not; BLASTN's default table
-    // reads none.
+    // The sets: each writer's own verdict decides (`shows_one`, line RG-XT item X7-2h). The
+    // archive alone and beside the Seq-annots show what resolve handed them (where the program's
+    // rule writes own finds); a table or a structured report of a program whose rows read the
+    // found letters writes the found query (`writes_one`), and BLASTN's default table reads none,
+    // so each shows the find beside the archive as alone; BLASTN's structured reports do not,
+    // alone or beside it.
     let set = |program, with: Vec<FoundWriter<'static>>| {
         let mut all = vec![FoundWriter::SubjectArchive];
         all.extend(with);
@@ -6401,10 +6403,12 @@ fn the_subject_archive_predicates_follow_the_programs_finds() {
     };
     assert!(set(Program::Blastp, vec![]));
     assert!(set(Program::Blastp, vec![FoundWriter::Annots]));
-    assert!(!set(Program::Blastp, vec![FoundWriter::Table(None)]));
+    assert!(set(Program::Blastp, vec![FoundWriter::Table(None)]));
     assert!(set(Program::Blastn, vec![FoundWriter::Table(None)]));
-    assert!(!set(Program::Blastp, vec![FoundWriter::Structured]));
+    assert!(set(Program::Blastp, vec![FoundWriter::Structured]));
     assert!(!set(Program::Blastn, vec![FoundWriter::Structured]));
+    let alone = |program, writer| writers(program, vec![writer], WrittenFinds::All).shows_shown();
+    assert!(!alone(Program::Blastn, FoundWriter::Structured));
     // The archive writes the Bioseq and reads no letter of the found query, and writes no
     // generated-id find (`generated_effect` keeps its effect).
     let found = subject("lcl|Query_1");

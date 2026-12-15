@@ -893,9 +893,10 @@ fn hit_record_rows_show_the_lowercase_masks() {
 // (`native::check_subject_finds`). Where the formats fail alone (`FormatRefusal::FailsAlone`, LOSAT
 // Web's setting), each format that writes the find alone writes its bytes alone, and each that
 // refuses it alone holds the error of its call alone. The query pir||KCPIR7 finds the record
-// pir|KCPIR7| weakly, which the pairwise report (outfmt 0) and the archive (outfmt 11) refuse where
-// the loop takes the batch, the table (outfmt 6) where the batch reports it, and which the
-// organism report (outfmt 18) writes; the query lcl|kcd8 finds gi|91008|lcl|kcd8 by its display
+// pir|KCPIR7| weakly, which the pairwise report (outfmt 0) refuses where the loop takes the batch
+// and the table (outfmt 6) where the batch reports it, and which the organism report (outfmt 18)
+// and the archive (outfmt 11, row `db.x76.blastx.weak_pir.p1.f11`, line RG-XT item X7-6c)
+// write; the query lcl|kcd8 finds gi|91008|lcl|kcd8 by its display
 // id, which the query-anchored report (outfmt 2) refuses and the table writes; the query lcl|kco1
 // finds lcl|kco1 by its own id, which the remap's mapper of BLASTX takes for one sequence (NCBI's
 // `eBadAlignment` in every format): a refusal that no writer makes is the run's (lead answer L12),
@@ -911,7 +912,7 @@ fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
         (
             "tests/db_search/x76/qpn_weak_pir_1.fna",
             false,
-            &[("0", false), ("6", false), ("18", true), ("11", false)],
+            &[("0", false), ("6", false), ("18", true), ("11", true)],
         ),
         (
             "tests/db_search/x76/qpn_disp_1.fna",

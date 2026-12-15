@@ -1009,6 +1009,7 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:2130-2138
 /// A Seq-align id that the `-subject` Bioseqs' keys find by a weak key alone finds a Bioseq only
 /// where the exact rule of the pair takes one of its ids (`subject_finds`,
 /// `seqid::relation::loaded_find`, line RG-KB item 12i-c): `pir|AB12|` finds a Bioseq that holds
@@ -1077,8 +1078,9 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     assert_eq!(finds(&[0], "lcl|AB12"), Ok(Some(Finds::One(0))));
     // Where the lookup knows the handles (line RG-F3 item WKF, `ScopeBioseqs::with_blockers`),
     // they decide: with none of the prefix in the name's tree, the Bioseq of the name is found
-    // (two that are not equal hold its one handle: several), and `gb|AB34|` there (another
-    // Bioseq's, a query's or a Seq-align's) blocks it.
+    // (two that are not equal hold its one handle: the first added, whose ids, as every added
+    // Bioseq's, the scope resolved at its add, line WQA-AR item D75), and `gb|AB34|` there
+    // (another Bioseq's, a query's or a Seq-align's) blocks it.
     let gb = crate::seqid::mask_handle::handle_tree(&id("gb||X"));
     let open = UnpackedAccessions::in_trees(1 << gb, []);
     let mut blocked = UnpackedAccessions::in_trees(1 << gb, []);
@@ -1090,7 +1092,11 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     );
     assert_eq!(
         finds_with(&[0, 1], "pir|AB12|", known(&open)),
-        Ok(Some(Finds::Several))
+        Ok(Some(Finds::One(0)))
+    );
+    assert_eq!(
+        finds_with(&[1, 0], "pir|AB12|", known(&open)),
+        Ok(Some(Finds::One(0)))
     );
     assert_eq!(finds_with(&[0], "pir|AB12|", known(&blocked)), Ok(None));
     assert_eq!(finds_with(&[0, 1], "pir|AB12|", known(&blocked)), Ok(None));

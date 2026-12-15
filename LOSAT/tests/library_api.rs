@@ -1808,6 +1808,82 @@ fn run_archive_of_a_first_batch_find_child() {
     }
 }
 
+/// Line RG-XT item X7-6c, fix round 1 of #2096: BLASTX's `-subject` archive (outfmt 11) under
+/// `-query_loc`, alone in a library call, writes the rows' NCBI bytes: a found query that the
+/// batch keeps with no reported pair (`db.x76.blastx.qloc_nohit.f11`) and one that `-query_loc`
+/// skips, whose whole sequence fills the record's place (`db.x76.blastx.qloc_skip.f11`); a
+/// reported pair of a found query is refused (`db.x76.blastx.qloc.f11.reject`), as BLASTP and
+/// TBLASTN refuse it. The library's inputs are in memory, which it reads again for the skipped
+/// record; the command line on its standard input, which cannot be read again, holds that record
+/// instead and writes the same bytes (and the same refusal).
+#[test]
+fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(name)
+    };
+    let subject_path = fixture("db_search/x76/kcp.fa");
+    let subject_bytes = std::fs::read(&subject_path).unwrap();
+    for (query, range, row) in [
+        (
+            "qpn_weak_pir_1.fna",
+            "421-480",
+            Some("db.x76.blastx.qloc_nohit.f11"),
+        ),
+        ("skip_q.fna", "421-480", Some("db.x76.blastx.qloc_skip.f11")),
+        ("qpn_weak_pir_1.fna", "2-180", None),
+    ] {
+        let context = format!("{query} -query_loc {range}");
+        let options = ["-query_loc", range, "-evalue", "1e-10", "-parse_deflines"];
+        let search = validate(Program::Blastx, &options).unwrap();
+        let query_path = fixture(&format!("db_search/x76/{query}"));
+        let query_bytes = std::fs::read(&query_path).unwrap();
+        let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        let inputs = records
+            .inputs()
+            .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let (mut archive, mut diagnostics) = (Vec::new(), Vec::new());
+        let outcome = run(
+            &search,
+            inputs,
+            &mut [("11", &mut archive)],
+            &mut diagnostics,
+        );
+        let cli = run_with_stdin(
+            command(env!("CARGO_BIN_EXE_losat"))
+                .args(["blastx", "-query", "-", "-subject"])
+                .arg(&subject_path)
+                .args(options)
+                .args(["-outfmt", "11"]),
+            std::str::from_utf8(&query_bytes).unwrap(),
+        );
+        let stderr = String::from_utf8_lossy(&cli.stderr);
+        let Some(row) = row else {
+            let error = outcome.map(|_| ()).unwrap_err().to_string();
+            assert_eq!(cli.status.code(), Some(1), "{context}: {stderr}");
+            assert!(
+                stderr.contains(error.trim()),
+                "{context}: {error}\n{stderr}"
+            );
+            continue;
+        };
+        outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
+        let frozen = std::fs::read(fixture(&format!("fixtures/db_search/{row}.out"))).unwrap();
+        assert!(
+            archive == frozen,
+            "{context}: library\n{}",
+            String::from_utf8_lossy(&archive)
+        );
+        assert!(cli.status.success(), "{context}: {stderr}");
+        assert!(
+            cli.stdout == frozen,
+            "{context}: command line\n{}",
+            String::from_utf8_lossy(&cli.stdout)
+        );
+    }
+}
+
 /// Line RG-XT item X7-6c: one call that writes the `-subject` archive (outfmt 11) beside other
 /// formats checks a record found by a query's own id once for all of them
 /// (`FoundWriters::shows_shown`, which counts the archive as writing the find). Beside the

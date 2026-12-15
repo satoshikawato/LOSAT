@@ -14360,7 +14360,10 @@ fn report_call(
         // The first format's writer also writes the texts of the subjects that the reports
         // read one by one (`ReportedPrefetch::subject_reads`).
         let first_lines = warning_lines.take();
-        let own = format.later_warnings(kept.is_some(), &mut outputs.later_warnings, format_index);
+        let crate::api::local_blast::LaterReceivers {
+            warnings: own,
+            archive_posts,
+        } = format.later_receivers(kept.is_some(), &mut outputs.later_warnings, format_index);
         let mut warnings = (first_lines.is_some()
             || own.is_some()
             || !prefetched.title_decodes.is_empty()
@@ -14380,6 +14383,7 @@ fn report_call(
                 &mut *outputs.diagnostics,
             )
             .with_later(&query_posts, own)
+            .with_archive_posts(archive_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs

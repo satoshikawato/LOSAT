@@ -659,29 +659,66 @@ impl FormatOutput<'_> {
             .is_none_or(crate::blastinput::app::ReportFormat::writes_query_warnings)
     }
 
-    /// This format's receiver, among the caller's (`later`, `ReportOutputs::later_warnings`; the
-    /// format is the call's `index`th), of the queries' result warnings that its reports write:
-    /// `None` where they are not kept for the later formats (`keeps`,
-    /// `ReportOutputs::keeps_later_query_warnings`) or this format's report writes none. The
-    /// format's writer writes them there before each query's report
-    /// (`QueryWarnings::with_later`).
-    ///
-    /// NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    pub(crate) fn later_warnings<'s>(
+    /// This format's receivers among the caller's (`later_receivers` of its report).
+    pub(crate) fn later_receivers<'s>(
         &self,
         keeps: bool,
         later: &'s mut Option<&mut [Vec<u8>]>,
         index: usize,
-    ) -> Option<&'s mut Vec<u8>> {
-        match keeps && self.writes_query_warnings() {
-            true => later.as_deref_mut()?.get_mut(index),
-            false => None,
-        }
+    ) -> LaterReceivers<'s> {
+        later_receivers(self.report_format(), keeps, later, index)
     }
 
     /// Whether this output is the BLAST archive (outfmt 11).
     fn is_archive(&self) -> bool {
         self.report_format() == Some(crate::blastinput::app::ReportFormat::ArchiveFormat)
+    }
+}
+
+/// A format's receivers among the caller's (`ReportOutputs::later_warnings`), `later_receivers`:
+/// at most one of them is the format's place.
+pub(crate) struct LaterReceivers<'s> {
+    /// Of the queries' result warnings that the format's reports write
+    /// (`QueryWarnings::with_later`).
+    pub(crate) warnings: Option<&'s mut Vec<u8>>,
+    /// Of the posts that the BLAST archive's writer makes while it writes the archive
+    /// (`report::archive::write_archive`'s diagnostics, `QueryWarnings::with_archive_posts`).
+    pub(crate) archive_posts: Option<&'s mut Vec<u8>>,
+}
+
+// NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
+/// The receivers, among the caller's (`later`, `ReportOutputs::later_warnings`; the format is the
+/// call's `index`th), of a format whose report is `report_format` (`None`: a value that NCBI's
+/// reading refuses): what the format's writer writes there is what the command line's run of the
+/// format alone writes to standard error and the call's shared diagnostics do not have, which
+/// the caller adds after them (LOSAT Web: after the argv's own text, stream 3).
+/// - `warnings`: the queries' result warnings that its reports write, before each query's report:
+///   `None` where they are not kept for the later formats (`keeps`,
+///   `ReportOutputs::keeps_later_query_warnings`) or the format's report writes none.
+/// - `archive_posts`: where the format is the BLAST archive (outfmt 11) and not the call's first
+///   format, the posts that its writer makes while it writes the archive (NCBI's posts of the
+///   bytes that the archive's stream replaces), as a later format's own lines; the archive's
+///   handle saves them as it saves them on the command line (`ArchiveHandle::write_post`). The
+///   first format's go to the diagnostics, as the command line's (coordinator decision D-42-2 of
+///   line WUX, 2026-12-15, Owner-delegated).
+pub(crate) fn later_receivers<'s>(
+    report_format: Option<crate::blastinput::app::ReportFormat>,
+    keeps: bool,
+    later: &'s mut Option<&mut [Vec<u8>]>,
+    index: usize,
+) -> LaterReceivers<'s> {
+    use crate::blastinput::app::ReportFormat;
+    let place = later.as_deref_mut().and_then(|later| later.get_mut(index));
+    let writes_warnings = report_format.is_none_or(ReportFormat::writes_query_warnings);
+    match report_format {
+        Some(ReportFormat::ArchiveFormat) => LaterReceivers {
+            warnings: None,
+            archive_posts: place.filter(|_| index > 0),
+        },
+        _ => LaterReceivers {
+            warnings: place.filter(|_| keeps && writes_warnings),
+            archive_posts: None,
+        },
     }
 }
 
@@ -987,7 +1024,10 @@ pub struct ReportOutputs<'a> {
     /// lookups of a tabular field list, outfmt 20's prolog warning), and they go to the
     /// diagnostics, not to its receiver, so receivers can add lines to the diagnostics there;
     /// BLASTX gives them to the receiver. LOSAT Web's later formats are the plain outfmt 0, 6
-    /// and 7, which write none (reviews r2 L1 and r3 L2 of 2026-11-20).
+    /// and 7, which write none (reviews r2 L1 and r3 L2 of 2026-11-20). The BLAST archive (outfmt
+    /// 11) after the first format writes its writer's posts (the bytes that its stream replaces)
+    /// to its receiver, also where the first format writes the queries' warnings
+    /// (`later_receivers`; line WUX D-42-2, 2026-12-15).
     pub later_warnings: Option<&'a mut [Vec<u8>]>,
     /// Receives the final, sorted hit list with rendered alignments, once per call. It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the
@@ -1031,7 +1071,7 @@ impl<'a> ReportOutputs<'a> {
 
     /// Whether the queries' result warnings are kept for the formats after the first
     /// (`Posts::later`), each of which writes them to its own receiver
-    /// (`FormatOutput::later_warnings`): the first format writes none and the caller takes the
+    /// (`FormatOutput::later_receivers`): the first format writes none and the caller takes the
     /// later formats' (`later_warnings`).
     ///
     /// NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).

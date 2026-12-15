@@ -560,7 +560,7 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         observer,
         html_posts,
     } = outputs;
-    let mut later = later_warnings.as_deref_mut().filter(|_| keeps_later);
+    let mut later = later_warnings.as_deref_mut();
     // The caller's receivers of the side files of outfmt 13 and 14.
     let side_sinks: Vec<_> = formats
         .iter()
@@ -631,6 +631,7 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         only_archive,
         diagnostics,
         html_posts,
+        keeps_later,
         &mut later,
         observer,
         other_outfmts,
@@ -692,9 +693,11 @@ impl Write for SharedWarnings<'_> {
 /// refusal of each format's checks does (`FormatRefusal`): a format that fails alone writes
 /// nothing after it, and the first format that is still written writes the warnings that the
 /// formats share. `only_archive`: every format is the archive (`ReportOutputs::only_archive`).
-/// `later`: by format, the receivers of the queries' warnings that the first format does not write
-/// (a structured format): each later format that writes them writes its own there, as the
-/// command line's run of it writes them to standard error (`ReportOutputs::later_warnings`).
+/// `later`: by format, the caller's receivers (`ReportOutputs::later_warnings`,
+/// `local_blast::later_receivers`): of the queries' warnings that the first format does not write
+/// (a structured format; `keeps_later`), each later format that writes them writes its own there,
+/// as the command line's run of it writes them to standard error, and the BLAST archive after the
+/// first format its writer's posts.
 /// `html_posts`: where the `-html` reports' posts go apart from `diagnostics`
 /// (`ReportOutputs::html_posts`). Returns the run's hit list (`wants_hits`) and the database
 /// sequences it names.
@@ -709,6 +712,7 @@ fn write_run(
     only_archive: bool,
     diagnostics: &mut &mut (dyn Write + Send),
     html_posts: &mut Option<&mut (dyn Write + Send)>,
+    keeps_later: bool,
     later: &mut Option<&mut [Vec<u8>]>,
     observer: &mut Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
     other_outfmts: &[&str],
@@ -1073,17 +1077,17 @@ fn write_run(
             let seq_annot = report_format
                 .and_then(crate::report::serial::SerialFormat::of)
                 .is_some();
-            let writes = report_format.is_none_or(app::ReportFormat::writes_query_warnings);
             let warns = !warned;
             // A later format that writes the queries' warnings where the first, a structured
             // one, does not, writes its standard error of the batch's reports to its own
             // receiver (`later`): one whose report stops has given what it wrote until then, and
             // the caller keeps each line of the formats' texts once (line WQA's sweep, D3 review
-            // r3, 2026-11-19).
-            let own_later = later
-                .as_deref_mut()
-                .and_then(|later| later.get_mut(index))
-                .filter(|_| writes);
+            // r3, 2026-11-19). The BLAST archive after the first format posts there too
+            // (`local_blast::later_receivers`).
+            let crate::api::local_blast::LaterReceivers {
+                warnings: own_later,
+                archive_posts,
+            } = crate::api::local_blast::later_receivers(report_format, keeps_later, later, index);
             let mut shared = SharedWarnings {
                 diagnostics: &mut *diagnostics,
                 wrote: false,
@@ -1145,7 +1149,10 @@ fn write_run(
                         names,
                     },
                     writer,
-                    &mut shared,
+                    match archive_posts {
+                        Some(receiver) => receiver,
+                        None => &mut shared,
+                    },
                 )
                 .map_err(archive_error)
                 .and_then(|()| writer.flush().map_err(Into::into));

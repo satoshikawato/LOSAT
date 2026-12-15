@@ -6042,7 +6042,10 @@ fn post_process_hits_and_write(
         // (`x_CheckTaxDB`, `algorithm::blastn::tabular`), and the Seq-annots' posts of the bytes
         // that NCBI's stream replaces (`seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let later = format.later_warnings(keeps_later, &mut outputs.later_warnings, format_index);
+        let crate::api::local_blast::LaterReceivers {
+            warnings: later,
+            archive_posts,
+        } = format.later_receivers(keeps_later, &mut outputs.later_warnings, format_index);
         // NCBI's posts of each read of a subject's definition line by a table's rows or the
         // pairwise report (`BlastnDatabase::title_decodes`), made where the database has a title that
         // posts; each reader asks whether its read posts (`TabularWriter::title_posts`,
@@ -6069,6 +6072,7 @@ fn post_process_hits_and_write(
                 &mut *outputs.diagnostics,
             )
             .with_later(query_warnings, later)
+            .with_archive_posts(archive_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs

@@ -8,11 +8,12 @@
 //   3. Every file is under Cloudflare's 25 MiB static-asset limit (warn at >= 85%) and total file
 //      count is under the Free-tier 20,000-file limit.
 //   4. `dist/_headers` matches `web/app/public/_headers` byte for byte and stays within
-//      Cloudflare's `_headers` rule and line-length limits.
+//      Cloudflare's `_headers` rule and line-length limits; it lets browsers keep `/assets/*` and
+//      `/engine/*` for good (`immutable`), and no file whose name carries no digest of its content.
 //   5. No build-machine path leaks into shipped JS, CSS, HTML, Wasm, or manifest files.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { extname, join, posix, relative, resolve } from 'node:path';
+import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
 
@@ -47,6 +48,11 @@ export const REQUIRED_DIST_FILES = [
 const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
 const SERIAL_RE = /^losat-web-serial-[0-9a-f]{16}\.wasm$/;
 const THREADS_RE = /^losat-web-threads-[0-9a-f]{16}\.wasm$/;
+// A name that carries a digest of its content: Vite's end in `-` and 8 characters of it, the
+// engine modules' in `-` and 16 hex digits of their SHA-256 (app/build/reactors.ts). An English
+// word of 8 letters fits too (`inter-variable.woff2`), so a file that the build copies from
+// public/ under its own name is judged by where it comes from, not by this.
+const DIGEST_NAME_RE = /-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{16})\.[A-Za-z0-9]+$/;
 const PRIVACY_SCAN_EXTS = new Set(['.js', '.mjs', '.css', '.html', '.wasm', '.webmanifest']);
 const GENERIC_HOST_PATH_PATTERNS = [
   /(?<![A-Za-z0-9._~%-])\/home\/[A-Za-z0-9._-]+\//,
@@ -228,6 +234,24 @@ export function checkWebDist(distDir, options = {}) {
       const engineHeaders = pathHeaders('/engine/losat-web-threads-0000000000000000.wasm', rules);
       if (!engineHeaders['Cache-Control'] || !engineHeaders['Cache-Control'].includes('immutable')) {
         errors.push('dist/_headers must set an immutable Cache-Control rule on /engine/*');
+      }
+      const assetsHeaders = pathHeaders('/assets/index-00000000.js', rules);
+      if (!assetsHeaders['Cache-Control'] || !assetsHeaders['Cache-Control'].includes('immutable')) {
+        errors.push('dist/_headers must set an immutable Cache-Control rule on /assets/*');
+      }
+      // A browser never asks again for a file it was told is immutable, so only a file whose URL
+      // changes with its content may be: one whose name carries its digest. The files of public/
+      // (the folder of the source `_headers`) keep their names, whatever those look like.
+      if (rootHeaders['Cache-Control']?.includes('immutable')) {
+        errors.push('dist/_headers must not mark / immutable');
+      }
+      const publicDir = sourceHeadersPath ? dirname(sourceHeadersPath) : undefined;
+      for (const file of files) {
+        if (!pathHeaders(`/${file.rel}`, rules)['Cache-Control']?.includes('immutable')) continue;
+        const fromPublic = publicDir !== undefined && existsSync(join(publicDir, file.rel));
+        if (fromPublic || !DIGEST_NAME_RE.test(posix.basename(file.rel))) {
+          errors.push(`dist/_headers marks ${file.rel} immutable, but its name carries no digest of its content`);
+        }
       }
     } catch (error) {
       errors.push(`dist/_headers failed to parse: ${error instanceof Error ? error.message : String(error)}`);

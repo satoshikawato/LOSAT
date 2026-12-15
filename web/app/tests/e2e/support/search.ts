@@ -78,8 +78,8 @@ export async function checked(page: Page, panel: CheckedPanel, answer: CheckAnsw
 }
 
 /** Opens the application at its search form, once the form no longer moves (`described`). */
-export async function openSearch(page: Page): Promise<void> {
-  await navigate(page, '/');
+export async function openSearch(page: Page, waitUntil?: 'load' | 'domcontentloaded'): Promise<void> {
+  await navigate(page, '/', waitUntil);
   await described(page);
 }
 

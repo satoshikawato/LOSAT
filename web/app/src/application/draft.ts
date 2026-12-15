@@ -106,6 +106,12 @@ import { SourceRace, type RaceStanding } from './source-race';
 import { SourceRefs } from './source-refs';
 import { Store } from './store';
 
+/** A form's message: what a press of Run LOSAT did, or why it could not. */
+export interface FormMessage {
+  readonly kind: 'info' | 'error';
+  readonly text: string;
+}
+
 export type InputMode = 'combined' | 'separate';
 export type SubjectSource = 'fasta' | 'database';
 export type { QuerySource };
@@ -371,7 +377,7 @@ export interface DraftState {
    */
   readonly start?: StartInfo;
   readonly submitting: boolean;
-  readonly message?: { readonly kind: 'info' | 'error'; readonly text: string };
+  readonly message?: FormMessage;
 }
 
 export interface DraftDeps {

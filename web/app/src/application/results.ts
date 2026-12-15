@@ -205,7 +205,11 @@ export interface ResultsDeps {
   readonly describe: (program: ProgramId) => Promise<ProgramDescription>;
   readonly describeTool?: (tool: string) => Promise<ToolDescription>;
   readonly runs: Store<AppState>;
-  readonly verification: VerificationTable;
+  /**
+   * Loads the table the support badges come from (generated at build time): the site loads it apart from the page's
+   * first code (composition.ts). A load that fails leaves the badges out; the table is asked for again later.
+   */
+  readonly verification: () => Promise<VerificationTable>;
 }
 
 const INITIAL: ResultsState = Object.freeze<ResultsState>({
@@ -250,11 +254,9 @@ export class ResultsBrowser {
   /** The options' grammar of each mode that the engine has described (one engine build: it does not change). */
   private readonly grammars = new Map<ProgramId, OptionGrammar>();
   private readonly toolGrammars = new Map<string, ToolOptionGrammar>();
-
-  /** The table the verification badges come from (generated at build time). */
-  get verification(): VerificationTable {
-    return this.deps.verification;
-  }
+  /** The support table, once loaded (loadVerification). */
+  private verificationTable: VerificationTable | undefined;
+  private verificationPromise: Promise<VerificationTable | undefined> | undefined;
 
   constructor(private readonly deps: ResultsDeps) {
     // A run that the screen shows may finish, or be cancelled, while it is selected. A completed
@@ -270,7 +272,7 @@ export class ResultsBrowser {
         else if (phase === 'unavailable') this.set({ toolRun: run, message: unavailableMessage(run) });
         else if (phase === 'ready') {
           const grammar = this.toolGrammars.get(run.snapshot.tool);
-          const toolBadge = grammar === undefined ? undefined : this.computeToolBadge(run, grammar);
+          const toolBadge = grammar === undefined ? undefined : this.toolBadgeOf(this.loadToken, run, grammar);
           this.set({ toolRun: run, toolBadge });
         }
         return;
@@ -302,7 +304,7 @@ export class ResultsBrowser {
       const ready =
         isTerminal(run.status) &&
         (run.status === 'completed' || (run.status === 'failed' && run.record.exitStatus !== undefined));
-      const toolBadge = ready && grammar !== undefined ? this.computeToolBadge(run, grammar) : undefined;
+      const toolBadge = ready && grammar !== undefined ? this.toolBadgeOf(token, run, grammar) : undefined;
       this.state.set({
         ...INITIAL,
         filters,
@@ -324,11 +326,12 @@ export class ResultsBrowser {
     }
     this.state.set({ ...INITIAL, filters, runId, phase: 'loading', ...(grammar === undefined ? {} : { grammar }) });
     try {
-      const [table, out6, description, diagnostics] = await Promise.all([
+      const [table, out6, description, diagnostics, verification] = await Promise.all([
         this.deps.data.readHitTable(runId),
         this.deps.data.readOutput(runId, 6),
         this.deps.describe(run.snapshot.program),
         this.deps.data.readDiagnostics(runId),
+        run.snapshot.prints !== undefined ? Promise.resolve(undefined) : this.loadVerification(),
       ]);
       if (token !== this.loadToken) return;
       const messages = run.record.messages;
@@ -345,7 +348,7 @@ export class ResultsBrowser {
         outfmt0Error: failedOutput(run, 0),
         tabularError: failedOutput(run, 6),
         // A run that printed the command line's help or version compared no options (line WQA's D20, S3-1, 2026-11-23).
-        ...(run.snapshot.prints !== undefined
+        ...(run.snapshot.prints !== undefined || verification === undefined
           ? {}
           : {
               badge: verificationBadge(
@@ -358,7 +361,7 @@ export class ResultsBrowser {
                   threads: run.record.threads,
                   grammar: this.grammarOf(run.snapshot.program, description),
                 },
-                this.deps.verification,
+                verification,
               ),
             }),
         diagnostics,
@@ -400,7 +403,34 @@ export class ResultsBrowser {
     );
   }
 
-  private computeToolBadge(run: ToolRunView, grammar: ToolOptionGrammar): Badge | undefined {
+  /** Starts loading the support table, so that the first results that need it do not wait for it. */
+  preload(): void {
+    void this.loadVerification();
+  }
+
+  /**
+   * The support table, loaded once. It settles undefined when it could not be loaded (the loader says so to the
+   * page): the results show without their badge, and the next results ask for it again.
+   */
+  private loadVerification(): Promise<VerificationTable | undefined> {
+    if (this.verificationTable !== undefined) return Promise.resolve(this.verificationTable);
+    if (this.verificationPromise === undefined) {
+      const pending: Promise<VerificationTable | undefined> = this.deps.verification().then(
+        (table) => {
+          this.verificationTable = table;
+          return table;
+        },
+        () => {
+          if (this.verificationPromise === pending) this.verificationPromise = undefined;
+          return undefined;
+        },
+      );
+      this.verificationPromise = pending;
+    }
+    return this.verificationPromise;
+  }
+
+  private computeToolBadge(run: ToolRunView, grammar: ToolOptionGrammar, table: VerificationTable): Badge | undefined {
     if (run.status !== 'completed' || run.snapshot.prints !== undefined) return undefined;
     return toolVerificationBadge(
       {
@@ -409,8 +439,27 @@ export class ResultsBrowser {
         runtimePath: run.record.runtimePath,
         grammar,
       },
-      this.deps.verification,
+      table,
     );
+  }
+
+  /**
+   * The support badge of a tool run: at once when the support table is loaded; else none for now, and for a run that
+   * compared options, the badge once the table loads (loadToolBadge).
+   */
+  private toolBadgeOf(token: number, run: ToolRunView, grammar: ToolOptionGrammar): Badge | undefined {
+    if (this.verificationTable !== undefined) return this.computeToolBadge(run, grammar, this.verificationTable);
+    if (run.status === 'completed' && run.snapshot.prints === undefined) this.loadToolBadge(token, grammar);
+    return undefined;
+  }
+
+  private loadToolBadge(token: number, grammar: ToolOptionGrammar): void {
+    void this.loadVerification().then((table) => {
+      if (table === undefined || token !== this.loadToken) return;
+      const current = this.state.get();
+      if (current.phase !== 'ready' || current.toolRun === undefined) return;
+      this.set({ toolBadge: this.computeToolBadge(current.toolRun, grammar, table) });
+    });
   }
 
   private describeToolGrammar(token: number, tool: string): void {
@@ -421,9 +470,7 @@ export class ResultsBrowser {
       // Only a grammar built from the engine's -xmlhelp (`toolOptionGrammar`) knows which options
       // take values and their defaults; the fallback is for CommandText only and gives no badge.
       const toolBadge =
-        fromDescribe && run !== undefined && this.state.get().phase === 'ready'
-          ? this.computeToolBadge(run, grammar)
-          : undefined;
+        fromDescribe && run !== undefined && this.state.get().phase === 'ready' ? this.toolBadgeOf(token, run, grammar) : undefined;
       this.set({ grammar, toolBadge });
     };
     if (this.deps.describeTool === undefined) {

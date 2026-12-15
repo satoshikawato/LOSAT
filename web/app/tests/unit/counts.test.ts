@@ -1395,6 +1395,72 @@ describe('CountsLoader', () => {
     expect(draftState.has(562)).toBe(false);
   });
 
+  // Review r3 L2 of #2023: the copy in the state is the one before a Delete until the store answers, so the line needs to
+  // know that a Delete runs (it said "Opening the saved counts…" of the copy being removed, and offered Continue).
+  it('marks the ID as deleting from the Delete until the store answers; a refused Delete ends the mark in the change that tells why', async () => {
+    const { loader, store } = setup();
+    expect(await loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });
+    const remove = store.deleteCounts.bind(store);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    store.deleteCounts = async (taxid) => {
+      await held;
+      return remove(taxid);
+    };
+    const deletion = loader.delete(562);
+    expect(loader.state.get().deleting).toEqual({ 562: true });
+    expect(loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+    release();
+    await deletion;
+    expect(loader.state.get().deleting).toEqual({});
+    expect(loader.state.get().saved[562]).toBeNull();
+
+    // Refused (a run reads the copy): the line never says "Deleting the saved counts…" beside the refusal.
+    store.deleteCounts = remove;
+    expect(await loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });
+    store.inUse.add(562);
+    const seen: Array<{ readonly deleting: boolean; readonly refusal: boolean }> = [];
+    loader.state.subscribe((state) => seen.push({ deleting: state.deleting[562] === true, refusal: state.refusal?.taxid === 562 }));
+    await loader.delete(562);
+    expect(seen[0]).toEqual({ deleting: true, refusal: false });
+    expect(seen[seen.length - 1]).toEqual({ deleting: false, refusal: true });
+    expect(seen.filter((state) => state.deleting && state.refusal)).toEqual([]);
+    expect(loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+    // Pressed again while the run still reads it: the refusal of before goes in the change that marks the ID.
+    seen.length = 0;
+    await loader.delete(562);
+    expect(seen[0]).toEqual({ deleting: true, refusal: false });
+    expect(seen.filter((state) => state.deleting && state.refusal)).toEqual([]);
+    expect(seen[seen.length - 1]).toEqual({ deleting: false, refusal: true });
+  });
+
+  // Review r4 nit 1 of #2023: a Delete pressed again waits for the one before; only the last tells why it failed, in the
+  // change that ends the mark. The earlier one's note stood beside "Deleting the saved counts…" of the later one.
+  it('a Delete that fails while a later Delete of the ID waits tells nothing; the later one tells its own', async () => {
+    const { loader, store } = setup();
+    expect(await loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    store.deleteCounts = async () => {
+      calls += 1;
+      if (calls > 1) await held;
+      throw new Error(`the entry is held (${calls})`);
+    };
+    const seen: Array<{ readonly deleting: boolean; readonly note: string | undefined }> = [];
+    loader.state.subscribe((state) => seen.push({ deleting: state.deleting[562] === true, note: state.note?.taxid === 562 ? state.note.text : undefined }));
+    const first = loader.delete(562);
+    const second = loader.delete(562);
+    await first;
+    expect(loader.state.get().deleting).toEqual({ 562: true });
+    expect(loader.state.get().note).toBeUndefined();
+    release();
+    await second;
+    expect(seen.filter((state) => state.deleting && state.note !== undefined)).toEqual([]);
+    expect(seen[seen.length - 1]).toEqual({ deleting: false, note: 'The saved counts could not be removed: the entry is held (2)' });
+    expect(loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+  });
+
   it('keeps the copy and says why when the storage cannot remove it, and the ID can be used again (no wait on itself)', async () => {
     const { loader, store } = setup();
     expect(await loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });
@@ -1406,6 +1472,14 @@ describe('CountsLoader', () => {
     await loader.idle();
     expect(loader.state.get().note).toEqual({ taxid: 562, text: 'The saved counts could not be removed: the entry is held' });
     expect(loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+    // Pressed again, the note of the failed Delete goes in the change that marks the ID: "Deleting the saved counts…"
+    // never stands beside it (round 4 of #2023).
+    const seen: Array<{ readonly deleting: boolean; readonly note: boolean }> = [];
+    loader.state.subscribe((state) => seen.push({ deleting: state.deleting[562] === true, note: state.note?.taxid === 562 }));
+    await loader.delete(562);
+    expect(seen[0]).toEqual({ deleting: true, note: false });
+    expect(seen.filter((state) => state.deleting && state.note)).toEqual([]);
+    expect(seen[seen.length - 1]).toEqual({ deleting: false, note: true });
     store.deleteCounts = remove;
     expect(await loader.saveMade(562, new File([bytesOf(400, 2)], 'b.obinary'), madeMeta(2), { replace: true })).toMatchObject({ ok: true });
   });
@@ -1511,6 +1585,29 @@ describe('OpfsCountsStore', () => {
     expect(meta().complete).toBe(true);
   });
 
+  it('opens the file and meta.json once per writing, however many parts, and closes both at its end', async () => {
+    const { opfs, store } = await make();
+    const handles = () => [opfs.handles(['9606', 'wmasker.obinary']), opfs.handles(['9606', 'meta.json'])];
+    const token = (await store.beginCounts(HUMAN, start()))!;
+    for (let at = 0; at < 4000; at += 1000) await store.appendCounts(token, COUNTS.bytes.slice(at, at + 1000));
+    expect(handles()).toEqual([{ opens: 1, open: true }, { opens: 1, open: true }]);
+    // The look-up reads the copy while it is written.
+    expect(await store.readCounts(HUMAN)).toMatchObject({ copy: { savedBytes: 4000, complete: false } });
+    await store.appendCounts(token, COUNTS.bytes.slice(4000));
+    expect((await store.finishCounts(token)).copy).toMatchObject({ savedBytes: 5000, complete: true });
+    expect(handles()).toEqual([{ opens: 1, open: false }, { opens: 1, open: false }]);
+
+    // A download that stops (closeCounts) closes both too, and a Continue opens them again.
+    const cut = (await store.beginCounts(HUMAN, start()))!;
+    await store.appendCounts(cut, COUNTS.bytes.slice(0, 2000));
+    await store.closeCounts(cut);
+    expect(handles()).toEqual([{ opens: 2, open: false }, { opens: 2, open: false }]);
+    const rest = (await store.beginCounts(HUMAN, start(2000)))!;
+    await store.appendCounts(rest, COUNTS.bytes.slice(2000));
+    expect(new Uint8Array(await (await store.finishCounts(rest)).file!.arrayBuffer())).toEqual(COUNTS.bytes);
+    expect(handles()).toEqual([{ opens: 3, open: false }, { opens: 3, open: false }]);
+  });
+
   it('reads a WW2 meta.json (without made) as a download without rewriting it', async () => {
     const { opfs, store } = await make();
     const dir = await opfs.root.getDirectoryHandle('9606', { create: true });
@@ -1596,6 +1693,30 @@ describe('OpfsCountsStore', () => {
     await store.closeCounts(token);
     expect(await store.readCounts(562)).toBeUndefined();
     expect(opfs.has(['562'])).toBe(false);
+  });
+
+  it('deletes an interrupted made copy on a look-up only once the session keeps its data here, and never where it falls back', async () => {
+    // A look-up can come before the session's check of the storage (saved-store.ts): it waits for the verdict to delete.
+    for (const keeps of [true, false]) {
+      const opfs = new MemoryOpfs();
+      let verdict!: (keeps: boolean) => void;
+      const kept = new Promise<boolean>((resolve) => (verdict = resolve));
+      const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, undefined, undefined, kept);
+      const token = (await store.beginCounts(562, { made: madeMeta(4), size: 1000, from: 0 }))!;
+      await store.appendCounts(token, bytesOf(400, 3));
+      await store.closeCounts(token);
+      let read: unknown = 'waiting';
+      const reading = store.readCounts(562).then((saved) => (read = saved));
+      const listing = store.listCounts();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(read).toBe('waiting');
+      expect(opfs.has(['562'])).toBe(true);
+      verdict(keeps);
+      await reading;
+      expect(read).toBeUndefined();
+      expect(await listing).toEqual([]);
+      expect(opfs.has(['562'])).toBe(!keeps);
+    }
   });
 
   it('lists every complete copy (downloaded and made) and skips partials and interrupted made copies', async () => {

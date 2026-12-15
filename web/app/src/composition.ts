@@ -1,11 +1,11 @@
 // Composition root: the only module that chooses implementations for the ports.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
-import { VERIFICATION_TABLE } from 'virtual:losat-verification';
+import { createFakeEngine } from 'virtual:losat-fake-engine';
 import { engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
 import type { EngineGateway, ToolEngine } from 'losat/ports';
 import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
-import { Availability } from './application/availability';
+import { Availability, SUPPORT_STATUS } from './application/availability';
 import { BlastFormatterDraft } from './application/blast-formatter-draft';
 import { Coordinator } from './application/coordinator';
 import { SearchDraft } from './application/draft';
@@ -28,7 +28,6 @@ import { BrowserFileDownloader } from './infra/browser/example-downloader';
 import { browserPage } from './infra/browser/page';
 import { browserDownloader, browserFileSaver } from './infra/browser/platform';
 import { startDataWorker } from './infra/data-worker/gateway';
-import { FakeEngine } from './infra/fake/fake-engine';
 
 export interface App {
   readonly coordinator: Coordinator;
@@ -75,9 +74,10 @@ export function createApp(options: AppOptions = {}): App {
   let dataWorkerEnd: (error: Error) => void = () => undefined;
   const dataWorkerEnded = new Promise<Error>((resolve) => (dataWorkerEnd = resolve));
   const data = startDataWorker((error) => dataWorkerEnd(error));
+  // createFakeEngine is null exactly when ENGINE_ASSETS is not (build/reactors.ts).
   const engine: EngineGateway & ToolEngine =
     ENGINE_ASSETS === null
-      ? new FakeEngine({ phaseDelayMs: 50 })
+      ? createFakeEngine!({ phaseDelayMs: 50 })
       : new WasmEngine({
           assets: ENGINE_ASSETS,
           control: data,
@@ -173,7 +173,18 @@ export function createApp(options: AppOptions = {}): App {
     describe: (program) => engine.describe(program),
     describeTool: (tool) => engine.describeTool(tool),
     runs: coordinator.state,
-    verification: VERIFICATION_TABLE,
+    // The support table loads apart from the page's first code; the page says when it could not.
+    verification: () =>
+      import('./verification-table').then(
+        (module) => {
+          availability.partLoaded(SUPPORT_STATUS);
+          return module.VERIFICATION_TABLE;
+        },
+        (error: unknown) => {
+          availability.partMissing(SUPPORT_STATUS);
+          throw error;
+        },
+      ),
   });
   const attention = new Attention({
     page: browserPage,

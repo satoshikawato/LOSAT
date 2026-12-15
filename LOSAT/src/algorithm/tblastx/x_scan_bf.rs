@@ -180,7 +180,11 @@ pub(crate) fn x_reach_scan_bf(branch_free: bool) {
 /// EXPERIMENT (LOSAT_X_TBXSCANBF): fewer than half of the table's backbone cells have their
 /// presence bit set.
 fn x_table_sparse(lookup: &BlastAaLookupTable) -> bool {
-    let set: u64 = lookup.pv.iter().map(|word| word.count_ones() as u64).sum();
+    let set: u64 = lookup
+        .x_backbone_pv()
+        .iter()
+        .map(|word| word.count_ones() as u64)
+        .sum();
     2 * set < lookup.backbone.len() as u64
 }
 

@@ -40,7 +40,6 @@ import { axisTicks, axisUnit, identityClass, IDENTITY_CLASSES, tickLabel, type A
 import { withUnit } from '../domain/units';
 import { formatCount, formatCounted, framesLabel, framesPhrase, framesText } from './format';
 import { keepInPlace, NOWHERE, preferPlace } from './keep-in-place';
-import './plots.css';
 
 const props = defineProps<{
   results: ResultsBrowser;

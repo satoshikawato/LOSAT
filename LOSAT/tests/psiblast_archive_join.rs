@@ -35,6 +35,9 @@ const SWITCH: &str = "LOSAT_X_PSIARCH";
 const CHILD: &str = "PSIARCH_JOIN_CHILD";
 /// The call that `child_reach` makes (`REACH_CALLS`).
 const REACH_CALL: &str = "PSIARCH_REACH_CALL";
+/// The label of the environment that `child_rounds` runs in (`ROUNDS_ENVS`): it runs the cases
+/// of `ROUNDS` that list it.
+const ROUNDS_ENV: &str = "PSIARCH_ROUNDS_ENV";
 const QUERY: &str = "tests/fasta/psiblast/ps5_pk.faa";
 const DATABASE: &str = "tests/db_search/paja";
 /// The options of the cases besides the rounds, and the formats searched with each.
@@ -52,7 +55,14 @@ const ITERATIONS: [&str; 2] = ["1", "3"];
 const CUT_OPTIONS: [&[&str]; 3] = [&[], &["-num_iterations", "3"], &["-line_length", "80"]];
 const CUT_LISTS: [&[i32]; 4] = [&[6, 11], &[11, 6], &[6, 11, 18], &[0, 11]];
 /// The calls of `child_reach`: a call where the rule holds and one where it does not.
-const REACH_CALLS: [(&str, &str); 2] = [("joined", "1"), ("rounds", "3")];
+/// With the sides (`LOSAT_X_REACH`) of the switch's decision that each takes (N6): the joined
+/// search, and whether the archive's own search runs besides it. Form 1 of the check's table
+/// (`archive_reads`): a database without parsed Seq-ids, whose PSSM reads each subject from its
+/// own blob.
+const REACH_CALLS: [(&str, &str, (bool, bool)); 2] = [
+    ("joined", "1", (true, false)),
+    ("rounds", "3", (true, false)),
+];
 
 /// The cases of the rounds after the first (`child_rounds`): where the archive's own run may or
 /// may not differ from the shared search, and where it fails on its own.
@@ -66,13 +76,24 @@ struct Rounds {
     formats: &'static [&'static str],
     /// The call ends with the archive's error (`-subject`'s second round).
     fails: bool,
+    /// The environments of `ROUNDS_ENVS` that run it.
+    envs: &'static [&'static str],
+    /// The sides of the switch's decision (`LOSAT_X_REACH`) in its first environment: the joined
+    /// search, and whether the archive's own search runs besides it (the check of `archive_reads`
+    /// says "may differ").
+    reach: (bool, bool),
 }
 
-/// F1 (`tests/db_search/ids/pweak_r_v5`, `-max_target_seqs 1`): the sequence at OID 6 falls beyond
-/// the cut, and the PSSM reads it by its own id with the prefetch and as a weak match of OID 7's
-/// without it (NCBI's outfmt 6 prefetches by default, its archive does not), so the archive's own
-/// run may differ from the shared search at round 1's boundary. And E6's `-subject` search at three rounds, whose archive fails in round 2.
-const ROUNDS: [Rounds; 4] = [
+/// The cases of the rounds after the first. F1 (`tests/db_search/ids/pweak_r_v5`,
+/// `-max_target_seqs 1`): the sequence at OID 6 falls beyond the cut, and the PSSM reads it by its
+/// own id with the prefetch and as a weak match of OID 7's without it (NCBI's outfmt 6 prefetches
+/// by default, its archive does not), so the archive's own run differs from the shared search at
+/// round 1's boundary (`ArchiveReads::boundary` says "may differ", N2(a)); E6's `-subject` search
+/// at three rounds, whose archive fails in round 2 (no read to check); the forms of the check's
+/// table that must stay one search (N1c, N6: parsed ids, taxids, the taxdb present or absent, a
+/// seqid list); and the inputs that must rerun the archive (N2b: another holder of the id; N2d:
+/// a load that posts).
+const ROUNDS: [Rounds; 11] = [
     Rounds {
         name: "f1_6_11",
         database: Some("tests/db_search/ids/pweak_r_v5"),
@@ -81,6 +102,8 @@ const ROUNDS: [Rounds; 4] = [
         options: &["-num_iterations", "2", "-max_target_seqs", "1"],
         formats: &["6", "11"],
         fails: false,
+        envs: &["pf0", "pf1000"],
+        reach: (true, true),
     },
     Rounds {
         name: "f1_7_11",
@@ -90,6 +113,8 @@ const ROUNDS: [Rounds; 4] = [
         options: &["-num_iterations", "2", "-max_target_seqs", "1"],
         formats: &["7", "11"],
         fails: false,
+        envs: &["pf0", "pf1000"],
+        reach: (true, true),
     },
     Rounds {
         name: "f1_6_11_it3",
@@ -99,6 +124,8 @@ const ROUNDS: [Rounds; 4] = [
         options: &["-num_iterations", "3", "-max_target_seqs", "1"],
         formats: &["6", "11"],
         fails: false,
+        envs: &["pf0", "pf1000"],
+        reach: (true, true),
     },
     Rounds {
         name: "subject3",
@@ -108,15 +135,117 @@ const ROUNDS: [Rounds; 4] = [
         options: &["-num_iterations", "3"],
         formats: &["0", "6", "7", "11"],
         fails: true,
+        envs: &["pf0", "pf1000"],
+        reach: (true, false),
+    },
+    // Form 2 (`-parse_seqids`, no taxids): N2b's first database alone.
+    Rounds {
+        name: "form2",
+        database: Some("tests/db_search/hr2/aH2"),
+        subject: None,
+        query: "tests/db_search/hr2/d5_qS.faa",
+        options: &["-evalue", "10", "-num_iterations", "2"],
+        formats: &["6", "11"],
+        fails: false,
+        envs: &["plain"],
+        reach: (true, false),
+    },
+    // N1c, forms 4 and 3: `-parse_seqids` with taxids, the taxdb absent and present.
+    Rounds {
+        name: "n1c_taxdb_absent",
+        database: Some("tests/db_search/taxfilter/tfp"),
+        subject: None,
+        query: "tests/db_search/taxfilter/q.faa",
+        options: &["-num_iterations", "2"],
+        formats: &["6", "11"],
+        fails: false,
+        envs: &["plain"],
+        reach: (true, false),
+    },
+    Rounds {
+        name: "n1c_taxdb_good",
+        database: Some("tests/db_search/taxfilter/tfp"),
+        subject: None,
+        query: "tests/db_search/taxfilter/q.faa",
+        options: &["-num_iterations", "2"],
+        formats: &["6", "11"],
+        fails: false,
+        envs: &["taxdb"],
+        reach: (true, false),
+    },
+    Rounds {
+        name: "n1c_seqidlist",
+        database: Some("tests/db_search/taxfilter/tfp"),
+        subject: None,
+        query: "tests/db_search/taxfilter/q.faa",
+        options: &[
+            "-num_iterations",
+            "2",
+            "-seqidlist",
+            "tests/db_search/seqidlist/sl_ff.txt",
+        ],
+        formats: &["6", "11"],
+        fails: false,
+        envs: &["plain"],
+        reach: (true, false),
+    },
+    // N2b: a database list whose volumes hold the same id (another holder: the lookup gives
+    // another sequence first).
+    Rounds {
+        name: "n2b_two_databases",
+        database: Some("tests/db_search/hr2/aH2 tests/db_search/multidb/pP"),
+        subject: None,
+        query: "tests/db_search/hr2/d5_qS.faa",
+        options: &["-evalue", "10", "-num_iterations", "2"],
+        formats: &["6", "11"],
+        fails: false,
+        envs: &["plain"],
+        reach: (true, true),
+    },
+    // N2d: a load that posts a text (a taxonomy database with an offset error, whose lookups write NCBI's text).
+    Rounds {
+        name: "n2d_load_posts",
+        database: Some("tests/db_search/t5b/pmv"),
+        subject: None,
+        query: "tests/db_search/multidb/mix2_q.faa",
+        options: &["-evalue", "1e-10", "-num_iterations", "2"],
+        formats: &["6", "11"],
+        fails: false,
+        envs: &["offset_error"],
+        reach: (true, true),
+    },
+    // PHI-BLAST: the rule refuses, so the archive has its own search.
+    Rounds {
+        name: "phi",
+        database: Some("tests/db_search/taxfilter/tfp"),
+        subject: None,
+        query: "tests/db_search/aliaskeys/q_hba_long.faa",
+        options: &[
+            "-phi_pattern",
+            "tests/fixtures/phi/gkvg.pat",
+            "-max_target_seqs",
+            "1",
+        ],
+        formats: &["6", "11"],
+        fails: false,
+        envs: &["plain"],
+        reach: (false, true),
     },
 ];
 
 /// The environments `child_rounds` runs in: the reader's prefetch limit that the frozen rows of F1
 /// set (`db.id.wkb.ps.r.i2.m1.pf0.6` and `.pf1000.6`; with it unset LOSAT refuses F1, as it cannot
-/// order NCBI's loads): one-by-one reads, and the prefetch of every report.
-const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 2] = [
+/// order NCBI's loads): one-by-one reads, and the prefetch of every report; and the environments
+/// of the taxonomy database's cases.
+const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 5] = [
     ("pf0", &[("PRE_FETCH_SEQS_LIMIT", "0")]),
     ("pf1000", &[("PRE_FETCH_SEQS_LIMIT", "1000")]),
+    ("plain", &[]),
+    ("taxdb", &[("BLASTDB", "tests/seqdb/taxdb/good")]),
+    (
+        "offset_error",
+        &[("BLASTDB", "tests/seqdb/taxdb/offset_mid_past_end")],
+    ),
 ];
 
 /// The query of `QUERY` with a hyphen and a digit in its sequence: posts of the reader that the
@@ -210,6 +339,7 @@ impl Child {
                 || matches!(&*text, "PRE_FETCH_SEQS_LIMIT" | "BATCH_SIZE" | "BLASTDB")
                 || name == CHILD
                 || name == REACH_CALL
+                || name == ROUNDS_ENV
             {
                 command.env_remove(name);
             }
@@ -359,7 +489,11 @@ fn child_rounds() {
     let Some(dir) = std::env::var_os(CHILD) else {
         return;
     };
-    for case in &ROUNDS {
+    let label = std::env::var(ROUNDS_ENV).expect("the label of the environment");
+    for case in ROUNDS
+        .iter()
+        .filter(|case| case.envs.contains(&label.as_str()))
+    {
         rounds_call(Path::new(&dir), case);
     }
     std::fs::write(Path::new(&dir).join("done"), b"").expect("done");
@@ -380,9 +514,9 @@ fn child_reach() {
         std::fs::write(Path::new(&dir).join("done"), b"").expect("done");
         return;
     }
-    let (_, iterations) = REACH_CALLS
+    let (_, iterations, _) = REACH_CALLS
         .into_iter()
-        .find(|(name, _)| *name == call)
+        .find(|(name, ..)| *name == call)
         .expect("a call of REACH_CALLS");
     let query = std::fs::read(QUERY).unwrap();
     let outcome = outcome(&query, iterations, &[], &["6", "11"]);
@@ -475,44 +609,50 @@ fn the_archive_joining_a_search_changes_no_output() {
 }
 
 // The sides of the switch's decision (`LOSAT_X_REACH`): a call whose options keep the rule takes
-// the joined search (the archive's own search too, where its run may differ at a round after the
-// first); `=0` records nothing.
+// the joined search, and the archive's own search too where the check of the PSSM's reads at a
+// round's boundary says "may differ" (`ArchiveReads::boundary`); `=0` records nothing.
+// N6: the forms of the check's table that say "same" (a database without parsed Seq-ids,
+// `-parse_seqids` with and without taxids, the taxonomy database present and absent, a list of
+// seqids) search once, and so does the `-subject` search whose archive fails alone; F1 and the
+// cases of another holder and of a load that posts take the archive's own search besides; PHI-BLAST
+// takes its own search only.
 // Their reports are those of `=0` (`the_archive_joining_a_search_changes_no_output`, whose cases
-// make these calls).
+// make these calls, and `the_archive_of_rounds_writes_the_bytes_of_its_own_run`).
 #[test]
 fn the_join_runs_where_the_rule_holds() {
-    for (call, switch, sides) in [
-        ("joined", None, (true, false)),
-        // Rounds after the first join too (Q-PSIARCH-ROUNDS=A). Step 1 of line PSIR has no check
-        // of the rounds' reads yet (`ArchiveReads::boundary` says "may differ" at every
-        // boundary), so the archive also runs alone after round 1: both sides are reached; the
-        // check's step flips this to (true, false).
-        ("rounds", None, (true, true)),
-        // F1: the archive's own run differs from the shared search, so it runs alone after it.
-        // Step 1's stub makes every boundary "may differ", so the calls of step 2's forms 1-5 are
-        // also (true, true) here; step 2 makes them read (true, false) and F1 stays (true, true).
-        ("f1_6_11", None, (true, true)),
-        ("f1_7_11", None, (true, true)),
-        // `-subject`: the archive shares round 1 and fails alone (the stub also stops it at the
-        // boundary); step 2 makes this (true, false), as failing alone is no divergence.
-        ("subject3", None, (true, true)),
-        ("joined", Some("0"), (false, false)),
-        ("rounds", Some("0"), (false, false)),
-        ("f1_6_11", Some("0"), (false, false)),
-        ("subject3", Some("0"), (false, false)),
-    ] {
-        let reach = Reach::new(&format!("psiarch-{call}"));
-        Child::run(
-            &format!("reach_{call}"),
-            "child_reach",
-            switch,
-            &[reach.var(), (REACH_CALL, call)],
-        );
-        assert_eq!(
-            reach.sides(SWITCH),
-            sides,
-            "{call}, LOSAT_X_PSIARCH={switch:?}"
-        );
+    let mut calls: Vec<(String, (bool, bool), &str, Vec<(&str, &str)>)> = Vec::new();
+    for (call, _, sides) in REACH_CALLS {
+        calls.push((call.to_string(), sides, "", Vec::new()));
+    }
+    for case in &ROUNDS {
+        let label = case.envs[0];
+        let vars = ROUNDS_ENVS
+            .iter()
+            .find(|(name, _)| *name == label)
+            .unwrap()
+            .1;
+        calls.push((case.name.to_string(), case.reach, label, vars.to_vec()));
+    }
+    for (call, sides, label, vars) in &calls {
+        for switch in [None, Some("0")] {
+            let reach = Reach::new(&format!("psiarch-{call}"));
+            let mut env = vars.clone();
+            env.extend([
+                reach.var(),
+                (REACH_CALL, call.as_str()),
+                (ROUNDS_ENV, label),
+            ]);
+            Child::run(&format!("reach_{call}"), "child_reach", switch, &env);
+            assert_eq!(
+                reach.sides(SWITCH),
+                if switch.is_some() {
+                    (false, false)
+                } else {
+                    *sides
+                },
+                "{call}, LOSAT_X_PSIARCH={switch:?}"
+            );
+        }
     }
 }
 
@@ -525,20 +665,25 @@ fn the_join_runs_where_the_rule_holds() {
 #[test]
 fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
     for (label, vars) in ROUNDS_ENVS {
-        let joined = Child::run(&format!("rounds_{label}"), "child_rounds", None, vars);
+        let vars: Vec<(&str, &str)> = vars.iter().copied().chain([(ROUNDS_ENV, label)]).collect();
+        let joined = Child::run(&format!("rounds_{label}"), "child_rounds", None, &vars);
         let own = Child::run(
             &format!("rounds_{label}_own"),
             "child_rounds",
             Some("0"),
-            vars,
+            &vars,
         );
-        for case in &ROUNDS {
+        for case in ROUNDS.iter().filter(|case| case.envs.contains(&label)) {
             let context = format!("{}, {label}", case.name);
             for (index, outfmt) in case.formats.iter().enumerate() {
                 let name = format!("{}-report{index}", case.name);
+                let (joined_bytes, own_bytes) = (joined.file(&name), own.file(&name));
                 assert!(
-                    joined.file(&name) == own.file(&name),
-                    "{context}: -outfmt {outfmt}"
+                    joined_bytes == own_bytes,
+                    "{context}: -outfmt {outfmt}: {} bytes joined, {} own, first difference at {:?}",
+                    joined_bytes.len(),
+                    own_bytes.len(),
+                    joined_bytes.iter().zip(&own_bytes).position(|(a, b)| a != b)
                 );
                 assert!(
                     !joined.file(&name).is_empty(),

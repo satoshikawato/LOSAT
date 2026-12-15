@@ -3730,13 +3730,47 @@ impl PssmMaking<'_> {
                 outcome.last = last;
                 // A call whose archive shares the search: the boundary's verdict, made with the
                 // PSSM and before any report is written (`ArchiveReads::boundary`).
-                if let Some(reads) = io.archive_reads.as_ref() {
-                    outcome.archive_may_differ =
-                        !reads.lock().expect("the call's reads").boundary();
+                if let Some(archive) = io.archive_reads.as_ref() {
+                    outcome.archive_may_differ = !archive
+                        .lock()
+                        .expect("the call's reads")
+                        .boundary(&self.archive_reads(args, next, database, keys));
                 }
             }
         }
         Ok(())
+    }
+}
+
+impl PssmMaking<'_> {
+    /// The reads of the PSSM that `next` makes, for the check of a call whose archive shares the
+    /// search (`ArchiveReads::boundary`): the included subjects' keys, of a database's search.
+    /// None for `-subject`'s records: the archive of a search with records has no read to check
+    /// (it fails alone at round 2, `api::run`).
+    fn archive_reads(
+        &self,
+        args: &ResolvedBlastpArgs,
+        next: &NextPssm,
+        database: Option<&super::database::BlastpDatabase>,
+        keys: SubjectKeys<'_>,
+    ) -> Vec<super::archive_reads::ReadKeys> {
+        let (Some((ordinals, oids)), Some(database)) = (keys.listed_ordinals, database) else {
+            return Vec::new();
+        };
+        let posts = database.loads_may_post();
+        next.aligns
+            .included_subjects(args.inclusion_ethresh)
+            .into_iter()
+            .map(|s_idx| {
+                // The round's one query (`next_pssm`).
+                super::archive_reads::ReadKeys::of(
+                    oids.oid(ordinals[s_idx as usize]).get(),
+                    keys.parsed.get(s_idx as usize).and_then(Option::as_deref),
+                    keys.reads.is_held(0, s_idx as usize),
+                    posts,
+                )
+            })
+            .collect()
     }
 }
 

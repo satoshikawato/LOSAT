@@ -146,6 +146,15 @@ impl BlastpDatabase {
         self.taxdb.loads_write_texts(&self.db)
     }
 
+    /// Whether a load of a sequence can post a text in this run, which a run of the same search
+    /// would post at another place: a load that writes a text or throws
+    /// (`shared::TaxdbRun::loads_write_texts`, which holds `load_throws`) or a UTF8String header
+    /// that a read posts or noted (`SeqDb::scope_utf8_seen`, `SeqDb::utf8_posted`): (d) of the
+    /// check of `archive_reads`.
+    pub(super) fn loads_may_post(&self) -> bool {
+        self.loads_write_texts() || self.db.scope_utf8_seen() || self.db.utf8_posted()
+    }
+
     /// NCBI's posts of the titles that the failed batch of `failure` read where it made its
     /// Seq-aligns, which posted NCBI's warning of a UTF8String header or not (`utf8_posted`;
     /// `ErrorAfterBatchReports::title_posts`).

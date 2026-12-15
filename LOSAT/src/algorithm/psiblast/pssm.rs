@@ -453,6 +453,18 @@ impl PssmSeqAligns {
         aligns
     }
 
+    /// The subjects that the PSSM includes (`input_msa`'s rule, `inclusion_ethresh`), whose
+    /// letters it reads: each once, by subject index.
+    pub(crate) fn included_subjects(&self, inclusion_ethresh: f64) -> Vec<u32> {
+        self.kept
+            .iter()
+            .filter(|kept| seqalign_pssm_evalue(kept.e_value) < inclusion_ethresh)
+            .map(|kept| kept.subject)
+            .collect::<std::collections::BTreeSet<u32>>()
+            .into_iter()
+            .collect()
+    }
+
     /// The Seq-aligns, in their order.
     pub(crate) fn alignments(&self) -> Vec<PssmAlignment<'_>> {
         self.kept

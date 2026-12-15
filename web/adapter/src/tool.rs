@@ -236,10 +236,17 @@ struct ToolFiles {
 /// first side file (or at its end, for one that wrote only to its `-out` file) and ends after the
 /// run (`ToolFiles::end`); a run that wrote neither, as one that refuses its archive before its
 /// first report, gives no file of it. The file of `-logfile` stays a file of its own, and is the
-/// `-out` file's where the two names are one (`-out x -logfile x`), as on the command line.
+/// `-out` file's where the two names are one (`-out x -logfile ./x`), as on the command line; where
+/// it is the archive's name (`-out x -logfile x.zip`), `.zip` is added again (`x.zip.zip`,
+/// `ToolFiles::archive_file`; D-W1a-4b, 2026-12-15). Only a `-out` that makes a file
+/// (`RunFiles::output_host_name`) has an archive: `/dev/stdout`, `/dev/null` and a name that does
+/// not open fail at the `-out` file or at the first side file as on the command line.
 struct ToolArchive {
-    /// `-out` as the argv gives it, which the run opens (`FileReceiver::open`).
+    /// `-out` as the argv gives it, which names the side files and the master file's entry.
     out: String,
+    /// The command line's name of the file of `-out` (`RunFiles::output_host_name`: `results` for
+    /// `./results`), under which the run opens it (`FileReceiver::open`).
+    host: Vec<u8>,
     /// 13 or 14.
     number: u32,
     state: Arc<std::sync::Mutex<ArchiveState>>,
@@ -252,6 +259,9 @@ struct ArchiveState {
     zip: Option<crate::zip::ZipStream<FileFrames>>,
     /// The file of `-out` as the run wrote it (`MasterFile`).
     master: Vec<u8>,
+    /// The names of the run's other files on stream 12 (the file of `-logfile`), which the
+    /// archive's name does not take (`ToolFiles::archive_file`).
+    taken: Vec<Vec<u8>>,
 }
 
 impl ToolArchive {
@@ -317,10 +327,13 @@ impl ToolFiles {
         let writes = kind == ToolKind::Makeblastdb;
         let archive = match kind {
             ToolKind::BlastFormatter => losat::web_adapter::blast_formatter_xinclude(arguments)
-                .map(|(number, out)| ToolArchive {
-                    out,
-                    number,
-                    state: Arc::default(),
+                .and_then(|(number, out)| {
+                    Some(ToolArchive {
+                        host: RunFiles::output_host_name(std::ffi::OsStr::new(&out))?,
+                        out,
+                        number,
+                        state: Arc::default(),
+                    })
                 }),
             _ => None,
         };
@@ -346,15 +359,24 @@ impl ToolFiles {
         let master = std::mem::take(&mut state.master);
         let zip = match state.zip.take() {
             Some(zip) => zip,
-            None if !master.is_empty() => crate::zip::ZipStream::new(self.archive_file(archive)),
+            None if !master.is_empty() => {
+                crate::zip::ZipStream::new(self.archive_file(archive, &state.taken))
+            }
             None => return Ok(()),
         };
         crate::run::close_archive(zip, &archive.out, archive.number, &master).map(drop)
     }
 
-    /// The file of the archive on stream 12: `-out` and `.zip`.
-    fn archive_file(&self, archive: &ToolArchive) -> FileFrames {
-        self.opened(format!("{}.zip", archive.out).as_bytes())
+    /// The file of the archive on stream 12: the `-out` file's name and `.zip`, with `.zip` added
+    /// again while the name is another file's of the run (`taken`: `-logfile x.zip`), so that no
+    /// file of the run loses its name to the archive (D-W1a-4b).
+    fn archive_file(&self, archive: &ToolArchive, taken: &[Vec<u8>]) -> FileFrames {
+        let mut name = archive.host.clone();
+        name.extend_from_slice(b".zip");
+        while taken.contains(&name) {
+            name.extend_from_slice(b".zip");
+        }
+        self.opened(&name)
     }
 }
 
@@ -366,22 +388,27 @@ impl FileReceiver for ToolFiles {
         let Some(archive) = &self.archive else {
             return self.opened(name).write_at(0, bytes);
         };
-        archive
-            .state()
+        let mut state = archive.state();
+        let state = &mut *state;
+        state
             .zip
-            .get_or_insert_with(|| crate::zip::ZipStream::new(self.archive_file(archive)))
+            .get_or_insert_with(|| {
+                crate::zip::ZipStream::new(self.archive_file(archive, &state.taken))
+            })
             .add(name, bytes)
     }
 
     /// The file `name` as the run writes it; the file of `-out` of outfmt 13 or 14 in memory, for
-    /// its ZIP archive (`MasterFile`).
+    /// its ZIP archive (`MasterFile`), whose name the archive's does not take otherwise.
     fn open(&self, name: &[u8]) -> Option<Box<dyn FileStream>> {
         match &self.archive {
-            Some(archive) if name == archive.out.as_bytes() => {
-                Some(Box::new(MasterFile(archive.state.clone())))
+            Some(archive) if name == archive.host => {
+                return Some(Box::new(MasterFile(archive.state.clone())))
             }
-            _ => Some(Box::new(self.opened(name))),
+            Some(archive) => archive.state().taken.push(name.to_vec()),
+            None => {}
         }
+        Some(Box::new(self.opened(name)))
     }
 
     fn read_files(&self) -> &[Vec<u8>] {

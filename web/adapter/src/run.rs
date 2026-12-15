@@ -3000,7 +3000,7 @@ mod strategy_tests;
 mod psiblast_xml2_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// NCBI's text in LOSAT's words (`losat::web_adapter::losat_text`): the tests state what NCBI
@@ -4621,7 +4621,7 @@ mod tests {
 
     /// The streams of `run` over inputs that the program's reader reads, as a host registers them
     /// for the argv (`store::register`, or `store::register_inputs` where `inputs_together`).
-    fn registered_streams(
+    pub(crate) fn registered_streams(
         words: &[&str],
         query: &[u8],
         subject: &[u8],

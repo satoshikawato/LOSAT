@@ -758,7 +758,7 @@ pub(super) struct ReportedPrefetch {
     pub(super) search_posts: Vec<(usize, crate::report::diag_log::Posts)>,
     /// What the reports do at each subject's `Hit` and row (`ListedTitles::hit_loads`), one walk
     /// per throw answer of the call (`answers`, by answer), for the writers: each format reads
-    /// its answer's ([`ReportedPrefetch::hit_loads_of`]), the run-wide reads the first format's
+    /// its answer's (`answers.answer_of`), the run-wide reads the first format's
     /// ([`ReportedPrefetch::hit_loads`]).
     pub(super) walks: Vec<crate::report::db_subject::HitLoads>,
     /// NCBI's posts of each read of a reported subject's definition line by the formatter of a
@@ -806,12 +806,6 @@ impl ReportedPrefetch {
     /// which the run-wide reads take (the posts and texts of the first format's own).
     pub(super) fn hit_loads(&self) -> &crate::report::db_subject::HitLoads {
         &self.walks[crate::report::db_subject::FormatAnswers::FIRST]
-    }
-
-    /// The walk of the throw answer of the format at position `format` of the call's format list,
-    /// which its writer reads.
-    pub(super) fn hit_loads_of(&self, format: usize) -> &crate::report::db_subject::HitLoads {
-        &self.walks[self.answers.answer_of(format)]
     }
 }
 

@@ -2940,7 +2940,11 @@ fn epilog_held_loads(
         ..Default::default()
     };
     // The epilog's loads go into no record: its walk's order is not kept.
-    let (loads, _) = database.held_loads((0, None), 0, (held.run, &call));
+    let (loads, _) = database.held_loads(
+        (0, None, crate::report::db_subject::FormatAnswers::FIRST),
+        0,
+        (held.run, &call),
+    );
     let others_made = held.made_first.then_some(program);
     let records = database.check_held_in(&call.held_in, &loads, others_made, making)?;
     let failure = loads.held_failure().cloned();

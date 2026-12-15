@@ -13650,7 +13650,9 @@ fn prefetch_call<'a>(
     };
     // And the holders' records that the reports of some query batches only write, by the pair of
     // a query of those batches and the subject (line DBID hlb, `ReportedPrefetch::scoped_records`).
-    let scope_reports = |scope: u32| prefetched.hit_loads().scope_reports(scope);
+    let scope_reports = |scope: u32| {
+        prefetched.walks[crate::report::db_subject::FormatAnswers::FIRST].scope_reports(scope)
+    };
     let held = report_prep::HeldLetters::recounted(
         (
             &prefetched.shown_records,
@@ -14315,7 +14317,7 @@ fn report_call(
         subject_accessions: &subject_accessions,
         subject_stitles: &subject_stitles,
         hit_lists: &hit_lists,
-        hit_loads: prefetched.hit_loads(),
+        hit_loads: &prefetched.walks[crate::report::db_subject::FormatAnswers::FIRST],
         made_records: &prefetched.made_records,
         held_reads: prefetched.held_reads,
         engine_counts: &engine_counts,
@@ -14353,8 +14355,8 @@ fn report_call(
             continue;
         }
         // Each format reads the walk of its own throw answer (`report_prep::ReportedPrefetch::
-        // hit_loads_of`, line RG item X7-2h, lead answer L14).
-        report_view.hit_loads = prefetched.hit_loads_of(format_index);
+        // walks`, line RG item X7-2h, lead answer L14).
+        report_view.hit_loads = &prefetched.walks[prefetched.answers.answer_of(format_index)];
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,492-496
         // deltablast's round 1 writes one archive for the whole query batch in
         // `psi_round::search_delta_batch`, not one per query or subject call

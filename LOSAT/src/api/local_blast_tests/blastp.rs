@@ -1325,7 +1325,8 @@ fn deltablasts_round_1_archive_of_subjects_is_checked() {
 /// `-subject` or `-db`; paths under `tests/` are the crate's) that writes the formats `formats`
 /// (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`), each to its
 /// own writer: the call's result, each format's bytes and the error of each format that failed
-/// alone. The records are read as the command line reads them (`-parse_deflines`).
+/// alone. The records are read as the library's call reads them (`api::input::read_search_inputs`,
+/// whose ids under `-parse_deflines` the search keeps: `api::input::set_id_scope`).
 fn search_refusing(
     argv: &[&str],
     formats: &[(&str, bool)],
@@ -1340,23 +1341,35 @@ fn search_refusing(
             false => (*word).to_owned(),
         })
         .collect();
-    let value = |option: &str| {
-        let at = argv.iter().position(|word| word == option)?;
-        Some(PathBuf::from(&argv[at + 1]))
+    let file = |option: &str| match argv.iter().position(|word| word == option) {
+        Some(at) => std::fs::read(&argv[at + 1]).expect(option),
+        None => Vec::new(),
     };
-    let parse_deflines = argv.iter().any(|word| word == "-parse_deflines");
-    let read = |path: &Path, config: ReaderConfig| {
-        reader_records(path, config.with_parse_deflines(parse_deflines))
+    let mut command = try_parse_from(&argv).expect("argv").command;
+    let program = match command {
+        Commands::Blastp(_) => crate::api::Program::Blastp,
+        _ => crate::api::Program::Psiblast,
     };
-    let args = match try_parse_from(&argv).expect("argv").command {
+    let crate::api::InputRecords {
+        query,
+        query_end,
+        subject,
+        id_scope,
+    } = crate::api::input::read_search_inputs(
+        program,
+        &command,
+        None,
+        true,
+        &file("-query"),
+        &file("-subject"),
+    )
+    .expect("records");
+    crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
+    let args = match command {
         Commands::Blastp(args) => args,
         Commands::Psiblast(args) => args.into_blastp_args().expect("psiblast args"),
         _ => unreachable!("blastp's or psiblast's arguments"),
     };
-    let query = read(
-        &value("-query").expect("-query"),
-        ReaderConfig::query("BLASTP", true, true),
-    );
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
     let mut outputs = ReportOutputs {
@@ -1380,20 +1393,12 @@ fn search_refusing(
         hits: None,
         observer: None,
     };
-    let result = match value("-subject") {
-        Some(subject) => run_local_blastp(
+    let result = match argv.iter().any(|word| word == "-subject") {
+        true => run_local_blastp(args, &query, &query_end, &subject, "", "", &mut outputs),
+        false => run_local_database_blastp(
             args,
             &query,
-            &crate::api::QueryEnd::Input,
-            &read(&subject, ReaderConfig::subject("BLASTP", true, true)),
-            "",
-            "",
-            &mut outputs,
-        ),
-        None => run_local_database_blastp(
-            args,
-            &query,
-            &crate::api::QueryEnd::Input,
+            &query_end,
             ApplicationSettings::default(),
             &mut outputs,
         ),

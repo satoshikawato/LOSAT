@@ -18,6 +18,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { E2E_ORIGIN } from './support/origin';
+import { bandBelow, deletes, holdDeletes } from './support/delete-gate';
 import { reload } from './support/navigate';
 import { chooseRun, described, openFiles, openParameters, openSearch, program, storedOutputs, submit, task, waitStatus } from './support/search';
 
@@ -110,12 +111,83 @@ async function typeTaxid(page: Page, id: number | string = TAXID): Promise<void>
 
 const note = (page: Page) => page.getByTestId('counts-note');
 
+/** The line's sentence while the storage looks the typed ID up (true whether a copy is found or not). */
+const LOOKING = 'Looking for saved counts…';
+
+/** One drawn state of the counts line, as recordLine takes it. */
+interface LineState {
+  /** The sentence's words. */
+  readonly text: string;
+  /** Whether a button (Download or Continue) stands before the sentence, shown or keeping its place hidden. */
+  readonly place: boolean;
+  /** Whether the loader stands before the words, inside the sentence's span. */
+  readonly loader: boolean;
+  /** The left edge of the sentence's span, the loader included. */
+  readonly span: number;
+  /**
+   * How far below the line's top edge the sentence's row starts (the flex item that holds the sentence, its links and
+   * "?"). Inside the row the loader can lower the words by a pixel, as it moves them right by its width (`words`).
+   */
+  readonly top: number;
+  /** How far right of the span's left edge the words themselves start (their first line box): the loader's width. */
+  readonly words: number;
+  /** The line's bottom edge, where what follows it starts. */
+  readonly bottom: number;
+}
+
+/**
+ * Records each drawn state of the counts line (globalThis.__line), from now on in the page (page.evaluate) or after each
+ * page load (page.addInitScript). It measures the words themselves (a Range over the sentence's text), as well as the
+ * span that holds the loader, so that a shift of the words by the loader is seen apart from a move of the sentence.
+ */
+function recordLine(): void {
+  const seen: LineState[] = [];
+  (globalThis as unknown as { __line: LineState[] }).__line = seen;
+  const take = (): void => {
+    const line = document.querySelector('[data-testid="counts-line"]');
+    const span = line?.querySelector('[data-testid="counts-note"]');
+    const text = [...(span?.childNodes ?? [])].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent !== '');
+    if (line == null || span == null || text === undefined) return;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const left = span.getBoundingClientRect().left;
+    const lineBox = line.getBoundingClientRect();
+    const state: LineState = {
+      text: span.textContent ?? '',
+      place: line.querySelector(':scope > button') !== null,
+      loader: span.querySelector('[data-testid="losat-loader"]') !== null,
+      span: Math.round(left),
+      top: Math.round((span.parentElement ?? span).getBoundingClientRect().top - lineBox.top),
+      words: Math.round((range.getClientRects()[0]?.left ?? left) - left),
+      bottom: Math.round(lineBox.bottom),
+    };
+    if (JSON.stringify(seen[seen.length - 1]) !== JSON.stringify(state)) seen.push(state);
+  };
+  new MutationObserver(take).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+}
+
+const lineStates = (page: Page): Promise<LineState[]> => page.evaluate(() => (globalThis as unknown as { __line: LineState[] }).__line);
+
+/** Nothing of the line moves across `states`: the sentence's span and the line's bottom keep their places. */
+function expectSteady(states: readonly LineState[]): void {
+  const seen = JSON.stringify(states);
+  expect(new Set(states.map((state) => state.span)).size, seen).toBe(1);
+  expect(new Set(states.map((state) => state.top)).size, seen).toBe(1);
+  expect(new Set(states.map((state) => state.bottom)).size, seen).toBe(1);
+  // The words shift only by the loader before them, for as long as it is there: one offset with it, one without.
+  expect(new Set(states.filter((state) => state.loader).map((state) => state.words)).size, seen).toBeLessThanOrEqual(1);
+  expect(new Set(states.filter((state) => !state.loader).map((state) => state.words)).size, seen).toBeLessThanOrEqual(1);
+}
+
 /**
  * Waits for the page's storage to open (the storage status) and returns where it keeps files ("opfs", or "memory"). The
- * line looks up the saved counts only then: until the look-up answers it reads as if nothing were saved ("Downloads
- * …"), and a Download shows "Opening the saved counts…". A loaded browser can take more than the 5 s of an expect to
- * open its storage after a page load (Firefox at load ~30: up to 5.4 s), so a step that reads the line after a load
- * waits for the storage first, with no limit of its own.
+ * line looks up the saved counts once the session has reached the storage, before the storage status shows: a look-up
+ * that finds nothing answers then, one that finds a copy once the session's check of the storage has ended, which the
+ * status follows (saved-store.ts). Until the look-up answers, the line says "Looking for saved counts…" and offers no
+ * button.
+ * A loaded browser can take more than the 5 s of an expect to open its storage after a page load (Firefox at load
+ * 28-52: the storage status 0.5 to 27 s after the navigation, line WUX, 2026-12-09), so a step that reads the line after
+ * a load waits for the storage first, with no limit of its own.
  */
 async function storageOpened(page: Page): Promise<string | null> {
   return page.getByTestId('storage-status').getAttribute('data-backend');
@@ -157,6 +229,7 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
   await shoot(section, '01-taxid-empty', browserName);
 
   // Typed: the line that downloads, with its in-place sentence; nothing was asked of the site.
+  await storageOpened(page);
   await page.getByTestId(`param-${FLAG}-taxid`).fill('562');
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
   await expect(page.getByTestId('counts-download')).toBeVisible();
@@ -166,6 +239,70 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
   await shoot(section, '02-not-downloaded', browserName);
   expect(site.away).toEqual([]);
   expect(site.ranges).toEqual([]);
+
+  // Typed digit by digit, each digit is an ID that the line looks up. The first digit makes a new line, which has drawn
+  // no answer: it keeps no place, and Download appears once with the answer. Each later digit keeps the place of the
+  // Download that the line drew last, hidden, so the sentence stays where it is (review r1 L5 and r2 N2 of #2023).
+  const field = page.getByTestId(`param-${FLAG}-taxid`);
+  await field.fill('');
+  await expect(page.getByTestId('counts-line')).toHaveCount(0);
+  await page.evaluate(recordLine);
+  await field.pressSequentially('9');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 9 from ftp.ncbi.nlm.nih.gov');
+  await field.pressSequentially('606');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 9606 from ftp.ncbi.nlm.nih.gov');
+  const typed = await lineStates(page);
+  expect(typed[0], JSON.stringify(typed)).toMatchObject({ text: LOOKING, place: false, loader: true });
+  expect(typed[1], JSON.stringify(typed)).toMatchObject({ text: 'Downloads wmasker.obinary for 9 from ftp.ncbi.nlm.nih.gov', place: true, loader: false });
+  expect(typed.slice(1).every((state) => state.place)).toBe(true);
+  expect(typed.slice(2).map((state) => state.text)).toContain(LOOKING);
+  expectSteady(typed.slice(1));
+  // At 390 px an answer's words wrap to two rows and the look-up's take one: the line keeps the height of its last answer
+  // while the next digit is looked up, so that the form below it does not rise and fall at each digit (round 3 of #2023).
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await field.fill('');
+  await expect(page.getByTestId('counts-line')).toHaveCount(0);
+  // IDs that this page has not looked up yet (an ID is looked up once).
+  await field.pressSequentially('1');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 1 from ftp.ncbi.nlm.nih.gov');
+  await page.evaluate(recordLine);
+  await field.pressSequentially('0090');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 10090 from ftp.ncbi.nlm.nih.gov');
+  const narrow = await lineStates(page);
+  expect(narrow.map((state) => state.text)).toContain(LOOKING);
+  expectSteady(narrow);
+  // An answer and the next keystroke in one task, with no frame between them (a fast typist on a busy page): the line
+  // keeps the height of the answer that it drew, which a ResizeObserver, called once a frame, never measured (review r3
+  // L1 of #2023). The page types the "8" of 78 in the callback that sees the answer for 7.
+  await field.fill('');
+  await expect(page.getByTestId('counts-line')).toHaveCount(0);
+  await page.evaluate(recordLine);
+  await page.evaluate((box) => {
+    const answer = 'Downloads wmasker.obinary for 7 from ftp.ncbi.nlm.nih.gov';
+    const typist = new MutationObserver(() => {
+      if (document.querySelector('[data-testid="counts-note"]')?.textContent !== answer) return;
+      typist.disconnect();
+      const input = document.querySelector<HTMLInputElement>(`[data-testid="${box}"]`)!;
+      input.value = '78';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    typist.observe(document, { subtree: true, childList: true, characterData: true });
+  }, `param-${FLAG}-taxid`);
+  await field.pressSequentially('7');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 78 from ftp.ncbi.nlm.nih.gov');
+  const quick = await lineStates(page);
+  const words = quick.map((state) => state.text).filter((text, at, all) => at === 0 || all[at - 1] !== text);
+  expect(words, JSON.stringify(quick)).toEqual([
+    LOOKING,
+    'Downloads wmasker.obinary for 7 from ftp.ncbi.nlm.nih.gov',
+    LOOKING,
+    'Downloads wmasker.obinary for 78 from ftp.ncbi.nlm.nih.gov',
+  ]);
+  expectSteady(quick.slice(quick.findIndex((state) => state.text !== LOOKING)));
+  await page.setViewportSize(wide);
+  await field.fill('562');
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
 
   // The box takes digits only; an ID of 0 is not one.
   await page.getByTestId(`param-${FLAG}-taxid`).fill('5a6x2');
@@ -211,9 +348,15 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   await typeTaxid(page);
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
 
-  // Nothing is asked until Download is pressed; the request is for the file's URL, with no Range.
+  // Nothing is asked until Download is pressed; the request is for the file's URL, with no Range. Pressed with nothing
+  // saved, the ID is looked up again before the request: the line says that it looks for saved counts, never that it
+  // opens them (dev said "Opening the saved counts…"; round 3 of #2023).
+  await page.evaluate(recordLine);
   await page.getByTestId('counts-download').click();
   await expect(note(page)).toHaveText(SAVED);
+  const pressed = (await lineStates(page)).map((state) => state.text);
+  expect(pressed, JSON.stringify(pressed)).toContain(LOOKING);
+  expect(pressed, JSON.stringify(pressed)).not.toContain('Opening the saved counts…');
   expect(site.away).toEqual([URL]);
   expect(site.ranges).toEqual([undefined]);
   await expect(page.getByTestId('counts-delete')).toBeVisible();
@@ -237,7 +380,10 @@ test('Download keeps the counts in this browser; a search reads them; they load 
 
   if (backend !== 'opfs') return; // Nothing lasts without OPFS: the next load downloads again.
 
-  // After a reload the counts are found in the browser: no request, and the search runs.
+  // After a reload the counts are found in the browser: no request, and the search runs. The new line has drawn no
+  // answer, so it keeps no place while it looks the ID up: nothing of it moves when the saved copy shows (review r2 N2 of
+  // #2023).
+  await page.addInitScript(recordLine);
   await reload(page);
   await described(page);
   await storageOpened(page);
@@ -245,6 +391,10 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   await openParameters(page);
   await typeTaxid(page);
   await expect(note(page)).toHaveText(SAVED);
+  const found = await lineStates(page);
+  expect(found.map((state) => state.text)).toEqual([LOOKING, expect.stringMatching(SAVED)]);
+  expect(found.some((state) => state.place)).toBe(false);
+  expectSteady(found);
   await setUpSearch(page);
   await submit(page);
   await waitStatus(page, 1, 'completed');
@@ -314,16 +464,19 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
   await expect(note(page)).toHaveText(partial!);
   expect(site.ranges).toEqual([undefined]);
 
-  // Continue: held, to show the progress; then the rest comes by Range from the saved byte.
+  // Continue: held, to show the progress; then the rest comes by Range from the saved byte. The part is known to be
+  // saved, so the line says that it opens it first.
   const saved = Number(/^Downloaded ([\d.]+)\u00a0kB/.exec(partial!)![1]) * 1000;
   let open!: () => void;
   site.gate = new Promise<void>((resolve) => (open = resolve));
+  await page.evaluate(recordLine);
   await page.getByTestId('counts-continue').click();
   await expect(note(page)).toHaveText(/^Downloading \d+\.\d\u00a0kB of 568\.6\u00a0kB from ftp\.ncbi\.nlm\.nih\.gov…$/);
   await expect(page.getByTestId('counts-cancel')).toBeVisible();
   await shoot(section, '03b-downloading', browserName);
   open();
   await expect(note(page)).toHaveText('Saved in this browser (2026-10-01, 568.6 kB)');
+  expect((await lineStates(page)).map((state) => state.text)).toContain('Opening the saved counts…');
   expect(site.ranges).toHaveLength(2);
   expect(site.ranges[1]).toMatch(/^bytes=\d+-$/);
   expect(Math.abs(Number(site.ranges[1]!.slice(6, -1)) - saved)).toBeLessThan(100);
@@ -336,8 +489,106 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
   await expect(page.getByTestId('run-window-masker')).toHaveAttribute('data-sha256', sha256(COUNTS));
 });
 
-test('Cancel stops the download and keeps what came', async ({ page }) => {
+/** The BroadcastChannel whose message lets the Data worker open the site's storage (holdStorage). */
+const STORAGE_GATE = 'losat-e2e-storage-gate';
+
+/**
+ * Holds the site's storage closed in the Data worker until openStorage: every `getDirectory()` it asks for, the session's
+ * first, waits for a message on STORAGE_GATE. The session takes its lock, which the engine's describe and the reading of
+ * a source wait for (DATA_WORKER_NEEDS), but neither reaches the storage nor starts, and the stores of saved copies stay
+ * unopened: the browser opening the storage is the wait of a loaded Firefox (measured for #2010, line WUX,
+ * 2026-12-09: the lock took at most 16 ms, the first `getDirectory()` up to 2.5 s). The worker is served with that wait in front of it, as private-window.spec.ts serves a
+ * refused storage. Holding the Web Locks instead held the describe of a build with the engine (Web CI's browser-engine
+ * jobs, 2026-12-09): its form never came.
+ */
+async function holdStorage(page: Page): Promise<void> {
+  await page.context().route('**/assets/data-worker-*.js', async (route) => {
+    const response = await route.fetch();
+    const hold =
+      `{ const gate = new Promise((resolve) => { const channel = new BroadcastChannel('${STORAGE_GATE}'); ` +
+      'channel.onmessage = () => { channel.close(); resolve(); }; }); ' +
+      'const open = StorageManager.prototype.getDirectory; ' +
+      "if (typeof open === 'function') " +
+      'StorageManager.prototype.getDirectory = function (...args) { return gate.then(() => open.apply(this, args)); }; }\n';
+    await route.fulfill({ response, body: hold + (await response.text()) });
+  });
+}
+
+async function openStorage(page: Page): Promise<void> {
+  await page.evaluate((name) => {
+    const channel = new BroadcastChannel(name);
+    channel.postMessage('open');
+    channel.close();
+  }, STORAGE_GATE);
+}
+
+/** Records every text that the counts line's sentence has after each page load, read back by notesSeen. */
+async function recordNotes(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (globalThis as unknown as { __countsNotes: string[] }).__countsNotes = seen;
+    new MutationObserver(() => {
+      const text = document.querySelector('[data-testid="counts-note"]')?.textContent ?? undefined;
+      if (text !== undefined && seen[seen.length - 1] !== text) seen.push(text);
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+}
+
+const notesSeen = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (globalThis as unknown as { __countsNotes: string[] }).__countsNotes);
+
+// Review r1 L3 of #2010 (line WUX, 2026-12-09): the line drew a copy that had not been looked up yet as "nothing saved"
+// ("Downloads …" and Download) for as long as the browser took to open its storage after a page load (Firefox on a busy
+// machine, load 28-52: a median of 1.4 s, up to 18 s). Typed before the storage opens, the ID's line says that it looks
+// for saved counts, offers no button, and then shows what is saved, with no wrong sentence in between.
+test('an ID typed before the storage opens: the line looks for saved counts, and never shows a saved copy as missing', async ({ page, browserName }) => {
   const site = await stubSite(page);
+  await openBlastn(page);
+  const backend = await storageOpened(page);
+  const section = page.getByRole('group', { name: 'Filters and Masking' });
+  let saved: string;
+  if (backend === 'opfs') {
+    await cutFirstDownload(page, site, 200_000);
+    await expect(page.getByTestId('counts-continue')).toBeVisible();
+    saved = (await note(page).textContent())!;
+    expect(saved).toMatch(/^Downloaded \d+\.\d kB of 568\.6 kB$/);
+  } else {
+    // Nothing is kept across page loads: the line has nothing to show but the download.
+    saved = 'Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov';
+  }
+
+  await holdStorage(page);
+  await recordNotes(page);
+  await reload(page);
+  await described(page);
+  await program(page, 'blastn');
+  await openParameters(page);
+  await typeTaxid(page);
+  await expect(note(page)).toHaveText(LOOKING);
+  // The storage has not opened: no storage status yet, so the ID was typed before it. The line is new after the page
+  // load and has drawn no answer, so it keeps no button's place (review r2 N2 of #2023): the answer's button appears once.
+  await expect(page.getByTestId('storage-status')).toHaveCount(0);
+  await expect(page.getByTestId('counts-download')).toHaveCount(0);
+  await expect(page.getByTestId('counts-continue')).toHaveCount(0);
+  await expect(page.getByTestId('counts-delete')).toHaveCount(0);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await shoot(section, `05-opening-${width}`, browserName);
+  }
+
+  await openStorage(page);
+  // A found copy waits for the session's check of the storage (saved-store.ts), which a loaded Firefox takes more than
+  // an expect's 5 s to end once the storage opens: the line goes on saying "Looking for saved counts…" until then.
+  await storageOpened(page);
+  await expect(note(page)).toHaveText(saved);
+  await expect(page.getByTestId(backend === 'opfs' ? 'counts-continue' : 'counts-download')).toBeVisible();
+  expect(await notesSeen(page)).toEqual([LOOKING, saved]);
+  expect(site.ranges).toHaveLength(backend === 'opfs' ? 1 : 0);
+});
+
+test('Cancel stops the download and keeps what came; Delete removes it, and nothing opens it meanwhile', async ({ page }) => {
+  const site = await stubSite(page);
+  await holdDeletes(page);
   await openBlastn(page);
   const backend = await storageOpened(page);
   await cutFirstDownload(page, site, 200_000);
@@ -347,11 +598,41 @@ test('Cancel stops the download and keeps what came', async ({ page }) => {
   site.gate = new Promise<void>((resolve) => (open = resolve));
   await page.getByTestId('counts-continue').click();
   await page.getByTestId('counts-cancel').click();
+  // At 390 px the part's line is two rows: Continue, then its sentence with Delete.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(recordLine);
   open();
   await expect(note(page)).toHaveText(/^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/);
   await expect(page.getByTestId('counts-continue')).toBeVisible();
+  // While Delete removes the part, the line says so and offers neither Continue nor Delete: Continue keeps its place,
+  // hidden, and a press of it does nothing. Dev said "Opening the saved counts…" of the part being removed (review r3 L2
+  // of #2023).
+  const asked = site.ranges.length;
+  const line = page.getByTestId('counts-line');
+  const answer = (await line.boundingBox())!.height;
+  await deletes(page, 'hold', '562');
   await page.getByTestId('counts-delete').click();
+  await expect(note(page)).toHaveText('Deleting the saved counts…');
+  await expect(page.getByTestId('counts-delete')).toHaveCount(0);
+  await expect(page.getByTestId('counts-continue')).toBeHidden();
+  await page.getByTestId('counts-continue').dispatchEvent('click');
+  await expect(note(page)).toHaveText('Deleting the saved counts…');
+  // Nothing moves from the part's line to the Delete's: the line keeps its box (review r3 L1 of #2023).
+  const states = await lineStates(page);
+  const deleting = states.findIndex((state) => state.text === 'Deleting the saved counts…');
+  expect(states[deleting - 1]?.text, JSON.stringify(states)).toMatch(/^Downloaded /);
+  expect(states.map((state) => state.text)).not.toContain('Opening the saved counts…');
+  expectSteady(states.slice(deleting - 1));
+  // The kept height holds at the width it was taken at (review r4 L2 of #2023): turned to 1280 px, the line is one row
+  // with no blank band under it; back at 390 px it keeps the part's height.
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await expect.poll(() => bandBelow(line), { message: 'the blank band under the line at 1280 px' }).toBeLessThan(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => Math.abs((await line.boundingBox())!.height - answer)).toBeLessThan(1);
+  await deletes(page, 'release', '562');
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
+  expect(site.ranges).toHaveLength(asked);
+  expect((await lineStates(page)).map((state) => state.text)).not.toContain('Opening the saved counts…');
 });
 
 test('a file that changed on the site (another Last-Modified) is downloaded again from its first byte', async ({ page }) => {
@@ -388,7 +669,17 @@ test('a site with no counts for the ID, and one that fails, are named and leave 
   await page.getByTestId('counts-download').click();
   await expect(page.getByTestId('counts-error')).toHaveText('ftp.ncbi.nlm.nih.gov has no WindowMasker counts for 12345.');
   await expect(page.getByTestId('counts-download')).toBeVisible();
+  // The message belongs to the ID it was for and leaves with it: while the next ID is looked up, the line keeps the box
+  // of its answer (the button's place and the sentence), not the message's row, so nothing moves at that answer
+  // (round 3 of #2023). Measured from the look-up on: the message leaves at the keystroke, with its ID (a browser can
+  // record the line once more before it).
+  await page.evaluate(recordLine);
   await typeTaxid(page, TAXID);
+  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
+  const retyped = await lineStates(page);
+  const looking = retyped.findIndex((state) => state.text === LOOKING);
+  expect(looking, JSON.stringify(retyped)).toBeGreaterThanOrEqual(0);
+  expectSteady(retyped.slice(looking));
   site.status = 500;
   await page.getByTestId('counts-download').click();
   await expect(page.getByTestId('counts-error')).toHaveText('ftp.ncbi.nlm.nih.gov answered HTTP 500: try again in a moment.');

@@ -72,6 +72,7 @@ impl Search {
             query: queries,
             query_end,
             subject: subjects,
+            id_scope,
         } = crate::api::input::read_search_inputs(
             program,
             &command(),
@@ -103,7 +104,10 @@ impl Search {
             hits: None,
             observer: None,
         };
-        let result = match command() {
+        // The ids of the reading, as `api::run::run_local_entry` sets them.
+        let mut command = command();
+        crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
+        let result = match command {
             Commands::Blastn(args) => {
                 run_local_blastn(args, &queries, &query_end, &subjects, &mut outputs)
             }

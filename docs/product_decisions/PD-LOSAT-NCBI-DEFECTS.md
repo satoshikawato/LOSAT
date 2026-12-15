@@ -6699,6 +6699,25 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `-in_pssm` whose PSSM query has iupacaa letters in lower case (version 1.153), and in psiblast's and deltablast's next
   PSSM, or the one they save, where the found query's letters differ over an HSP (item X7-2d, row
   `db.ps15b4.r.msaq.it2.16`).
+  With `-subject` and `-parse_deflines` (line RG-XT item X7-6, Owner: 「Q-X76-15=A」 2026-11-30, decisions XT-X7-6-1 to
+  XT-X7-6-3 of the line's record), a subject record that differs from a query of the run and that NCBI's scope finds as that
+  query (by its own id, weakly, or by the display id of its description line) is no longer refused as a whole:
+  LOSAT writes the found query in the subject's place, as NCBI does, through the same checks and writers as `-db`
+  (the paragraphs above), in BLASTP, psiblast, deltablast, BLASTN and TBLASTX (except `-outfmt 0` to `4` of TBLASTX). BLASTX and
+  TBLASTN write only the formats in which NCBI's output does not change with the find (its bytes there equal those of
+  the same search with distinct ids), where NCBI writes them: every format but `-outfmt` 0 to 4 for a subject found by the display id of its description line, and the organism
+  report and `-outfmt` 8, 9 and 12 for the others. It refuses, with the words it had, these cases (the fragment
+  `PD-LOSAT-NCBI-DEFECTS.d/1991.md` lists the cases of the fix rounds besides), each where NCBI does as follows: BLASTX and TBLASTN where the remap's mapper takes the record
+  and the found query for one sequence (NCBI stops with `CAnnotMapperException`, exit 255, where the search aligns them;
+  LOSAT refuses when it reads the subjects, also where the two never align, no wider than before, decision XT-X7-6-2 (3));
+  BLASTX and TBLASTN in the formats whose Seq-align conversion throws for a found Bioseq of the other molecule (the
+  tables, exit 255; `-outfmt 5`, `15` and `16`, exit 0 without the result; `-outfmt 13` and `14`, exit 255); TBLASTX
+  `-outfmt 1` to `4` where NCBI's merge ends in `CAlnMixSegments`' infinite loop (exit 255, decision XT-X7-6-2 (2));
+  `-outfmt 0` to `4` of TBLASTX, BLASTX and TBLASTN where NCBI writes the found query, until X7-6 PR 2 writes it
+  through RG-KB's X7-3 PR-D writers; `-outfmt 11` of an own or weak find, where NCBI writes the query's Bioseq in the
+  subject's place of the archive, until X7-6 PR 3, after DBID #1936 (decision XT-X7-6-2 (1)); psiblast's next PSSM or
+  the one it saves where the found query's letters differ over an HSP, as with `-db`; and a record that several
+  queries of the run give, for which NCBI's pick of the Bioseq is not determined.
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by versions 1.120, 1.147 and 1.154 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
   `psiblast`, `rpsblast` and `rpstblastn`; more than one format unless each writes the Seq-aligns

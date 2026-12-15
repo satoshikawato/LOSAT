@@ -55,7 +55,7 @@ fn subject_run(
         subject,
         words,
         Some(true),
-        |queries, end, subjects| run(words, queries, end, subjects),
+        |queries, end, subjects, ids| run_with_ids(words, queries, end, subjects, ids),
     );
     crate::store::release(query).unwrap();
     crate::store::release(subject).unwrap();
@@ -88,7 +88,7 @@ fn database_run(words: &[&str], query: &str) -> (Result<(), String>, BTreeMap<u3
         0,
         &words,
         Some(loaders),
-        |queries, end, subjects| {
+        |queries, end, subjects, _| {
             assert!(subjects.is_empty());
             run(&words, queries, end, subjects)
         },

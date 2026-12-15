@@ -14498,10 +14498,7 @@ fn report_call(
     // saved (`psiblast_pssms`), as the rounds write each query's file at once
     // (`psi_round::write_round_pssm`); any other error ends the run before the last query's save.
     let ended_by_load = output_result.as_ref().is_err_and(|error| {
-        prefetched
-            .walks
-            .iter()
-            .any(crate::report::db_subject::HitLoads::run_ended)
+        prefetched.walks.iter().any(|walk| walk.run_ended())
             && error.is::<crate::cli::NativeError>()
     });
     if output_result.is_ok() || ended_by_load {

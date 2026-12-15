@@ -3159,8 +3159,8 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
 // query spells so (`generated_effect`) as the sequence's own, so the call writes them; a weak
 // find and a generated id spelled otherwise (`saccver`) and the pairwise report (the found
 // query's names) show the query apart and stay refused, as BLASTP's letter-reading table does
-// (`check_refuses_an_earlier_batchs_query_beside_outfmt_5`); a superset-only weak id and a find
-// of several queries keep their own refusals.
+// (`check_refuses_an_earlier_batchs_query_beside_outfmt_5`); a weak find that the weak keys
+// alone make (superset-only) and a find of several queries keep their own refusals.
 #[test]
 fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     use crate::blastinput::query_batch::{
@@ -3172,21 +3172,22 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         let mut source = FastaInputSource::from_bytes(fasta, config);
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    // The first batch: queries 0 to 3 (records 0 to 3); the second: query 4 (record 4).
+    // The first batch: queries 0 to 4 (records 0 to 4); the second: query 5 (record 5).
     let first = read(
         b">gb|AY000001.1| one\nACGT\n>gb|AY000002.1| two\nACGT\n>gb|AY000002.2| three\nACGT\n\
-          >gb|AY000003| four\nACGT\n",
+          >gb|AY000003| four\nACGT\n>pir||AB12 five\nACGT\n",
     );
-    let second = read(b">gb|AY000005.1| five\nACGT\n");
+    let second = read(b">gb|AY000006.1| six\nACGT\n");
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
-    scopes.add_batch(&first, &[false; 4], 0).unwrap();
-    scopes.add_batch(&second, &[false], 4).unwrap();
+    scopes.add_batch(&first, &[false; 5], 0).unwrap();
+    scopes.add_batch(&second, &[false], 5).unwrap();
     let queries = [
         (believed("gb|AY000001.1|"), &b"one"[..], 4),
         (believed("gb|AY000002.1|"), &b"two"[..], 4),
         (believed("gb|AY000002.2|"), &b"three"[..], 4),
         (believed("gb|AY000003|"), &b"four"[..], 4),
-        (believed("gb|AY000005.1|"), &b"five"[..], 4),
+        (believed("pir||AB12"), &b"five"[..], 4),
+        (believed("gb|AY000006.1|"), &b"six"[..], 4),
     ];
     let record = records(&queries);
     let blastn = |writers| FoundWriters {
@@ -3203,10 +3204,14 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         minus: false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let make = || index_of_generated_ids(["Query_1", "Query_2", "Query_3", "Query_4", "Query_5"]);
+    let make = || {
+        index_of_generated_ids([
+            "Query_1", "Query_2", "Query_3", "Query_4", "Query_5", "Query_6",
+        ])
+    };
     let checked = |seen: &mut FoundShown, id: &str, writers, generated: bool| {
         let queries = if generated {
-            BatchQueries::Generated(GeneratedQueries::new(&make, None, 4..5))
+            BatchQueries::Generated(GeneratedQueries::new(&make, None, 5..6))
         } else {
             BatchQueries::Shown(&scopes)
         };
@@ -3226,7 +3231,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             seen,
             &db_record(&[(id, "subject", None)]),
             Named::Database(&oid),
-            (4, 1),
+            (5, 1),
             &hsps,
             &queries,
             &run,
@@ -3237,14 +3242,24 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     // The first batch's query by its own id, from the second batch's query: noted and written.
     let mut seen = FoundShown::default();
     assert_eq!(checked(&mut seen, "gb|AY000001.1|", &table, false), Ok(()));
-    assert!(seen.of(4, 1).is_some());
-    // Weakly (`saccver` shows the query's version), superset-only (NCBI's pair rule does not take
-    // `gb|AY000003.1|` for the query `gb|AY000003|`), by several queries, or beside the pairwise
-    // report.
-    for id in ["gb|AY000001|", "gb|AY000003.1|", "gb|AY000002|"] {
+    assert!(seen.of(5, 1).is_some());
+    // Weakly (`saccver` shows the query's version), weakly by the weak keys alone (superset-only:
+    // `pir|AB12|` for the query `pir||AB12`, a `pir` accession that packs, which
+    // `relation::weak_match_holds` does not take), or by several queries.
+    for id in ["gb|AY000001|", "pir|AB12|", "gb|AY000002|"] {
         let weak = checked(&mut FoundShown::default(), id, &table, false).unwrap_err();
         assert!(weak.contains("can match weakly"), "{id}: {weak}");
     }
+    // No find: the weak keys of an id with a version take no query without one
+    // (`relation::weak_keys`: `gb|AY000003.1|` for the query `gb|AY000003|`), so the table writes
+    // the sequence's own.
+    let mut unfound = FoundShown::default();
+    assert_eq!(
+        checked(&mut unfound, "gb|AY000003.1|", &table, false),
+        Ok(())
+    );
+    assert!(unfound.of(5, 1).is_none());
+    // Beside the pairwise report.
     let own = checked(
         &mut FoundShown::default(),
         "gb|AY000001.1|",
@@ -6105,15 +6120,16 @@ mod each_format_alone {
         }
     }
     // REVIEW_CHECKLIST 4 for `shows_one`: `check` of an own id, a weak id that NCBI's pair rule
-    // takes (`gb|AAQ00001|` for `gb|AAQ00001.1|`), a superset-only id (`gb|AAQ00003.1|` for the
-    // query `gb|AAQ00003|`) and one found by several queries (`gb|AAQ00002|`) passes for a set of
-    // formats if and only if it passes for each format of the set alone; a format that writes no
-    // find (the `-subject` archive) fails the own and weak finds alone and in its sets.
+    // takes (`gb|AAQ00001|` for `gb|AAQ00001.1|`), a superset-only id (`pir|AB12|` for the query
+    // `pir||AB12`: a `pir` accession that packs, which `relation::weak_match_holds` does not take)
+    // and one found by several queries (`gb|AAQ00002|`) passes for a set of formats if and only if
+    // it passes for each format of the set alone; a format that writes no find (the `-subject`
+    // archive) fails the own and weak finds alone and in its sets.
     #[test]
     fn an_own_weak_superset_or_several_find_passes_for_a_set_if_and_only_if_for_each_format() {
         use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
         let input = parsed_queries(
-            b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n>gb|AAQ00003| four\nMKV\n",
+            b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n>pir||AB12 four\nMKV\n",
         );
         let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
         scopes.add_batch(&input, &[false; 4], 0).unwrap();
@@ -6121,7 +6137,7 @@ mod each_format_alone {
             (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
             (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
             (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
-            (believed("gb|AAQ00003|"), &b"four"[..], 3),
+            (believed("pir||AB12"), &b"four"[..], 3),
         ];
         let record = records(&queries);
         let hsps = ReportedHsps {
@@ -6158,7 +6174,7 @@ mod each_format_alone {
         let ids = [
             "gb|AAQ00001.1|",
             "gb|AAQ00001|",
-            "gb|AAQ00003.1|",
+            "pir|AB12|",
             "gb|AAQ00002|",
             "gb|AAQ00002.1|",
         ];

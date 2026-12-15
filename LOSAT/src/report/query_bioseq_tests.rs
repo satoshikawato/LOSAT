@@ -3159,7 +3159,8 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
 // query spells so (`generated_effect`) as the sequence's own, so the call writes them; a weak
 // find and a generated id spelled otherwise (`saccver`) and the pairwise report (the found
 // query's names) show the query apart and stay refused, as BLASTP's letter-reading table does
-// (`check_refuses_an_earlier_batchs_query_beside_outfmt_5`).
+// (`check_refuses_an_earlier_batchs_query_beside_outfmt_5`); a superset-only weak id and a find
+// of several queries keep their own refusals.
 #[test]
 fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     use crate::blastinput::query_batch::{
@@ -3171,19 +3172,21 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         let mut source = FastaInputSource::from_bytes(fasta, config);
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    // The first batch: queries 0 to 2 (records 0 to 2); the second: query 3 (record 3).
+    // The first batch: queries 0 to 3 (records 0 to 3); the second: query 4 (record 4).
     let first = read(
-        b">gb|AY000001.1| one\nACGT\n>gb|AY000002.1| two\nACGT\n>gb|AY000003.1| three\nACGT\n",
+        b">gb|AY000001.1| one\nACGT\n>gb|AY000002.1| two\nACGT\n>gb|AY000002.2| three\nACGT\n\
+          >gb|AY000003| four\nACGT\n",
     );
-    let second = read(b">gb|AY000004.1| four\nACGT\n");
+    let second = read(b">gb|AY000005.1| five\nACGT\n");
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
-    scopes.add_batch(&first, &[false; 3], 0).unwrap();
-    scopes.add_batch(&second, &[false], 3).unwrap();
+    scopes.add_batch(&first, &[false; 4], 0).unwrap();
+    scopes.add_batch(&second, &[false], 4).unwrap();
     let queries = [
         (believed("gb|AY000001.1|"), &b"one"[..], 4),
         (believed("gb|AY000002.1|"), &b"two"[..], 4),
-        (believed("gb|AY000003.1|"), &b"three"[..], 4),
-        (believed("gb|AY000004.1|"), &b"four"[..], 4),
+        (believed("gb|AY000002.2|"), &b"three"[..], 4),
+        (believed("gb|AY000003|"), &b"four"[..], 4),
+        (believed("gb|AY000005.1|"), &b"five"[..], 4),
     ];
     let record = records(&queries);
     let blastn = |writers| FoundWriters {
@@ -3200,10 +3203,10 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         minus: false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let make = || index_of_generated_ids(["Query_1", "Query_2", "Query_3", "Query_4"]);
+    let make = || index_of_generated_ids(["Query_1", "Query_2", "Query_3", "Query_4", "Query_5"]);
     let checked = |seen: &mut FoundShown, id: &str, writers, generated: bool| {
         let queries = if generated {
-            BatchQueries::Generated(GeneratedQueries::new(&make, None, 3..4))
+            BatchQueries::Generated(GeneratedQueries::new(&make, None, 4..5))
         } else {
             BatchQueries::Shown(&scopes)
         };
@@ -3223,7 +3226,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             seen,
             &db_record(&[(id, "subject", None)]),
             Named::Database(&oid),
-            (3, 1),
+            (4, 1),
             &hsps,
             &queries,
             &run,
@@ -3234,10 +3237,14 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     // The first batch's query by its own id, from the second batch's query: noted and written.
     let mut seen = FoundShown::default();
     assert_eq!(checked(&mut seen, "gb|AY000001.1|", &table, false), Ok(()));
-    assert!(seen.of(3, 1).is_some());
-    // Weakly (`saccver` shows the query's version), or beside the pairwise report.
-    let weak = checked(&mut FoundShown::default(), "gb|AY000001|", &table, false).unwrap_err();
-    assert!(weak.contains("can match weakly"), "{weak}");
+    assert!(seen.of(4, 1).is_some());
+    // Weakly (`saccver` shows the query's version), superset-only (NCBI's pair rule does not take
+    // `gb|AY000003.1|` for the query `gb|AY000003|`), by several queries, or beside the pairwise
+    // report.
+    for id in ["gb|AY000001|", "gb|AY000003.1|", "gb|AY000002|"] {
+        let weak = checked(&mut FoundShown::default(), id, &table, false).unwrap_err();
+        assert!(weak.contains("can match weakly"), "{id}: {weak}");
+    }
     let own = checked(
         &mut FoundShown::default(),
         "gb|AY000001.1|",

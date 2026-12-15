@@ -23,7 +23,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use losat::api::{read_inputs, run_collect, validate, Inputs, Outcome, Program};
+use losat::api::{read_inputs, run, run_collect, validate, Inputs, Outcome, Program};
 use losat::web_adapter::{psiblast_search_cuts, try_parse_cli, Commands};
 
 mod reach_support;
@@ -53,6 +53,71 @@ const CUT_OPTIONS: [&[&str]; 3] = [&[], &["-num_iterations", "3"], &["-line_leng
 const CUT_LISTS: [&[i32]; 4] = [&[6, 11], &[11, 6], &[6, 11, 18], &[0, 11]];
 /// The calls of `child_reach`: a call where the rule holds and one where it does not.
 const REACH_CALLS: [(&str, &str); 2] = [("joined", "1"), ("rounds", "3")];
+
+/// The cases of the rounds after the first (`child_rounds`): where the archive's own run may or
+/// may not differ from the shared search, and where it fails on its own.
+struct Rounds {
+    name: &'static str,
+    /// The database (`Some`) or the subject file (`None`, with `subject`).
+    database: Option<&'static str>,
+    subject: Option<&'static str>,
+    query: &'static str,
+    options: &'static [&'static str],
+    formats: &'static [&'static str],
+    /// The call ends with the archive's error (`-subject`'s second round).
+    fails: bool,
+}
+
+/// F1 (`tests/db_search/ids/pweak_r_v5`, `-max_target_seqs 1`): the sequence at OID 6 falls beyond
+/// the cut, and the PSSM reads it by its own id with the prefetch and as a weak match of OID 7's
+/// without it (NCBI's outfmt 6 prefetches by default, its archive does not), so the archive's own
+/// run may differ from the shared search at round 1's boundary. And E6's `-subject` search at three rounds, whose archive fails in round 2.
+const ROUNDS: [Rounds; 4] = [
+    Rounds {
+        name: "f1_6_11",
+        database: Some("tests/db_search/ids/pweak_r_v5"),
+        subject: None,
+        query: "tests/db_search/ids/pweak_r_q3.faa",
+        options: &["-num_iterations", "2", "-max_target_seqs", "1"],
+        formats: &["6", "11"],
+        fails: false,
+    },
+    Rounds {
+        name: "f1_7_11",
+        database: Some("tests/db_search/ids/pweak_r_v5"),
+        subject: None,
+        query: "tests/db_search/ids/pweak_r_q3.faa",
+        options: &["-num_iterations", "2", "-max_target_seqs", "1"],
+        formats: &["7", "11"],
+        fails: false,
+    },
+    Rounds {
+        name: "f1_6_11_it3",
+        database: Some("tests/db_search/ids/pweak_r_v5"),
+        subject: None,
+        query: "tests/db_search/ids/pweak_r_q3.faa",
+        options: &["-num_iterations", "3", "-max_target_seqs", "1"],
+        formats: &["6", "11"],
+        fails: false,
+    },
+    Rounds {
+        name: "subject3",
+        database: None,
+        subject: Some("tests/fasta/PajaWSV.faa"),
+        query: "tests/fasta/psiblast/tk.faa",
+        options: &["-num_iterations", "3"],
+        formats: &["0", "6", "7", "11"],
+        fails: true,
+    },
+];
+
+/// The environments `child_rounds` runs in: the reader's prefetch limit that the frozen rows of F1
+/// set (`db.id.wkb.ps.r.i2.m1.pf0.6` and `.pf1000.6`; with it unset LOSAT refuses F1, as it cannot
+/// order NCBI's loads): one-by-one reads, and the prefetch of every report.
+const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 2] = [
+    ("pf0", &[("PRE_FETCH_SEQS_LIMIT", "0")]),
+    ("pf1000", &[("PRE_FETCH_SEQS_LIMIT", "1000")]),
+];
 
 /// The query of `QUERY` with a hyphen and a digit in its sequence: posts of the reader that the
 /// first format of a search writes once and the archive keeps of its queries.
@@ -137,7 +202,15 @@ impl Child {
         let dir = unique_dir(&format!("psiarch_join_{label}"));
         let mut command = Command::new(std::env::current_exe().expect("test binary"));
         for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("LOSAT_") || name == CHILD || name == REACH_CALL {
+            let text = name.to_string_lossy();
+            // The variables that change what the reader prefetches or how it batches
+            // (`tests/library_api.rs` skips on them too): each case sets what it needs.
+            if text.starts_with("LOSAT_")
+                || text.starts_with("NCBI")
+                || matches!(&*text, "PRE_FETCH_SEQS_LIMIT" | "BATCH_SIZE" | "BLASTDB")
+                || name == CHILD
+                || name == REACH_CALL
+            {
                 command.env_remove(name);
             }
         }
@@ -222,6 +295,73 @@ fn child_outcomes() {
     write("done", b"");
 }
 
+/// One call of `ROUNDS`: the reports (`<name>-report<i>`; of a call that fails, what the writers
+/// hold), the diagnostics, the error text (`<name>-error`, empty without one) and, of a call that
+/// succeeds, the rest of the outcome (`<name>-rest`).
+fn rounds_call(dir: &Path, case: &Rounds) {
+    let write = |name: &str, bytes: &[u8]| {
+        std::fs::write(dir.join(format!("{}-{name}", case.name)), bytes).expect(name)
+    };
+    let search = validate(Program::Psiblast, case.options).unwrap();
+    let subject = case
+        .subject
+        .map(|path| std::fs::read(path).unwrap())
+        .unwrap_or_default();
+    let (records, subjects) =
+        read_inputs(&search, &std::fs::read(case.query).unwrap(), &subject).unwrap();
+    let inputs = match case.database {
+        Some(database) => Inputs::database(&records, database).named(case.query, "ignored"),
+        None => Inputs::new(&records, &subjects).named(case.query, case.subject.unwrap()),
+    };
+    if case.fails {
+        let mut writers: Vec<Vec<u8>> = case.formats.iter().map(|_| Vec::new()).collect();
+        let mut diagnostics = Vec::new();
+        let result = {
+            let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = case
+                .formats
+                .iter()
+                .copied()
+                .zip(writers.iter_mut())
+                .map(|(outfmt, writer)| (outfmt, writer as &mut (dyn std::io::Write + Send)))
+                .collect();
+            run(&search, inputs, &mut reports, &mut diagnostics)
+        };
+        let error = result.expect_err("the archive's round 2 fails");
+        write("error", error.to_string().as_bytes());
+        for (index, bytes) in writers.iter().enumerate() {
+            write(&format!("report{index}"), bytes);
+        }
+        write("diagnostics", &diagnostics);
+    } else {
+        let outcome = run_collect(&search, inputs, case.formats)
+            .unwrap_or_else(|error| panic!("{}: {error}", case.name));
+        assert_eq!(outcome.reports.len(), case.formats.len());
+        for (index, report) in outcome.reports.iter().enumerate() {
+            write(&format!("report{index}"), &report.bytes);
+        }
+        write("diagnostics", &outcome.diagnostics);
+        write("error", b"");
+        let rest = format!(
+            "{:?}\n{:?}\n{:?}\n",
+            outcome.hsps, outcome.rounds, outcome.query_stats
+        );
+        write("rest", rest.as_bytes());
+    }
+}
+
+/// The calls of `ROUNDS` in one child process (`CHILD` holds the directory to write to); without
+/// `CHILD` it does nothing.
+#[test]
+fn child_rounds() {
+    let Some(dir) = std::env::var_os(CHILD) else {
+        return;
+    };
+    for case in &ROUNDS {
+        rounds_call(Path::new(&dir), case);
+    }
+    std::fs::write(Path::new(&dir).join("done"), b"").expect("done");
+}
+
 /// The call of `REACH_CALL` (one of `REACH_CALLS`: outfmt 6 and the archive at its rounds), then
 /// the sides that the conditional switches took, into `LOSAT_X_REACH`'s directory
 /// (`losat::write_reach_report`, as the command line writes them at its end); without `CHILD` and
@@ -231,6 +371,12 @@ fn child_reach() {
     let (Some(dir), Some(call)) = (std::env::var_os(CHILD), std::env::var_os(REACH_CALL)) else {
         return;
     };
+    if let Some(case) = ROUNDS.iter().find(|case| *case.name == *call) {
+        rounds_call(Path::new(&dir), case);
+        losat::write_reach_report();
+        std::fs::write(Path::new(&dir).join("done"), b"").expect("done");
+        return;
+    }
     let (_, iterations) = REACH_CALLS
         .into_iter()
         .find(|(name, _)| *name == call)
@@ -339,8 +485,18 @@ fn the_join_runs_where_the_rule_holds() {
         // boundary), so the archive also runs alone after round 1: both sides are reached; the
         // check's step flips this to (true, false).
         ("rounds", None, (true, true)),
+        // F1: the archive's own run differs from the shared search, so it runs alone after it.
+        // Step 1's stub makes every boundary "may differ", so the calls of step 2's forms 1-5 are
+        // also (true, true) here; step 2 makes them read (true, false) and F1 stays (true, true).
+        ("f1_6_11", None, (true, true)),
+        ("f1_7_11", None, (true, true)),
+        // `-subject`: the archive shares round 1 and fails alone (the stub also stops it at the
+        // boundary); step 2 makes this (true, false), as failing alone is no divergence.
+        ("subject3", None, (true, true)),
         ("joined", Some("0"), (false, false)),
         ("rounds", Some("0"), (false, false)),
+        ("f1_6_11", Some("0"), (false, false)),
+        ("subject3", Some("0"), (false, false)),
     ] {
         let reach = Reach::new(&format!("psiarch-{call}"));
         Child::run(
@@ -354,5 +510,53 @@ fn the_join_runs_where_the_rule_holds() {
             sides,
             "{call}, LOSAT_X_PSIARCH={switch:?}"
         );
+    }
+}
+
+// The archive of a search of rounds shares the search of the format before it and writes the bytes
+// of its own run (Q-PSIARCH-ROUNDS=A): every report, the diagnostics, the hit records, the rounds
+// and the statistics are those of `LOSAT_X_PSIARCH=0`, where the archive's own run may differ from
+// the shared search (F1: the PSSM reads a sequence beyond the cut by its own id with the prefetch
+// of outfmt 6, and as a weak match of another without it) and where it fails on its own (E6's `-subject` search: the call's error is the archive's, after the other
+// formats are whole).
+#[test]
+fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
+    for (label, vars) in ROUNDS_ENVS {
+        let joined = Child::run(&format!("rounds_{label}"), "child_rounds", None, vars);
+        let own = Child::run(
+            &format!("rounds_{label}_own"),
+            "child_rounds",
+            Some("0"),
+            vars,
+        );
+        for case in &ROUNDS {
+            let context = format!("{}, {label}", case.name);
+            for (index, outfmt) in case.formats.iter().enumerate() {
+                let name = format!("{}-report{index}", case.name);
+                assert!(
+                    joined.file(&name) == own.file(&name),
+                    "{context}: -outfmt {outfmt}"
+                );
+                assert!(
+                    !joined.file(&name).is_empty(),
+                    "{context}: -outfmt {outfmt}"
+                );
+            }
+            for part in ["diagnostics", "error"] {
+                let name = format!("{}-{part}", case.name);
+                assert_eq!(joined.text(&name), own.text(&name), "{context}: {part}");
+            }
+            if case.fails {
+                // The archive's own error, after the other formats' bytes (in today's order).
+                let error = joined.text(&format!("{}-error", case.name));
+                assert!(error.contains("Empty reference for"), "{context}: {error}");
+            } else {
+                let name = format!("{}-rest", case.name);
+                assert!(
+                    joined.file(&name) == own.file(&name),
+                    "{context}: hit records, rounds and statistics"
+                );
+            }
+        }
     }
 }

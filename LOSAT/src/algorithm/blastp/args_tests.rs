@@ -823,3 +823,31 @@ fn the_archive_joins_without_pssm_files_or_patterns() {
         }
     }
 }
+
+// A joined archive fails alone (`FormatRefusal::FailsAlone`, `api::archive_rerun`) where the
+// search runs rounds after the first, and keeps failing the call at one round
+// (`BlastpArgs::archive_has_rounds`).
+#[test]
+fn the_archive_has_rounds_where_the_search_runs_more_than_one() {
+    fn has_rounds(extra: &[&str]) -> bool {
+        let mut argv = vec!["losat", "psiblast", "-query", "q.faa", "-db", "d"];
+        argv.extend_from_slice(extra);
+        match crate::cli::try_parse_from(argv).unwrap().command {
+            crate::cli::Commands::Psiblast(args) => {
+                args.into_blastp_args().unwrap().archive_has_rounds()
+            }
+            command => panic!("not psiblast: {command:?}"),
+        }
+    }
+    assert!(!has_rounds(&[]));
+    assert!(!has_rounds(&["-num_iterations", "1"]));
+    assert!(has_rounds(&["-num_iterations", "2"]));
+    assert!(has_rounds(&[
+        "-num_iterations",
+        "3",
+        "-max_target_seqs",
+        "2"
+    ]));
+    // Until convergence.
+    assert!(has_rounds(&["-num_iterations", "0"]));
+}

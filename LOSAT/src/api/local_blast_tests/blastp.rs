@@ -1523,9 +1523,16 @@ fn a_query_anchored_format_that_refuses_a_querys_own_section_alone_leaves_the_ot
             &options,
         ]
         .concat();
+        // psiblast's organism report keeps the uncut hit lists, which its other formats cut
+        // after the round's PSSM, so the library searches it apart (`api::run::search_groups`)
+        // and one search of the engine never holds it with them.
+        let organism_report: &[(&str, bool)] = match program {
+            "blastp" => &[("18", false)],
+            _ => &[],
+        };
         assert_formats_as_alone(
             &database,
-            &[("6", false), ("2", true), ("0", false), ("18", false)],
+            &[&[("6", false), ("2", true), ("0", false)], organism_report].concat(),
         );
     }
 }

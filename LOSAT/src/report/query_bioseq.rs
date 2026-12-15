@@ -999,8 +999,10 @@ pub(crate) const XML_EFFECT: &str = "takes that query for it in BLAST XML, XML2 
 
 /// What NCBI does with a sequence that the run's scope of outfmt 5 finds by the generated id of
 /// an earlier batch's query, in a report of one call beside outfmt 5 whose own command line keeps
-/// the scope of one batch (`FoundWriters::span_of`): LOSAT's call does not write that report's
-/// bytes yet (line RG item X7-2h, lead answer L17), so it refuses the find there.
+/// the scope of one batch (`FoundWriters::span_of`) and shows the sequence itself: where that
+/// report writes the found query apart from it (`FoundWriters::generated_effect` of the reports
+/// that keep one batch's scope, lead answer L18), LOSAT's call does not write that report's bytes
+/// yet (line RG item X7-2h, lead answer L17), so it refuses the find there.
 pub(crate) const EARLIER_BATCH_EFFECT: &str = "keeps the scope of outfmt 5 for the run, where it \
      is the id of an earlier batch's query, but shows the sequence itself in the other formats, \
      whose scope holds one batch";
@@ -1235,6 +1237,11 @@ impl FoundWriters<'_> {
     /// (`tabular_ids`), GIs (`sgi`, `sallgi`) and taxid as they compare with the subject's;
     /// `nident` counts as read and TBLASTN's and TBLASTX's frames as on the minus strand (the
     /// call's HSPs are not asked). `None` where every report writes the same bytes for both.
+    /// Also asked by `check` (line RG item X7-2h, lead answer L18) of the reports beside outfmt 5
+    /// that keep one batch's scope (`batch_view`), for a sequence that the run's scope finds by
+    /// its own or a weak id as an earlier batch's query: `held` is that query's noted record
+    /// (`FoundShown::of`), which LOSAT writes where those reports show the sequence's own, and
+    /// `found` is `FoundMatch::default()` (LOSAT compares no letters for such a find).
     pub(crate) fn held_effect(
         &self,
         (subject, held): (&ParsedSubject, &ParsedSubject),
@@ -1317,6 +1324,16 @@ impl<'s> FoundWriters<'s> {
     /// batch's query (`check`).
     fn keeps_batch_scope(&self) -> bool {
         (0..self.writers.len()).any(|format| {
+            self.span_of(format, false) == crate::blastinput::query_batch::QueryScopeSpan::Batch
+        })
+    }
+
+    /// The reports of `self` that keep the scope of one batch ([`Self::keeps_batch_scope`]'s),
+    /// whose per-writer predicates tell where they show a find of an earlier batch's query apart
+    /// from the sequence itself (`check`, line RG item X7-2h, lead answer L18): a copy made on the
+    /// cold path only ([`Self::view`]).
+    fn batch_view(&self) -> FoundWriters<'s> {
+        self.view(|format| {
             self.span_of(format, false) == crate::blastinput::query_batch::QueryScopeSpan::Batch
         })
     }
@@ -2159,12 +2176,6 @@ pub(crate) fn check(
             if !note_generated_find(seen, subject, (query, ordinal), generated) {
                 return Ok(());
             }
-            // Beside outfmt 5, a report whose scope holds one batch does not find an earlier
-            // batch's query (line RG item X7-2h, lead answer L17: refused until the call writes
-            // each format's own finds).
-            if earlier_batch(named, run, || generated.earlier_batch(subject)) {
-                return Err(named.generated_refusal(subject, program, EARLIER_BATCH_EFFECT));
-            }
             let Some(writers) = run.writers else {
                 debug_assert!(
                     false,
@@ -2172,6 +2183,32 @@ pub(crate) fn check(
                 );
                 return Err(named.generated_refusal(subject, program, "takes that query for it"));
             };
+            // How the found query's record compares with the sequence over the HSPs: asked once,
+            // where a report reads it.
+            let compared = std::cell::OnceCell::new();
+            let found = || {
+                *compared.get_or_init(|| {
+                    let need_letters = writers.needs_found_letters(hsps.num_ident);
+                    (run.found)(subject, ordinal, &(hsps.ranges)(), need_letters)
+                })
+            };
+            // Beside outfmt 5, a report whose scope holds one batch does not find an earlier
+            // batch's query: refused where such a report shows the found query apart from the
+            // sequence itself (line RG item X7-2h, lead answers L17 and L18: until the call
+            // writes each format's own finds).
+            if earlier_batch(
+                named,
+                run,
+                || generated.earlier_batch(subject),
+                |batch| {
+                    let shows = (run.taxdb, generated.spells(subject), hsps.minus);
+                    batch
+                        .generated_effect(subject, hsps.num_ident, shows, &found)
+                        .is_some()
+                },
+            ) {
+                return Err(named.generated_refusal(subject, program, EARLIER_BATCH_EFFECT));
+            }
             let load_effect = (run.loads_found
                 && run.load_texts
                 && subject.first_source_taxid().is_some())
@@ -2196,17 +2233,11 @@ pub(crate) fn check(
                     Err(AfterRoundReport(named.generated_refusal(subject, program, effect)).into())
                 };
             }
-            let need_letters = writers.needs_found_letters(hsps.num_ident);
-            let found = std::cell::OnceCell::new();
             let effect = writers.generated_effect(
                 subject,
                 hsps.num_ident,
                 (run.taxdb, generated.spells(subject), hsps.minus),
-                &|| {
-                    *found.get_or_init(|| {
-                        (run.found)(subject, ordinal, &(hsps.ranges)(), need_letters)
-                    })
-                },
+                &found,
             );
             let search_effect = writers.search_reads.effect();
             let report_effect = effect
@@ -2226,13 +2257,11 @@ pub(crate) fn check(
     let keys = subject.reported_keys();
     let finds = scopes.of_query(query);
     // Beside outfmt 5, a report whose scope holds one batch does not find an earlier batch's
-    // query (line RG item X7-2h, lead answer L17: refused until the call writes each format's
-    // own finds).
-    let earlier = |found: crate::seqid::relation::Found| {
-        earlier_batch(named, run, || match found {
-            crate::seqid::relation::Found::Query { item, .. } => scopes.earlier_batch(query, item),
-            _ => false,
-        })
+    // query (line RG item X7-2h, lead answers L17 and L18: refused where such a report shows the
+    // found query apart from the sequence itself, until the call writes each format's own finds).
+    let of_earlier = |found: crate::seqid::relation::Found| match found {
+        crate::seqid::relation::Found::Query { item, .. } => scopes.earlier_batch(query, item),
+        _ => false,
     };
     // One lookup of the scope per reported sequence: the note and the refusal read the same find
     // (`common::database::refuse_id_of_a_query`).
@@ -2246,7 +2275,15 @@ pub(crate) fn check(
             .display_found(keys)
             .filter(|_| run.writers.is_some_and(FoundWriters::describes_found));
         if let Some(display) = display {
-            if let (true, Named::Database(oid)) = (earlier(display), named) {
+            // The pairwise and query-anchored reports, which keep one batch's scope, write the
+            // title that the line finds (`FoundWriters::describes_found`).
+            let earlier = earlier_batch(
+                named,
+                run,
+                || of_earlier(display),
+                FoundWriters::describes_found,
+            );
+            if let (true, Named::Database(oid)) = (earlier, named) {
                 return crate::algorithm::common::database::refuse_display_id_of_a_query(
                     subject,
                     oid(),
@@ -2272,8 +2309,12 @@ pub(crate) fn check(
         }
         return Ok(());
     };
+    // The refusal of an earlier batch's query compares the noted Bioseq with the sequence's own
+    // record in the reports that keep one batch's scope (`FoundWriters::held_effect`; the found
+    // query's letters and length count as apart, as LOSAT compares none for such a find). A
+    // pair noted before that refusal is one that the call's outfmt 5 alone notes too
+    // (`per_format`).
     if run.shows
-        && !earlier(found)
         && !matches!(found, crate::seqid::relation::Found::Several { .. })
         && (!run.loads_found || subject.scope_utf8_read().is_none())
         && seen
@@ -2287,6 +2328,22 @@ pub(crate) fn check(
                 run.protein,
             )
             .is_ok()
+        && !earlier_batch(
+            named,
+            run,
+            || of_earlier(found),
+            |batch| {
+                seen.of(query, ordinal).is_none_or(|bioseq| {
+                    batch
+                        .held_effect(
+                            (subject, &bioseq.record),
+                            (run.protein, run.taxdb),
+                            FoundMatch::default(),
+                        )
+                        .is_some()
+                })
+            },
+        )
     {
         return Ok(());
     }
@@ -2304,16 +2361,20 @@ pub(crate) fn check(
 /// Whether `check` refuses a find of an earlier batch's query (`of_earlier`, asked only then)
 /// for a database sequence (`named`) in the reports `run.writers`: where one of them keeps the
 /// scope of one batch (`FoundWriters::span_of`), which does not hold that query, while the
-/// call's scope is the run's for its outfmt 5 (line RG item X7-2h, lead answer L17). A
-/// `-subject` record's scope is the run's in every format.
+/// call's scope is the run's for its outfmt 5 (line RG item X7-2h, lead answer L17), and those
+/// reports (`FoundWriters::batch_view`) show the find apart from the sequence itself (`apart`,
+/// asked last: the per-writer predicate of the find's kind; lead answer L18). A `-subject`
+/// record's scope is the run's in every format.
 fn earlier_batch(
     named: Named<'_>,
     run: &SeenRun<'_, '_>,
     of_earlier: impl FnOnce() -> bool,
+    apart: impl FnOnce(&FoundWriters<'_>) -> bool,
 ) -> bool {
     matches!(named, Named::Database(_))
-        && run.writers.is_some_and(FoundWriters::keeps_batch_scope)
-        && of_earlier()
+        && run.writers.is_some_and(|writers| {
+            writers.keeps_batch_scope() && of_earlier() && apart(&writers.batch_view())
+        })
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513

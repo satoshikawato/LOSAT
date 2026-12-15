@@ -3152,6 +3152,114 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
     );
 }
 
+// Line RG item X7-2h (lead answer L18): the refusal of an earlier batch's query beside outfmt 5
+// holds only where a report that keeps one batch's scope (`FoundWriters::batch_view`) shows the
+// find apart from the sequence itself. BLASTN's default table (outfmt 6) reads no letters: it
+// writes an own-id find (`held_effect` of the noted query) and a generated id that the found
+// query spells so (`generated_effect`) as the sequence's own, so the call writes them; a weak
+// find and a generated id spelled otherwise (`saccver`) and the pairwise report (the found
+// query's names) show the query apart and stay refused, as BLASTP's letter-reading table does
+// (`check_refuses_an_earlier_batchs_query_beside_outfmt_5`).
+#[test]
+fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
+    use crate::blastinput::query_batch::{
+        index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
+    };
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    // The first batch: queries 0 to 2 (records 0 to 2); the second: query 3 (record 3).
+    let first = read(
+        b">gb|AY000001.1| one\nACGT\n>gb|AY000002.1| two\nACGT\n>gb|AY000003.1| three\nACGT\n",
+    );
+    let second = read(b">gb|AY000004.1| four\nACGT\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
+    scopes.add_batch(&first, &[false; 3], 0).unwrap();
+    scopes.add_batch(&second, &[false], 3).unwrap();
+    let queries = [
+        (believed("gb|AY000001.1|"), &b"one"[..], 4),
+        (believed("gb|AY000002.1|"), &b"two"[..], 4),
+        (believed("gb|AY000003.1|"), &b"three"[..], 4),
+        (believed("gb|AY000004.1|"), &b"four"[..], 4),
+    ];
+    let record = records(&queries);
+    let blastn = |writers| FoundWriters {
+        program: crate::blastinput::app::Program::Blastn,
+        writers,
+        search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
+    };
+    let table = blastn(vec![FoundWriter::Xml, FoundWriter::Table(None)]);
+    let pairwise = blastn(vec![FoundWriter::Xml, FoundWriter::Pairwise]);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(5);
+    let make = || index_of_generated_ids(["Query_1", "Query_2", "Query_3", "Query_4"]);
+    let checked = |seen: &mut FoundShown, id: &str, writers, generated: bool| {
+        let queries = if generated {
+            BatchQueries::Generated(GeneratedQueries::new(&make, None, 3..4))
+        } else {
+            BatchQueries::Shown(&scopes)
+        };
+        let run = SeenRun {
+            shows: true,
+            known: 0..usize::MAX,
+            record: &record,
+            skipped: &no_skipped,
+            protein: false,
+            writers: Some(writers),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: NOT_COMPARED,
+        };
+        check(
+            seen,
+            &db_record(&[(id, "subject", None)]),
+            Named::Database(&oid),
+            (3, 1),
+            &hsps,
+            &queries,
+            &run,
+            "BLASTN",
+        )
+        .map_err(|refusal| refusal.to_string())
+    };
+    // The first batch's query by its own id, from the second batch's query: noted and written.
+    let mut seen = FoundShown::default();
+    assert_eq!(checked(&mut seen, "gb|AY000001.1|", &table, false), Ok(()));
+    assert!(seen.of(3, 1).is_some());
+    // Weakly (`saccver` shows the query's version), or beside the pairwise report.
+    let weak = checked(&mut FoundShown::default(), "gb|AY000001|", &table, false).unwrap_err();
+    assert!(weak.contains("can match weakly"), "{weak}");
+    let own = checked(
+        &mut FoundShown::default(),
+        "gb|AY000001.1|",
+        &pairwise,
+        false,
+    )
+    .unwrap_err();
+    assert!(own.contains("in the query batch that reports it"), "{own}");
+    // A generated id of the first batch's query: spelled as the found query's id or not.
+    let spelled = checked(&mut FoundShown::default(), "lcl|Query_1", &table, true);
+    assert!(
+        !spelled
+            .as_ref()
+            .is_err_and(|refusal| refusal.contains(EARLIER_BATCH_EFFECT)),
+        "{spelled:?}"
+    );
+    for (id, writers) in [("lcl|query_1", &table), ("lcl|Query_1", &pairwise)] {
+        let refusal = checked(&mut FoundShown::default(), id, writers, true).unwrap_err();
+        assert!(refusal.contains(EARLIER_BATCH_EFFECT), "{id}: {refusal}");
+    }
+}
+
 #[test]
 fn reads_aligned_rows_names_the_reports_that_read_the_aligned_strings() {
     use crate::blastinput::app::Program;

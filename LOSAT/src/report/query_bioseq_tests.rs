@@ -3160,7 +3160,9 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
 // find and a generated id spelled otherwise (`saccver`) and the pairwise report (the found
 // query's names) show the query apart and stay refused, as BLASTP's letter-reading table does
 // (`check_refuses_an_earlier_batchs_query_beside_outfmt_5`); a weak find that the weak keys
-// alone make (superset-only) and a find of several queries keep their own refusals.
+// alone make (superset-only) and a find of several queries keep their own refusals. A find by
+// the display id alone is refused beside the pairwise report, whose description line writes the
+// found query's title (`FoundWriters::describes_found`), and not beside the table.
 #[test]
 fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     use crate::blastinput::query_batch::{
@@ -3172,22 +3174,23 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         let mut source = FastaInputSource::from_bytes(fasta, config);
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    // The first batch: queries 0 to 4 (records 0 to 4); the second: query 5 (record 5).
+    // The first batch: queries 0 to 5 (records 0 to 5); the second: query 6 (record 6).
     let first = read(
         b">gb|AY000001.1| one\nACGT\n>gb|AY000002.1| two\nACGT\n>gb|AY000002.2| three\nACGT\n\
-          >gb|AY000003| four\nACGT\n>pir||AB12 five\nACGT\n",
+          >gb|AY000003| four\nACGT\n>pir||AB12 five\nACGT\n>lcl|qd1 six\nACGT\n",
     );
-    let second = read(b">gb|AY000006.1| six\nACGT\n");
+    let second = read(b">gb|AY000007.1| seven\nACGT\n");
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
-    scopes.add_batch(&first, &[false; 5], 0).unwrap();
-    scopes.add_batch(&second, &[false], 5).unwrap();
+    scopes.add_batch(&first, &[false; 6], 0).unwrap();
+    scopes.add_batch(&second, &[false], 6).unwrap();
     let queries = [
         (believed("gb|AY000001.1|"), &b"one"[..], 4),
         (believed("gb|AY000002.1|"), &b"two"[..], 4),
         (believed("gb|AY000002.2|"), &b"three"[..], 4),
         (believed("gb|AY000003|"), &b"four"[..], 4),
         (believed("pir||AB12"), &b"five"[..], 4),
-        (believed("gb|AY000006.1|"), &b"six"[..], 4),
+        (believed("lcl|qd1"), &b"six"[..], 4),
+        (believed("gb|AY000007.1|"), &b"seven"[..], 4),
     ];
     let record = records(&queries);
     let blastn = |writers| FoundWriters {
@@ -3206,12 +3209,12 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let make = || {
         index_of_generated_ids([
-            "Query_1", "Query_2", "Query_3", "Query_4", "Query_5", "Query_6",
+            "Query_1", "Query_2", "Query_3", "Query_4", "Query_5", "Query_6", "Query_7",
         ])
     };
     let checked = |seen: &mut FoundShown, id: &str, writers, generated: bool| {
         let queries = if generated {
-            BatchQueries::Generated(GeneratedQueries::new(&make, None, 5..6))
+            BatchQueries::Generated(GeneratedQueries::new(&make, None, 6..7))
         } else {
             BatchQueries::Shown(&scopes)
         };
@@ -3231,7 +3234,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             seen,
             &db_record(&[(id, "subject", None)]),
             Named::Database(&oid),
-            (5, 1),
+            (6, 1),
             &hsps,
             &queries,
             &run,
@@ -3242,7 +3245,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     // The first batch's query by its own id, from the second batch's query: noted and written.
     let mut seen = FoundShown::default();
     assert_eq!(checked(&mut seen, "gb|AY000001.1|", &table, false), Ok(()));
-    assert!(seen.of(5, 1).is_some());
+    assert!(seen.of(6, 1).is_some());
     // Weakly (`saccver` shows the query's version), weakly by the weak keys alone (superset-only:
     // `pir|AB12|` for the query `pir||AB12`, a `pir` accession that packs, which
     // `relation::weak_match_holds` does not take), or by several queries.
@@ -3258,7 +3261,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         checked(&mut unfound, "gb|AY000003.1|", &table, false),
         Ok(())
     );
-    assert!(unfound.of(5, 1).is_none());
+    assert!(unfound.of(6, 1).is_none());
     // Beside the pairwise report.
     let own = checked(
         &mut FoundShown::default(),
@@ -3268,6 +3271,21 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     )
     .unwrap_err();
     assert!(own.contains("in the query batch that reports it"), "{own}");
+    // By the display id alone (`gi|779|lcl|qd1`, whose Seq-align id finds no query).
+    let display = checked(
+        &mut FoundShown::default(),
+        "gi|779|lcl|qd1",
+        &pairwise,
+        false,
+    )
+    .unwrap_err();
+    assert!(display.contains("has the display id"), "{display}");
+    let mut undescribed = FoundShown::default();
+    assert_eq!(
+        checked(&mut undescribed, "gi|779|lcl|qd1", &table, false),
+        Ok(())
+    );
+    assert!(undescribed.described_query(6, 1).is_none());
     // A generated id of the first batch's query: spelled as the found query's id or not.
     let spelled = checked(&mut FoundShown::default(), "lcl|Query_1", &table, true);
     assert!(

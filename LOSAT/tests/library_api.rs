@@ -2105,61 +2105,54 @@ fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
     }
 }
 
-/// Line RG-XT item X7-6c: one call that writes the `-subject` archive (outfmt 11) beside other
-/// formats checks a record found by a query's own id once for all of them
-/// (`FoundWriters::shows_shown`, which counts the archive as writing the find). Beside the
-/// pairwise report of BLASTP and BLASTN, which write such a find, and beside BLASTN's default
-/// tables, which read no letter of the found query (LOSAT Web's set of `-outfmt` 0, 6 and 7 with
-/// the run's `-outfmt 11`), each report is the command line's run of that format alone (rows
-/// `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.own_lcl.p2.f11`, `db.x76.blastn.own_lcl.p2.f0`,
-/// `db.x76.blastn.own_lcl.p2.f7`). Beside BLASTP's default table, which reads the found query's
-/// letters, beside BLAST XML and beside BLASTN's SAM, each of which writes the find alone (rows
-/// `db.x76.blastp.own_lcl.p2.f7`, `db.x76.blastp.own_lcl.p2.f5`, `db.x76.blastn.own_lcl.p2.f17`),
-/// the call keeps LOSAT's refusal of the reported record, as before the archive wrote such finds
-/// (a check for each format of a call is line RG-XT's item X7-2h).
+/// Line RG-XT items X7-6c and X7-2h: in one call that writes the `-subject` archive (outfmt 11)
+/// beside other formats, a record found by a query's own id is decided by each format alone
+/// (`query_bioseq::per_format`): beside the pairwise report of BLASTP and BLASTN, beside
+/// BLASTN's default tables (LOSAT Web's set of `-outfmt` 0, 6 and 7 with the run's `-outfmt
+/// 11`), beside BLASTP's default table, which reads the found query's letters, beside BLAST XML
+/// and beside BLASTN's SAM, each report is the command line's run of that format alone (rows
+/// `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.own_lcl.p2.f7`, `db.x76.blastp.own_lcl.p2.f5`,
+/// `db.x76.blastp.own_lcl.p2.f11`, `db.x76.blastn.own_lcl.p2.f0`, `db.x76.blastn.own_lcl.p2.f7`,
+/// `db.x76.blastn.own_lcl.p2.f17`), where a check of the call's formats together refused the
+/// reported record beside the table, XML and SAM.
 #[test]
-fn the_subject_archive_beside_other_formats_is_checked_once_for_the_call() {
+fn the_subject_archive_beside_other_formats_writes_each_format_alone() {
     let fixture = |name: &str| {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/db_search/x76")
             .join(name)
     };
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
-    for (program, query, subject, formats, written) in [
+    for (program, query, subject, formats) in [
         (
             Program::Blastp,
             "qpp_own_lcl_2.faa",
             "kcp.fa",
             &["0", "11"][..],
-            true,
         ),
         (
             Program::Blastn,
             "qnn_own_lcl_2.fna",
             "kcn.fa",
             &["0", "6", "7", "11"][..],
-            true,
         ),
         (
             Program::Blastp,
             "qpp_own_lcl_2.faa",
             "kcp.fa",
             &["6", "11"][..],
-            false,
         ),
         (
             Program::Blastp,
             "qpp_own_lcl_2.faa",
             "kcp.fa",
             &["5", "11"][..],
-            false,
         ),
         (
             Program::Blastn,
             "qnn_own_lcl_2.fna",
             "kcn.fa",
             &["17", "11"][..],
-            false,
         ),
     ] {
         let case = Case {
@@ -2180,14 +2173,8 @@ fn the_subject_archive_beside_other_formats_is_checked_once_for_the_call() {
         let inputs = records
             .inputs()
             .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
-        let outcome = run_collect(&search, inputs, formats);
-        if !written {
-            let error = outcome.map(|_| ()).unwrap_err();
-            let words = "a query and a subject record have the Seq-id lcl|kco1 under";
-            assert!(error.to_string().contains(words), "{context}: {error}");
-            continue;
-        }
-        let outcome = outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
+        let outcome = run_collect(&search, inputs, formats)
+            .unwrap_or_else(|error| panic!("{context}: {error}"));
         assert_eq!(outcome.reports.len(), formats.len(), "{context}");
         for (report, outfmt) in outcome.reports.iter().zip(formats) {
             assert_eq!(report.outfmt, *outfmt, "{context}");

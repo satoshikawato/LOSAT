@@ -937,28 +937,7 @@ fn run_inner(
             _ => crate::algorithm::common::database::RpsBatchPosts::default(),
         };
         if let Some(handle) = &archive {
-            // The archive writes the finds that `SubjectRecords::resolve` decided, which it does
-            // not check again, but under `-query_loc`, where a reported pair of a found record
-            // keeps LOSAT's refusal (item qloc-ownid; a ranged format shows no find,
-            // `report::shows_query_bioseqs_in`), before the batch's archive, as TBLASTN's.
-            if options.query_range.is_some() {
-                check_subject_finds(
-                    &subject_finds,
-                    (&records_parsed.subjects, subject_records.as_ref()),
-                    results,
-                    queries,
-                    query_scopes
-                        .borrow()
-                        .as_ref()
-                        .map(|scopes| scopes.numbered_from(queries_before)),
-                    (
-                        &options,
-                        &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
-                    ),
-                )?;
-            }
-            rps_posts.read.write(diagnostics, Some(handle))?;
-            return ArchiveBatch {
+            let batch = ArchiveBatch {
                 handle,
                 archive_requests: archive_requests.get_or_init(run_requests),
                 database: &database,
@@ -967,8 +946,18 @@ fn run_inner(
                 options: &options,
                 subjects: &subjects,
                 query_scopes: &query_scopes,
-            }
-            .write(writer, diagnostics, queries, results, queries_before);
+            };
+            // The archive writes the finds that `SubjectRecords::resolve` decided; under
+            // `-query_loc`, they are checked before the batch's archive, as TBLASTN's.
+            batch.check_ranged_finds(
+                &subject_finds,
+                (&records_parsed.subjects, subject_records.as_ref()),
+                results,
+                queries,
+                queries_before,
+            )?;
+            rps_posts.read.write(diagnostics, Some(handle))?;
+            return batch.write(writer, diagnostics, queries, results, queries_before);
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:283-288
         // The prefetch before the batch's reports reads `PRE_FETCH_SEQS_LIMIT`, after the batch's

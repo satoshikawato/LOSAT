@@ -10808,13 +10808,10 @@ fn run_in_pool(
         }
         // The reported pairs of the batch's queries and the `-subject` records that the scope finds
         // as a query with other contents (line RG-XT item X7-6), checked as a database's above.
+        let hits_collected = outputs.hits.is_some();
         if let Err(error) = subject_finds.check(
             (&batch_hit_lists, &batch_records, &batch_lengths),
-            (
-                &output_formats,
-                &mut outputs.formats[..],
-                outputs.hits.is_some(),
-            ),
+            (&output_formats, &mut outputs.formats[..], hits_collected),
             (&queries, &kept),
             (start, ranged),
             query_scopes.as_ref(),

@@ -686,7 +686,8 @@ impl<R: Read> FastaReader<R> {
             )));
         }
         self.believed_molecule = named_molecule(&parsed.ids);
-        let written_ids = !parsed.ids.is_empty() && !parsed.range;
+        let ranged = parsed.range;
+        let written_ids = !parsed.ids.is_empty() && !ranged;
         self.believed_written.clear();
         if self.id_scope.is_some() && written_ids {
             self.believed_written.extend_from_slice(defline);
@@ -727,6 +728,7 @@ impl<R: Read> FastaReader<R> {
         let mut believed =
             BelievedIds::new(ids, self.config.strand).with_named_molecule(self.believed_molecule);
         believed.written_ids = written_ids && !believed.subject_local();
+        believed.ranged = ranged;
         self.local_id = Some(believed.bare_id());
         self.believed = Some(std::sync::Arc::new(believed));
         Ok(())

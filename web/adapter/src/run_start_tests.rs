@@ -3101,3 +3101,106 @@ fn psiblast_in_pssm_runs_without_its_refused_archive() {
         "{error}"
     );
 }
+
+// A record with a range in its first word under `-parse_deflines` (`>rs:3-20`), as the subject, the
+// query or both: the CLI's reader of the argv's own `-outfmt 11` refuses it as it reads, the reader
+// of the argv's `-outfmt 6` reads it, so the default run is the CLI's run of the argv (status 0,
+// outfmt 6) with its archive discarded (stream 9 (13, 3), no stream 13) and the error of the argv's
+// own `-outfmt 11` on stream 3: LOSAT's refusal of the records (`archive_records_refusal`), as for
+// an archive that LOSAT refuses before the search (D-W1a-6). The argv's own `-outfmt 11` fails the
+// run with that refusal, as the CLI does.
+#[test]
+fn a_ranged_seq_id_runs_without_its_refused_archive() {
+    use super::tests::{registered_streams, try_registered_streams};
+    let words = |outfmt: &'static str| {
+        [
+            "blastn",
+            "-query",
+            "q",
+            "-subject",
+            "s",
+            "-parse_deflines",
+            "-outfmt",
+            outfmt,
+        ]
+    };
+    let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
+    let ranged: &[u8] = b">rs:3-20 ranged\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
+    for (query, subject, role) in [
+        (good, ranged, "subject"),
+        (ranged, good, "query"),
+        (ranged, ranged, "subject"),
+    ] {
+        let error = try_registered_streams(&words("11"), query, subject).unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not \
+                 supported by LOSAT's BLASTN"
+            )
+        );
+        let streams = registered_streams(&words("6"), query, subject);
+        assert!(!streams.contains_key(&STREAM_ARCHIVE), "{role}: stream 13");
+        assert_eq!(
+            signals(&streams),
+            [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)],
+            "{role}"
+        );
+        assert_eq!(
+            text(&streams[&STREAM_DIAGNOSTICS]),
+            format!("Error: {error}\n"),
+            "{role}: stream 3"
+        );
+        assert!(
+            streams.get(&6).is_some_and(|rows| !rows.is_empty()),
+            "{role}: stream 6"
+        );
+    }
+    // psiblast's archive of two rounds, in a search of its own (§7), searches nothing: its error is
+    // the refusal of the argv's own `-outfmt 11`, not that of its search (NCBI's `Empty reference
+    // for CSearchDatabase` of a `-subject` run of two rounds).
+    let words = |outfmt: &'static str| {
+        [
+            "psiblast",
+            "-query",
+            "q",
+            "-subject",
+            "s",
+            "-parse_deflines",
+            "-num_iterations",
+            "2",
+            "-outfmt",
+            outfmt,
+        ]
+    };
+    let letters = "MKVLAAGIVGLLLAAGCSSSKEETPAAEKTEAPAAEAPKAEAPKAEAPKA";
+    let good = format!(">s1 x\n{letters}\n");
+    let ranged = format!(">rs:3-20 ranged\n{letters}\n");
+    let error =
+        try_registered_streams(&words("11"), ranged.as_bytes(), good.as_bytes()).unwrap_err();
+    assert_eq!(
+        error,
+        "a query Seq-id with a range under -parse_deflines in the BLAST archive is not supported \
+         by LOSAT's PSIBLAST"
+    );
+    let streams = registered_streams(&words("6"), ranged.as_bytes(), good.as_bytes());
+    assert!(
+        !streams.contains_key(&STREAM_ARCHIVE),
+        "psiblast: stream 13"
+    );
+    assert_eq!(
+        signals(&streams),
+        [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)],
+        "psiblast"
+    );
+    let diagnostics = text(&streams[&STREAM_DIAGNOSTICS]);
+    assert!(
+        diagnostics.ends_with(&format!("Error: {error}\n"))
+            && !diagnostics.contains("CSearchDatabase"),
+        "psiblast: stream 3\n{diagnostics}"
+    );
+    assert!(
+        streams.get(&6).is_some_and(|rows| !rows.is_empty()),
+        "psiblast: stream 6"
+    );
+}

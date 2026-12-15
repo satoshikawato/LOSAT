@@ -65,6 +65,12 @@ pub struct BelievedIds {
     /// of the scope with these ids may repeat this record (`query_batch::QueryScope::add`). Fits
     /// in the existing trailing padding of `BelievedIds`.
     pub written_ids: bool,
+    /// Whether the defline's first word had a range (`x:10-40`), whose ids the reader replaced
+    /// with generated ones (`CFastaReader::PostProcessIDs`): the BLAST archive refuses the record
+    /// (`refuse_range_in_archive`), as the reader of a run that writes it refuses it as it reads;
+    /// a reader that did not refuse it leaves the refusal to the archive's search
+    /// (`api::input::archive_records_refusal`). Fits in the trailing padding, as `written_ids`.
+    pub ranged: bool,
 }
 
 impl BelievedIds {
@@ -120,6 +126,7 @@ impl BelievedIds {
             shown: true,
             named_molecule: None,
             written_ids: false,
+            ranged: false,
         }
     }
 
@@ -468,14 +475,6 @@ pub(crate) fn refuse_range_in_archive(role: &str, program: &str) -> anyhow::Erro
         "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not supported \
          by LOSAT's {program}"
     )
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-640
-/// Whether the defline `defline` read under `-parse_deflines` has a first word with a range:
-/// what `refuse_range_in_archive` refuses, for a caller whose reader did not (`archive_known`).
-pub(crate) fn defline_has_range(defline: &[u8], protein: bool, program: &'static str) -> bool {
-    parse_believed_defline(defline, protein, program, 0, &mut |_| {})
-        .is_ok_and(|parsed| parsed.range)
 }
 
 /// The local id `id_prefix` + `n` that `GenerateID` makes for a record without ids.

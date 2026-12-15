@@ -1858,6 +1858,7 @@ impl Searched {
 /// failed (`emit::discard`), and the host drops what it received of it where a chunk reached it
 /// already (a report that failed after 1 MiB, BLASTX's later query batch).
 fn search(
+    program: Program,
     mut command: Commands,
     formats: &[Output],
     inputs: RunInputs,
@@ -1885,6 +1886,30 @@ fn search(
     } = inputs;
     // The ids of the records' reading, as the CLI's readers set them (line RG-XT item X7-6).
     set_id_scope(&mut command, id_scope);
+    // A search of `-db` (line WQA D12a): its subject records are none.
+    let database = database_of(&command).is_some();
+    // The archive that the argv does not ask for was read with the argv's reader, which refuses
+    // nothing for it: LOSAT's refusal of its records (`archive_records_refusal`: under
+    // `-parse_deflines`, a first word with a range, which the CLI's reader of the argv's own
+    // `-outfmt 11` refuses as it reads) fails it alone, before the search (D-W1a-6).
+    let mut archive_refusal = formats
+        .iter()
+        .any(|format| !format.requested && format.number == ARCHIVE)
+        .then(|| {
+            losat::web_adapter::archive_records_refusal(
+                program.api(),
+                query,
+                if database { &[] } else { subject },
+            )
+        })
+        .and_then(Result::err);
+    // A call whose every format failed alone before it (that archive in a search of its own,
+    // `psiblast`'s, §7) searches nothing: the CLI's run of the argv's own `-outfmt 11` ends at the
+    // refusal, and the run's other searches write the argv's outputs (D-W1a-6b).
+    let refused_before = archive_refusal.is_some()
+        && formats
+            .iter()
+            .all(|format| !format.requested && format.number == ARCHIVE);
     let mut writers: Vec<StreamWriter> = formats
         .iter()
         .map(|format| StreamWriter::new(format.stream))
@@ -1927,10 +1952,12 @@ fn search(
                 .zip(archives.iter_mut())
                 .map(|((format, writer), archive)| FormatOutput {
                     outfmt: format.outfmt.as_bytes(),
-                    refusal: if format.requested {
-                        FormatRefusal::FailsCall
-                    } else {
-                        FormatRefusal::FailsAlone
+                    refusal: match (format.requested, format.number) {
+                        (true, _) => FormatRefusal::FailsCall,
+                        (false, ARCHIVE) => archive_refusal
+                            .take()
+                            .map_or(FormatRefusal::FailsAlone, FormatRefusal::Refused),
+                        (false, _) => FormatRefusal::FailsAlone,
                     },
                     sink: match archive {
                         Some((master, files)) => OutputSink::Files(
@@ -1951,8 +1978,11 @@ fn search(
         // run's working directory, then `BLASTDB` of a registered `.ncbirc` or `-conffile`, as on
         // the command line). The engine opens its files by name, from the files that the host
         // gives it (docs/web/abi_v2.md §3); the subject records are none.
-        let database = database_of(&command).is_some();
         let result = match command {
+            _ if refused_before => {
+                ordinals = None;
+                Ok(())
+            }
             Commands::Blastp(args) if database => {
                 ordinals = searched_queries(args.query_loc.as_deref(), query);
                 run_local_database_blastp(args, query, query_end, settings.clone(), &mut outputs)
@@ -2669,6 +2699,7 @@ fn search_all(
             let mut warnings = Vec::new();
             let result = match streamed && position == 0 {
                 true => search(
+                    program,
                     command,
                     group,
                     inputs,
@@ -2678,7 +2709,7 @@ fn search_all(
                         copy: &mut warnings,
                     },
                 ),
-                false => search(command, group, inputs, settings, &mut warnings),
+                false => search(program, command, group, inputs, settings, &mut warnings),
             };
             let ends = matches!(&result, Err(failed) if position == own || failed.fault);
             outcomes.push((result, warnings));
@@ -4630,7 +4661,7 @@ pub(crate) mod tests {
     }
 
     /// `registered_streams`, or the error of the registration or the run.
-    fn try_registered_streams(
+    pub(crate) fn try_registered_streams(
         words: &[&str],
         query: &[u8],
         subject: &[u8],

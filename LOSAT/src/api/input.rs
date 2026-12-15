@@ -124,28 +124,35 @@ fn reader_config(
 // LOSAT's archive does not write this Seq-hist alignment of a record with a range; the command
 // line's reader refuses such a record as it reads it.
 /// The refusal of a search that writes the BLAST archive of records with a range in their first
-/// word under `-parse_deflines` (`refuse_range_in_archive`). Every search of read records that
+/// word under `-parse_deflines` (`archive_records_refusal`). Every search of read records that
 /// writes the archive checks them (`run::check_inputs`, with a reader error that comes first).
 pub(super) fn check_archive_inputs(program: Program, inputs: Inputs<'_>) -> Result<(), Error> {
-    use crate::blastinput::fasta_reader::believed::{defline_has_range, refuse_range_in_archive};
-    let name = program.reader_name();
-    for (role, records, protein) in [
-        ("query", inputs.query, is_protein(program, Role::Query)),
-        (
-            "subject",
-            inputs.subject,
-            is_protein(program, Role::Subject),
-        ),
-    ] {
-        let ranged = records.iter().any(|record| {
-            record.believed().is_some()
-                && record
-                    .source
-                    .as_ref()
-                    .is_some_and(|source| defline_has_range(&source.defline, protein, name))
-        });
+    archive_records_refusal(program, inputs.query, inputs.subject)
+        .map_err(|error| Error::search(&error))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-640
+/// The refusal (`refuse_range_in_archive`) of the BLAST archive (outfmt 11) of a search of
+/// `program` over the records `query` and `subject` (none for a database) read under
+/// `-parse_deflines` by a reader that did not refuse them (`ReaderConfig::with_archive_unknown`, or
+/// the reader of a run without the archive): the first record whose first word had a range
+/// (`BelievedIds::ranged`), of the subjects, then of the queries, as the command line reads the
+/// subjects before the queries (NCBI's `InitializeSubject` before the first query batch, a
+/// subject's reader error first). The one check of the library's searches
+/// (`check_archive_inputs`) and of LOSAT Web's archive of a run that does not ask for it, which
+/// fails alone (`web_adapter::archive_records_refusal`).
+pub fn archive_records_refusal(
+    program: Program,
+    query: &[FastaRecord],
+    subject: &[FastaRecord],
+) -> anyhow::Result<()> {
+    use crate::blastinput::fasta_reader::believed::refuse_range_in_archive;
+    for (role, records) in [("subject", subject), ("query", query)] {
+        let ranged = records
+            .iter()
+            .any(|record| record.believed().is_some_and(|believed| believed.ranged));
         if ranged {
-            return Err(Error::search(&refuse_range_in_archive(role, name)));
+            return Err(refuse_range_in_archive(role, program.reader_name()));
         }
     }
     Ok(())

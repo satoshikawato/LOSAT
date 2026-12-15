@@ -3552,9 +3552,9 @@ mod tests {
                 stderr.extend_from_slice(ncbi_in_losat_words(ARCHIVE_ROUND_2_ERR).as_bytes());
             }
             // A title with a byte that is not ASCII: NCBI's archive writes it and posts its
-            // `Bad char`, which the archive adds to stream 3 (D-W1a-4): the standard error of the
-            // CLI's `-outfmt 11` of the argv, whose 0, 6 and 7 add nothing here (no frozen NCBI
-            // `-outfmt 11` of these inputs; the bytes that are not UTF-8 compared as bytes).
+            // `Bad char`, which the archive adds to stream 3 (line WUX D-42-2): the standard error
+            // of the CLI's `-outfmt 11` of the argv, whose 0, 6 and 7 add nothing here (no frozen
+            // NCBI `-outfmt 11` of these inputs; the bytes that are not UTF-8 compared as bytes).
             let undecodable = [&query, &subject].iter().any(|bytes| {
                 bytes
                     .split(|b| *b == b'\n')

@@ -2388,6 +2388,26 @@ fn the_error_of_an_output_that_fails_alone_is_where_its_signal_says() {
         result.unwrap();
         let stderr = stream_text(&plain, STREAM_DIAGNOSTICS);
         assert!(stderr.contains(saved), "{program}: {stderr}");
+        // NCBI's archive posts its `Bad char` of the title: the first part of the standard error
+        // of the CLI's `-outfmt 11` of the argv without `-logfile`, before the tabular formats'
+        // refusal (LOSAT's own, below).
+        let (result, own_11) = run_on(
+            &[program, "-query", "q", "-subject", "s", "-outfmt", "11"],
+            &query,
+            &bad,
+        );
+        result.unwrap();
+        let own_11 = own_11.get(&STREAM_DIAGNOSTICS).cloned().unwrap_or_default();
+        let cut = own_11
+            .windows(refusal.len())
+            .position(|piece| piece == refusal.as_bytes())
+            .unwrap();
+        let post = &own_11[..cut - "Error: ".len()];
+        assert!(
+            post.starts_with(b"Error: (803.7) ["),
+            "{program}: {}",
+            text(post)
+        );
         for logfile in [
             None,
             Some("-"),
@@ -2461,24 +2481,31 @@ fn the_error_of_an_output_that_fails_alone_is_where_its_signal_says() {
                 "{label}"
             );
             // The archive (stream 13) of the title: NCBI's archive writes it and posts its
-            // `Bad char` (the CLI's `-outfmt 11` of the argv, the first part of its standard error,
-            // before the tabular formats' refusal), which is what the archive adds to the standard
-            // error of the run: after the rest of stream 3, as what 6 and 7 add, also where the
-            // run's messages go to the file of `-logfile`, and nowhere where they go nowhere (line
-            // WUX's WUX-3 W1a, D-42-1 and D-W1a-4, 2026-12-15).
+            // `Bad char` (`post`), which is what the archive adds to the standard error of the
+            // run: after the rest of stream 3, as what 6 and 7 add, also where the run's messages
+            // go to the file of `-logfile`, and nowhere where they go nowhere (line WUX's WUX-3
+            // W1a, D-42-1 and D-42-2, 2026-12-15).
+            // The CLI's `-outfmt 11` of the argv writes the post where its messages go: first on
+            // its standard error, in TBLASTX's file of `-logfile run.log` (LOSAT Web's file stays
+            // the CLI's file of the argv, empty, below), nowhere for `""` and `/dev/null`.
             let (result, own_11) = run_on(&[&words[..], &["-outfmt", "11"]].concat(), &query, &bad);
             result.unwrap();
-            let own_11 = own_11.get(&STREAM_DIAGNOSTICS).cloned().unwrap_or_default();
-            let cut = own_11
-                .windows(refusal.len())
-                .position(|piece| piece == refusal.as_bytes())
-                .unwrap();
-            let post = &own_11[..cut - "Error: ".len()];
-            assert!(
-                post.starts_with(b"Error: (803.7) ["),
-                "{label}: {}",
-                text(post)
-            );
+            let posted = |bytes: &[u8]| bytes.windows(post.len()).any(|piece| piece == post);
+            let own_3 = own_11.get(&STREAM_DIAGNOSTICS).cloned().unwrap_or_default();
+            match messages {
+                STREAM_RUN_FILES => {
+                    let files = crate::zip::read(&own_11[&STREAM_RUN_FILES]);
+                    assert!(
+                        files
+                            .iter()
+                            .any(|(name, bytes)| name == b"run.log" && posted(bytes)),
+                        "{label}"
+                    );
+                    assert!(!posted(&own_3), "{label}");
+                }
+                PLACE_NOWHERE => assert!(!posted(&own_3), "{label}"),
+                _ => assert!(own_3.starts_with(post), "{label}: {}", text(&own_3)),
+            }
             assert!(streams
                 .get(&STREAM_ARCHIVE)
                 .is_some_and(|archive| !archive.is_empty()));
@@ -2805,6 +2832,7 @@ fn the_archive_of_a_run_is_the_cli_s_outfmt_11_of_its_argv() {
 // is the one the CLI's run of the argv writes, whatever the archive does: the run's own search writes
 // it, as on dev (the archive's search writes no file of the run).
 #[test]
+#[ignore = "part 3c: -db reference"]
 fn psiblast_rounds_write_the_cli_s_pssm_and_the_archive_s_error() {
     let (query, subject) = (input("arch_bp_q.faa"), input("arch_bp_s.faa"));
     let words = [

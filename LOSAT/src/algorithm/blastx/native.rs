@@ -818,12 +818,13 @@ fn run_inner(
     let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(query_scopes_of));
     // The requests of the archives (outfmt 11), with every `-subject` record, made once for every
     // batch at the first batch's archive, after the loop took that batch: with the first batch's
-    // found queries in their records' places (`SubjectRecords::found`, line RG-XT item X7-6c).
+    // found queries in their records' places (`SubjectRecords::archived_queries`, line RG-XT item
+    // X7-6c).
     let archive_requests = std::cell::OnceCell::new();
     let run_requests = || {
         subject_records
             .as_ref()
-            .map_or_else(Default::default, SubjectRecords::found)
+            .map_or_else(Default::default, SubjectRecords::archived_queries)
             .requests(
                 archive::requests(match (&database, &pairwise_database) {
                     (Some(_), Some(_)) => None,
@@ -2323,9 +2324,9 @@ pub(super) struct SubjectRecords<'a> {
     /// The finds of the run's first batch whose found query's Bioseq the `-subject` archive writes
     /// in the record's place (`SubjectFinds::archived`) and the input records that hold those
     /// queries (by number ascending), kept where that batch's finds are resolved (line RG-XT item
-    /// X7-6c): every batch's archive lists them (`found`; NCBI probe P4 of the item), and a later
-    /// batch's resolve reads them, as the batch no longer holds them. Unset in a run without such
-    /// a find.
+    /// X7-6c): every batch's archive lists them (`archived_queries`; NCBI probe P4 of the item),
+    /// and a later batch's resolve reads them, as the batch no longer holds them. Unset in a run
+    /// without such a find.
     archived: std::cell::OnceCell<(Vec<(u32, usize)>, Vec<(usize, FastaRecord)>)>,
     /// Whether the run's queries are cut to a `-query_loc` range (`with_located`).
     located: bool,
@@ -2362,7 +2363,9 @@ impl<'a> SubjectRecords<'a> {
     /// The found queries whose Bioseqs every batch's `-subject` archive writes in their records'
     /// places (`RunRequests::with_found`): the first batch's, kept where its finds were resolved
     /// (`resolve`); none in a run without such a find.
-    pub(super) fn found(&self) -> crate::report::archive::requests::FoundQueries<'_> {
+    pub(super) fn archived_queries(
+        &self,
+    ) -> crate::report::archive::requests::FoundQueries<'_, FastaRecord> {
         use crate::report::archive::requests::{FoundQueries, FoundRecords};
         self.archived
             .get()
@@ -2386,8 +2389,8 @@ impl<'a> SubjectRecords<'a> {
     /// `queries_before`; read as `ordered`, its input records from the run's `input_before`,
     /// `input::scope_records`), added to the scopes `scopes` and read into the ids `ids`
     /// (`SubjectFinds::resolve`): LOSAT's refusal of a find, else the records found. The first
-    /// batch's finds that the archive writes keep their queries' records (`found`); in a run with a
-    /// `-query_loc` range such a find keeps LOSAT's refusal.
+    /// batch's finds that the archive writes keep their queries' records (`archived_queries`); in
+    /// a run with a `-query_loc` range such a find keeps LOSAT's refusal.
     pub(super) fn resolve(
         &self,
         ids: &crate::seqid::id_scope::IdScope,

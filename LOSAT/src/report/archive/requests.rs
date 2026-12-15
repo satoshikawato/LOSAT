@@ -126,36 +126,57 @@ pub(crate) struct RequestPolicy {
 /// The queries that NCBI's scope finds for `-subject` records whose places the archive gives
 /// their Bioseqs (line RG-XT item X7-6c, `RunRequests::with_found`): the run's
 /// `SubjectFinds::archived` (the record's subject index, the query's number in the scope, which is
-/// its input record's) and the input records that hold those queries. The default holds none (an
-/// ordinary run, `-db`).
-#[derive(Clone, Copy, Default)]
-pub(crate) struct FoundQueries<'a> {
+/// its input record's) and the input records `R` that hold those queries (the readers' records,
+/// BLASTX's own: `RequestRecord`). The default holds none (an ordinary run, `-db`).
+pub(crate) struct FoundQueries<'a, R = crate::blastinput::fasta_reader::FastaRecord> {
     pub archived: &'a [(u32, usize)],
-    pub records: FoundRecords<'a>,
+    pub records: FoundRecords<'a, R>,
+}
+
+impl<R> Clone for FoundQueries<'_, R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R> Copy for FoundQueries<'_, R> {}
+
+impl<R> Default for FoundQueries<'_, R> {
+    fn default() -> Self {
+        FoundQueries {
+            archived: &[],
+            records: FoundRecords::default(),
+        }
+    }
 }
 
 /// The input records that hold the queries of `FoundQueries::archived`, by their numbers.
-#[derive(Clone, Copy)]
-pub(crate) enum FoundRecords<'a> {
+pub(crate) enum FoundRecords<'a, R = crate::blastinput::fasta_reader::FastaRecord> {
     /// The input records from the number `.1` on (a run's, a call's or a batch's).
-    From(&'a [crate::blastinput::fasta_reader::FastaRecord], usize),
+    From(&'a [R], usize),
     /// Input records kept apart, by number ascending (BLASTN's records of the batches taken out of
-    /// a store that a later batch's finds read, `TakenFindRecords::related`).
-    Kept(&'a [(usize, crate::blastinput::fasta_reader::FastaRecord)]),
+    /// a store that a later batch's finds read, `TakenFindRecords::related`; BLASTX's of the run's
+    /// first batch, `SubjectRecords::archived_queries`).
+    Kept(&'a [(usize, R)]),
 }
 
-impl Default for FoundRecords<'_> {
+impl<R> Clone for FoundRecords<'_, R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R> Copy for FoundRecords<'_, R> {}
+
+impl<R> Default for FoundRecords<'_, R> {
     fn default() -> Self {
         FoundRecords::From(&[], 0)
     }
 }
 
-impl<'a> FoundRecords<'a> {
+impl<'a, R> FoundRecords<'a, R> {
     /// The input record numbered `item`, `None` where these records do not hold it.
-    pub(crate) fn get(
-        self,
-        item: usize,
-    ) -> Option<&'a crate::blastinput::fasta_reader::FastaRecord> {
+    pub(crate) fn get(self, item: usize) -> Option<&'a R> {
         match self {
             FoundRecords::From(records, first) => records.get(item.checked_sub(first)?),
             FoundRecords::Kept(kept) => kept
@@ -166,7 +187,7 @@ impl<'a> FoundRecords<'a> {
     }
 }
 
-impl<'a> FoundQueries<'a> {
+impl<'a, R: RequestRecord + 'a> FoundQueries<'a, R> {
     /// `requests` with the found queries' Bioseqs in their records' places.
     pub(crate) fn requests(self, requests: RunRequests<'a>) -> RunRequests<'a> {
         requests.with_found(self.archived, |item| self.records.get(item))

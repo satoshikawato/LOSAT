@@ -1133,9 +1133,10 @@ fn write_run(
                         ),
                     };
                 // The `-subject` records that the scope finds as the call's first batch's queries
-                // hold those queries' Bioseqs (`SubjectRecords::found`, line RG-XT item X7-6c).
-                let found =
-                    subject_finds.map_or_else(Default::default, |(_, records)| records.found());
+                // hold those queries' Bioseqs (`SubjectRecords::archived_queries`, line RG-XT
+                // item X7-6c).
+                let found = subject_finds
+                    .map_or_else(Default::default, |(_, records)| records.archived_queries());
                 let archived = archive::write_blastx_archive(
                     &archive::ArchiveCall {
                         handle,

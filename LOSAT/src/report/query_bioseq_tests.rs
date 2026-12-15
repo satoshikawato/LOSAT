@@ -5267,6 +5267,13 @@ fn a_holder_is_taken_where_ncbis_exact_rule_takes_it() {
         Some(&held("lcl|kco1"))
     ));
     assert!(holder_taken(false, &id("lcl|kco1"), None));
+    // A record without an id, whose generated id `lcl|Subject_1` the query `lcl|Subject_1` holds:
+    // an own find, taken.
+    assert!(holder_taken(
+        false,
+        &id("lcl|Subject_1"),
+        Some(&held("lcl|Subject_1"))
+    ));
     // Weak, by an accession without a version: taken by the query's versioned id.
     assert!(holder_taken(
         true,
@@ -5406,11 +5413,12 @@ fn the_mappers_archive_keeps_rule_1_for_each_kind() {
 
 // Line RG-XT item X7-6c (DESIGN_6c 2.2): `SubjectFinds::resolve` rule 2 where the program's archive
 // writes finds. A find of one numbered query by the Seq-align id that NCBI's exact rule takes (own,
-// weak true) is found and kept for the archive (`archived`: the subject index and the query's
-// number); several queries (`Found::Several`), a weak find by the weak keys alone, a query of a
-// later batch, a display find (written, nothing archived), BLASTX's and TBLASTN's mapper (rule 1)
-// and the PSSM forms (`search_reads`, `WrittenFinds::Refused`) keep today's refusal. Every
-// program's archive writes its finds since step 4b.
+// a record without an id found by its generated id `lcl|Subject_1`, weak true) is found and kept
+// for the archive (`archived`: the subject index and the query's number); several queries
+// (`Found::Several`), a weak find by the weak keys alone, a query of a later batch, a display find
+// (written, nothing archived), BLASTX's and TBLASTN's mapper (rule 1) and the PSSM forms
+// (`search_reads`, `WrittenFinds::Refused`) keep today's refusal. Every program's archive writes
+// its finds since step 4b.
 #[test]
 fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
     use crate::blastinput::app::Program;
@@ -5422,6 +5430,8 @@ fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
     let superset = ("pir|AB12|", "lcl|qa pir||AB12");
     let several = ("gb|KCW91004|", "gb|KCW91004.1| gb|KCW91004.2|");
     let later = ("lcl|kco1", "lcl|qa / lcl|kco1");
+    // A record without an id (`~`), whose generated id `lcl|Subject_1` is the query's id.
+    let generated = ("~lcl|Subject_1", "lcl|Subject_1");
     let words = |text: &str, program| subject_find_refusal(&id(text), program).to_string();
     let resolve = |pair, writers: Vec<FoundWriter<'static>>, program| {
         resolve_subject_finds(pair, writers, program)
@@ -5429,10 +5439,14 @@ fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
             .map_err(|refused| (refused.error.to_string(), refused.found.archived().to_vec()))
     };
     let archive = || vec![FoundWriter::SubjectArchive];
-    // BLASTX's and TBLASTN's mapper (rule 1) refuses an own find and a weak find by an
-    // accession; a display find is written and not archived.
+    // BLASTX's and TBLASTN's mapper (rule 1) refuses an own find (by a generated id too) and a
+    // weak find by an accession; a display find is written and not archived.
     for program in [(Program::Tblastn, "TBLASTN"), (Program::Blastx, "BLASTX")] {
-        for (pair, named) in [(own, "lcl|kco1"), (weak, "gb|KCW91004.1|")] {
+        for (pair, named) in [
+            (own, "lcl|kco1"),
+            (generated, "lcl|Subject_1"),
+            (weak, "gb|KCW91004.1|"),
+        ] {
             assert_eq!(
                 resolve(pair, archive(), program),
                 Err((words(named, program.1), Vec::new())),
@@ -5445,17 +5459,20 @@ fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
             "{program:?}"
         );
     }
-    // BLASTP's, BLASTN's and TBLASTX's archives: their own find is archived.
+    // BLASTP's, BLASTN's and TBLASTX's archives: their own find is archived, by a generated id
+    // too.
     for program in [
         blastp,
         (Program::Blastn, "BLASTN"),
         (Program::Tblastx, "TBLASTX"),
     ] {
-        assert_eq!(
-            resolve(own, archive(), program),
-            Ok((vec![4], vec![(4, 0)])),
-            "{program:?}"
-        );
+        for pair in [own, generated] {
+            assert_eq!(
+                resolve(pair, archive(), program),
+                Ok((vec![4], vec![(4, 0)])),
+                "{pair:?} {program:?}"
+            );
+        }
     }
     // Own, and weak where the exact rule takes it: found and archived, with the found query's
     // number (the query after `lcl|qa` is number 1).
@@ -5466,6 +5483,12 @@ fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
     );
     assert_eq!(
         resolve(weak, archive(), blastp),
+        Ok((vec![4], vec![(4, 0)]))
+    );
+    // A record without an id found by its generated id `lcl|Subject_1` (rows
+    // `db.x76.*.gen.f11`): found and archived as an own find.
+    assert_eq!(
+        resolve(generated, archive(), blastp),
         Ok((vec![4], vec![(4, 0)]))
     );
     // A display find changes nothing in the archive.

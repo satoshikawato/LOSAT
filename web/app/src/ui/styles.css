@@ -1411,6 +1411,14 @@ details > summary {
   margin-right: 8px;
 }
 
+/* An inline link keeps its 24 px target (button.link) but takes no more of the line than its words: the negative
+   block margins give back what the 24 px adds to the line's height, so the line is as high with the link as without
+   it, and the sentence does not move when the link comes or goes (a counts line's Delete:
+   window-masker-taxid.spec.ts, expectSteady). */
+.hint-line > button.link {
+  margin-block: min(0px, (1lh - 24px) / 2);
+}
+
 .hint-line > .help-tip {
   margin-top: 0;
   margin-left: 8px;

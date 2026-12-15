@@ -74,6 +74,7 @@ const toolSection = ref<'outputs' | 'details'>('outputs');
 const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
+const filterForm = ref<InstanceType<typeof ResultFilters>>();
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
  * DotPlot mounts only when the Dot Plot section comes near the window (DOT_PLOT_NEAR),
@@ -279,13 +280,14 @@ function runLabel(run: AnyRunView): string {
     const suffix = tool === 'windowmasker' ? ` · ${toolStageLabel(tool, stage)}` : '';
     return `Run ${number} · ${toolLabel(tool)}${suffix}${status}`;
   }
-  const { number, program, query, subject, database, prints } = run.snapshot;
+  const { number, program, query, subject, database, prints, title } = run.snapshot;
   const status = run.status === 'completed' ? '' : ` (${run.status === 'queued' ? 'waiting' : run.status})`;
   // The inputs are named as the user gave them (a compressed file by its own name), a file that LOSAT made by what it is made of. A run that prints the command line's help
   // or version reads none, so it names none (line WQA's D21, the review of D20's F2, 2026-11-23).
   const target = database !== undefined ? `${database.name} (database)` : inputLabel(subject);
   const files = prints === undefined ? ` · ${inputLabel(query)} vs ${target}` : '';
-  return `Run ${number} · ${programById(program).label}${files}${status}`;
+  const jobTitle = title !== undefined && title.trim() !== '' ? ` · ${title.trim()}` : '';
+  return `Run ${number}${jobTitle} · ${programById(program).label}${files}${status}`;
 }
 
 /**
@@ -322,6 +324,15 @@ async function toAlignments(id: HspId): Promise<void> {
   view.value = 'hits';
   await nextTick();
   alignments.value?.reveal(id, true);
+}
+
+/**
+ * "Clear the filters" of the notice: no view filter but "With hits only", and every box of Filter
+ * Results empty, also of text typed and not applied yet.
+ */
+function clearFilters(): void {
+  filterForm.value?.emptyBoxes();
+  props.results.setFilters({ queriesWithHitsOnly: state.value.filters.queriesWithHitsOnly ?? false });
 }
 </script>
 
@@ -473,7 +484,7 @@ async function toAlignments(id: HspId): Promise<void> {
             </template>
           </template>
         </dl>
-        <ResultFilters v-if="state.phase === 'ready' && loaded" :results="results" :filters="state.filters" />
+        <ResultFilters v-if="state.phase === 'ready' && loaded" ref="filterForm" :results="results" :filters="state.filters" />
       </div>
 
       <p v-if="state.phase === 'loading'" class="muted" data-testid="results-status" data-phase="loading"><LosatLoader />Reading the results…</p>
@@ -543,7 +554,7 @@ async function toAlignments(id: HspId): Promise<void> {
       <template v-if="state.phase === 'ready' && loaded">
         <!-- A dry run (-dryrun), and a run that printed the command line's help or version, searched no query: its notice says so. -->
         <QueryPicker v-if="multiQuery && !loaded.run.snapshot.dryRun && !loaded.run.snapshot.prints" :results="results" :state="state" />
-        <ResultNotices :state="state" @clear="results.setFilters({ queriesWithHitsOnly: state.filters.queriesWithHitsOnly ?? false })" />
+        <ResultNotices :state="state" @clear="clearFilters" />
 
         <TabList v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 

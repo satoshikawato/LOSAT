@@ -306,6 +306,72 @@ fn check_in_mirrors_run_before_opening_archive() {
     );
 }
 
+/// The `CL:` tag of a SAM report's `@PG` line (`-outfmt 17`) holds the run's command line
+/// (`OpenFiles::cmdline_args`): LOSAT Web's run (`web_adapter::run_blast_formatter` with a
+/// `Receiver`) writes `losat blast_formatter ` and its words, each followed by one space, as a Web
+/// search's SAM does; the library (`api::run_blast_formatter`) and a run on the file system that
+/// is not the command line's (`run_in` with `RunFiles::Disk`) write none. The rest of the report
+/// is the library's, byte for byte (line WUX, WUX-3 E2).
+#[test]
+fn a_web_run_s_sam_names_its_words_and_a_library_call_none() {
+    use crate::report::run_files::{FileReceiver, RunFiles};
+    struct Nothing;
+    impl FileReceiver for Nothing {
+        fn receive(&self, _name: &[u8], _bytes: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let archive = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/bn.asn"
+    );
+    for outfmt in ["17", "17 SQ"] {
+        let words = ["-archive", archive, "-outfmt", outfmt];
+        let mut library = Vec::new();
+        crate::api::run_blast_formatter(
+            &words,
+            &mut std::io::empty(),
+            &mut library,
+            &mut std::io::sink(),
+        )
+        .expect("the library's run");
+        let library = String::from_utf8(library).unwrap();
+        assert!(!library.contains("\tCL:"), "{library}");
+        let web = |files: &RunFiles| {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let status = crate::web_adapter::run_blast_formatter(
+                &words,
+                files,
+                &mut std::io::empty(),
+                &mut out,
+                &mut err,
+            );
+            (
+                status,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        };
+        let pg = library.find("\tPN:").expect("the @PG line");
+        let expected = format!(
+            "{}\tCL:losat blast_formatter -archive {archive} -outfmt {outfmt} {}",
+            &library[..pg],
+            &library[pg..]
+        );
+        assert_eq!(
+            web(&RunFiles::receiver(std::sync::Arc::new(Nothing))),
+            (0, expected, String::new()),
+            "outfmt {outfmt}"
+        );
+        assert_eq!(
+            web(&RunFiles::Disk),
+            (0, library.clone(), String::new()),
+            "outfmt {outfmt}"
+        );
+    }
+}
+
 /// Loads the `blastn_subject_mixnh.asn` fixture together with the byte range of its first
 /// `segs denseg { ... }` block.
 fn mixnh_first_denseg() -> (String, usize, usize) {

@@ -2561,7 +2561,7 @@ impl<'a> TabularWriter<'a> {
         titles: Option<&crate::report::query_warnings::TitleDecodes>,
         key: u32,
     ) -> bool {
-        titles.is_some_and(|titles| !titles.of(key).is_empty())
+        titles.is_some_and(|titles| titles.of(key).is_some())
             && self.spec.reads_defline()
             && self.reads_title(subject)
     }

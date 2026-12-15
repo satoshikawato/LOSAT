@@ -7,7 +7,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { focused } from './support/live';
 import { BUILD_HAS_ENGINE } from './support/browser';
-import { chooseRun, openSearch, paste, program, submit, waitStatus } from './support/search';
+import { chooseRun, openSearch, openToolTab, paste, program, submit, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
 
@@ -248,4 +248,80 @@ test('a right press whose release never comes leaves the page its height', async
   await page.getByTestId('tab-search').focus();
   await press(page, 'ArrowRight', 'tab-results');
   await expect.poll(height).toBeCloseTo(results, 0);
+});
+
+// The code of the Results tab and of the tool tabs loads apart from the page's first code, after the first paint.
+test('the tool panels are in the page, hidden, before a tool tab is first opened', async ({ page }) => {
+  await openSearch(page);
+  for (const testid of TOOLS) {
+    const panel = page.locator(`[id="${await page.getByTestId(testid).getAttribute('aria-controls')}"]`);
+    await expect(panel).toBeAttached();
+    await expect(panel).toBeHidden();
+  }
+});
+
+test('a tab whose code could not be loaded is said above the tabs, with the remedy, and the other tabs work', async ({ page }) => {
+  await page.route('**/assets/MakeblastdbPanel-*.js', (route) => route.abort());
+  // The Format Archive tab's code is held until its loading line is in the page: the tabs' 0.4 s have then passed.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/assets/FormatArchivePanel-*.js', async (route) => {
+    await held;
+    await route.continue();
+  });
+  // WebKit holds the page's load until the held code comes.
+  await openSearch(page, 'domcontentloaded');
+  const notices = page.getByRole('region', { name: 'System notices' });
+  await expect(notices.getByTestId('losat-unavailable')).toHaveText('The makeblastdb tab could not be loaded. Reload the page.');
+  // The makeblastdb tab's place shows no loading line: the notice is the one message.
+  await expect(page.getByTestId('part-loading')).toHaveText(['Loading the Format Archive tab…']);
+  release();
+  await expect(page.getByTestId('part-loading')).toHaveCount(0);
+  await openToolTab(page, 'masking');
+  await expectTabs(page, 'Tools', TOOLS, 'tab-masking');
+});
+
+test('a tab opened while its code still loads says so in its place, then shows its form', async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/assets/WindowMaskerPanel-*.js', async (route) => {
+    await held;
+    await route.continue();
+  });
+  // WebKit holds the page's load until the held code comes.
+  await openSearch(page, 'domcontentloaded');
+  await page.getByTestId('tab-tools').click();
+  const panel = page.locator(`[id="${await page.getByTestId('tab-windowmasker').getAttribute('aria-controls')}"]`);
+  await expect(panel.getByTestId('part-loading')).toHaveText('Loading the WindowMasker tab…');
+  release();
+  await expect(panel.getByTestId('part-loading')).toHaveCount(0);
+  await expect(panel.getByRole('button').first()).toBeVisible();
+});
+
+test('a tab whose code fails once its loading line shows keeps only the notice above the tabs', async ({ page }) => {
+  let fail!: () => void;
+  const held = new Promise<void>((resolve) => (fail = resolve));
+  await page.route('**/assets/WindowMaskerPanel-*.js', async (route) => {
+    await held;
+    await route.abort();
+  });
+  await openSearch(page, 'domcontentloaded');
+  await page.getByTestId('tab-tools').click();
+  const tab = page.getByTestId('tab-windowmasker');
+  const place = page.locator(`[id="${await tab.getAttribute('aria-controls')}"]`);
+  await expect(place.getByTestId('part-loading')).toHaveText('Loading the WindowMasker tab…');
+  fail();
+  const notices = page.getByRole('region', { name: 'System notices' });
+  await expect(notices.getByTestId('losat-unavailable')).toHaveText('The WindowMasker tab could not be loaded. Reload the page.');
+  await expect(page.getByTestId('part-loading')).toHaveCount(0);
+  // The tab still points to its panel's place.
+  await expect(place).toHaveAttribute('role', 'tabpanel');
+  await expect(place).toHaveAttribute('aria-labelledby', (await tab.getAttribute('id'))!);
+});
+
+test('the notices above the tabs are a region of their own', async ({ page }) => {
+  await openSearch(page);
+  const notices = page.getByRole('region', { name: 'System notices' });
+  if (BUILD_HAS_ENGINE) await expect(notices).toHaveCount(0);
+  else await expect(notices.getByTestId('fake-engine-banner')).toBeVisible();
 });

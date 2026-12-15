@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from 'losat';
 import type { EngineRunRequest } from 'losat/ports';
-import { Coordinator } from '../../src/application/coordinator';
+import { Coordinator, type MadeDatabase } from '../../src/application/coordinator';
 import { holdsInputs, SearchDraft } from '../../src/application/draft';
 import { ResultsBrowser } from '../../src/application/results';
-import { WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG } from 'losat/domain';
+import { WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG, type SequenceKind } from 'losat/domain';
 import {
   assembleSearchDirectory,
   chooseAgainMessage,
@@ -697,7 +697,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       data,
       describe: (program) => engine.describe(program),
       runs: coordinator.state,
-      verification: { ncbi: '2.17.0', sources: [], programs: {} },
+      verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),
     });
     return { draft, coordinator, results, runCalls, engine };
   }
@@ -1062,6 +1062,70 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     await reloaded.idle();
     expect(reloaded.state.get().subjectSource).toBe('fasta');
     expect(reloaded.state.get().database.remembered).toBeUndefined();
+  });
+
+  it('"Use as Database (-db)" keeps the program when it searches that kind of database, with its options, and else switches to BLASTN or BLASTP', async () => {
+    const memory = memoryStore();
+    const { draft, coordinator, runCalls } = setup(memory);
+    /** The files of makeblastdb run `run`'s database `db/mydb` of `kind`, as the coordinator hands them over. */
+    const made = (kind: SequenceKind, run: number): MadeDatabase => {
+      const exts = kind === 'nucleotide' ? ['nin', 'nhr', 'nsq'] : ['pin', 'phr', 'psq'];
+      return {
+        kind,
+        files: exts.map((ext) => diskFile(`mydb.${ext}`, `${ext}${run}`)),
+        names: exts.map((ext) => `run${run}/db/mydb.${ext}`),
+        runNumber: run,
+      };
+    };
+    const expectSearch = (program: string, db: string, run: number) => {
+      const { program: shown, subjectSource, database } = draft.state.get();
+      expect(shown).toBe(program);
+      expect(subjectSource).toBe('database');
+      expect(database.selected).toBe(db);
+      expect(database.madeBy).toBe(run);
+    };
+
+    // TBLASTN searches nucleotide databases: it stays, with its E-value, and a search sends them with -db.
+    draft.setProgram('tblastn');
+    draft.setField('-evalue', '1e-5');
+    draft.setPaste('query', '>q1\nMKVLAAGIVGLLLAAACSSQ\n');
+    await draft.useMadeDatabase(made('nucleotide', 1));
+    await draft.idle();
+    expectSearch('tblastn', 'run1/db/mydb', 1);
+    expect(draft.state.get().values.tblastn['-evalue']).toBe('1e-5');
+    expectReady(draft);
+    await submitAndWait(draft, coordinator);
+    expect(runCalls[0]!.argv[0]).toBe('tblastn');
+    expect(runCalls[0]!.argv).toEqual(expect.arrayContaining(['-db', 'run1/db/mydb', '-evalue', '1e-5']));
+
+    // A protein database: TBLASTN searches nucleotide ones, so Search switches to BLASTP, as before.
+    await draft.useMadeDatabase(made('protein', 2));
+    await draft.idle();
+    expectSearch('blastp', 'run2/db/mydb', 2);
+    // BLASTX and PSI-BLAST search protein databases: each stays.
+    draft.setProgram('blastx');
+    await draft.useMadeDatabase(made('protein', 3));
+    await draft.idle();
+    expectSearch('blastx', 'run3/db/mydb', 3);
+    draft.setProgram('psiblast');
+    await draft.useMadeDatabase(made('protein', 4));
+    await draft.idle();
+    expectSearch('psiblast', 'run4/db/mydb', 4);
+    // A nucleotide database from PSI-BLAST: BLASTN, as before; TBLASTX stays.
+    await draft.useMadeDatabase(made('nucleotide', 5));
+    await draft.idle();
+    expectSearch('blastn', 'run5/db/mydb', 5);
+    draft.setProgram('tblastx');
+    await draft.useMadeDatabase(made('nucleotide', 6));
+    await draft.idle();
+    expectSearch('tblastx', 'run6/db/mydb', 6);
+
+    // A made database is never remembered: a reload offers none, in BLASTN, as it always starts.
+    expect(memory.data.subject).toBeUndefined();
+    const reloaded = setup(memory).draft;
+    await reloaded.idle();
+    expect(reloaded.state.get().program).toBe('blastn');
+    expect(reloaded.state.get().subjectSource).toBe('fasta');
   });
 
   it('asks for the files again after a reload when files were chosen, in Run LOSAT and while reading (S4-5)', async () => {

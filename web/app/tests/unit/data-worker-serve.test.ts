@@ -8,7 +8,6 @@ import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import type { FastaReader } from 'losat/domain';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { DataService } from '../../src/infra/data/data-service';
 import {
   beginDataSession,
   REFUSED_REASON,
@@ -31,6 +30,7 @@ import {
 } from '../../src/infra/data-worker/methods';
 import { rpcClient, type RpcEndpoint } from '../../src/infra/data-worker/rpc';
 import { serveDataWorker, type DataWorkerParts } from '../../src/infra/data-worker/serve';
+import { NO_COUNTS, NO_EXAMPLES, sessionParts } from '../../src/infra/data-worker/session-parts';
 import type { CountsStore } from '../../src/ports/counts';
 import type { ExampleStore } from '../../src/ports/example';
 import { NodeInflater } from './support/node-inflater';
@@ -111,34 +111,14 @@ function slowOpfs(root: Promise<void>) {
   return { opfs, store, created, opened };
 }
 
-const noExamples: ExampleStore = {
-  readExample: async () => undefined,
-  saveExample: async () => undefined,
-  deleteExample: async () => undefined,
-};
-
-const noCounts: CountsStore = {
-  readCounts: async () => undefined,
-  listCounts: async () => [],
-  beginCounts: async () => undefined,
-  appendCounts: async () => undefined,
-  finishCounts: () => Promise.reject(new Error('this browser keeps no counts')),
-  closeCounts: async () => undefined,
-  deleteCounts: async () => undefined,
-};
-
-/** A Data worker as data-worker.ts composes it, on a session that starts as `start` does, and the page's client of it. */
-function connect({ session, lock }: DataSessionStart) {
+/**
+ * A Data worker as data-worker.ts composes it (sessionParts), on a session that starts as `start` does, and the page's
+ * client of it. `stores` are what examples/ and windowmasker/ open as, once the session has reached the storage (stores
+ * that keep nothing by default).
+ */
+function connect(start: DataSessionStart, stores: { readonly examples?: ExampleStore; readonly counts?: CountsStore } = {}) {
   let token = 0;
   const [page, worker] = pair();
-  const data = new DataService({
-    session,
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
   const described: string[] = [];
   const control = {
     describe: async (program: string) => {
@@ -149,14 +129,18 @@ function connect({ session, lock }: DataSessionStart) {
     start: async () => ({}),
     validate: async () => ({}),
   } as unknown as DataWorkerParts['control'];
-  serveDataWorker(worker, {
-    data,
-    lock,
-    examples: session.then(() => noExamples),
-    counts: session.then(() => noCounts),
-    whole: { inflateFile: async (file) => file },
-    control,
-  });
+  const parts = sessionParts(
+    start,
+    {
+      scanner: new FakeScanner(),
+      inflater: new NodeInflater(),
+      checker: new FakeInputChecker(),
+      digest: sha256Hex,
+      newToken: () => `token-${++token}`,
+    },
+    { examples: async () => stores.examples ?? NO_EXAMPLES, counts: async () => stores.counts ?? NO_COUNTS },
+  );
+  serveDataWorker(worker, { ...parts, whole: { inflateFile: async (file) => file }, control });
   const client = rpcClient<DataWorkerApi>(page, DATA_WORKER_METHODS);
   // The sink of a run, as gateway.ts makes it: its messages go to the worker beside the calls.
   const sink = (runId: string) => ({
@@ -265,7 +249,14 @@ describe('the Data worker while the storage opens', () => {
     // Its lock was held (the first step), then the rest of the start failed: not reachable today, as startDataSession
     // catches the failures of the storage and falls back to memory.
     const broken = root.promise.then((): Promise<DataSession> => Promise.reject(new Error('the session did not start')));
-    const { client } = connect({ session: broken, lock: Promise.resolve(`${SESSION_LOCK_PREFIX}tab`) });
+    const { client } = connect({
+      session: broken,
+      lock: Promise.resolve(`${SESSION_LOCK_PREFIX}tab`),
+      reached: broken.then(
+        () => true,
+        () => false,
+      ),
+    });
     const waiting = [
       client.storageInfo(),
       client.openRun('run-1'),
@@ -407,6 +398,41 @@ describe('the Data worker while the storage opens', () => {
     root.resolve();
     await turns();
     expect(calls.filter((one) => !one.state.settled).map((one) => one.method)).toEqual([]);
+  });
+
+  it('answers a look-up of the saved counts or Example sets that finds nothing before the check of the session\'s directory, and keeps one that finds a copy until it', async () => {
+    // In Firefox on a busy machine the counts line waited for the whole start, up to 2.8 s of it for the check of
+    // tmp/<token>/ (line WUX, 2026-12-09). The stores open once tmp/ has, and answer what that check cannot change.
+    const checked = deferred();
+    const store = new MemoryBlockStore();
+    const opfs: OpfsAccess = {
+      space: async () => ({ list: async () => [], remove: async () => undefined }),
+      open: async () => {
+        await checked.promise;
+        return store;
+      },
+    };
+    const partial = { taxid: 562, url: 'https://ftp.ncbi.nlm.nih.gov/blast/windowmasker_files/562/wmasker.obinary', lastModified: '', size: 9, savedBytes: 4, complete: false, savedAt: 0 };
+    const begun: number[] = [];
+    const counts: CountsStore = {
+      ...NO_COUNTS,
+      readCounts: async (taxid) => (taxid === 562 ? { copy: partial, origin: 'downloaded' } : undefined),
+      beginCounts: async (taxid) => (begun.push(taxid), `token-${taxid}`),
+    };
+    const { client } = connect(beginDataSession({ token: 'tab', locks, opfs }), { counts });
+    expect(await client.readCounts(9606)).toBeUndefined();
+    expect(await client.listCounts()).toEqual([]);
+    expect(await client.readExample('pdbaa', 'https://example.org/pdbaa.fa')).toBeUndefined();
+    const saved = track(client.readCounts(562));
+    const begin = track(client.beginCounts(9606, { url: 'u', lastModified: '', size: 9, from: 0 }));
+    const status = track(client.storageInfo());
+    await turns();
+    expect([saved.settled, begin.settled, status.settled, begun]).toEqual([false, false, false, []]);
+
+    checked.resolve();
+    expect((await client.readCounts(562))?.copy).toEqual(partial);
+    await turns();
+    expect([saved.settled, begin.settled, status.settled, begun]).toEqual([true, true, true, [9606]]);
   });
 
   it('reads a source at once where the browser has no Web Locks, and tells the page that there is no lock to watch', async () => {

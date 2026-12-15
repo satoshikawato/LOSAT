@@ -53,7 +53,7 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-wasip1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 18.19.1
 
@@ -220,7 +220,7 @@ jobs:
           toolchain: 1.92.0
           targets: wasm32-wasip1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 18.19.1
 
@@ -273,7 +273,7 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-wasip1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 18.19.1
 

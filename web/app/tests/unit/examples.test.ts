@@ -5,7 +5,7 @@ import { UnavailableError, type WholeFileInflater } from 'losat/ports';
 import { siteHeaders } from '../../build/headers';
 import type { AvailabilityState } from '../../src/application/availability';
 import { SearchDraft } from '../../src/application/draft';
-import { ExampleLoader } from '../../src/application/examples';
+import { ExampleLoader, type ExamplesState } from '../../src/application/examples';
 import { Store } from '../../src/application/store';
 import { EXAMPLE_BYTE_LIMIT, EXAMPLE_SETS, exampleById, exampleHost, exampleQuery, exampleQuerySources, examplesFor } from '../../src/domain/examples';
 import { PROGRAMS, programById, sequenceKind } from '../../src/domain/programs';
@@ -522,6 +522,87 @@ describe('ExampleLoader', () => {
     // Tab A heard the deletion: its source of the deleted copy is gone.
     expect(a.draft.state.get().subject.sources).toEqual([]);
     expect(a.examples.state.get().saved['refseq-16s-bacteria']).toBeNull();
+  });
+
+  // Review r3 L2 of #2023: the copy in the state is the one before a Delete until the store answers, so the line needs to
+  // know that a Delete runs (it said "Opening the saved copy…" of the copy being removed, and offered Save and Delete).
+  it('marks a set as deleting from the Delete until the store answers, also for a load pressed meanwhile', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { examples, settle } = setup({
+      wrapStore: (store) => ({
+        readExample: (id, url) => store.readExample(id, url),
+        saveExample: (copy, data) => store.saveExample(copy, data),
+        deleteExample: async (id) => {
+          await held;
+          return store.deleteExample(id);
+        },
+      }),
+    });
+    examples.load('refseq-16s-bacteria');
+    await settle();
+    const deletion = examples.delete('refseq-16s-bacteria');
+    expect(examples.state.get().deleting).toEqual({ 'refseq-16s-bacteria': true });
+    examples.load('refseq-16s-bacteria');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The load waits for the Delete with the copy of before still in the state: the mark is what tells them apart.
+    expect(examples.state.get().load?.progress).toEqual({ state: 'reading' });
+    expect(examples.state.get().saved['refseq-16s-bacteria']).toMatchObject({ bytes: SET_16S.length });
+    expect(examples.state.get().deleting).toEqual({ 'refseq-16s-bacteria': true });
+    release();
+    await deletion;
+    expect(examples.state.get().deleting).toEqual({});
+    await settle();
+    expect(examples.state.get().saved['refseq-16s-bacteria']).toMatchObject({ bytes: SET_16S.length });
+  });
+
+  it('a Delete that fails ends the mark in the change that tells why; pressed again, the note goes in the change that marks it', async () => {
+    const { examples, store, settle } = setup();
+    examples.load('refseq-16s-bacteria');
+    await settle();
+    store.deleteExample = async () => {
+      throw new Error('the entry is held');
+    };
+    const seen: Array<Pick<ExamplesState, 'deleting' | 'note'>> = [];
+    examples.state.subscribe(({ deleting, note }) => seen.push({ deleting, ...(note === undefined ? {} : { note }) }));
+    await examples.delete('refseq-16s-bacteria');
+    const text = 'The saved copy could not be removed: the entry is held';
+    expect(seen).toEqual([{ deleting: { 'refseq-16s-bacteria': true } }, { deleting: {}, note: { id: 'refseq-16s-bacteria', text } }]);
+    expect(examples.state.get().saved['refseq-16s-bacteria']).toMatchObject({ bytes: SET_16S.length });
+    // "Deleting the saved copy…" never stands beside the note of the Delete before (round 4 of #2023).
+    seen.length = 0;
+    await examples.delete('refseq-16s-bacteria');
+    expect(seen).toEqual([{ deleting: { 'refseq-16s-bacteria': true } }, { deleting: {}, note: { id: 'refseq-16s-bacteria', text } }]);
+  });
+
+  // Review r4 nit 1 of #2023: a Delete pressed again waits for the one before; only the last tells why it failed, in the
+  // change that ends the mark. The earlier one's note stood beside "Deleting the saved copy…" of the later one.
+  it('a Delete that fails while a later Delete of the set waits tells nothing; the later one tells its own', async () => {
+    const { examples, store, settle } = setup();
+    examples.load('refseq-16s-bacteria');
+    await settle();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    store.deleteExample = async () => {
+      calls += 1;
+      if (calls > 1) await held;
+      throw new Error(`the entry is held (${calls})`);
+    };
+    const seen: Array<{ readonly deleting: boolean; readonly note: string | undefined }> = [];
+    examples.state.subscribe(({ deleting, note }) =>
+      seen.push({ deleting: deleting['refseq-16s-bacteria'] === true, note: note?.id === 'refseq-16s-bacteria' ? note.text : undefined }),
+    );
+    const first = examples.delete('refseq-16s-bacteria');
+    const second = examples.delete('refseq-16s-bacteria');
+    await first;
+    expect(examples.state.get().deleting).toEqual({ 'refseq-16s-bacteria': true });
+    expect(examples.state.get().note).toBeUndefined();
+    release();
+    await second;
+    expect(seen.filter((state) => state.deleting && state.note !== undefined)).toEqual([]);
+    expect(seen[seen.length - 1]).toEqual({ deleting: false, note: 'The saved copy could not be removed: the entry is held (2)' });
+    expect(examples.state.get().saved['refseq-16s-bacteria']).toMatchObject({ bytes: SET_16S.length });
   });
 
   it('Delete removes the saved copy and the subject source made from it', async () => {

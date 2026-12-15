@@ -247,6 +247,7 @@ fn a_delayed_member_read_from_binary_is_written_by_its_values() {
             byte: 0xe9,
             position: crate::report::serial::encoder::StreamPosition::Byte(7),
             string: b"\xe9".to_vec().into(),
+            fixed: 0,
         }]
     );
     // A UTF8String tag for the name's VisibleString: the read that kept the bytes posts 803.10
@@ -277,13 +278,13 @@ fn a_nest_of_any_depth_is_written_without_recursion() {
     impl Encoder for Count {
         fn begin_document(&mut self, _: &str) {}
         fn end_document(&mut self) {}
-        fn begin_sequence(&mut self, _: &str) {
+        fn begin_sequence(&mut self, _: &'static str) {
             self.opened += 1;
         }
         fn end_sequence(&mut self) {
             self.closed += 1;
         }
-        fn member(&mut self, _: &str, _: u8) {}
+        fn member(&mut self, _: &'static str, _: u8) {}
         fn end_member(&mut self) {}
         fn begin_list(&mut self, _: bool) {
             self.opened += 1;
@@ -292,7 +293,7 @@ fn a_nest_of_any_depth_is_written_without_recursion() {
         fn end_list(&mut self) {
             self.closed += 1;
         }
-        fn variant(&mut self, _: &str, _: &str, _: u8) {}
+        fn variant(&mut self, _: &'static str, _: &'static str, _: u8) {}
         fn end_variant(&mut self) {}
         fn int(&mut self, _: i32) {
             self.leaves += 1;

@@ -24,7 +24,7 @@ import {
   PSIBLAST_ALGORITHM_LABEL,
   searchSummaryParts,
 } from '../domain/programs';
-import { announce } from './announcer';
+import { announceMessages } from './announcer';
 import { searchFormModel } from './form-model';
 import { REFUSAL_ID } from './refusal';
 import { useStore } from './useStore';
@@ -166,12 +166,7 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
   if (first !== undefined) emit('submitted', first);
 }
 
-watch(
-  () => state.value.message,
-  (message) => {
-    if (message !== undefined) announce(message.text, message.kind === 'error' ? 'alert' : 'status');
-  },
-);
+announceMessages(() => state.value.message);
 
 function restoreDefaults(): void {
   props.draft.resetFields(placementFlags(program.value, 'algorithm'));
@@ -257,6 +252,8 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
             </div>
           </div>
         </div>
+        <!-- PSI-BLAST's own Task Selection fields (Iterations) follow its Algorithm radios. -->
+        <ParameterField v-for="field in taskFields" :key="field.flag" :model="formModel" :field="field" />
       </template>
       <ParameterField v-for="field in taskFields" v-else :key="field.flag" :model="formModel" :field="field">
         <template v-if="state.program === 'blastp' && field.flag === '-task'" #after-radios>

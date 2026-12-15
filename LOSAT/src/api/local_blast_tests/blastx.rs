@@ -55,16 +55,21 @@ fn try_run(
     extra: &[&str],
 ) -> (anyhow::Result<()>, Vec<Vec<u8>>, Vec<u8>) {
     let (result, sinks, diagnostics, _) =
-        try_run_as(inputs, (queries, subjects), formats, extra, false);
+        try_run_as(inputs, (queries, subjects, None), formats, extra, false);
     (result, sinks, diagnostics)
 }
 
 /// `try_run` where every format fails the call or, with `fails_alone`, fails alone
-/// (`FormatRefusal::FailsAlone`, LOSAT Web's setting): also the error of each format that failed
-/// alone.
+/// (`FormatRefusal::FailsAlone`, LOSAT Web's setting), the search keeping the ids of the records'
+/// reading `id_scope` (`read_inputs`; none: the records alone): also the error of each format that
+/// failed alone.
 fn try_run_as(
     inputs: &Inputs,
-    (queries, subjects): (&[FastaRecord], &[FastaRecord]),
+    (queries, subjects, id_scope): (
+        &[FastaRecord],
+        &[FastaRecord],
+        Option<&std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    ),
     formats: &[&str],
     extra: &[&str],
     fails_alone: bool,
@@ -99,8 +104,12 @@ fn try_run_as(
             hits: None,
             observer: None,
         };
+        let mut args = blastx_args(&inputs.query, &inputs.subject, extra);
+        // The ids of the reading, as `api::run::run_local_entry` sets them
+        // (`api::input::set_id_scope`).
+        args.id_scope = id_scope.cloned();
         let result = run_local_blastx(
-            blastx_args(&inputs.query, &inputs.subject, extra),
+            args,
             queries,
             &crate::api::QueryEnd::Input,
             subjects,
@@ -114,6 +123,21 @@ fn try_run_as(
         (result, refused)
     };
     (result, sinks, diagnostics, refused)
+}
+
+/// The records of `inputs` under `extra` as the library reads them, with the ids of the reading
+/// that `api::run` gives the search (`api::input::read_search_inputs`).
+fn read_inputs(inputs: &Inputs, extra: &[&str]) -> crate::api::InputRecords {
+    crate::api::input::read_search_inputs(
+        crate::api::Program::Blastx,
+        &Commands::Blastx(blastx_args(&inputs.query, &inputs.subject, extra)),
+        Some(crate::api::input::RecordFiles::default()),
+        true,
+        &std::fs::read(Inputs::path(&inputs.query)).expect("query"),
+        &std::fs::read(Inputs::path(&inputs.subject)).expect("subject"),
+    )
+    .map_err(|error| error.to_string())
+    .expect("inputs")
 }
 
 /// The input paths of a run, as given to the CLI (relative to the crate's directory or
@@ -896,11 +920,13 @@ fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
     ];
     for (query, cells) in cases {
         let inputs = Inputs::new(query, subject);
+        // The records with the ids of their reading, which the finds need (`read_inputs`).
+        let read = read_inputs(&inputs, &extra);
         let records = (
-            queries(&Inputs::path(query)),
-            subjects(&Inputs::path(subject)),
+            read.query.as_slice(),
+            read.subject.as_slice(),
+            read.id_scope.as_ref(),
         );
-        let records = (records.0.as_slice(), records.1.as_slice());
         let formats: Vec<&str> = cells.iter().map(|&(outfmt, _)| outfmt).collect();
         // Each format's call alone: its error, else its bytes.
         let alone: Vec<Result<Vec<u8>, String>> = cells

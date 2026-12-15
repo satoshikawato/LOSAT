@@ -224,7 +224,7 @@ export class EngineRuntime {
     try {
       this.releaseRetained(loaded);
       this.releaseCounts(loaded, undefined);
-      loaded.directory.open(request.files ?? [], { writable: true });
+      loaded.directory.open(request.files ?? [], request.blastdb === undefined ? { writable: true } : { writable: true, blastdb: request.blastdb });
       // The engine's standard error of this run only, for a stop message.
       loaded.instance.wasi.clear();
       const linearBytesBefore = abi.memoryBytes();

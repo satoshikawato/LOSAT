@@ -92,16 +92,29 @@ export const FORMAT_NAMES: Readonly<Record<number, string>> = Object.freeze({
 });
 
 /**
- * The formats that blast_formatter makes from a run's archive on this page, by number, in BLAST+'s order: its -outfmt list
- * without 13 and 14, whose several files only the adapter puts in one file, for a search's own 13 or 14
- * (web/adapter/src/zip.rs), which its tool path does not do yet (line WUX's W5-b, Owner-delegated, 2026-12-09: they
- * are offered after W1). Format Archive's choices of -outfmt and the formats of a run (Outputs, "Download All") are these.
+ * The formats that Format Archive's -outfmt offers, by number, in BLAST+'s order: blast_formatter's -outfmt list without 13
+ * and 14, whose several files the tab, which writes to the standard output, does not name (they need `-out`). The formats of
+ * a run (Outputs, "Download All") are its program's (`ProgramOutfmts.outfmts`), 13 and 14 among them.
  */
 export const FORMATTER_FORMATS: readonly number[] = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 20]);
 
-/** The formats of a run of `program` that the Outputs and "Download All" offer: FORMATTER_FORMATS, with SAM (17) for BLASTN alone (WUX-3 design §5.5). */
-export function programFormats(program: string): readonly number[] {
-  return FORMATTER_FORMATS.filter((number) => number !== 17 || program === 'blastn');
+/**
+ * The columns that a format with fields takes after its number, as the engine's *describe* of a program gives them
+ * (`ProgramDescription.fields`, ABI v2 §9, version 19): each its -outfmt name and its name on outfmt 7's `# Fields:` line
+ * (`['qseqid', 'query id']`), in the engine's order (its one table, `report::tabular::FIELDS`).
+ */
+export type OutfmtFields = ReadonlyArray<readonly [name: string, header: string]>;
+
+/**
+ * What the engine's *describe* of a program says of its -outfmt (ABI v2 §9, version 19; WUX-3 design §5.5): its numbers in
+ * NCBI's order (`outfmts`: 0 to 16, 18 and 20, and 17 for BLASTN; the formats of a run, those that it did not write made
+ * from its archive), its columns (`fields`), and whether it reads `delim=` (`delimiter`). The one source of the Outputs'
+ * and "Download All"'s formats, of the Columns and of the reading of a value's words (`outfmtWords`).
+ */
+export interface ProgramOutfmts {
+  readonly outfmts: readonly number[];
+  readonly fields: OutfmtFields;
+  readonly delimiter: boolean;
 }
 
 /**
@@ -119,8 +132,15 @@ const COLUMN_FORMATS: ReadonlySet<number> = new Set([6, 7, 10, 20]);
 const DELIMITER_FORMATS: ReadonlySet<number> = new Set([6, 7, 10]);
 /** The format whose words are SAM's tags (`SQ`, `SR`). */
 const SAM_FORMAT = 17;
-/** The words that SAM reads (LOSAT/src/report/sam.rs `SamSpec`, NCBI's sam.cpp:84-104): exactly these; it ignores any other. */
-const SAM_TAGS: ReadonlySet<string> = new Set(['SQ', 'SR']);
+/**
+ * The words that SAM reads (LOSAT/src/report/sam.rs `SamSpec`, NCBI's sam.cpp:84-104), exactly these (it ignores any other),
+ * each with BLAST+'s words for it (its -outfmt help: `SQ means Include Sequence Data`): the Outputs' "Tags" of 17.
+ */
+export const SAM_TAGS: readonly { readonly name: string; readonly help: string }[] = Object.freeze([
+  { name: 'SQ', help: 'Include Sequence Data' },
+  { name: 'SR', help: 'Subject as Reference Seq' },
+]);
+const SAM_TAG_NAMES: ReadonlySet<string> = new Set(SAM_TAGS.map((tag) => tag.name));
 /** The keyword of a delimiter (BLAST+'s -outfmt help: it "must appear after the numeric output format specification"). */
 const DELIMITER_KEY = 'delim=';
 /** The start of the words after the number that the engine reads as a delimiter's token (`parse_formatting_string`). */
@@ -157,14 +177,14 @@ export function outfmtChoices(number: number): { readonly columns: boolean; read
  * word, a word with other white space in it (`qseqid\tsseqid`), and a word other than the delimiter's token that holds
  * `=` or starts with `delim` (no column's name does: `6  delim=, qseqid`, whose token is not right after the number's
  * space, is `6 qseqid`) name nothing and are left out, whether the columns' list is read or not. SAM (17) reads no
- * delimiter, and of its words only its tags (SAM_TAGS), each once. Of a tabular format's words, given the names of the
- * columns that the engine knows (`fields`: blast_formatter's list, `outfmtFieldNames`), those that name none are left
+ * delimiter, and of its words only its tags (SAM_TAGS), each once. Of a tabular format's words, given the columns that the
+ * engine knows (`fields`: its *describe* of the program, `ProgramOutfmts.fields`), those that name none are left
  * out, as the engine writes no column for them (`6 qseqid foo` is `6 qseqid`); `std` and a column taken out (`-evalue`)
  * name columns. While that list is not read (`fields` undefined), such a word stays where it is, as a column. Undefined
  * where the value does not start with a number. The one reading of a value's words: the Outputs' Columns, Delimiter and
  * Tags show it, and `storedOutputOf` compares a run's own value by it (PR #2072 review round 3).
  */
-export function outfmtWords(value: string, fields?: ReadonlySet<string>): OutfmtWords | undefined {
+export function outfmtWords(value: string, fields?: OutfmtFields): OutfmtWords | undefined {
   const trimmed = value.replace(NCBI_SPACE, '');
   const number = formatNumber(trimmed);
   if (number === undefined) return undefined;
@@ -186,8 +206,9 @@ export function outfmtWords(value: string, fields?: ReadonlySet<string>): Outfmt
   const kept = (word: string, at: number) =>
     word !== '' && !SPACE_IN_WORD.test(word) && ((at === 0 && word === refused) || (!word.includes('=') && !word.startsWith(DELIMITER_START)));
   const words = rest.split(' ').filter(kept);
-  if (number === SAM_FORMAT) return { number, delimiter: '', columns: [], tags: [...new Set(words.filter((word) => SAM_TAGS.has(word)))] };
-  const names = (known: ReadonlySet<string>, word: string) => word === STD_KEYWORD || known.has(word.startsWith(NOT_COLUMN) ? word.slice(NOT_COLUMN.length) : word);
+  if (number === SAM_FORMAT) return { number, delimiter: '', columns: [], tags: [...new Set(words.filter((word) => SAM_TAG_NAMES.has(word)))] };
+  const named = (known: OutfmtFields, name: string) => known.some(([field]) => field === name);
+  const names = (known: OutfmtFields, word: string) => word === STD_KEYWORD || named(known, word.startsWith(NOT_COLUMN) ? word.slice(NOT_COLUMN.length) : word);
   return { number, delimiter, columns: fields === undefined ? words : words.filter((word) => names(fields, word)), tags: [] };
 }
 
@@ -366,7 +387,7 @@ export function formatMediaType(value: string): string {
  * text: an own `17  SR SQ` is served for `17 SR SQ`, the value that its Tags give again after an edit and back, and an own
  * `6 qseqid foo` for `6 qseqid` once the list is read (PR #2072 review round 3).
  */
-export function storedOutputOf(argv: readonly string[], value: string, fields?: ReadonlySet<string>): StoredOutput | undefined {
+export function storedOutputOf(argv: readonly string[], value: string, fields?: OutfmtFields): StoredOutput | undefined {
   const words = outfmtWords(value, fields);
   if (words === undefined) return undefined;
   const own = outfmtWords(customOutfmt(argv) ?? '', fields);

@@ -187,7 +187,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
    */
   async describe(program: ProgramId): Promise<ProgramDescription> {
     const json = (DESCRIBE as Readonly<Record<string, unknown>>)[program];
-    if (json === undefined) return { program, formats: OUTPUT_FORMATS, parameters: [] };
+    if (json === undefined) throw new Error(`unknown program: ${program}`);
     return toProgramDescription(json);
   }
 
@@ -364,7 +364,16 @@ export class FakeEngine implements EngineGateway, ToolEngine {
         return finish(1);
       }
     }
-    if (outFile !== undefined && outFile === logFile) {
+    // blast_formatter's -outfmt 13 and 14 write several files under -out's name, which the engine gives as one ZIP file of
+    // them, `<out>.zip` (`.zip` again while that names the file of -logfile; ABI v2 §5 row 12): here the marker.
+    const formatValue = toolName === 'blast_formatter' ? toolOptionValue(argv, '-outfmt')?.trim() : undefined;
+    if (outFile !== undefined && (formatValue === '13' || formatValue === '14')) {
+      let zipName = `${outFile}.zip`;
+      while (zipName === logFile) zipName = `${zipName}.zip`;
+      await writeFile(zipName, [bodyText]);
+      if (logFile !== undefined) await writeFile(logFile, [logText]);
+      else if (!logLost) await writeStderr(logText);
+    } else if (outFile !== undefined && outFile === logFile) {
       await writeFile(outFile, [bodyText, logText]);
     } else {
       if (outFile !== undefined) await writeFile(outFile, [bodyText]);

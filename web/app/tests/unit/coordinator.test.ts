@@ -34,7 +34,6 @@ import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft
 import {
   Coordinator,
   formatCommand,
-  MadeFilesNotSavedError,
   madeFormat,
   sessionArchiveOf,
   type MadeOutput,
@@ -163,7 +162,9 @@ class ManualEngine implements EngineGateway {
   described = 0;
   async describe() {
     this.described += 1;
-    return { program: 'blastn' as const, formats: [6] as const, parameters: [] };
+    // The engine's -outfmt words of blastn (describe.json), with formats and parameters of its own.
+    const { outfmts, fields, delimiter } = await new FakeEngine().describe('blastn');
+    return { program: 'blastn' as const, formats: [6] as const, outfmts, fields, delimiter, parameters: [] };
   }
   async start(): Promise<StartResult> {
     return this.startResult;
@@ -1592,7 +1593,7 @@ describe('the saved counts of a taxonomy ID, held by the runs that read them', (
  */
 class ToolEngine extends ManualEngine {
   private readonly fake = new FakeEngine();
-  readonly toolRuns: Array<{ readonly argv: readonly string[]; readonly directory: readonly string[] }> = [];
+  readonly toolRuns: Array<{ readonly argv: readonly string[]; readonly directory: readonly string[]; readonly blastdb?: string }> = [];
   hold = false;
   refusal?: string;
   /** What a held run rejects with when it is aborted (the engine's Cancel): `RunCancelledError`, or another error. */
@@ -1604,7 +1605,7 @@ class ToolEngine extends ManualEngine {
   }
 
   async runTool(argv: readonly string[], options: ToolRunOptions = {}): Promise<ToolRunResult> {
-    this.toolRuns.push({ argv, directory: (options.directory ?? []).map((file) => file.name) });
+    this.toolRuns.push({ argv, directory: (options.directory ?? []).map((file) => file.name), ...(options.blastdb === undefined ? {} : { blastdb: options.blastdb }) });
     if (this.hold) {
       await new Promise<void>((resolve, reject) => {
         this.held.push(resolve);
@@ -1635,44 +1636,65 @@ async function completedSearch(engine: ManualEngine, coordinator: Coordinator, s
 // WUX-3 design §5.3-5.4 (W5): an -outfmt value of a completed search is a stored output where the run keeps it, else the
 // output that blast_formatter makes from the run's archive, through the queue of the runs and Tools' one tool path.
 describe('Coordinator.format: outputs made from the archive of a run', () => {
-  // PR #2072 review round 3, D-41-2: once blast_formatter's description is read, the words of a value are read with its
-  // columns (`AppState.outfmtFields`): an own `6 qseqid foo` is served for `6 qseqid`, as the engine wrote no column foo.
-  it("serves a run's own value for the value without its words that name no column, once the columns are read", async () => {
+  // PR #2072 review round 3, D-41-2: the words of a value are read with the columns of the engine's describe of the run's
+  // program (`AppState.outfmts`, recorded when the run is queued): an own `6 qseqid foo` is served for `6 qseqid`, as the
+  // engine wrote no column foo.
+  it("serves a run's own value for the value without its words that name no column (the program's describe)", async () => {
     const engine = new FakeEngine();
     const runTool = vi.spyOn(engine, 'runTool');
     const { coordinator } = setup(engine);
     const own = (await coordinator.enqueue({ ...request, extra: ['-outfmt', '6 qseqid foo'] })).runId!;
     await waitFor(coordinator, own, 'completed');
-    expect(coordinator.state.get().outfmtFields).toBeUndefined();
-    expect(coordinator.formatted(own, '6 qseqid')).toBeUndefined();
-    await coordinator.formatterDescription();
-    expect(coordinator.state.get().outfmtFields?.has('qseqid')).toBe(true);
+    const described = await engine.describe('blastn');
+    expect(coordinator.state.get().outfmts?.blastn).toEqual({ outfmts: described.outfmts, fields: described.fields, delimiter: described.delimiter });
+    expect(await coordinator.programOutfmts('blastn')).toBe(coordinator.state.get().outfmts?.blastn);
     expect(coordinator.formatted(own, '6 qseqid')).toEqual({ kind: 'stored', output: CUSTOM_OUTPUT });
     expect(await coordinator.format(own, '6 qseqid')).toEqual({ kind: 'stored', output: CUSTOM_OUTPUT });
     expect(runTool).not.toHaveBeenCalled();
   });
 
-  // PR #2072 review round 4, R4-1: a Download asked before the columns are read is decided once they are read, so a value
-  // served then is not made by blast_formatter (and saved again later).
-  it('decides served or made once the columns are read, when a value is asked before they are', async () => {
+  // PR #2072 review round 4, R4-1: a Download asked before the program's columns are read (its describe failed when the run
+  // was queued) is decided once they are read, so a value served then is not made by blast_formatter (and saved again later).
+  it("decides served or made once the program's describe is read, when it was not read at the run's queueing", async () => {
     const engine = new FakeEngine();
     const runTool = vi.spyOn(engine, 'runTool');
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    const describeTool = engine.describeTool.bind(engine);
-    vi.spyOn(engine, 'describeTool').mockImplementation(async (tool) => {
-      if (tool === 'blast_formatter') await held;
-      return describeTool(tool);
+    // The coordinator's asks of the describe: the first (the run's queueing) fails, the next waits for `release`. The fake's
+    // own reading of it in `validate` (called from there before its first wait) is let through.
+    const describe = engine.describe.bind(engine);
+    const validate = engine.validate.bind(engine);
+    let validating = false;
+    vi.spyOn(engine, 'validate').mockImplementation((argv: readonly string[]) => {
+      validating = true;
+      try {
+        return validate(argv);
+      } finally {
+        validating = false;
+      }
+    });
+    let asked = 0;
+    vi.spyOn(engine, 'describe').mockImplementation(async (program) => {
+      if (validating) return describe(program);
+      if (++asked === 1) throw new Error('describe failed');
+      await held;
+      return describe(program);
     });
     const { coordinator } = setup(engine);
     const own = (await coordinator.enqueue({ ...request, extra: ['-outfmt', '6 qseqid foo'] })).runId!;
     await waitFor(coordinator, own, 'completed');
+    expect(coordinator.state.get().outfmts).toBeUndefined();
+    expect(coordinator.formatted(own, '6 qseqid')).toBeUndefined();
     const served = coordinator.format(own, '6 qseqid');
+    const again = coordinator.format(own, '6 qseqid');
     await tick();
-    expect(coordinator.state.get().outfmtFields).toBeUndefined();
     expect(coordinator.state.get().formats ?? []).toEqual([]);
     release();
     expect(await served).toEqual({ kind: 'stored', output: CUSTOM_OUTPUT });
+    expect(await again).toEqual({ kind: 'stored', output: CUSTOM_OUTPUT });
+    // The describe asked again once for the two requests (`programOutfmts`), and recorded.
+    expect(asked).toBe(2);
+    expect(coordinator.state.get().outfmts?.blastn?.fields.length).toBeGreaterThan(0);
     expect(runTool).not.toHaveBeenCalled();
   });
 
@@ -1721,13 +1743,36 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     await Promise.all(blobs);
     expect(saved[1]).toMatchObject({ fileName: archive, type: archiveMediaType() });
     expect(runTool).toHaveBeenCalledTimes(1);
-    // 13 and 14 are written as files (`-out results`), which no page saves as one file yet (line WUX's W5-b).
-    const files = (await coordinator.format(runId, '13')) as MadeOutput;
-    expect(runTool.mock.calls[1]![0]).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '13', '-out', 'results']);
-    expect(files.files.map((file) => file.name)).toEqual(['results']);
-    await expect(coordinator.exportFormat(runId, '13')).rejects.toBeInstanceOf(MadeFilesNotSavedError);
-    await expect(coordinator.exportFormat(runId, '13')).rejects.toThrow('the files of outfmt 13 (1) are not saved as one file yet');
-    expect(saved).toHaveLength(2);
+    // 13 and 14 are written as files (`-out results`), which the engine gives as one ZIP file, `results.zip` (ABI v2 §5 row
+    // 12, line WUX's W5-b): saved under the format's name, as the run's own 13 or 14 is.
+    for (const [at, value] of [[1, '13'], [2, '14']] as const) {
+      const files = (await coordinator.format(runId, value)) as MadeOutput;
+      const zipped = ['blast_formatter', '-archive', archive, '-outfmt', value, '-out', 'results'];
+      expect(runTool.mock.calls[at]![0]).toEqual(zipped);
+      expect(files.files.map((file) => file.name)).toEqual(['results.zip']);
+      await coordinator.exportFormat(runId, value);
+      await Promise.all(blobs);
+      expect(saved[at + 1]).toEqual({ fileName: formatFileName(snapshot, value), text: `# ${FAKE_MARKER}\n# losat ${zipped.join(' ')}\n`, type: 'application/zip' });
+      expect(saved[at + 1]!.fileName).toMatch(new RegExp(`\\.outfmt${value}\\.zip$`));
+    }
+    expect(saved).toHaveLength(4);
+  });
+
+  // Line WUX's W5-c: a made format's blast_formatter has the BLASTDB of the search whose archive it reads, the folders that
+  // the Command: line shows before blast_formatter (`runCommandEnv`); a search without one gives none.
+  it("gives a made format's blast_formatter the BLASTDB of the run's database", async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 3, totalBytes: 3, taxdb: true, sqlite: false, blastdbEnv: 'mydb' } as const;
+    const withDb = await completedSearch(engine, coordinator, { program: 'blastp', query: { text: '>q\nMKV\n' }, database, parameters: [], requestedThreads: 'auto' });
+    const made = (await coordinator.format(withDb, '1')) as MadeOutput;
+    expect(engine.toolRuns).toHaveLength(1);
+    expect(engine.toolRuns[0]!.blastdb).toBe('mydb');
+    expect(made.command[1]![0]).toBe('BLASTDB=mydb');
+    const plain = await completedSearch(engine, coordinator);
+    await coordinator.format(plain, '1');
+    expect(engine.toolRuns).toHaveLength(2);
+    expect(engine.toolRuns[1]!.blastdb).toBeUndefined();
   });
 
   it('joins the requests of one value, and makes it after the run in progress', async () => {
@@ -1754,7 +1799,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     const running = (await coordinator.enqueue(request)).runId!;
     await waitFor(coordinator, running, 'running');
     const queued = coordinator.format(runId, '5');
-    // Queued once blast_formatter's columns are read (`format` decides then, R4-1).
+    // Queued once the program's describe is read (`format` decides then, R4-1).
     while ((coordinator.state.get().formats ?? []).length === 0) await tick();
     coordinator.cancelFormat(runId, '5');
     await expect(queued).rejects.toBeInstanceOf(RunCancelledError);
@@ -1908,7 +1953,7 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     await waitFor(coordinator, running, 'running');
     const made = coordinator.format(runId, '5');
     const other = coordinator.format(runId, '6 qseqid');
-    // Queued in the order asked, once blast_formatter's columns are read (`format` decides then, R4-1).
+    // Queued in the order asked, once the program's describe is read (`format` decides then, R4-1).
     while ((coordinator.state.get().formats ?? []).length < 2) await tick();
     expect(coordinator.state.get().formats).toEqual([
       { runId, runNumber: 1, value: '5' },

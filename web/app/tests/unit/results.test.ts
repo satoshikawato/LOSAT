@@ -445,6 +445,9 @@ describe('verificationBadge', () => {
 const DESCRIPTION: ProgramDescription = {
   program: 'blastn',
   formats: [0, 6, 7],
+  outfmts: [0, 6, 7],
+  fields: [['qseqid', 'query id']],
+  delimiter: true,
   parameters: [
     { flag: '-task', help: 'Task', takesValue: true, defaultValue: 'megablast' },
     {
@@ -1470,6 +1473,9 @@ describe('ResultsBrowser', () => {
 const MOCK_DESCRIPTION: ProgramDescription = {
   program: 'blastn',
   formats: [0, 6, 7],
+  outfmts: [0, 6, 7],
+  fields: [['qseqid', 'query id']],
+  delimiter: true,
   parameters: [
     { flag: '-task', help: 'Task', takesValue: true, defaultValue: 'megablast' },
     { flag: '-evalue', help: 'E-value', takesValue: true, defaultValue: '10' },

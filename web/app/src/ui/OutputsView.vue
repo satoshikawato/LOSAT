@@ -4,7 +4,8 @@
 // offers the formats of the run by BLAST+'s names, its own -outfmt value first (WUX-3 design §5.4, `formatChoices`): those
 // that the run wrote are served as written, the others are made from its archive by blast_formatter when Download is
 // pressed (`Coordinator.format`), and the Command: line shows the two steps that make them. "Columns" choose the format
-// specifiers of 6, 7, 10 and 20 (ColumnPicker), "Delimiter" the `delim=` of 6, 7 and 10, and "SQ"/"SR" SAM's tags of 17.
+// specifiers of 6, 7, 10 and 20 (ColumnPicker), "Delimiter" the `delim=` of 6, 7 and 10, and "SQ"/"SR" SAM's tags of 17: the
+// formats, the columns and the delimiter as the engine's *describe* of the run's program gives them (`AppState.outfmts`).
 // A binary output (outfmt 9, and the ZIP archive of the files of 13 and 14) is exported, not shown. An output that cannot be read, or an export that is not
 // saved, says why (application/outputs.ts), and so does an output that the run could not write, which is empty, with
 // where its error is (`ResultSetRef.failed`; line WQA's sweep, D7, 2026-11-19 and 2026-11-20), and a run whose archive is
@@ -18,8 +19,7 @@ import { formatChoices } from '../application/format-choices';
 import { OutputReader, OutputSaver } from '../application/outputs';
 import { archiveOf, failedOutput, keptOutputOf } from '../application/run-kept';
 import { fromText } from '../domain/input-parts';
-import { archiveOutput, isBinaryFormat, outfmtChoices, outfmtValue, outfmtWords, storedOutputOf, tickedTags, type OutfmtWords } from '../domain/output-format';
-import { outfmtSpecifiers } from '../domain/tools';
+import { archiveOutput, isBinaryFormat, outfmtChoices, outfmtValue, outfmtWords, SAM_TAGS, storedOutputOf, tickedTags, type OutfmtWords } from '../domain/output-format';
 import ColumnPicker from './ColumnPicker.vue';
 import CommandText from './CommandText.vue';
 import FormatProgress from './FormatProgress.vue';
@@ -52,11 +52,15 @@ const printed = computed(() => props.run.snapshot.prints);
 const runFiles = computed(() => (props.files ? (props.run.record.runFiles ?? []) : []));
 const app = useStore(props.coordinator.state);
 
-/** The names of the columns that the engine knows, once their list is read (`AppState.outfmtFields`): a word that names none is no column. */
-const fields = computed(() => app.value.outfmtFields);
+/**
+ * What the engine's *describe* of the run's program says of its -outfmt (`AppState.outfmts`), once read: the formats offered,
+ * the columns that it knows (a word that names none is no column) and whether a format takes a delimiter.
+ */
+const described = computed(() => app.value.outfmts?.[props.run.snapshot.program]);
+const fields = computed(() => described.value?.fields);
 
 /** The formats offered (`formatChoices`), the run's own value first; none for a run that printed. */
-const choices = computed(() => (printed.value === undefined ? formatChoices(props.run, fields.value) : []));
+const choices = computed(() => (printed.value === undefined ? formatChoices(props.run, described.value) : []));
 /** The key of the format chosen; the run's own value until one is chosen. */
 const chosenKey = ref<string>();
 const choice = computed(() => choices.value.find((option) => option.key === chosenKey.value) ?? choices.value[0]);
@@ -66,7 +70,7 @@ watch([() => props.run.snapshot.runId, () => choice.value?.key], () => (edited.v
 /** The -outfmt value shown: the choice's own, or the one that the words chosen make. */
 const value = computed(() => (edited.value !== undefined ? outfmtValue(edited.value) : (choice.value?.value ?? '')));
 /**
- * The words of the value shown as the engine reads them (`outfmtWords`, with the columns it knows once their list is read),
+ * The words of the value shown as the engine reads them (`outfmtWords`, with the columns it knows once its describe is read),
  * which the Columns, Delimiter and Tags show: the words chosen read again, so that they show what the value makes (a
  * `delim=` word moved first is the delimiter; a word that names no column is not one; PR #2072 review round 3).
  */
@@ -87,20 +91,21 @@ function toggleTag(name: string, ticked: boolean): void {
   change({ tags: tickedTags(words.value?.tags ?? [], name, ticked, ownTags.value) });
 }
 
-/** blast_formatter's description: the columns and tags it takes, and the command of a format not made yet. */
+/** blast_formatter's description: the command of a format not made yet. */
 const description = ref<ToolDescription>();
 onMounted(() => {
   props.coordinator.formatterDescription().then(
-    (described) => (description.value = described),
+    (formatter) => (description.value = formatter),
     () => undefined,
   );
+  // The program's formats and columns (`described`), where its queueing did not read them (they are recorded once read).
+  void props.coordinator.programOutfmts(props.run.snapshot.program);
 });
-const specifiers = computed(() => outfmtSpecifiers(description.value));
 const ids = useId();
 
 /** The kept output that is the value (`keptOutputOf`), served as written; undefined for 11 and a made value. */
 const kept = computed(() => keptOutputOf(props.run, value.value, fields.value));
-/** What the coordinator has of the value (`formatted`), read again as the outputs being made (and the columns' list) change. */
+/** What the coordinator has of the value (`formatted`), read again as the outputs being made (and the program's columns) change. */
 const known = computed(() => {
   void app.value.formats;
   void props.run.result;
@@ -213,13 +218,12 @@ watch(
         <span :id="`${ids}-columns`" class="outputs-format-label">Columns</span>
         <ColumnPicker
           :columns="words.columns"
-          :std="specifiers.std"
-          :specifiers="specifiers.columns"
+          :fields="fields ?? []"
           :labelledby="`${ids}-columns`"
           @update:columns="change({ columns: $event })"
         />
       </div>
-      <div v-if="configure.delimiter && words" class="outputs-format">
+      <div v-if="configure.delimiter && described?.delimiter && words" class="outputs-format">
         <label class="outputs-format-label" :for="`${ids}-delimiter`">Delimiter</label>
         <input
           :id="`${ids}-delimiter`"
@@ -232,9 +236,9 @@ watch(
           @change="change({ delimiter: ($event.target as HTMLInputElement).value.trim() })"
         />
       </div>
-      <div v-if="configure.tags && words && specifiers.tags.length > 0" class="outputs-format" role="group" :aria-labelledby="`${ids}-tags`">
+      <div v-if="configure.tags && words" class="outputs-format" role="group" :aria-labelledby="`${ids}-tags`">
         <span :id="`${ids}-tags`" class="outputs-format-label">Tags</span>
-        <label v-for="tag in specifiers.tags" :key="tag.name" class="outputs-tag" :title="tag.help">
+        <label v-for="tag in SAM_TAGS" :key="tag.name" class="outputs-tag" :title="tag.help">
           <input
             type="checkbox"
             :checked="words.tags.includes(tag.name)"

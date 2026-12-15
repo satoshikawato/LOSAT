@@ -26,6 +26,9 @@ export type ToolControl = Pick<ToolEngine, 'describeTool'>;
 interface DescribeJson {
   readonly program: ProgramId;
   readonly formats: readonly number[];
+  readonly outfmts: readonly number[];
+  readonly fields: ReadonlyArray<readonly [string, string]>;
+  readonly delimiter: boolean;
   readonly parameters: ReadonlyArray<{
     readonly flag: string;
     readonly help: string;
@@ -85,6 +88,9 @@ export function toProgramDescription(json: unknown): ProgramDescription {
   return {
     program: value.program,
     formats,
+    outfmts: value.outfmts,
+    fields: value.fields,
+    delimiter: value.delimiter,
     parameters: value.parameters.map((parameter): ParameterDescription => {
       const resolved = resolvedDefault(value.defaults, parameter.flag);
       return {

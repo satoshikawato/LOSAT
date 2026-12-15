@@ -25,6 +25,20 @@ export interface ProgramDescription {
   readonly program: ProgramId;
   /** Output formats the program supports; a run writes exactly these. */
   readonly formats: readonly OutputFormat[];
+  /**
+   * NCBI's `-outfmt` numbers of the program, in order (ABI v2 §9 `outfmts`, since version 19): every
+   * number the program reads, not only those its search writes (blast_formatter makes the others from
+   * the run's archive).
+   */
+  readonly outfmts: readonly number[];
+  /**
+   * The columns a format with fields takes after its number (`fields`, since version 19), each its
+   * `-outfmt` name and its name on outfmt 7's `# Fields:` line, in the engine's order; empty for a
+   * program that writes no field list.
+   */
+  readonly fields: ReadonlyArray<readonly [name: string, header: string]>;
+  /** Whether the program reads `delim=` after a format's number (`delimiter`, since version 19). */
+  readonly delimiter: boolean;
   readonly parameters: readonly ParameterDescription[];
   /** Genetic codes the engine accepts for -query_gencode, if the program has it. */
   readonly queryGencodes?: readonly number[];
@@ -471,6 +485,13 @@ export interface ToolRunOptions {
    * never changed.
    */
   readonly directory?: readonly DirectoryFile[];
+  /**
+   * The `BLASTDB` of the tool's command line (`BLASTDB=<folders> losat blast_formatter …`), as `EngineRunRequest.blastdb`
+   * gives a search's: folders of `directory`, `:` between them. A format made from the archive of a search of `-db` is
+   * given that search's, so that blast_formatter looks up the files of the database's search path as its command does
+   * (line WUX's W5-c). None: no `BLASTDB`.
+   */
+  readonly blastdb?: string;
   readonly sinks?: ToolSinks;
   /** Aborting it cancels the run: the promise rejects with a RunCancelledError. */
   readonly signal?: AbortSignal;

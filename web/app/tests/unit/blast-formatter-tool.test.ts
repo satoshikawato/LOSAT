@@ -3,7 +3,7 @@ import { parseToolDescription } from 'losat/domain';
 import type { ToolEngine } from 'losat/ports';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
 import type { EnqueueAllResult, ToolRequest } from '../../src/application/coordinator';
-import { archiveFileName, formatLabel } from '../../src/domain/output-format';
+import { archiveFileName, formatLabel, SAM_TAGS } from '../../src/domain/output-format';
 import {
   buildBlastFormatterArgv,
   changedBlastFormatterOptionsCount,
@@ -15,8 +15,6 @@ import {
   BLAST_FORMATTER_DEFAULT_OUTFMT,
   BLAST_FORMATTER_OUTFMT_CHOICES,
   blastFormatterOptionParameters,
-  outfmtFieldNames,
-  outfmtSpecifiers,
   toolLabel,
   toolStageLabel,
 } from '../../src/domain/tools';
@@ -98,33 +96,12 @@ describe('blast_formatter domain helpers', () => {
     expect(BLAST_FORMATTER_OUTFMT_CHOICES.at(-1)!.label).toBe('20 — Comma-separated values with header lines');
   });
 
-  // The Outputs' "Columns" and SAM tags are read from blast_formatter's own -outfmt help until WUX-3 W1 gives describe.json's
-  // table of fields (WUX-3 design §5.5): line WUX's W6a-1 stopgap (Owner-delegated, 2026-12-09), which W1 deletes.
-  it("reads the columns, the default columns and SAM's tags from blast_formatter's -outfmt help", () => {
-    const { columns, std, tags } = outfmtSpecifiers(BF_DESC);
-    expect(columns[0]).toEqual({ name: 'qseqid', help: 'Query Seq-id' });
-    expect(columns.map((column) => column.name)).toEqual(expect.arrayContaining(['sallseqid', 'evalue', 'bitscore', 'staxids', 'qcovus']));
-    expect(columns.at(-1)!.name).toBe('qcovus');
-    expect(new Set(columns.map((column) => column.name)).size).toBe(columns.length);
-    // A line indented further continues the meaning before it.
-    expect(columns.find((column) => column.name === 'staxids')!.help).toBe("unique Subject Taxonomy ID(s), separated by a ';' (in numerical order)");
-    expect(columns.find((column) => column.name === 'sscinames')!.help).toBe("unique Subject Scientific Name(s), separated by a ';'");
-    expect(std).toEqual(['qaccver', 'saccver', 'pident', 'length', 'mismatch', 'gapopen', 'qstart', 'qend', 'sstart', 'send', 'evalue', 'bitscore']);
-    expect(std.every((name) => columns.some((column) => column.name === name))).toBe(true);
-    expect(tags).toEqual([
-      { name: 'SQ', help: 'Include Sequence Data' },
-      { name: 'SR', help: 'Subject as Reference Seq' },
-    ]);
-    expect(outfmtSpecifiers(undefined)).toEqual({ columns: [], std: [], tags: [] });
-  });
-
-  // PR #2072 review round 3, D-41-2: the names of those columns read the words of an -outfmt value (`outfmtWords`).
-  it("gives the names of blast_formatter's columns, none while its description is not read", () => {
-    const names = outfmtFieldNames(BF_DESC)!;
-    expect([...names]).toEqual(outfmtSpecifiers(BF_DESC).columns.map((column) => column.name));
-    expect(names.has('qseqid') && names.has('qcovus')).toBe(true);
-    expect(names.has('std') || names.has('SQ')).toBe(false);
-    expect(outfmtFieldNames(undefined)).toBeUndefined();
+  // The Outputs' Tags of 17 name SAM's tags in BLAST+'s words (output-format.ts SAM_TAGS, line WUX's D-W1b-4): those of
+  // the engine's -outfmt help (the columns come from the engine's describe, `ProgramOutfmts.fields`).
+  it("names SAM's tags as blast_formatter's -outfmt help does", () => {
+    const help = BF_DESC.parameters.find((param) => param.flag === '-outfmt')!.help;
+    expect(SAM_TAGS.map((tag) => tag.name)).toEqual(['SQ', 'SR']);
+    for (const tag of SAM_TAGS) expect(help).toMatch(new RegExp(`^\\s+${tag.name} means ${tag.help}$`, 'm'));
   });
 
   it('counts changed formatting options and identifies labels', () => {

@@ -182,65 +182,6 @@ export const BLAST_FORMATTER_OUTFMT_CHOICES: readonly { readonly value: string; 
 /** Default `-outfmt` selected in the Format Archive tab (the first of the choices: 0, `blast_formatter`'s own default). */
 export const BLAST_FORMATTER_DEFAULT_OUTFMT = BLAST_FORMATTER_OUTFMT_CHOICES[0]!.value;
 
-/** A word of an -outfmt value that blast_formatter's help names: a format specifier (a column) or a SAM tag, and its meaning. */
-export interface OutfmtSpecifier {
-  readonly name: string;
-  readonly help: string;
-}
-
-/** The columns and SAM tags that blast_formatter takes (`outfmtSpecifiers`). */
-export interface OutfmtSpecifiers {
-  /** The format specifiers of 6, 7 and 10 (and 20), in the help's order. */
-  readonly columns: readonly OutfmtSpecifier[];
-  /** The columns of the default (`std`). */
-  readonly std: readonly string[];
-  /** The tags of 17 (SQ, SR). */
-  readonly tags: readonly OutfmtSpecifier[];
-}
-
-/** A line of the help that names a specifier: `\t    qseqid means Query Seq-id`. */
-const SPECIFIER_LINE = /^\s+(\S+) means (.*)$/;
-/** The line of the help that gives the default columns: `'qaccver saccver …', which is equivalent to the keyword 'std'`. */
-const STD_LINE = /^'([^']+)', which is equivalent to the keyword 'std'/;
-
-/**
- * The columns and SAM tags of an -outfmt value, as blast_formatter's own -outfmt help lists them (the engine's words; the
- * Outputs' "Columns" offer them until describe.json gives the engine's table of fields, WUX-3 W1): the specifiers after
- * "format specifiers for options 6, 7 and 10", the default after "the default value is", the tags after "for option 17".
- * A line indented further continues the meaning before it. None while the description is not read.
- */
-export function outfmtSpecifiers(description: ToolDescription | undefined): OutfmtSpecifiers {
-  const help = description?.parameters.find((param) => param.flag === '-outfmt')?.help ?? '';
-  const columns: OutfmtSpecifier[] = [];
-  const tags: OutfmtSpecifier[] = [];
-  let std: readonly string[] = [];
-  let list: OutfmtSpecifier[] | undefined;
-  for (const line of help.split('\n')) {
-    if (line.includes('format specifiers for options 6, 7 and 10')) list = columns;
-    else if (line.includes('format specifier for option 17')) list = tags;
-    else if (line.startsWith('When not provided')) list = undefined;
-    const named = SPECIFIER_LINE.exec(line);
-    const last = list?.[list.length - 1];
-    if (list !== undefined && named !== null) list.push({ name: named[1]!, help: named[2]!.trim() });
-    else if (list !== undefined && last !== undefined && /^\s/.test(line) && line.trim() !== '') {
-      list[list.length - 1] = { name: last.name, help: `${last.help} ${line.trim()}` };
-    }
-    const defaults = STD_LINE.exec(line);
-    if (defaults !== null) std = defaults[1]!.split(' ').filter((word) => word !== '');
-  }
-  return { columns, std, tags };
-}
-
-/**
- * The names of the columns that the engine knows, blast_formatter's list (`outfmtSpecifiers`), with which `outfmtWords` leaves
- * out a word that names none (`6 qseqid foo` is `6 qseqid`, as the engine writes it; PR #2072 review round 3); undefined
- * while the list is not read, when every word stays.
- */
-export function outfmtFieldNames(description: ToolDescription | undefined): ReadonlySet<string> | undefined {
-  const { columns } = outfmtSpecifiers(description);
-  return columns.length === 0 ? undefined : new Set(columns.map((column) => column.name));
-}
-
 /** All group-defined non-hidden options of `blast_formatter` in NCBI `-help` usage order. */
 export function allBlastFormatterParameters(description: ToolDescription | undefined): readonly ToolParameterDescription[] {
   if (description === undefined) return [];

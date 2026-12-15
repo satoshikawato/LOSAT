@@ -21,16 +21,23 @@ import {
   outputFileName,
   outputMediaType,
   ownRunOutput,
-  programFormats,
+  type OutfmtFields,
+  type ProgramOutfmts,
   removedColumn,
   runOutputs,
   storedOutputOf,
   tickedTags,
 } from '../../src/domain/output-format';
+import DESCRIBE from '../../src/infra/fake/describe.json';
 
 const argv = (...words: string[]) => ['blastn', '-query', 'q.fa', '-subject', 's.fa', ...words];
-/** Some of the names of the columns that the engine knows (blast_formatter's list, `outfmtFieldNames`). */
-const COLUMNS: ReadonlySet<string> = new Set(['qseqid', 'sseqid', 'evalue', 'bitscore']);
+/** Some of the columns that the engine knows (its *describe* of a program, `ProgramOutfmts.fields`). */
+const COLUMNS: OutfmtFields = [
+  ['qseqid', 'query id'],
+  ['sseqid', 'subject id'],
+  ['evalue', 'evalue'],
+  ['bitscore', 'bit score'],
+];
 
 // The output of the argv's own -outfmt (WA2-OP-03, Owner 2026-11-05), read as the adapter reads it
 // (`run::parse_run`, web/adapter/src/run.rs: the same values in `outfmt_is_read_as_on_the_command_line`).
@@ -251,12 +258,16 @@ describe('ownRunOutput', () => {
 // WUX-3 design §5.4: the formats that the Outputs and "Download All" offer, by BLAST+'s names, and the words of a value that
 // the Outputs choose (columns, delimiter, SAM's tags).
 describe('the formats made from a run', () => {
-  it("are blast_formatter's -outfmt list without 13 and 14 (made only after W1), SAM for BLASTN alone", () => {
-    expect(FORMATTER_FORMATS).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 20]);
-    expect(programFormats('blastn')).toContain(17);
+  it("are the program's, as the engine's describe gives them (13 and 14 among them, SAM for BLASTN alone), each named", () => {
+    const described = DESCRIBE as unknown as Readonly<Record<string, ProgramOutfmts>>;
+    const blastn = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20];
+    expect(described['blastn']!.outfmts).toEqual(blastn);
     for (const program of ['blastp', 'blastx', 'tblastn', 'tblastx', 'psiblast']) {
-      expect(programFormats(program), program).toEqual(FORMATTER_FORMATS.filter((number) => number !== 17));
+      expect(described[program]!.outfmts, program).toEqual(blastn.filter((number) => number !== 17));
     }
+    for (const program of Object.keys(described)) for (const number of described[program]!.outfmts) expect(FORMAT_NAMES[number], `${program} ${number}`).toBeTruthy();
+    // Format Archive's -outfmt, which writes to the standard output, offers blast_formatter's list without 13 and 14.
+    expect(FORMATTER_FORMATS).toEqual(blastn.filter((number) => number !== 13 && number !== 14));
   });
 
   it("are named by the value without NCBI's white space, then BLAST+'s name of the format", () => {

@@ -132,6 +132,8 @@ export interface WorkerTool {
   readonly runId: string;
   readonly argv: readonly string[];
   readonly files?: readonly DirectoryFile[];
+  /** The `BLASTDB` of the tool's command line (ToolRunOptions.blastdb). */
+  readonly blastdb?: string;
   /**
    * The counter of the bytes that the worker has posted and the page has not taken (tool-credit.ts): the worker waits in the
    * engine's call while it is above the limit. Absent where the page cannot share memory with the worker: nothing waits then.

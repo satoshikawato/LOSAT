@@ -58,6 +58,7 @@ import {
   runFileName,
   runOutputs,
   storedOutputOf,
+  type ProgramOutfmts,
 } from '../domain/output-format';
 import {
   isTerminal,
@@ -77,7 +78,7 @@ import {
 import { primaryBlastDb } from '../domain/blast-db';
 import { tarArchive } from '../domain/tar';
 import { handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
-import { outfmtFieldNames, toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
+import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
 import type { CountsLocks } from '../ports/counts';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
 import type { Downloader } from '../ports/download';
@@ -287,22 +288,6 @@ export function madeFormat(
 }
 
 /**
- * The save of an output made as several files (blast_formatter's -outfmt 13 and 14 with `-out results`), which is not
- * made here: the one producer of the ZIP of such files is the adapter's (web/adapter/src/zip.rs), which writes the stored
- * 13 and 14 of a search; the made ones wait until its tool path makes theirs (line WUX's W5-b, Owner-delegated,
- * 2026-12-09). No page offers a made 13 or 14 before that.
- */
-export class MadeFilesNotSavedError extends Error {
-  constructor(
-    readonly value: string,
-    readonly files: number,
-  ) {
-    super(`the files of outfmt ${value} (${files}) are not saved as one file yet`);
-    this.name = 'MadeFilesNotSavedError';
-  }
-}
-
-/**
  * An output being made from a run's archive (`Coordinator.format`), in the queue of the runs or making: the run, the
  * -outfmt value, and when it started (`startedAt`, while it has the engine). The Outputs and "Download All" show it
  * (`Formatting outfmt 5…`, `Waiting for run N`), and a run that waits for it says so.
@@ -324,11 +309,13 @@ export interface AppState {
   /** The outputs being made from runs' archives (`format`), in the order of the queue; none when nothing is made. */
   readonly formats?: readonly FormatJobView[];
   /**
-   * The names of the columns that the engine knows, blast_formatter's list (`outfmtFieldNames`), once its description is
-   * read (`formatterDescription`): the words of an -outfmt value are read with them (`outfmtWords`), so that a word that
-   * names no column is no column, as the engine writes none (PR #2072 review round 3); undefined until then.
+   * What the engine's *describe* of each program says of its -outfmt (`ProgramOutfmts`: its numbers, its columns, whether
+   * it reads `delim=`), once read: recorded from the describe that queueing a run asks (`taskOfArgv`) or that the Outputs
+   * ask (`programOutfmts`). The Outputs' formats and Columns read it, and the words of an -outfmt value are read with its
+   * columns (`outfmtWords`), so that a word that names no column is no column, as the engine writes none (PR #2072 review
+   * round 3); a program's is undefined until then.
    */
-  readonly outfmtFields?: ReadonlySet<string>;
+  readonly outfmts?: Readonly<Partial<Record<ProgramId, ProgramOutfmts>>>;
 }
 
 export interface CoordinatorDeps {
@@ -399,8 +386,10 @@ export class Coordinator {
   private readonly made = new Map<string, MadeJob>();
   /** The jobs of `made` in the queue or running, by their id in the queue (`queue`, `active`). */
   private readonly formatJobs = new Map<string, MadeJob>();
-  /** blast_formatter's description, once read (`formatterDescription`): its options' order and defaults, its -outfmt help. */
+  /** blast_formatter's description, once read (`formatterDescription`): its options' order and defaults. */
   private formatterDescribed: Promise<ToolDescription> | undefined;
+  /** The engine's describes of programs being asked for their -outfmt (`programOutfmts`), by program, until each settles. */
+  private readonly outfmtsAsked = new Map<ProgramId, Promise<ProgramOutfmts | undefined>>();
   /** Working directory files held for queued/running tool runs; cleared when the run finishes or is cancelled. */
   private readonly toolDirectories = new Map<string, readonly DirectoryFile[]>();
   /** The database of each completed makeblastdb run handed over (`madeDatabase`), by run: its Files, read once. */
@@ -975,12 +964,13 @@ export class Coordinator {
    * one tool path of Tools (`runStagedTool`), in the queue of the runs. A value already made, or being made, is served
    * by that one (the same value twice joins the first request); a refusal of blast_formatter rejects with its words, and
    * stays the value's answer. The archive and the made outputs are read only through `archiveOf`: a run whose archive is
-   * lost rejects, and runs no tool. Served or made is decided once blast_formatter's description is read (or could not
-   * be read): the words of a value are read with its columns (`servedNow`), so a value that is served once they are read
-   * is never made (PR #2072 review round 4, R4-1).
+   * lost rejects, and runs no tool. Served or made is decided once the engine's describe of the run's program is read (or
+   * could not be read; `programOutfmts`, read already for a run queued in this page): the words of a value are read with
+   * its columns (`servedNow`), so a value that is served once they are read is never made (PR #2072 review round 4, R4-1).
    */
   async format(runId: string, value: string): Promise<FormatServed> {
-    await this.formatterDescription().catch(() => undefined);
+    const program = this.findSearch(runId)?.snapshot.program;
+    if (program !== undefined) await this.programOutfmts(program);
     const now = this.servedNow(runId, value);
     if (now instanceof Error) throw now;
     if (now !== undefined) return now;
@@ -1013,14 +1003,14 @@ export class Coordinator {
 
   /**
    * -outfmt `value` of a run where it is served without blast_formatter (`keptOutputOf`: a kept output, the words read with
-   * the engine's columns once their list is read, `AppState.outfmtFields`; 11: the archive), an Error where it cannot be
+   * the program's columns once its describe is read, `AppState.outfmts`; 11: the archive), an Error where it cannot be
    * served (no outputs, no archive, a lost archive: no tool runs), or undefined for a value made from the archive. The one
    * rule of `format` and `formatted`.
    */
   private servedNow(runId: string, value: string): FormatServed | Error | undefined {
     const view = this.findSearch(runId);
     if (view?.result === undefined) return new Error('run has no outputs');
-    const fields = this.state.get().outfmtFields;
+    const fields = this.state.get().outfmts?.[view.snapshot.program]?.fields;
     const kept = keptOutputOf(view, value, fields);
     if (kept !== undefined) return { kind: 'stored', output: kept };
     const archive = archiveOf(view);
@@ -1031,9 +1021,42 @@ export class Coordinator {
     return undefined;
   }
 
-  /** blast_formatter's description (its options, its -outfmt help), read once and again after a failure: `format` and the Outputs' columns read it. */
+  /** blast_formatter's description (its options' order and defaults), read once and again after a failure: the argv of a made output (`madeFormat`) reads it. */
   formatterDescription(): Promise<ToolDescription> {
     return (this.formatterDescribed ??= this.describeFormatter());
+  }
+
+  /**
+   * What the engine's *describe* of `program` says of its -outfmt (`AppState.outfmts`): the one recorded, else the engine
+   * is asked (one ask at a time per program; the answer is recorded); undefined where the engine cannot describe it, and
+   * asked again later.
+   */
+  programOutfmts(program: ProgramId): Promise<ProgramOutfmts | undefined> {
+    const known = this.state.get().outfmts?.[program];
+    if (known !== undefined) return Promise.resolve(known);
+    let asked = this.outfmtsAsked.get(program);
+    if (asked === undefined) {
+      asked = this.deps.engine.describe(program).then(
+        (described) => this.recordOutfmts(program, described),
+        () => undefined,
+      );
+      const pending = asked;
+      this.outfmtsAsked.set(program, pending);
+      void pending.then(() => {
+        if (this.outfmtsAsked.get(program) === pending) this.outfmtsAsked.delete(program);
+      });
+    }
+    return asked;
+  }
+
+  /** Records what the engine's *describe* of `program` says of its -outfmt in the state (`AppState.outfmts`), once. */
+  private recordOutfmts(program: ProgramId, described: ProgramDescription): ProgramOutfmts {
+    const state = this.state.get();
+    const known = state.outfmts?.[program];
+    if (known !== undefined) return known;
+    const outfmts: ProgramOutfmts = Object.freeze({ outfmts: described.outfmts, fields: described.fields, delimiter: described.delimiter });
+    this.state.set({ ...state, outfmts: Object.freeze({ ...state.outfmts, [program]: outfmts }) });
+    return outfmts;
   }
 
   /** Cancels the making of -outfmt `value` of a run (`format`), queued or running; its request rejects, and a later one makes it again. */
@@ -1057,8 +1080,9 @@ export class Coordinator {
 
   /**
    * Saves -outfmt `value` of a run (`format`): a stored output as `exportOutput` saves it, the archive under its name
-   * (`archiveFileName`), or a made output under its name (`formatFileName`); a made output of several files (13, 14) is
-   * not saved (`MadeFilesNotSavedError`).
+   * (`archiveFileName`), or a made output under its name (`formatFileName`): blast_formatter's standard output, or, for a
+   * value whose output is several files (13, 14 with `-out results`), the one ZIP file of them that the engine gives
+   * (`results.zip`, ABI v2 §5 row 12; line WUX's W5-b).
    */
   async exportFormat(runId: string, value: string): Promise<void> {
     const served = await this.format(runId, value);
@@ -1068,9 +1092,9 @@ export class Coordinator {
       const name = archiveFileName(view.snapshot);
       return this.saveFile(name, await this.getArchiveFile(runId, name));
     }
-    if (served.files.length > 0) throw new MadeFilesNotSavedError(value, served.files.length);
     const name = formatFileName(view.snapshot, value);
-    const file = await this.deps.data.getToolOutputFile(served.id, 'stdout', name);
+    if (served.files.length > 1) throw new Error(`blast_formatter wrote ${served.files.length} files for outfmt ${value}, not one`);
+    const file = await this.deps.data.getToolOutputFile(served.id, served.files[0]?.key ?? 'stdout', name);
     await this.saveFile(name, new File([file], name, { type: formatMediaType(value) }));
   }
 
@@ -1095,7 +1119,8 @@ export class Coordinator {
 
   /**
    * The task of a run that is queued, for its snapshot (`RunSnapshot.task`): the argv's, or the engine's default; none
-   * without the engine's description. `descriptions` keeps what the engine said of each program, for the requests of one press.
+   * without the engine's description. `descriptions` keeps what the engine said of each program, for the requests of one press;
+   * what it says of the program's -outfmt is recorded (`AppState.outfmts`).
    */
   private async taskOfArgv(
     program: ProgramId,
@@ -1103,7 +1128,13 @@ export class Coordinator {
     descriptions: Map<ProgramId, Promise<ProgramDescription | undefined>>,
   ): Promise<string | undefined> {
     let asked = descriptions.get(program);
-    if (asked === undefined) descriptions.set(program, (asked = this.deps.engine.describe(program).catch(() => undefined)));
+    if (asked === undefined) {
+      descriptions.set(program, (asked = this.deps.engine.describe(program).catch(() => undefined)));
+      // What it says of the program's -outfmt, for the Outputs of its runs (`AppState.outfmts`, `programOutfmts`).
+      void asked.then((described) => {
+        if (described !== undefined) this.recordOutfmts(program, described);
+      });
+    }
     // Without the engine's default task the name has none; the file is still saved.
     const description = await asked;
     return runTask(argv, description?.parameters ?? []);
@@ -1479,7 +1510,9 @@ export class Coordinator {
       const conffile = view.snapshot.conffile === undefined ? undefined : this.conffiles.get(job.runId);
       const own: DirectoryFile[] = [{ name: archiveName, file: archive }, ...(conffile === undefined ? [] : [{ name: view.snapshot.conffile!.name, file: conffile }])];
       const directory = [...(this.runDirectories.get(job.runId) ?? []).filter((file) => !own.some((mine) => mine.name === file.name)), ...own];
-      const { status, summary } = await this.runStagedTool(job.id, argv, directory, job.runId, () => undefined);
+      // The search's BLASTDB, which the Command: line shows before blast_formatter (`runCommandEnv`; line WUX's W5-c).
+      const blastdb = runCommandEnv(view.snapshot)?.blastdb;
+      const { status, summary } = await this.runStagedTool(job.id, argv, directory, job.runId, () => undefined, blastdb);
       if (status !== 0) {
         // blast_formatter's refusal, in its words (standard error), is the value's answer: it is not asked again.
         const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(job.id, 'stderr', 0, summary.stderrSize)).trim();
@@ -1507,16 +1540,9 @@ export class Coordinator {
     const describeTool = this.deps.engine.describeTool;
     if (describeTool === undefined) return Promise.reject(new Error('This engine does not support running tools.'));
     const asked = describeTool.call(this.deps.engine, 'blast_formatter');
-    asked.then(
-      // The columns' list, in the state before the Outputs read the description (they wait on this promise too).
-      (described) => {
-        const outfmtFields = outfmtFieldNames(described);
-        if (outfmtFields !== undefined) this.state.set({ ...this.state.get(), outfmtFields });
-      },
-      () => {
-        if (this.formatterDescribed === asked) this.formatterDescribed = undefined;
-      },
-    );
+    asked.catch(() => {
+      if (this.formatterDescribed === asked) this.formatterDescribed = undefined;
+    });
     return asked;
   }
 
@@ -1535,7 +1561,8 @@ export class Coordinator {
    * Runs a tool on the engine with its outputs staged in the data layer as tool run `id` (`openToolRun`, among the outputs
    * of a search run with `madeFrom`): the one path of the runs of Tools and of the outputs made from a run's archive
    * (`format`). Stage, run, commit; a stop (Cancel, the end of the Data worker) ends each wait at once, and what was staged
-   * is deleted. `phase` says when the tool starts and when its outputs are sealed.
+   * is deleted. `phase` says when the tool starts and when its outputs are sealed; `blastdb` is the `BLASTDB` of the tool's
+   * command (that of the search whose archive a made output reads).
    */
   private async runStagedTool(
     id: string,
@@ -1543,6 +1570,7 @@ export class Coordinator {
     directory: readonly DirectoryFile[],
     madeFrom: string | undefined,
     phase: (phase: 'running' | 'finalizing') => void,
+    blastdb?: string,
   ): Promise<{ readonly status: number; readonly summary: ToolOutputsSummary }> {
     let stop: Error | undefined;
     const stopped = new Promise<never>((_, reject) => {
@@ -1568,6 +1596,7 @@ export class Coordinator {
       if (runTool === undefined) throw new Error('This engine does not support running tools.');
       const runPromise = runTool.call(this.deps.engine, argv, {
         directory,
+        ...(blastdb === undefined ? {} : { blastdb }),
         sinks: sink.sinks,
         signal: controller.signal,
       });

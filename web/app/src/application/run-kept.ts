@@ -3,7 +3,7 @@
 // results both read these and import only types of each other here, so that neither module needs the other loaded first
 // (PR-2 review round 1, L4: before, coordinator.ts and results.ts imported values of each other).
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type OutputPlace, type RunOutput } from 'losat/domain';
-import { archiveOutput, runOutputs, storedOutputOf, type ArchiveOutput } from '../domain/output-format';
+import { archiveOutput, runOutputs, storedOutputOf, type ArchiveOutput, type OutfmtFields } from '../domain/output-format';
 import { isToolSnapshot } from '../domain/run';
 import type { ArchiveLoss } from '../ports/data';
 import type { AnyRunView, ToolRunView } from './coordinator';
@@ -61,10 +61,10 @@ export function keptOutputs(run: AnyRunView): readonly RunOutput[] {
  * The kept output (`keptOutputs`) that is -outfmt `value` of a run (`storedOutputOf`: 0, 6 and 7 without words, the run's
  * own -outfmt value), served without its archive; undefined for 11 and for a value made from the archive (`archiveOf`),
  * and for an output that a failed run did not keep. The one rule of what is served as stored: `Coordinator.format`, the
- * Outputs and "Download All" ask it, with the names of the columns that the engine knows (`fields`, `outfmtFieldNames`)
- * where they have read blast_formatter's list.
+ * Outputs and "Download All" ask it, with the columns that the engine knows (`fields`, its *describe* of the run's program,
+ * `AppState.outfmts`) where it is read.
  */
-export function keptOutputOf(run: AnyRunView, value: string, fields?: ReadonlySet<string>): RunOutput | undefined {
+export function keptOutputOf(run: AnyRunView, value: string, fields?: OutfmtFields): RunOutput | undefined {
   if (isToolRun(run)) return undefined;
   const stored = storedOutputOf(run.snapshot.argv, value, fields);
   return stored !== undefined && stored !== ARCHIVE_STREAM && keptOutputs(run).includes(stored) ? stored : undefined;

@@ -18,7 +18,7 @@ import { test } from './support/test';
 import { generateVerificationTable } from '../../build/verification';
 import { optionKey } from '../../src/domain/verification';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
-import { formatLabel, programFormats } from '../../src/domain/output-format';
+import { formatLabel } from '../../src/domain/output-format';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
 import { BUILD_HAS_ENGINE, ENGINE_WRITES_ARCHIVE, sessionDirectories, sessionFiles } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
@@ -37,10 +37,11 @@ type Tab = 'hits' | 'dotplot' | 'details' | 'outputs';
 const FORMATS = [0, 6, 7] as const satisfies readonly OutputFormat[];
 /**
  * The formats that a search of program `id` without its own -outfmt offers in the Outputs and "Download All"
- * (`formatChoices`): every format of the program where the engine writes the run's archive, those not stored made from
- * it (WUX-3 design §5.4), else the formats that every run stores (FORMATS; line WUX's D-33-1).
+ * (`formatChoices`): every format of the program where the engine writes the run's archive (the engine's *describe* of
+ * it, `outfmts`, the describe snapshot `DESCRIBE`), those not stored made from it (WUX-3 design §5.4), else the formats
+ * that every run stores (FORMATS; line WUX's D-33-1).
  */
-const offeredFormats = (id: string): readonly number[] => (ENGINE_WRITES_ARCHIVE ? programFormats(id) : FORMATS);
+const offeredFormats = (id: string): readonly number[] => (ENGINE_WRITES_ARCHIVE ? DESCRIBE[id]!.outfmts : FORMATS);
 const LABELS: Readonly<Record<ProgramId, string>> = { blastn: 'BLASTN', blastp: 'BLASTP', blastx: 'BLASTX', tblastn: 'TBLASTN', tblastx: 'TBLASTX' };
 /** The tabs' test IDs (the Hits view with its four sections including Dot Plot, Outputs, Run details). */
 const TABS: Readonly<Record<Exclude<Tab, 'dotplot'>, string>> = {
@@ -558,7 +559,7 @@ function orientationOf(fields: readonly string[], units: { readonly query: Unit;
 const TABLE = BUILD_HAS_ENGINE ? generateVerificationTable(REPOSITORY) : undefined;
 const DESCRIBE = JSON.parse(readFileSync(join(REPOSITORY, 'web/app/src/infra/fake/describe.json'), 'utf8')) as Record<
   string,
-  { parameters: { flag: string; takes_value: boolean; default?: string }[] }
+  { outfmts: number[]; parameters: { flag: string; takes_value: boolean; default?: string }[] }
 >;
 
 /**

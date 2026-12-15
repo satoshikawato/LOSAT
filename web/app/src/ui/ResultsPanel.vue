@@ -171,12 +171,12 @@ const downloads = computed(() => {
       ? [{ key: 'printed', printed: true, label: prints === 'help' ? 'Help' : 'Version', testid: 'results-download-printed' }]
       : run === undefined
         ? []
-        : downloadFormats(run, app.value.outfmtFields).map((choice): DownloadItem => ({
+        : downloadFormats(run, app.value.outfmts?.[run.snapshot.program]).map((choice): DownloadItem => ({
             key: `format-${choice.key}`,
             value: choice.value,
             label: choice.label,
             testid: `results-download-${choice.key === 'own' ? 'custom' : choice.key}`,
-            ...(downloadsLost.value !== undefined && keptOutputOf(run, choice.value, app.value.outfmtFields) === undefined ? { disabled: true as const } : {}),
+            ...(downloadsLost.value !== undefined && keptOutputOf(run, choice.value, app.value.outfmts?.[run.snapshot.program]?.fields) === undefined ? { disabled: true as const } : {}),
           }));
   // The file of a query or subject that is not a file of the user's as given, which the run's command names (line WQA's D22).
   for (const role of ['query', 'subject'] as const) {

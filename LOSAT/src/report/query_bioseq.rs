@@ -1069,10 +1069,13 @@ impl FoundWriters<'_> {
             && !self.search_reads.reads()
             && (self.writes_found()
                 || self.writers.iter().all(|writer| match *writer {
-                    FoundWriter::Annots | FoundWriter::TaxReport => true,
+                    // The `-subject` archive writes the finds `SubjectFinds::resolve` hands it
+                    // (resolve refuses those that `finds_of` does not write).
+                    FoundWriter::Annots | FoundWriter::TaxReport | FoundWriter::SubjectArchive => {
+                        true
+                    }
                     FoundWriter::Table(spec) => tabular_shows(spec, self.program),
-                    // The `-subject` archive writes the finds `SubjectFinds::resolve` hands it.
-                    FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::SubjectArchive => {
+                    FoundWriter::Pairwise | FoundWriter::Anchored => {
                         self.finds_of(writer) == WrittenFinds::All
                     }
                     _ => false,

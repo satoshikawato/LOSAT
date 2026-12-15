@@ -1532,6 +1532,100 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
     }
 }
 
+/// The refusals of the formats of one throw answer of a call (`db_subject::FormatAnswers`) for
+/// [`per_format`]: a format of another answer counts as failed, so the walks stand for this
+/// answer's formats only; a format's check is the call's. Notes which format's check failed the
+/// call (`failed`): the one whose error [`per_format`] returns.
+struct AnswerRefusals<'r, 'a, R: FormatRefusals + ?Sized> {
+    inner: &'r mut R,
+    answers: &'a crate::report::db_subject::FormatAnswers,
+    answer: usize,
+    failed: Option<usize>,
+}
+
+impl<R: FormatRefusals + ?Sized> FormatRefusals for AnswerRefusals<'_, '_, R> {
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+    fn refused(&self, format: usize) -> bool {
+        self.inner.refused(format) || self.answers.answer_of(format) != self.answer
+    }
+    fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
+        let checked = self.inner.check(format, checked);
+        if let Err(error) = &checked {
+            // The error that `per_format` returns: the first refusal after the round's reports,
+            // unless one before them comes.
+            if self.failed.is_none() || !error.is::<AfterRoundReport>() {
+                self.failed = Some(format);
+            }
+        }
+        checked
+    }
+}
+
+/// [`per_format`] of each throw answer of the call (`answers`, line RG item X7-2h, lead answer
+/// L14): the checks of an answer's formats read that answer's walk and records, which `walk`
+/// takes by [`FormatWalk`] and the formats of the writers it is given. With one answer (a call
+/// of one format, or of formats that answer alike), or where no format of the call is live, it is
+/// [`per_format`] of the call itself, the one walk of the ordinary path. Else each answer that
+/// has a live format is walked in the order of its first format, through [`AnswerRefusals`]: a
+/// format that fails alone is dropped for the later answers too, and where formats fail the call
+/// the error is that of the format of lowest position in the call's format list (a refusal before
+/// the round's reports before one after them, as [`per_format`] orders them), each format's error
+/// being its command line's alone; an answer whose first live format comes after the format of
+/// that error is not walked. The answers' results are joined in their order.
+pub(crate) fn per_answer<T, R>(
+    writers: &FoundWriters<'_>,
+    answers: &crate::report::db_subject::FormatAnswers,
+    refusals: &mut R,
+    mut walk: impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<T>,
+) -> anyhow::Result<T>
+where
+    T: Default + IntoIterator + Extend<<T as IntoIterator>::Item>,
+    R: FormatRefusals + ?Sized,
+{
+    if answers.answers().len() == 1 || (0..refusals.len()).all(|format| refusals.refused(format)) {
+        return per_format(writers, refusals, walk);
+    }
+    let mut joined = T::default();
+    // The call's error so far: whether it comes after the round's reports, the position of its
+    // format, and the error.
+    let mut call_error: Option<((bool, usize), anyhow::Error)> = None;
+    for answer in 0..answers.answers().len() {
+        let mut refused = AnswerRefusals {
+            inner: &mut *refusals,
+            answers,
+            answer,
+            failed: None,
+        };
+        let Some(first) = (0..refused.len()).find(|&format| !refused.refused(format)) else {
+            continue;
+        };
+        if call_error
+            .as_ref()
+            .is_some_and(|((after_round, at), _)| !after_round && *at < first)
+        {
+            continue;
+        }
+        match per_format(writers, &mut refused, &mut walk) {
+            Ok(done) => joined.extend(done),
+            Err(error) => {
+                let key = (
+                    error.is::<AfterRoundReport>(),
+                    refused.failed.unwrap_or(first),
+                );
+                if call_error.as_ref().is_none_or(|(known, _)| key < *known) {
+                    call_error = Some((key, error));
+                }
+            }
+        }
+    }
+    match call_error {
+        Some((_, error)) => Err(error),
+        None => Ok(joined),
+    }
+}
+
 /// [`per_format`] of the `-subject` finds that BLASTX resolves where its loop takes a batch and
 /// TBLASTN at its first batch (`query_batch::SubjectFinds::resolve`), whose refusal may be no
 /// writer's (line RG item X7-2h, lead answer L12): a record that the remap's mapper takes for its

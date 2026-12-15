@@ -5921,4 +5921,181 @@ mod each_format_alone {
             );
         }
     }
+
+    // Line RG item X7-2h, lead answer L14 (`per_answer`): the formats' distinct throw answers,
+    // `db_subject::FormatAnswers` of these stand-ins.
+    fn answers(of_format: &[u8]) -> crate::report::db_subject::FormatAnswers {
+        use crate::report::db_subject::{AfterThrow, FormatThrow, RunThrow, ThrowRefusal};
+        let stand_in = |answer: u8| match answer {
+            0 => FormatThrow::Unread,
+            1 => FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow)),
+            2 => FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesHit)),
+            _ => FormatThrow::Refused(ThrowRefusal::Format),
+        };
+        crate::report::db_subject::FormatAnswers::of_formats(of_format.iter().map(|&a| stand_in(a)))
+    }
+
+    /// `walk` whose result is a list, which `per_answer` joins.
+    fn listed<'c>(
+        fails: impl Fn(&FoundWriters<'_>) -> bool + 'c,
+        calls: &'c std::cell::RefCell<Vec<FormatWalk>>,
+    ) -> impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<Vec<usize>> + 'c {
+        let mut walk = walk(fails, calls);
+        move |writers, which| walk(writers, which).map(|walked| vec![walked])
+    }
+
+    // One answer (a call of one format, or of formats that answer alike): `per_format` of the
+    // call, the same walks in the same order, with the same result.
+    #[test]
+    fn one_answer_walks_as_the_call_does() {
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Pairwise,
+            FoundWriter::Structured,
+        ]);
+        let none = |_: &FoundWriters<'_>| false;
+        let all = |_: &FoundWriters<'_>| true;
+        for one in [answers(&[1, 1, 1]), answers(&[])] {
+            for alone in [false, true] {
+                let refusal = || match alone {
+                    false => FormatRefusal::FailsCall,
+                    true => FormatRefusal::FailsAlone,
+                };
+                for fails in [
+                    &none as &dyn Fn(&FoundWriters<'_>) -> bool,
+                    &has_pairwise,
+                    &all,
+                ] {
+                    let run = |by_answer: bool| {
+                        let mut refusals: Vec<_> = (0..3).map(|_| refusal()).collect();
+                        let calls = std::cell::RefCell::new(Vec::new());
+                        let walked = if by_answer {
+                            per_answer(&writers, &one, &mut refusals[..], listed(fails, &calls))
+                        } else {
+                            per_format(&writers, &mut refusals[..], listed(fails, &calls))
+                        };
+                        let refused: Vec<bool> = (0..3).map(|f| refusals[f].refused()).collect();
+                        (
+                            walked.map_err(|error| error.to_string()),
+                            calls.take(),
+                            refused,
+                        )
+                    };
+                    assert_eq!(run(true), run(false), "alone: {alone}");
+                }
+            }
+        }
+        // The ordinary path walks once.
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsCall).collect();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let walked = per_answer(
+            &writers,
+            &answers(&[2, 2, 2]),
+            &mut refusals[..],
+            listed(none, &calls),
+        );
+        assert_eq!(walked.unwrap(), [3]);
+        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
+    }
+
+    // FailsCall: the error of the call is the format of lowest position among those that fail,
+    // whichever answer it has; an answer whose first live format comes after it is not walked.
+    #[test]
+    fn the_call_fails_with_its_first_failing_formats_error() {
+        let fails = |writers: &FoundWriters<'_>| {
+            writers
+                .writers
+                .iter()
+                .any(|writer| matches!(writer, FoundWriter::Pairwise | FoundWriter::Structured))
+        };
+        // Formats [6, 0, 15], each its own answer, 0 and 15 failing: 0's error; 15 is not walked.
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Pairwise,
+            FoundWriter::Structured,
+        ]);
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsCall).collect();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let error = per_answer(
+            &writers,
+            &answers(&[0, 1, 2]),
+            &mut refusals[..],
+            listed(fails, &calls),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "refuses [Pairwise]");
+        assert_eq!(*calls.borrow(), [FormatWalk::Live, FormatWalk::Live]);
+        // Formats [6, 15, 0], 6 and 0 sharing the first answer: the first answer fails at 0
+        // (position 2), the second at 15 (position 1), whose error is the call's.
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Structured,
+            FoundWriter::Pairwise,
+        ]);
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsCall).collect();
+        let error = per_answer(
+            &writers,
+            &answers(&[1, 2, 1]),
+            &mut refusals[..],
+            listed(fails, &calls),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "refuses [Structured]");
+        // A refusal before the round's reports comes before one after them, whatever the
+        // positions.
+        let writers = call(vec![FoundWriter::Annots, FoundWriter::Pairwise]);
+        let mut refusals: Vec<_> = (0..2).map(|_| FormatRefusal::FailsCall).collect();
+        let error = per_answer(
+            &writers,
+            &answers(&[1, 2]),
+            &mut refusals[..],
+            |writers, _| -> anyhow::Result<Vec<()>> {
+                match writers.writers.first() {
+                    Some(FoundWriter::Annots) => {
+                        Err(AfterRoundReport(anyhow::anyhow!("after")).into())
+                    }
+                    Some(_) => Err(anyhow::anyhow!("before")),
+                    None => Ok(Vec::new()),
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "before");
+    }
+
+    // FailsAlone: a format that fails alone in its answer's walks is dropped, for the later
+    // answers too; the other answers' results are joined in their order.
+    #[test]
+    fn a_format_fails_alone_in_its_own_answer() {
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Pairwise,
+            FoundWriter::Structured,
+        ]);
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsAlone).collect();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let walked = per_answer(
+            &writers,
+            &answers(&[0, 1, 2]),
+            &mut refusals[..],
+            listed(has_pairwise, &calls),
+        );
+        assert_eq!(walked.unwrap(), [1, 1]);
+        let refused: Vec<bool> = refusals.iter().map(FormatRefusal::refused).collect();
+        assert_eq!(refused, [false, true, false]);
+        // Every format of the call refused before: `per_format` of the call.
+        let calls = std::cell::RefCell::new(Vec::new());
+        let walked = per_answer(
+            &writers,
+            &answers(&[0, 1, 2]),
+            &mut [
+                FormatRefusal::Refused(anyhow::anyhow!("0")),
+                FormatRefusal::Refused(anyhow::anyhow!("1")),
+                FormatRefusal::Refused(anyhow::anyhow!("2")),
+            ][..],
+            listed(|_| false, &calls),
+        );
+        assert_eq!(walked.unwrap(), [0]);
+        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
+    }
 }

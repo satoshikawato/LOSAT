@@ -13524,6 +13524,7 @@ fn prefetch_call<'a>(
         &prep,
         &rows_of,
         (&prefetched.shown_records, &prefetched.scoped_records),
+        &prefetched.answers,
         &mut refusals,
     )
     .and_then(|()| {

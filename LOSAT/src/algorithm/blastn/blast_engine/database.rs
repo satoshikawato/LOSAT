@@ -556,7 +556,7 @@ impl BlastnDatabase {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
     }
@@ -907,7 +907,9 @@ impl BlastnDatabase {
         if self.parsed_seqids() {
             let (xml_first, count, cut) = cuts;
             *self.written_batch.lock().expect("the written batch") = WrittenBatch {
-                before: self.taxdb.loads_before(Some(start)),
+                before: self
+                    .taxdb
+                    .loads_before(crate::report::db_subject::FormatAnswers::FIRST, Some(start)),
                 note: Some((start, rows)),
                 cuts: xml_first.then(|| (0..count).map(cut).collect()),
             };
@@ -957,6 +959,7 @@ impl BlastnDatabase {
         let cuts = shared::XmlCuts::of(cuts.is_some(), &cut);
         let batch = [0..hit_lists.len()];
         self.taxdb.note_loaded_with(
+            crate::report::db_subject::FormatAnswers::FIRST,
             start,
             || {
                 Self::loaded_subjects(
@@ -2490,7 +2493,10 @@ impl QueryFetches<'_> {
             .map(|(index, hit_list)| {
                 let shown = std::slice::from_ref(hit_list);
                 // The batch is recorded after its texts here (`BlastnDatabase::note_written`).
-                let before = self.database.taxdb.loads_before(Some(first));
+                let before = self
+                    .database
+                    .taxdb
+                    .loads_before(crate::report::db_subject::FormatAnswers::FIRST, Some(first));
                 let loads = report_loads(
                     (self.run, &self.database.db, self.seen),
                     self.titles,

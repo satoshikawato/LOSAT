@@ -198,8 +198,10 @@ impl BlastpDatabase {
             )
         };
         HitLoads::of_noted(
-            self.taxdb
-                .loads_before(prefetch.and_then(|_| read(0).batch)),
+            self.taxdb.loads_before(
+                crate::report::db_subject::FormatAnswers::FIRST,
+                prefetch.and_then(|_| read(0).batch),
+            ),
             run,
             (0..reports).map(|query| {
                 (
@@ -280,6 +282,7 @@ impl BlastpDatabase {
         ),
     ) {
         self.taxdb.note_loaded_with(
+            crate::report::db_subject::FormatAnswers::FIRST,
             batch,
             || {
                 let mut noted = rustc_hash::FxHashSet::default();
@@ -446,7 +449,7 @@ impl BlastpDatabase {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_record_keeps_scope([record_keeps]);
         self
     }
 
@@ -4843,16 +4846,20 @@ impl ListedTitles<'_> {
 
     /// The holders' records `shown` (by rank, `check_parsed_reports`) in the places of their
     /// subjects among the subjects with parsed Seq-ids `parsed` (a `ListedTitles`'): every writer
-    /// reads a subject's record there (report::shown_bioseq).
+    /// reads a subject's record there (report::shown_bioseq). The record set of the call's one
+    /// throw answer (`db_subject::RecordSets`), entered once.
     pub(super) fn show_holders(
         parsed: &mut [Option<Arc<ParsedSubject>>],
         shown: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
     ) {
-        for (rank, bioseq) in shown {
-            if let Some(place) = parsed.get_mut(*rank) {
-                *place = Some(Arc::clone(&bioseq.record));
-            }
+        if shown.is_empty() {
+            return;
         }
+        crate::report::db_subject::RecordSets::of_answers([shown
+            .iter()
+            .map(|(rank, bioseq)| (*rank, Some(Arc::clone(&bioseq.record))))
+            .collect()])
+        .enter(crate::report::db_subject::FormatAnswers::FIRST, parsed);
     }
 
     /// deltablast's `-show_domain_hits`: the domain sequences without parsed Seq-ids `shown` (by
@@ -5162,9 +5169,10 @@ impl ListedTitles<'_> {
         let pairwise = run.run().is_some_and(|run| run.after.is_pairwise());
         let before =
             database.map_or_else(crate::report::db_subject::LoadsBefore::none, |database| {
-                database
-                    .taxdb
-                    .loads_before(prefetch.report_read(0, batch_base).batch)
+                database.taxdb.loads_before(
+                    crate::report::db_subject::FormatAnswers::FIRST,
+                    prefetch.report_read(0, batch_base).batch,
+                )
             });
         HitLoads::of_noted(
             before,

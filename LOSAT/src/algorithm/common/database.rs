@@ -7342,8 +7342,9 @@ pub(crate) struct TaxdbRun {
     /// those rows ([`TaxdbRun::open_for_rows`], [`tabular_names`]).
     rows_open: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
     /// NCBI's places after the loads of the run's batches, rounds and PSSM reads that the program
-    /// recorded (`TaxdbRun::note_loaded`, `report::db_subject::ScopeRecord`).
-    loaded: crate::report::db_subject::SharedRecord,
+    /// recorded (`TaxdbRun::note_loaded`, `report::db_subject::ScopeRecord`), one record per throw
+    /// answer of the run's formats ([`AnswerRecords`]).
+    loaded: AnswerRecords,
     /// Whether a prefetch of the run can stop, so that the run keeps `loaded`
     /// ([`TaxdbRun::prefetch_can_stop`]), decided once.
     can_stop: std::sync::OnceLock<bool>,
@@ -7368,6 +7369,25 @@ pub(crate) struct TaxdbRun {
     /// (`TaxdbRun::refuse_cache_collision`); non-collision runs still share the run's taxonomy
     /// handle, open state, volume lookups, and `calls_before`.
     separate_xml2: bool,
+}
+
+/// The run's records of its loads ([`TaxdbRun`]'s), one per throw answer of its formats
+/// (`report::db_subject::FormatAnswers`, by answer: `FormatAnswers::FIRST`'s first), so that the
+/// walks of each answer read and note what that answer's run, NCBI's run of its formats alone,
+/// loaded (line RG item X7-2h, lead answer L14). Never empty: a run of one answer has one record.
+struct AnswerRecords(Vec<crate::report::db_subject::SharedRecord>);
+
+impl Default for AnswerRecords {
+    fn default() -> Self {
+        AnswerRecords(vec![crate::report::db_subject::SharedRecord::default()])
+    }
+}
+
+impl AnswerRecords {
+    /// The record of answer `answer`.
+    fn of(&self, answer: usize) -> &crate::report::db_subject::SharedRecord {
+        &self.0[answer]
+    }
 }
 
 /// The note of the loads of the query batch `batch`, `subjects`, in the record `record` (the
@@ -8766,24 +8786,39 @@ impl TaxdbRun {
             .keeps_scope = keeps;
     }
 
-    /// Records whether the run's [`crate::report::db_subject::ScopeRecord`] keeps earlier batches' scopes across batches
-    /// (`FormatThrow::record_keeps_scope`: `Some(false)` drops earlier batches on every new batch;
-    /// `Some(true)` or `None` keeps them for outfmt 5 or unknown/multi-format calls).
-    pub(crate) fn set_record_keeps_scope(&mut self, keeps: Option<bool>) {
-        self.loaded
-            .write()
-            .expect("the run's record")
-            .set_keeps_scope(keeps);
+    /// Records the run's throw answers (`report::db_subject::FormatAnswers`) by whether each
+    /// one's [`crate::report::db_subject::ScopeRecord`] keeps earlier batches' scopes across
+    /// batches (`keeps`, by answer; `FormatThrow::record_keeps_scope`: `Some(false)` drops earlier
+    /// batches on every new batch; `Some(true)` or `None` keeps them for outfmt 5 or
+    /// unknown/multi-format calls): one record per answer ([`AnswerRecords`]), an answer's new
+    /// record starting as a copy of the first answer's.
+    pub(crate) fn set_record_keeps_scope(&mut self, keeps: impl IntoIterator<Item = Option<bool>>) {
+        let records = &mut self.loaded.0;
+        let mut answers = 0;
+        for keeps in keeps {
+            if answers == records.len() {
+                let first = records[0].read().expect("the run's record").clone();
+                records.push(std::sync::Arc::new(std::sync::RwLock::new(first)));
+            }
+            records[answers]
+                .write()
+                .expect("the run's record")
+                .set_keeps_scope(keeps);
+            answers += 1;
+        }
+        records.truncate(answers.max(1));
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     /// Records whether each query batch's scope is reset as soon as it is noted (single-round
     /// programs calling `CBlastFormat::ResetScopeHistory` at the end of every batch).
     pub(crate) fn set_single_round_scope(&mut self, single_round: bool) {
-        self.loaded
-            .write()
-            .expect("the run's record")
-            .set_single_round_scope(single_round);
+        for record in &self.loaded.0 {
+            record
+                .write()
+                .expect("the run's record")
+                .set_single_round_scope(single_round);
+        }
     }
 
     /// Records that the run's first format is not XML2/JSON (`!FormatThrow::is_xml2`), so any
@@ -8801,7 +8836,9 @@ impl TaxdbRun {
     /// unless the run keeps its scope (`set_keeps_scope`). Returns without locking when the run
     /// has not recorded an offset-error taxid.
     pub(crate) fn reset_scope(&self) {
-        self.loaded.write().expect("the run's record").reset_scope();
+        for record in &self.loaded.0 {
+            record.write().expect("the run's record").reset_scope();
+        }
         if self
             .texts
             .get()
@@ -8944,7 +8981,11 @@ impl TaxdbRun {
         I: IntoIterator<Item = PrefetchSubject<'s>>,
     {
         note_batch(
-            &mut self.loaded.write().expect("the run's record"),
+            &mut self
+                .loaded
+                .of(crate::report::db_subject::FormatAnswers::FIRST)
+                .write()
+                .expect("the run's record"),
             batch,
             subjects(),
             (&[], None),
@@ -8957,9 +8998,12 @@ impl TaxdbRun {
     /// subjects' own (`ScopeRecord::note_with`; review 1 of line DBID hr-3, H1), and the order of
     /// the walk of the batch's loads (`order`: `report::db_subject::WalkIds`, consumed here so its
     /// tables are freed before the note allocates), which tells
-    /// which of the batch's sequences registered a handle last (line DBID ord-hold).
+    /// which of the batch's sequences registered a handle last (line DBID ord-hold), in the
+    /// record of the throw answer `answer` (`report::db_subject::FormatAnswers`), whose walk they
+    /// are.
     pub(crate) fn note_loaded_with<'s, I>(
         &self,
+        answer: usize,
         batch: usize,
         subjects: impl FnOnce() -> I,
         (held, order): (
@@ -8970,7 +9014,7 @@ impl TaxdbRun {
         I: IntoIterator<Item = PrefetchSubject<'s>>,
     {
         note_batch(
-            &mut self.loaded.write().expect("the run's record"),
+            &mut self.loaded.of(answer).write().expect("the run's record"),
             batch,
             subjects(),
             (held, order),
@@ -8984,16 +9028,23 @@ impl TaxdbRun {
     /// batch, in a copy of the record. The record itself is left as it was: the held batches'
     /// reports, written after the stop one batch at a time, each walk from the record that the
     /// stream's walk had and record their batch ([`TaxdbRun::loads_before`]), so that both paths
-    /// write the same bytes (review of line RG D-SO-5, H1). Without held batches, the record.
+    /// write the same bytes (review of line RG D-SO-5, H1). Without held batches, the record. The
+    /// record of the throw answer `answer` (`report::db_subject::FormatAnswers`).
     pub(crate) fn loads_at_stop<'s>(
         &self,
+        answer: usize,
         before: impl IntoIterator<Item = (usize, PrefetchSubject<'s>)>,
     ) -> crate::report::db_subject::LoadsBefore {
         let mut before = before.into_iter().peekable();
         if before.peek().is_none() {
-            return self.loads_before(None);
+            return self.loads_before(answer, None);
         }
-        let mut copy = self.loaded.read().expect("the run's record").clone();
+        let mut copy = self
+            .loaded
+            .of(answer)
+            .read()
+            .expect("the run's record")
+            .clone();
         while let Some((batch, first)) = before.next() {
             let mut subjects = vec![first];
             while let Some((_, subject)) = before.next_if(|(next, _)| *next == batch) {
@@ -9033,9 +9084,11 @@ impl TaxdbRun {
     /// sequences whose ids NCBI's BLAST database data loader may hold in `m_Ids` after the loads
     /// recorded so far (`ScopeRecord::registered_sequences`), which the check of a batch's dropped
     /// queries' Seq-ids at the end of the batch reads in a run of one query batch
-    /// (`query_bioseq::DroppedQueries::refuse_batch_loads`, review 37 of line RG item X7-2c, F1d).
+    /// (`query_bioseq::DroppedQueries::refuse_batch_loads`, review 37 of line RG item X7-2c, F1d):
+    /// the record of the first format's throw answer (`report::db_subject::FormatAnswers::FIRST`).
     pub(crate) fn loaded(&self) -> Vec<u32> {
         self.loaded
+            .of(crate::report::db_subject::FormatAnswers::FIRST)
             .read()
             .expect("the run's record")
             .registered_sequences()
@@ -9044,12 +9097,15 @@ impl TaxdbRun {
     /// The loads before a walk of the reports' loads whose first report is of the query batch
     /// `batch` ([`TaxdbRun::loads_of`]): the run's record as it is now, whose last batch's scope
     /// the reports share where it is `batch` (psiblast's rounds before of the query; `None`: the
-    /// record's last batch), after the calls of the run before ([`TaxdbRun::note_calls_before`]).
+    /// record's last batch), after the calls of the run before ([`TaxdbRun::note_calls_before`]):
+    /// the record of the throw answer `answer` (`report::db_subject::FormatAnswers`), whose walk
+    /// it is.
     pub(crate) fn loads_before(
         &self,
+        answer: usize,
         batch: Option<usize>,
     ) -> crate::report::db_subject::LoadsBefore {
-        self.loads_of(&self.loaded, batch)
+        self.loads_of(self.loaded.of(answer), batch)
     }
 
     /// The loads before in the record `record` (the run's, [`TaxdbRun::loads_before`], or a stop's
@@ -12147,7 +12203,7 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
         reads(subject.ordinal) && (stops || !subject.stops()) && !taken_by_query(subject)
     });
     if stops {
-        let loads = run.loads_at_stop(before);
+        let loads = run.loads_at_stop(crate::report::db_subject::FormatAnswers::FIRST, before);
         return Err(prefetch_stop(
             db, run, &loads, &subjects, map, program, queries,
         ));
@@ -12335,7 +12391,13 @@ pub(crate) fn walk_prefetch<'s>(
             .filter(|subject| !queries.finds(subject.ordinal))
             .filter_map(|subject| Some((subject.ordinal as usize, subject.parsed?)))
             .collect();
-    let answers = run.prefetched(taxdb.loads_before(Some(queries.error_query)), set);
+    let answers = run.prefetched(
+        taxdb.loads_before(
+            crate::report::db_subject::FormatAnswers::FIRST,
+            Some(queries.error_query),
+        ),
+        set,
+    );
     subjects
         .iter()
         .map(|&subject| PrefetchSubject {

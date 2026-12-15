@@ -849,7 +849,8 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         assert_eq!(
             stop_lookup_unsure(
                 &db,
-                &TaxdbRun::default().loads_before(None),
+                &TaxdbRun::default()
+                    .loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
                 &subjects,
                 &before,
                 &stop_queries(0),
@@ -921,7 +922,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
                   parsed: &crate::report::db_subject::ParsedSubject| {
         stop_lookup_unsure(
             db,
-            &run.loads_before(None),
+            &run.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
             subjects,
             &stop_order(db, subjects).at_first_stop(),
             &queries,
@@ -1064,7 +1065,10 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         |ordinal: u32| PrefetchSubject::unflipped(ordinal, parsed[ordinal as usize].as_deref());
     let run = TaxdbRun::default();
     let stop_after = |batches: [usize; 2]| {
-        let loads = run.loads_at_stop([(batches[0], held(first)), (batches[1], held(second))]);
+        let loads = run.loads_at_stop(
+            crate::report::db_subject::FormatAnswers::FIRST,
+            [(batches[0], held(first)), (batches[1], held(second))],
+        );
         let mut unsure = stop_lookup_unsure(
             &db,
             &loads,
@@ -1119,7 +1123,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     )];
     let given = stop_lookup_unsure(
         &db,
-        &recorded.loads_before(None),
+        &recorded.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
         &stopping,
         &[LoadBeforeStop::No],
         &stop_queries(1),
@@ -1129,6 +1133,41 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     .unwrap();
     assert_eq!(given.instead, Some(vec![1]), "{}", given.why);
     assert!(given.why.contains("(OID 1)"), "{}", given.why);
+    // Line RG item X7-2h, lead answer L14: the run's record is one per throw answer of its
+    // formats (`TaxdbRun::set_record_keeps_scope`, `db_subject::FormatAnswers`). A note goes
+    // into its own answer's record only; the first answer's is the one record of a run of one
+    // answer, which the notes and walks above read; an answer's new record starts as a copy of
+    // the first's.
+    use crate::report::db_subject::FormatAnswers;
+    let ldh = || [PrefetchSubject::unflipped(2, parsed[2].as_deref())];
+    let holder = parsed[2].as_deref().unwrap();
+    let today = recorded
+        .loads_before(FormatAnswers::FIRST, None)
+        .registrants_of(holder);
+    assert!(!today.is_empty());
+    let mut keyed = TaxdbRun::default();
+    keyed.set_record_keeps_scope([Some(false), Some(false)]);
+    keyed.note_loaded_with(1, 0, ldh, (&[], None));
+    assert!(keyed.loaded().is_empty());
+    assert!(keyed
+        .loads_before(FormatAnswers::FIRST, None)
+        .registrants_of(holder)
+        .is_empty());
+    assert_eq!(keyed.loads_before(1, None).registrants_of(holder), today);
+    keyed.note_loaded_with(FormatAnswers::FIRST, 0, ldh, (&[], None));
+    assert_eq!(keyed.loaded(), [1]);
+    keyed.set_record_keeps_scope([Some(false)]);
+    assert_eq!(keyed.loaded(), [1]);
+    let mut grown = TaxdbRun::default();
+    grown.note_loaded(0, ldh);
+    grown.set_record_keeps_scope([Some(false), Some(true)]);
+    assert_eq!(grown.loads_before(1, None).registrants_of(holder), today);
+    assert_eq!(
+        grown
+            .loads_before(FormatAnswers::FIRST, None)
+            .registrants_of(holder),
+        today
+    );
     // `ldq`'s `lcl|Query_1`: NCBI's scope finds it where it holds a query with that id
     // (`seqid::relation::QueryIndex`, the owner of what the scope finds), never in the database.
     let db = open(&["lda", "ldq"]);
@@ -4454,7 +4493,7 @@ fn a_registrant_that_is_the_sequence_the_lookup_gives_stops_the_prefetch_alike()
     run.note_loaded(0, || [dual]);
     assert_eq!(run.loaded(), [dual.ordinal]);
     assert_eq!(
-        run.loads_before(None)
+        run.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None)
             .registrants_of(x_parsed)
             .iter()
             .map(|sequence| sequence.ordinal())
@@ -4463,7 +4502,7 @@ fn a_registrant_that_is_the_sequence_the_lookup_gives_stops_the_prefetch_alike()
     );
     let unsure = stop_lookup_unsure(
         &db,
-        &run.loads_before(None),
+        &run.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
         &[x],
         &[LoadBeforeStop::No],
         &stop_queries(1),

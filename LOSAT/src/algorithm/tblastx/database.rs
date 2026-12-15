@@ -113,7 +113,7 @@ impl TblastxDatabase {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
     }
@@ -801,6 +801,7 @@ fn note_loaded(
     if database.parsed_seqids() {
         let batch = [queries];
         database.taxdb.note_loaded_with(
+            crate::report::db_subject::FormatAnswers::FIRST,
             start,
             || {
                 loaded_subjects(
@@ -857,7 +858,9 @@ pub(crate) fn batch_loads_before(
     let loads = if start == 0 || !database.parsed_seqids() {
         database.taxdb.calls_before()
     } else {
-        database.taxdb.loads_before(Some(start))
+        database
+            .taxdb
+            .loads_before(crate::report::db_subject::FormatAnswers::FIRST, Some(start))
     };
     BatchBefore {
         loads,

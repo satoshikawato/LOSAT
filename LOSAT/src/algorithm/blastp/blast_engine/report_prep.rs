@@ -3859,7 +3859,7 @@ use crate::stats::KarlinParams;
 /// The cut that a search makes of its hit lists for its formats `numbers` (one for the formats
 /// that cut, `BlastpApp::search_cuts`; `Uncut` where none does), and whether a format of it reads
 /// the lists before that cut (`ReportSetup::keeps_uncut`).
-pub(super) fn search_cut(
+fn search_cut(
     app: crate::algorithm::blastp::args::BlastpApp,
     numbers: impl Iterator<Item = i32>,
 ) -> (crate::algorithm::blastp::args::ListCut, bool) {
@@ -3872,6 +3872,24 @@ pub(super) fn search_cut(
         }
     }
     (cut, uncut && cut != ListCut::Uncut)
+}
+
+/// `search_cut` of the formats that a call writes (`ReportOutputs::formats`): the one reading of
+/// the call's formats, for `run_call` and for the round driver's archive that shares the search
+/// (`psi_round::run_queries`).
+pub(super) fn search_cut_of(
+    app: crate::algorithm::blastp::args::BlastpApp,
+    formats: &[crate::api::local_blast::FormatOutput<'_>],
+) -> (crate::algorithm::blastp::args::ListCut, bool) {
+    search_cut(
+        app,
+        formats
+            .iter()
+            .filter_map(|format| {
+                crate::blastinput::app::parse_formatting_string(format.outfmt).ok()
+            })
+            .map(|choice| choice.number),
+    )
 }
 
 /// What the functions from `read_shown_residues` to `report_labels` read of `run_call`: each

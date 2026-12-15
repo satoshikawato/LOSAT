@@ -717,12 +717,13 @@ fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
 }
 
 // The options under which psiblast's archive joins the search of a format before it
-// (`BlastpArgs::archive_join_rule`, D-F1-1..3 of line WUX's item 2): one round without a PSSM
-// file and without `-phi_pattern`, and not `-subject` with a PSSM query. The formatting options
+// (`BlastpArgs::archive_join_rule`, D-F1-1..3 of line WUX's item 2, rounds since
+// Q-PSIARCH-ROUNDS=A): without a PSSM file and without `-phi_pattern`, and not `-subject` with a
+// PSSM query, at any number of rounds. The formatting options
 // whose handler warnings differ by format are not a term (Q-PSIARCH-H=A, the Owner's answer of
 // 2026-12-10: the archive saves the warnings of `-outfmt 11` alone, `HandlerLines`).
 #[test]
-fn the_archive_joins_one_round_without_pssm_files_or_patterns() {
+fn the_archive_joins_without_pssm_files_or_patterns() {
     fn rule(extra: &[&str]) -> bool {
         let mut argv = vec!["losat", "psiblast"];
         argv.extend_from_slice(extra);
@@ -744,9 +745,40 @@ fn the_archive_joins_one_round_without_pssm_files_or_patterns() {
         (with(&db, &["-num_threads", "4"]), true),
         (with(&db, &["-max_target_seqs", "2"]), true),
         // Rounds after the first, until convergence too.
-        (with(&db, &["-num_iterations", "2"]), false),
-        (with(&db, &["-num_iterations", "0"]), false),
-        (with(&subject, &["-num_iterations", "3"]), false),
+        (with(&db, &["-num_iterations", "2"]), true),
+        (with(&db, &["-num_iterations", "0"]), true),
+        (with(&subject, &["-num_iterations", "3"]), true),
+        // A PSSM file is written at rounds as at one round.
+        (
+            with(&db, &["-num_iterations", "2", "-out_pssm", "p.pssm"]),
+            false,
+        ),
+        (
+            with(&db, &["-num_iterations", "2", "-out_ascii_pssm", "p.txt"]),
+            false,
+        ),
+        (
+            with(
+                &db,
+                &["-num_iterations", "2", "-phi_pattern", "pattern.txt"],
+            ),
+            false,
+        ),
+        (
+            vec![
+                "-in_pssm",
+                "q.pssm",
+                "-subject",
+                "s.faa",
+                "-num_iterations",
+                "2",
+            ],
+            false,
+        ),
+        (
+            vec!["-in_pssm", "q.pssm", "-db", "d", "-num_iterations", "2"],
+            true,
+        ),
         // PSSM files: one round writes one only after its last round (as NCBI's psiblast).
         (with(&db, &["-out_pssm", "p.pssm"]), true),
         (
@@ -776,7 +808,7 @@ fn the_archive_joins_one_round_without_pssm_files_or_patterns() {
     }
     // The formatting handler's options whose warnings differ between formats 0 to 4 and the
     // archive: one round joins with each, against a database and against `-subject`, and a
-    // second round does not.
+    // second round does too.
     for extra in [
         ["-num_descriptions", "5"],
         ["-line_length", "80"],
@@ -787,7 +819,7 @@ fn the_archive_joins_one_round_without_pssm_files_or_patterns() {
             let argv = with(base, &extra);
             assert!(rule(&argv), "{argv:?}");
             let rounds = with(&argv, &["-num_iterations", "2"]);
-            assert!(!rule(&rounds), "{rounds:?}");
+            assert!(rule(&rounds), "{rounds:?}");
         }
     }
 }

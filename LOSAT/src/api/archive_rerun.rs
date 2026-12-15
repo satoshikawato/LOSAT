@@ -1,0 +1,125 @@
+//! The rerun of psiblast's archive (`-outfmt 11`) that shared another format's search and had to
+//! stop (`LOSAT_X_PSIARCH`, `BlastpArgs::archive_joins`): the joined search writes the archive
+//! round by round and stops it at the first round boundary where the reads of the PSSM may
+//! differ from those of the archive's own run (`ArchiveDiverged`, raised by the round driver,
+//! `blast_engine::psi_round::run_queries`). What it wrote until then is the archive's own run's
+//! (the boundary's verdict is made before the next round's archive, whose messages carry the
+//! boundary's reads), so the caller runs the archive alone and drops the bytes already written
+//! (`SkippingWriter`, as many as `CountingWriter` counted).
+//!
+//! No NCBI counterpart: NCBI's psiblast writes one format per run.
+
+use std::io::{self, Write};
+
+/// The error of a joined archive that the round driver stopped (`FormatRefusal::FailsAlone`
+/// stores it as the format's refusal): the archive's own run may differ from the shared search,
+/// so the caller runs the archive alone (`archive_end`).
+#[derive(Debug)]
+pub struct ArchiveDiverged;
+
+impl std::fmt::Display for ArchiveDiverged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the archive's own run may differ from the shared search")
+    }
+}
+
+impl std::error::Error for ArchiveDiverged {}
+
+/// A writer that passes its bytes through and counts them.
+pub struct CountingWriter<W: Write> {
+    inner: W,
+    written: u64,
+}
+
+impl<W: Write> CountingWriter<W> {
+    /// Counts what is written to `inner`.
+    pub fn new(inner: W) -> Self {
+        CountingWriter { inner, written: 0 }
+    }
+
+    /// The bytes that `inner` accepted.
+    pub fn written(&self) -> u64 {
+        self.written
+    }
+
+    /// The writer that was counted.
+    pub fn into_inner(self) -> W {
+        self.inner
+    }
+}
+
+impl<W: Write> Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let accepted = self.inner.write(buf)?;
+        self.written += accepted as u64;
+        Ok(accepted)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// A writer that drops its first `skip` bytes and passes the rest through: the archive's own run,
+/// whose first bytes the joined search wrote already.
+pub struct SkippingWriter<W: Write> {
+    inner: W,
+    skip: u64,
+}
+
+impl<W: Write> SkippingWriter<W> {
+    /// Drops the first `skip` bytes written to it.
+    pub fn new(inner: W, skip: u64) -> Self {
+        SkippingWriter { inner, skip }
+    }
+}
+
+impl<W: Write> Write for SkippingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.skip == 0 {
+            return self.inner.write(buf);
+        }
+        let dropped = buf
+            .len()
+            .min(usize::try_from(self.skip).unwrap_or(usize::MAX));
+        self.skip -= dropped as u64;
+        if dropped == buf.len() {
+            return Ok(dropped);
+        }
+        let accepted = self.inner.write(&buf[dropped..])?;
+        Ok(dropped + accepted)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// How a joined archive ended.
+#[derive(Debug)]
+pub enum ArchiveEnd {
+    /// The archive is whole: the shared search wrote all of it.
+    Whole,
+    /// The round driver stopped it (`ArchiveDiverged`) after `written` bytes: the caller runs it
+    /// alone into a `SkippingWriter` of that many bytes.
+    Diverged {
+        /// The bytes the joined search wrote to the archive's writer.
+        written: u64,
+    },
+    /// The archive failed on its own (an error of its report, such as `-subject`'s second
+    /// round): the error is the call's, after the other formats of its search are whole.
+    Failed(anyhow::Error),
+}
+
+/// Classifies the end of a joined archive: `refused` is the archive's
+/// `FormatOutput::refusal.take_refused()` after the joined search, `written` the count of the
+/// archive writer's `CountingWriter`.
+pub fn archive_end(refused: Option<anyhow::Error>, written: u64) -> ArchiveEnd {
+    match refused {
+        None => ArchiveEnd::Whole,
+        Some(error) if error.downcast_ref::<ArchiveDiverged>().is_some() => {
+            ArchiveEnd::Diverged { written }
+        }
+        Some(error) => ArchiveEnd::Failed(error),
+    }
+}

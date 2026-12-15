@@ -277,10 +277,10 @@ fn the_archive_joining_a_search_changes_no_output() {
     // One round: joined after format 6 and after format 0.
     assert_eq!(cuts(&joined, 0, 0), after_after);
     assert_eq!(cuts(&joined, 0, 3), after_after);
-    // Rounds after the first: the PSSM of the next round reads what the first format's reads
-    // leave, so the archive keeps its own search.
-    assert_eq!(cuts(&joined, 1, 0), after_uncut);
-    assert_eq!(cuts(&joined, 1, 3), after_uncut);
+    // Rounds after the first: the archive joins too, and stops where its own run may differ
+    // (Q-PSIARCH-ROUNDS=A, `api::archive_rerun`).
+    assert_eq!(cuts(&joined, 1, 0), after_after);
+    assert_eq!(cuts(&joined, 1, 3), after_after);
     // `-line_length`: joined after format 6 and after format 0, whose handler lines are not the
     // archive's (it saves those of `-outfmt 11` alone).
     assert_eq!(cuts(&joined, 2, 0), after_after);
@@ -326,14 +326,19 @@ fn the_archive_joining_a_search_changes_no_output() {
 }
 
 // The sides of the switch's decision (`LOSAT_X_REACH`): a call whose options keep the rule takes
-// the joined search, one with rounds after the first the archive's own; `=0` records nothing.
+// the joined search (the archive's own search too, where its run may differ at a round after the
+// first); `=0` records nothing.
 // Their reports are those of `=0` (`the_archive_joining_a_search_changes_no_output`, whose cases
 // make these calls).
 #[test]
 fn the_join_runs_where_the_rule_holds() {
     for (call, switch, sides) in [
         ("joined", None, (true, false)),
-        ("rounds", None, (false, true)),
+        // Rounds after the first join too (Q-PSIARCH-ROUNDS=A). Step 1 of line PSIR has no check
+        // of the rounds' reads yet (`ArchiveReads::boundary` says "may differ" at every
+        // boundary), so the archive also runs alone after round 1: both sides are reached; the
+        // check's step flips this to (true, false).
+        ("rounds", None, (true, true)),
         ("joined", Some("0"), (false, false)),
         ("rounds", Some("0"), (false, false)),
     ] {

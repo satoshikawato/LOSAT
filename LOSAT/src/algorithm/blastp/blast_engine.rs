@@ -133,6 +133,9 @@ pub(crate) use delta_hooks::{DeltaRun, DomainFormatter};
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
 // `search`, and the round's outcome hook of `run_call`.
 mod psi_round;
+// The reads of the PSSMs at the boundaries between rounds, which decide whether psiblast's archive
+// goes on sharing another format's search (`LOSAT_X_PSIARCH`).
+pub(crate) mod archive_reads;
 // The rendered rows of the final hits a window of queries at a time, as the reports read them.
 pub(super) mod query_rows;
 // The setup of a call before its search: its requested reports, query frames, subjects, scoring
@@ -13122,16 +13125,7 @@ fn prefetch_call<'a>(
         _ => None,
     };
     let reads = database::CallTitles::held_again(database, &query_batches, utf8);
-    let (list_cut, keeps_uncut) = report_prep::search_cut(
-        args.app,
-        outputs
-            .formats
-            .iter()
-            .filter_map(|format| {
-                crate::blastinput::app::parse_formatting_string(format.outfmt).ok()
-            })
-            .map(|choice| choice.number),
-    );
+    let (list_cut, keeps_uncut) = report_prep::search_cut_of(args.app, &outputs.formats);
     // What the steps from here to the labels of the reports read (`report_prep::ReportSetup`).
     let setup = report_prep::ReportSetup {
         args: &args,

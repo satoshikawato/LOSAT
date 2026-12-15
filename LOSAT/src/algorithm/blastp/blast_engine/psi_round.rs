@@ -750,6 +750,7 @@ fn round_io(
         // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
         follows_query: false,
         follows_section: false,
+        archive_reads: None,
     }
 }
 
@@ -2140,6 +2141,21 @@ fn run_queries(
     // run prints a later batch's with the first batch's data (or those of the last PSSM that the
     // batch before saved).
     let mut carried_ascii: Option<Vec<(&'static str, KarlinBlk)>> = None;
+    // LOSAT_X_PSIARCH: a call whose archive shares the search of a format that cuts a copy of the
+    // lists after the round's PSSM (`search_cut_of`: the search keeps the uncut lists for it)
+    // keeps the reads of its rounds, over its queries, which decide at each boundary whether the
+    // archive's own run would make the same PSSM (`ArchiveReads`). The CLI asks one format and
+    // never builds it.
+    let archive_reads = (outputs
+        .formats
+        .iter()
+        .any(|format| super::blastp_is_archive(format.outfmt))
+        && super::report_prep::search_cut_of(args.app, &outputs.formats).1)
+        .then(|| {
+            std::sync::Arc::new(std::sync::Mutex::new(
+                super::archive_reads::ArchiveReads::new(),
+            ))
+        });
     // The rounds searched so far, and those formatted (`m_QueriesFormatted`: each round's
     // `PrintOneResultSet`; not PHI-BLAST's round 1, `PrintPhiResult`).
     let mut calls = 0usize;
@@ -2449,6 +2465,7 @@ fn run_queries(
                         io.scope_letters = scope_first
                             .filter(|_| cdd_query.is_none())
                             .map(|first| first.seq().to_vec());
+                        io.archive_reads = archive_reads.clone();
                         // The result before is the query's round before, but round 1 of the
                         // batch's last query before deltablast's round 2 in a batch of several,
                         // whose report round 2 joins where `QueryBatches::rounds_join`.
@@ -2539,6 +2556,19 @@ fn run_queries(
                 first_round_alignments |= round == 1;
                 last_candidate = outcome.last;
                 state.advance(outcome.set);
+                // The archive that shares the search stops where its own run may differ: what it
+                // wrote of rounds 1 to `round` is its own run's, and it writes nothing more, of this
+                // query or the next (`FormatRefusal`; the caller runs it alone,
+                // `api::archive_rerun`). A boundary after the last round has no archive after it.
+                if outcome.archive_may_differ && state.go() {
+                    for format in outputs.formats.iter_mut() {
+                        if super::blastp_is_archive(format.outfmt) {
+                            format
+                                .refusal
+                                .check(Err(crate::api::archive_rerun::ArchiveDiverged.into()))?;
+                        }
+                    }
+                }
                 if delta.is_some() && plan.num_iterations == 1 {
                     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396
                     // One round: NCBI makes the last PSSM after the batch's reports.
@@ -3301,6 +3331,7 @@ pub(super) fn round_outcome(
             .is_some()
             .then(|| ancillary.expect("ancillary computed for deltablast")),
         last: None,
+        archive_may_differ: false,
     });
     Ok((found_before, next))
 }
@@ -3697,6 +3728,12 @@ impl PssmMaking<'_> {
                 outcome.next = Some(pssm);
                 outcome.next_warnings = warnings;
                 outcome.last = last;
+                // A call whose archive shares the search: the boundary's verdict, made with the
+                // PSSM and before any report is written (`ArchiveReads::boundary`).
+                if let Some(reads) = io.archive_reads.as_ref() {
+                    outcome.archive_may_differ =
+                        !reads.lock().expect("the call's reads").boundary();
+                }
             }
         }
         Ok(())

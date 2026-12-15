@@ -106,11 +106,20 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
         search_groups(&split, &[0, 11, 5]),
         vec![vec![1], vec![2], vec![0]]
     );
-    // The rule's options: the archive keeps its own search beside a second round (its PSSM is
-    // made of the first format's reads), and joins the pairwise format 0 as outfmt 6 with
-    // `-line_length` (it saves the handler's lines of `-outfmt 11` alone, Q-PSIARCH-H=A).
+    // The rule's options: the archive joins the search at any number of rounds (Q-PSIARCH-ROUNDS=A,
+    // the Owner's answer of 2026-12-15), keeps its own search where a PSSM file is written, and
+    // joins the pairwise format 0 as outfmt 6 with `-line_length` (it saves the handler's lines
+    // of `-outfmt 11` alone, Q-PSIARCH-H=A).
     let rounds = command(Program::Psiblast, &["-num_iterations", "2"]);
-    assert_eq!(search_groups(&rounds, &[6, 11]), vec![vec![0], vec![1]]);
+    assert_eq!(
+        search_groups(&rounds, &[6, 11]),
+        joined(vec![vec![0, 1]], vec![vec![0], vec![1]])
+    );
+    let pssm_file = command(
+        Program::Psiblast,
+        &["-num_iterations", "2", "-out_pssm", "p.asn"],
+    );
+    assert_eq!(search_groups(&pssm_file, &[6, 11]), vec![vec![0], vec![1]]);
     let line_length = command(Program::Psiblast, &["-line_length", "80"]);
     for first in [0, 6] {
         assert_eq!(
@@ -333,8 +342,9 @@ fn each_report_is_its_formats_alone(
 // writes the handler's warning of `-line_length` or `-sorthits` for formats above 4, which format
 // 0's handler does not, to the diagnostics and its messages (review rvP1a H1); after format 0 or
 // outfmt 6 it joins their search at one round and saves that warning as alone
-// (`HandlerLines`, Q-PSIARCH-H=A); at two rounds it keeps its own search (its round 2 is made of
-// its own reads, M1). Each report is the one of its format alone.
+// (`HandlerLines`, Q-PSIARCH-H=A); at two rounds it shares the search while its own run would make
+// the same PSSMs and runs alone from the first round boundary where it may not
+// (`api::archive_rerun`, M1). Each report is the one of its format alone.
 #[test]
 fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_formats() {
     let query_name = "tests/fasta/psiblast/ps5_pk.faa";
@@ -391,9 +401,11 @@ fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_format
 }
 
 // review rvP1a H2: a psiblast archive of a PSSM round without a database (`-subject`, rounds after
-// the first) is an error; it keeps its own search (`BlastpArgs::archive_joins`: one round only),
-// so the other formats of the call run to their end and write the bytes of their format alone,
-// and the call fails with the archive's error. The case of the rows `ps.subj.it.it3.tk.*`.
+// the first) is an error; the archive shares the search of the other formats (Q-PSIARCH-ROUNDS=A)
+// and fails alone at round 2 (`FormatRefusal::FailsAlone`, `archive_rerun`), so the other formats
+// of the call run to their end and write the bytes of their format alone, the archive holds the
+// bytes of its round 1 that its own run writes before the error, and the call fails with the
+// archive's error. The case of the rows `ps.subj.it.it3.tk.*`.
 #[test]
 fn psiblast_archive_that_fails_leaves_the_other_formats_whole() {
     let search = validate(Program::Psiblast, &["-num_iterations", "3"]).unwrap();
@@ -421,6 +433,20 @@ fn psiblast_archive_that_fails_leaves_the_other_formats_whole() {
     .unwrap_err();
     assert_eq!(joined_error.to_string(), error.to_string());
     assert!(tabular == six, "the tabular report is -outfmt 6's alone");
+    // What the archive's own run writes before its error is round 1's archive.
+    let (mut archive_alone, mut alone_diagnostics) = (Vec::new(), Vec::new());
+    let alone_error = run(
+        &search,
+        inputs,
+        &mut [("11", &mut archive_alone)],
+        &mut alone_diagnostics,
+    )
+    .unwrap_err();
+    assert_eq!(alone_error.to_string(), error.to_string());
+    assert!(
+        archive == archive_alone,
+        "the archive holds the bytes of its own run's round 1"
+    );
 }
 
 // review P2 L3 (D-F1-3): the archive of a PSSM query (`-in_pssm`) or of an alignment's master

@@ -346,7 +346,7 @@ export class DataService implements DataGateway {
 
   // --- runs -----------------------------------------------------------------------------
 
-  async openRun(runId: string, outputs: readonly StoredOutput[] = OUTPUT_FORMATS): Promise<RunOutputSink> {
+  async openRun(runId: string, outputs: readonly StoredOutput[]): Promise<RunOutputSink> {
     if (this.runs.has(runId)) throw new Error(`run ${runId} already exists`);
     const token = this.deps.newToken();
     const writers = new Map<OutputStream, BlockWriter>();

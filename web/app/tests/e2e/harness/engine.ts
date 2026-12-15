@@ -10,6 +10,7 @@ import type { RunView } from '../../../src/application/coordinator';
 import { isToolRun } from '../../../src/application/run-kept';
 import { createApp, type App } from '../../../src/composition';
 import { buildArgv } from '../../../src/domain/argv';
+import { runStreams } from '../../../src/domain/output-format';
 import { fastaParser, programById } from '../../../src/domain/programs';
 import { isTerminal, type RunRecord, type RunStatus } from '../../../src/domain/run';
 import { startDataWorker } from '../../../src/infra/data-worker/gateway';
@@ -488,7 +489,7 @@ export async function retention(
     const steps = new EngineSteps('outputs');
     const end = beginSearch(search.id, () => steps.progress());
     try {
-      const output = await data.openRun(runId);
+      const output = await data.openRun(runId, runStreams(argv));
       try {
         steps.to('inputs');
         const query = await input(search, 'query');
@@ -579,7 +580,7 @@ export async function timed(list: readonly SearchCase[], options: TimedOptions =
     const argv = buildArgv({ program: search.program, queryName: search.query.name, subjectName: search.subject.name, parameters: parameters(search.options) });
     const query = await input(search, 'query');
     const subject = await input(search, 'subject');
-    const output = await data.openRun(runId);
+    const output = await data.openRun(runId, runStreams(argv));
     const phases: Partial<Record<string, number>> = {};
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cancelledAt: number | undefined;
@@ -690,7 +691,7 @@ export async function databaseSearches(list: readonly DatabaseSearch[], picked?:
       const query: EngineInput = { bytes: run.bytes, sha256: run.sha256, revisionIds: [revision.revisionId], records: run.records };
       const directory = await Promise.all(search.files.map(async (name) => ({ name, file: await file(name) })));
       steps.to('outputs');
-      const output = await data.openRun(runId);
+      const output = await data.openRun(runId, runStreams(search.argv));
       steps.to('engine');
       const runtime = await engine.run({ runId, argv: search.argv, query, files: directory, requestedThreads: search.threads }, output, (phase) => {
         steps.phase(phase);
@@ -807,7 +808,7 @@ export async function makeblastdbRuns(list: readonly MakeblastdbCase[]): Promise
           const input = await data.buildRunInput([revision.revisionId]);
           const engineInput: EngineInput = { bytes: input.bytes, sha256: input.sha256, revisionIds: [revision.revisionId], records: input.records };
           steps.to('outputs');
-          const output = await data.openRun(runId);
+          const output = await data.openRun(runId, runStreams(run.search.argv));
           steps.to('engine');
           const runtime = await engine.run({ runId, argv: run.search.argv, query: engineInput, files: done.files, requestedThreads: 1 }, output, steps.phase);
           steps.to('commit');

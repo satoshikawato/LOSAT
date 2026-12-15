@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { engineVersion, identifierOffsets } from '../build/build.ts';
+import { ABI_VERSION } from '../src/infra/reactor/abi.ts';
 
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
 const DIST = join(PACKAGE, 'dist');
@@ -119,7 +120,7 @@ describe.skipIf(!built)('the built package', () => {
 
   it("names the engine's version and the reactors' ABI version, as the README's table does", () => {
     const abi = JSON.parse(readFileSync(join(DIST, 'abi.json'), 'utf8')) as { package: string; engine: string; abi_version: number };
-    expect(abi).toEqual({ package: engineVersion(), engine: engineVersion(), abi_version: 19 });
+    expect(abi).toEqual({ package: engineVersion(), engine: engineVersion(), abi_version: ABI_VERSION });
     expect(README).toContain(`| ${abi.package} | ${abi.engine} | ${abi.abi_version} |`);
     expect(README).toContain(`(ABI v2 at version ${abi.abi_version}, `);
   });
@@ -141,7 +142,7 @@ describe.skipIf(!built)('the built package', () => {
         '  abi.abi_version, typeof record.artifacts, ENGINE_ASSETS.serial.url === wasm]));',
       ].join('\n');
       const printed = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: consumer, encoding: 'utf8' });
-      expect(JSON.parse(printed)).toEqual(['function', 6, [0, 6, 7], 'function', 18, 'object', true]);
+      expect(JSON.parse(printed)).toEqual(['function', 6, [0, 6, 7], 'function', ABI_VERSION, 'object', true]);
     } finally {
       rmSync(consumer, { recursive: true, force: true });
     }

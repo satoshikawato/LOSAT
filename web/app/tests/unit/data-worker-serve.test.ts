@@ -241,7 +241,7 @@ describe('the Data worker while the storage opens', () => {
     expect(opened).toEqual([]);
     // The session kept its lock: the page learns from it that the worker ended (gateway.ts).
     expect(await client.lifeLock()).toBe(`${SESSION_LOCK_PREFIX}tab`);
-    await client.openRun('run-1');
+    await client.openRun('run-1', [6]);
   });
 
   it('reads a source when the session cannot start, and answers every call that needs the session with its error', async () => {
@@ -259,7 +259,7 @@ describe('the Data worker while the storage opens', () => {
     });
     const waiting = [
       client.storageInfo(),
-      client.openRun('run-1'),
+      client.openRun('run-1', [6]),
       client.readExample('pdbaa', 'https://example.org/pdbaa.fa'),
       client.readCounts(9606),
     ].map((call) => call.then(() => 'answered', (error: Error) => error.message));

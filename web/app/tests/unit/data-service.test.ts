@@ -359,7 +359,7 @@ describe('DataService runs and storage status', () => {
       cleanup: { state: 'pending' },
     });
     settle({ state: 'done', removedSessions: 2 });
-    const port = await data.openRun('run-1');
+    const port = await data.openRun('run-1', OUTPUT_FORMATS);
     const writer = new RunOutputWriter(port);
     writer.write(6, encoder.encode('12345'));
     writer.end();
@@ -392,13 +392,13 @@ describe('DataService runs and storage status', () => {
     expect(await data.readOutput('run-2', CUSTOM_OUTPUT)).toEqual(new Uint8Array(0));
     // A run without it has no block of it, and says so when it is asked for.
     blocks.length = 0;
-    const plain = new RunOutputWriter(await data.openRun('run-3'));
+    const plain = new RunOutputWriter(await data.openRun('run-3', OUTPUT_FORMATS));
     expect(blocks).toEqual(['out0', 'out6', 'out7', 'hits', 'diagnostics']);
     plain.end();
     expect((await data.commitRun('run-3')).byteLengths).toEqual({ 0: 0, 6: 0, 7: 0 });
     await expect(data.readOutput('run-3', CUSTOM_OUTPUT)).rejects.toThrow('run run-3 does not write output 4');
     // An engine that writes it for a run that does not fails the run.
-    const stray = new RunOutputWriter(await data.openRun('run-4'));
+    const stray = new RunOutputWriter(await data.openRun('run-4', OUTPUT_FORMATS));
     stray.write(CUSTOM_OUTPUT, encoder.encode('x'));
     stray.end();
     await expect(data.commitRun('run-4')).rejects.toThrow('The engine wrote output stream 4, which this run does not write');
@@ -410,7 +410,7 @@ describe('DataService runs and storage status', () => {
   // did not name is not.
   it('names the outputs that the engine said failed in the result, with where their errors are, and keeps them empty', async () => {
     const { data } = service();
-    const writer = new RunOutputWriter(await data.openRun('run-1'));
+    const writer = new RunOutputWriter(await data.openRun('run-1', OUTPUT_FORMATS));
     writer.write(0, encoder.encode('BLASTN 2.17.0+\n'));
     writer.write(6, encoder.encode('row\n'));
     writer.discard(0, 'diagnostics');
@@ -420,7 +420,7 @@ describe('DataService runs and storage status', () => {
     expect(result.failed).toEqual([{ output: 0, error: 'diagnostics' }]);
     expect(result.byteLengths).toEqual({ 0: 0, 6: 4, 7: 9 });
     expect(await data.readOutput('run-1', 0)).toEqual(new Uint8Array(0));
-    const tabular = new RunOutputWriter(await data.openRun('run-2'));
+    const tabular = new RunOutputWriter(await data.openRun('run-2', OUTPUT_FORMATS));
     tabular.discard(7, 'logfile');
     tabular.discard(6, 'logfile');
     tabular.write(0, encoder.encode('TBLASTX 2.17.0+\n'));
@@ -429,11 +429,11 @@ describe('DataService runs and storage status', () => {
       { output: 6, error: 'logfile' },
       { output: 7, error: 'logfile' },
     ]);
-    const nowhere = new RunOutputWriter(await data.openRun('run-4'));
+    const nowhere = new RunOutputWriter(await data.openRun('run-4', OUTPUT_FORMATS));
     nowhere.discard(6, 'nowhere');
     nowhere.end();
     expect((await data.commitRun('run-4')).failed).toEqual([{ output: 6, error: 'nowhere' }]);
-    const empty = new RunOutputWriter(await data.openRun('run-3'));
+    const empty = new RunOutputWriter(await data.openRun('run-3', OUTPUT_FORMATS));
     empty.end();
     const none = await data.commitRun('run-3');
     expect(none.byteLengths[0]).toBe(0);
@@ -442,8 +442,8 @@ describe('DataService runs and storage status', () => {
 
   it('refuses a second run with the same id and a commit of an unknown run', async () => {
     const { data } = service();
-    await data.openRun('run-1');
-    await expect(data.openRun('run-1')).rejects.toThrow('already exists');
+    await data.openRun('run-1', OUTPUT_FORMATS);
+    await expect(data.openRun('run-1', OUTPUT_FORMATS)).rejects.toThrow('already exists');
     await expect(data.commitRun('run-2')).rejects.toThrow('not staged');
   });
 
@@ -457,7 +457,7 @@ describe('DataService runs and storage status', () => {
       throw Object.assign(new Error('in use'), { name: 'NoModificationAllowedError' });
     };
     const { data } = service({ store });
-    const port = await data.openRun('run-1');
+    const port = await data.openRun('run-1', OUTPUT_FORMATS);
     store.setCapacity(0);
     const writer = new RunOutputWriter(port);
     writer.write(6, encoder.encode('row'));
@@ -534,7 +534,7 @@ describe('DataService runs and storage status', () => {
   it("keeps a made output in a folder of its own among the search run's blocks, and deletes it with the run", async () => {
     const { data, store } = service();
     await expect(data.openToolRun('made-0', 'run-1')).rejects.toThrow('run run-1 has no stored results');
-    const writer = new RunOutputWriter(await data.openRun('run-1'));
+    const writer = new RunOutputWriter(await data.openRun('run-1', OUTPUT_FORMATS));
     writer.write(6, encoder.encode('row\n'));
     await expect(data.openToolRun('made-0', 'run-1')).rejects.toThrow('run run-1 has no stored results');
     writer.end();
@@ -563,7 +563,7 @@ describe('DataService runs and storage status', () => {
 
   it('counts the HSP records as readHits reads them: blank lines and empty chunks are not records', async () => {
     const { data } = service();
-    const port = await data.openRun('run-1');
+    const port = await data.openRun('run-1', OUTPUT_FORMATS);
     // Raw messages, as an engine that does not filter empty chunks would send them.
     const chunks = [new Uint8Array(0), encoder.encode('{"index":0}\n\n{"inde'), encoder.encode('x":1}\n  \n{"index":2}')];
     for (const bytes of chunks) port.postMessage({ type: 'chunk', stream: 1, bytes }, []);
@@ -574,7 +574,7 @@ describe('DataService runs and storage status', () => {
 
   it('commits a run once when the commit is asked for twice', async () => {
     const { data } = service();
-    const writer = new RunOutputWriter(await data.openRun('run-1'));
+    const writer = new RunOutputWriter(await data.openRun('run-1', OUTPUT_FORMATS));
     writer.write(6, encoder.encode('row\n'));
     const [first, second] = [data.commitRun('run-1'), data.commitRun('run-1')];
     writer.end();
@@ -584,7 +584,7 @@ describe('DataService runs and storage status', () => {
 
   it('frees the bytes of a run that runs out of storage at once', async () => {
     const { data, store } = service();
-    const port = await data.openRun('run-1');
+    const port = await data.openRun('run-1', OUTPUT_FORMATS);
     store.setCapacity(8);
     const writer = new RunOutputWriter(port);
     writer.write(6, encoder.encode('1234'));
@@ -608,7 +608,7 @@ describe('DataService runs and storage status', () => {
       };
     };
     const { data } = service({ store });
-    const writer = new RunOutputWriter(await data.openRun('run-1'));
+    const writer = new RunOutputWriter(await data.openRun('run-1', OUTPUT_FORMATS));
     writer.write(6, encoder.encode('row'));
     writer.end();
     await expect(data.commitRun('run-1')).rejects.toThrow('an error without a message');
@@ -617,7 +617,7 @@ describe('DataService runs and storage status', () => {
   it('reports the memory budget of results kept in memory with its own message', async () => {
     const store = new MemoryBlockStore({ capacityBytes: 8, fullMessage: MEMORY_FULL_MESSAGE });
     const { data } = service({ store });
-    const port = await data.openRun('run-1');
+    const port = await data.openRun('run-1', OUTPUT_FORMATS);
     const writer = new RunOutputWriter(port);
     writer.write(0, encoder.encode('123456789'));
     writer.end();
@@ -815,7 +815,7 @@ describe("DataService storage full: the run's archive goes first", () => {
 // the check after the tab came back said they were available. The check reads a byte of each run's HSP records.
 describe('DataService checkStoredResults', () => {
   async function committed(data: DataService, runId: string, hits: string): Promise<void> {
-    const writer = new RunOutputWriter(await data.openRun(runId));
+    const writer = new RunOutputWriter(await data.openRun(runId, OUTPUT_FORMATS));
     writer.write(6, encoder.encode('row\n'));
     if (hits !== '') writer.write(1, encoder.encode(hits));
     writer.end();
@@ -844,7 +844,7 @@ describe('DataService checkStoredResults', () => {
     await committed(data, 'run-2', ''); // no HSPs: an empty block, opened but not read
     await committed(data, 'run-3', '{"index":0}\n');
     await committed(data, 'run-4', '{"index":0}\n');
-    await data.openRun('run-5'); // staged: nothing stored to check yet
+    await data.openRun('run-5', OUTPUT_FORMATS); // staged: nothing stored to check yet
     expect(await data.checkStoredResults()).toEqual({ removed: [], unreadable: [] });
     // One block of each committed run, the HSP records that opening the run reads, and at most its first byte.
     expect(reads).toEqual([

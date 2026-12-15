@@ -515,7 +515,7 @@ describe('Coordinator', () => {
       // again (this probe's are dropped).
       expect(store.usage()).toBe(0);
       await expect(data.readOutput(first, 6)).rejects.toThrow();
-      await data.openRun(first);
+      await data.openRun(first, OUTPUT_FORMATS);
       await data.discardRun(first);
       // The first run's late drop leaves the next run's outputs alone.
       engine.finish(next);

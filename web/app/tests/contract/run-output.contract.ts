@@ -69,7 +69,8 @@ function hitLine(index: number): string {
   return `${JSON.stringify({ index, q_idx: 0, s_idx: 0, rank: index, out6: null, out0: null, out0_subject: null })}\n`;
 }
 
-async function openWriter(env: RunOutputEnv, runId: string, outputs?: readonly StoredOutput[]): Promise<RemoteWriter> {
+/** A writer to a run that opens `outputs`: the formats that every run writes, unless a case opens others. */
+async function openWriter(env: RunOutputEnv, runId: string, outputs: readonly StoredOutput[] = OUTPUT_FORMATS): Promise<RemoteWriter> {
   return env.writer(await env.data.openRun(runId, outputs));
 }
 

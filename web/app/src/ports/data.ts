@@ -136,12 +136,13 @@ export interface StoredResultsCheck {
  */
 export interface RunStore {
   /**
-   * Stages a run that writes `outputs` (`runOutputs` of its argv and its `archiveOutput`, domain/output-format.ts; the
-   * formats that every run writes always) and returns the sink that its engine writes to. An output that the run
-   * does not write fails it at the commit. Where the storage runs out, the run's archive (stream 13) is dropped first
-   * and the run goes on without it (`ResultSetRef.archiveLost`).
+   * Stages a run that writes `outputs` (`runStreams` of its argv, domain/output-format.ts: its outputs and its archive;
+   * the formats that every run writes always) and returns the sink that its engine writes to. A stream that the run
+   * did not open fails it as the engine writes it; an output that the run does not write fails it at the commit.
+   * Where the storage runs out, the run's archive (stream 13) is dropped first and the run goes on without it
+   * (`ResultSetRef.archiveLost`).
    */
-  openRun(runId: string, outputs?: readonly StoredOutput[]): Promise<RunOutputSink>;
+  openRun(runId: string, outputs: readonly StoredOutput[]): Promise<RunOutputSink>;
   /**
    * Waits for the `end` of the run's output and commits it. Rejects, and discards the run,
    * if the output is incomplete or the storage ran out (the error then says so).

@@ -329,6 +329,15 @@ export function archiveOutput(argv: readonly string[]): ArchiveOutput {
 }
 
 /**
+ * The streams that a run of `argv` stores (`RunStore.openRun`): its outputs (`runOutputs`) and its archive
+ * (`archiveOutput`; an own -outfmt 11 is both, and the data layer opens it once). Every run that searches is opened
+ * by it: the engine writes the archive of every search (stream 13), and a stream that the run did not open fails it.
+ */
+export function runStreams(argv: readonly string[]): readonly StoredOutput[] {
+  return [...runOutputs(argv), archiveOutput(argv)];
+}
+
+/**
  * The run's own output for the single command line in Run details: `CUSTOM_OUTPUT` when the argv
  * adds a custom output, else the argv's standard `-outfmt` number (`0`, `6`, or `7`), else `0`.
  */

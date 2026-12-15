@@ -47,7 +47,6 @@ import { countsName, parseTaxid, type CountsOrigin } from '../domain/counts';
 import {
   archiveFileName,
   archiveMediaType,
-  archiveOutput,
   formatFileName,
   formatMediaType,
   inputFileName,
@@ -56,7 +55,7 @@ import {
   printedFileName,
   printedFileType,
   runFileName,
-  runOutputs,
+  runStreams,
   storedOutputOf,
   type ProgramOutfmts,
 } from '../domain/output-format';
@@ -1316,9 +1315,8 @@ export class Coordinator {
     stopped.catch(() => undefined);
     try {
       this.update(runId, { status: 'preparing', record: { startedAt } });
-      // The run's outputs and its archive (an own -outfmt 11 is both: the data layer opens it once).
-      const outputs = [...runOutputs(snapshot.argv), archiveOutput(snapshot.argv)];
-      const output = await stageOutputs(this.deps.data.openRun(runId, outputs), stopped, () => this.deps.data.discardRun(runId));
+      // The run's outputs and its archive (runStreams).
+      const output = await stageOutputs(this.deps.data.openRun(runId, runStreams(snapshot.argv)), stopped, () => this.deps.data.discardRun(runId));
       staged = true;
       // A stop that came with the sink found no search to end: the engine has not started it, and does not.
       if (stop !== undefined) throw stop;

@@ -5346,6 +5346,41 @@ pub fn check_options(args: &BlastpArgs) -> Result<()> {
     crate::utils::threading::validate_threads(args.num_threads)
 }
 
+/// Whether each run record of the run of `outputs`' formats keeps earlier batches' scopes, by
+/// throw answer (`report_prep::run_answers`, the one owner of the run's answers, made here from
+/// the formats alone, as every call of the run makes them, so that a call's answer is the index
+/// of its record): each answer's formats alone (`FormatThrow::record_keeps_scope`; one answer:
+/// all the formats). Where the formats do not parse (`call_setup::requested_reports`), one record
+/// of all of them: the call refuses them before it walks a load.
+fn run_record_keeps(
+    resolved: &ResolvedBlastpArgs,
+    outputs: &ReportOutputs<'_>,
+) -> Vec<Option<bool>> {
+    let keeps = |formats: &mut dyn Iterator<Item = usize>| {
+        crate::report::db_subject::FormatThrow::record_keeps_scope(
+            formats.map(|format| outputs.formats[format].outfmt),
+        )
+    };
+    let Ok((requested, _)) = call_setup::requested_reports(resolved, outputs) else {
+        return vec![keeps(&mut (0..outputs.formats.len()))];
+    };
+    let plans = BlastpReport::read_plans(&requested, resolved);
+    let answers = report_prep::run_answers(
+        resolved,
+        outputs.other_outfmts,
+        &report_prep::read_outfmts_of(&outputs.formats, &plans),
+    );
+    (0..answers.answers().len())
+        .map(|answer| {
+            keeps(&mut report_prep::answer_formats(
+                &answers,
+                outputs.formats.len(),
+                answer,
+            ))
+        })
+        .collect()
+}
+
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
 /// search without `-db`), and what the requested reports ask of it. The open's lines that NCBI
@@ -5393,9 +5428,7 @@ fn open_search_database(
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,
-                crate::report::db_subject::FormatThrow::record_keeps_scope(
-                    outputs.formats.iter().map(|format| format.outfmt),
-                ),
+                run_record_keeps(resolved, outputs),
             );
             let rps = resolved.rps_search.is_some();
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222

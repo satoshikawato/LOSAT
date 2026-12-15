@@ -7375,18 +7375,40 @@ pub(crate) struct TaxdbRun {
 /// (`report::db_subject::FormatAnswers`, by answer: `FormatAnswers::FIRST`'s first), so that the
 /// walks of each answer read and note what that answer's run, NCBI's run of its formats alone,
 /// loaded (line RG item X7-2h, lead answer L14). Never empty: a run of one answer has one record.
-struct AnswerRecords(Vec<crate::report::db_subject::SharedRecord>);
+/// The answers' index is the run's: the open of the database makes a record for each of the run's
+/// answers ([`TaxdbRun::set_record_keeps_scope`]), and every call walks the same answers by it.
+struct AnswerRecords(std::sync::RwLock<Vec<crate::report::db_subject::SharedRecord>>);
 
 impl Default for AnswerRecords {
     fn default() -> Self {
-        AnswerRecords(vec![crate::report::db_subject::SharedRecord::default()])
+        AnswerRecords(std::sync::RwLock::new(vec![
+            crate::report::db_subject::SharedRecord::default(),
+        ]))
     }
 }
 
 impl AnswerRecords {
-    /// The record of answer `answer`.
-    fn of(&self, answer: usize) -> &crate::report::db_subject::SharedRecord {
-        &self.0[answer]
+    /// The record of answer `answer`. A database opened without the formats of the calls that walk
+    /// its loads (deltablast's domain database, whose domain sections are deltablast's reports)
+    /// has one record until a call walks a later answer: that answer's record, and those before
+    /// it, start as copies of the first answer's as it is then, which is every answer's, as every
+    /// call before had one answer and noted its walk in every record
+    /// (`blastp::report_prep::record_answer_loads`).
+    fn of(&self, answer: usize) -> crate::report::db_subject::SharedRecord {
+        if let Some(record) = self.0.read().expect("the run's records").get(answer) {
+            return record.clone();
+        }
+        let mut records = self.0.write().expect("the run's records");
+        while records.len() <= answer {
+            let first = records[0].read().expect("the run's record").clone();
+            records.push(std::sync::Arc::new(std::sync::RwLock::new(first)));
+        }
+        records[answer].clone()
+    }
+
+    /// The number of answers that the run has records of.
+    fn len(&self) -> usize {
+        self.0.read().expect("the run's records").len()
     }
 }
 
@@ -8793,7 +8815,7 @@ impl TaxdbRun {
     /// unknown/multi-format calls): one record per answer ([`AnswerRecords`]), an answer's new
     /// record starting as a copy of the first answer's.
     pub(crate) fn set_record_keeps_scope(&mut self, keeps: impl IntoIterator<Item = Option<bool>>) {
-        let records = &mut self.loaded.0;
+        let records = self.loaded.0.get_mut().expect("the run's records");
         let mut answers = 0;
         for keeps in keeps {
             if answers == records.len() {
@@ -8813,7 +8835,7 @@ impl TaxdbRun {
     /// Records whether each query batch's scope is reset as soon as it is noted (single-round
     /// programs calling `CBlastFormat::ResetScopeHistory` at the end of every batch).
     pub(crate) fn set_single_round_scope(&mut self, single_round: bool) {
-        for record in &self.loaded.0 {
+        for record in self.loaded.0.get_mut().expect("the run's records").iter() {
             record
                 .write()
                 .expect("the run's record")
@@ -8836,7 +8858,7 @@ impl TaxdbRun {
     /// unless the run keeps its scope (`set_keeps_scope`). Returns without locking when the run
     /// has not recorded an offset-error taxid.
     pub(crate) fn reset_scope(&self) {
-        for record in &self.loaded.0 {
+        for record in self.loaded.0.read().expect("the run's records").iter() {
             record.write().expect("the run's record").reset_scope();
         }
         if self
@@ -9105,7 +9127,18 @@ impl TaxdbRun {
         answer: usize,
         batch: Option<usize>,
     ) -> crate::report::db_subject::LoadsBefore {
-        self.loads_of(self.loaded.of(answer), batch)
+        self.loads_of(&self.loaded.of(answer), batch)
+    }
+
+    /// The number of the run's throw answers that it has records of
+    /// (`report::db_subject::FormatAnswers`, [`TaxdbRun::set_record_keeps_scope`]), after it has
+    /// those of a call of `answers` answers (`AnswerRecords::of`: before the call notes any): a
+    /// call of one answer notes its walk in each.
+    pub(crate) fn answer_records(&self, answers: usize) -> usize {
+        if let Some(last) = answers.checked_sub(1) {
+            let _ = self.loaded.of(last);
+        }
+        self.loaded.len()
     }
 
     /// The loads before in the record `record` (the run's, [`TaxdbRun::loads_before`], or a stop's

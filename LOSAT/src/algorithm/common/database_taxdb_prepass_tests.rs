@@ -1168,6 +1168,23 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
             .registrants_of(holder),
         today
     );
+    // A database opened without the formats of the calls that walk its loads (deltablast's domain
+    // database) has one record until a call of several answers: their records start as copies of
+    // the first's as it is then, before the call notes any (`TaxdbRun::answer_records`), each its
+    // own after.
+    let lazy = TaxdbRun::default();
+    assert_eq!(lazy.answer_records(1), 1);
+    lazy.note_loaded_with(FormatAnswers::FIRST, 0, ldh, (&[], None));
+    assert_eq!(lazy.answer_records(2), 2);
+    assert_eq!(lazy.loads_before(1, None).registrants_of(holder), today);
+    let fresh = TaxdbRun::default();
+    assert_eq!(fresh.answer_records(2), 2);
+    fresh.note_loaded_with(FormatAnswers::FIRST, 0, ldh, (&[], None));
+    assert!(fresh
+        .loads_before(1, None)
+        .registrants_of(holder)
+        .is_empty());
+    assert_eq!(fresh.answer_records(1), 2);
     // `ldq`'s `lcl|Query_1`: NCBI's scope finds it where it holds a query with that id
     // (`seqid::relation::QueryIndex`, the owner of what the scope finds), never in the database.
     let db = open(&["lda", "ldq"]);

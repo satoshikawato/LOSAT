@@ -439,18 +439,26 @@ impl BlastpDatabase {
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
     /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
     /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`).
+    /// (`shared::TaxdbRun::set_separate_xml2`); one run record per throw answer of the run
+    /// (`report_prep::run_answers`), each keeping earlier batches' scopes as its formats alone do
+    /// (`record_keeps`, by answer; `shared::TaxdbRun::set_record_keeps_scope`).
     pub(super) fn keeping_scope(
         mut self,
         keeps: bool,
         separate_xml2: bool,
-        record_keeps: Option<bool>,
+        record_keeps: impl IntoIterator<Item = Option<bool>>,
     ) -> Self {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope([record_keeps]);
+        self.taxdb.set_record_keeps_scope(record_keeps);
         self
+    }
+
+    /// The number of the run's throw answers that its records hold, those of a call of `answers`
+    /// answers made (`shared::TaxdbRun::answer_records`).
+    pub(super) fn answer_records(&self, answers: usize) -> usize {
+        self.taxdb.answer_records(answers)
     }
 
     /// Mirrors `CBlastFormat::ResetScopeHistory` at the end of a query batch (or of a query's

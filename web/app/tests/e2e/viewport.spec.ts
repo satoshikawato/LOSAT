@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { checked, described, openFiles, openParameters, openSearch, openToolTab, pickRun, program, waitStatus } from './support/search';
+import { checked, described, openFiles, openParameters, openSearch, openToolTab, paste, pickRun, program, waitStatus } from './support/search';
 import { test } from './support/test';
 
 const WIDTHS = [320, 330, 340, 350, 359, 360, 390, 768, 1280] as const;
@@ -478,3 +478,99 @@ for (const width of [390, 1280] as const) {
     for (const toggle of await targets(page, '[data-testid="bf-panel"] .help-toggle')) expect([toggle.width, toggle.height], toggle.name).toEqual([24, 24]);
   });
 }
+
+/** The paragraph that holds `testid`: its height, the height with its links laid out as words of the line, its line
+ * height and its links' boxes. */
+async function paragraphLines(
+  page: Page,
+  testid: string,
+): Promise<{ height: number; words: number; line: number; links: { top: number; bottom: number; left: number; right: number }[] }> {
+  return page.getByTestId(testid).evaluate((anchor) => {
+    const paragraph = anchor.closest('p')!;
+    const links = [...paragraph.querySelectorAll<HTMLElement>(':scope > button.link')];
+    const height = paragraph.getBoundingClientRect().height;
+    const styles = links.map((link) => link.getAttribute('style'));
+    for (const link of links) link.style.cssText = 'display: inline; min-height: 0; min-width: 0; margin: 0';
+    const words = paragraph.getBoundingClientRect().height;
+    // cssText, not setAttribute: an attribute set to the value it has does not clear the declarations set above.
+    links.forEach((link, index) => {
+      link.style.cssText = styles[index] ?? '';
+      if (styles[index] === null) link.removeAttribute('style');
+    });
+    return {
+      height,
+      words,
+      line: parseFloat(getComputedStyle(paragraph).lineHeight),
+      links: links.map((link) => {
+        const { top, bottom, left, right } = link.getBoundingClientRect();
+        return { top, bottom, left, right };
+      }),
+    };
+  });
+}
+
+/** Expects the paragraph that holds `testid` to be as high as its text: at least `lines` lines, each one line height
+ * high; each of its links as high as its words (whole lines), and no two of its links overlapping. */
+async function expectTextLines(page: Page, testid: string, lines: number): Promise<void> {
+  const measured = await paragraphLines(page, testid);
+  const context = `${testid} ${JSON.stringify(measured)}`;
+  expect(measured.links.length, context).toBeGreaterThan(0);
+  expect(measured.height, context).toBeCloseTo(measured.words, 1);
+  // A line of a 24 px link box was 3.7 to 5.7 px higher; the engines round a line's height to their layout unit.
+  const count = Math.round(measured.height / measured.line);
+  expect(count, context).toBeGreaterThanOrEqual(lines);
+  expect(measured.height, context).toBeCloseTo(count * measured.line, 0);
+  for (const link of measured.links) {
+    const height = (link.bottom - link.top) / measured.line;
+    expect(height, context).toBeCloseTo(Math.max(1, Math.round(height)), 1);
+  }
+  // Links on consecutive lines may touch (an engine's layout unit apart); a box reaching into the next line's link
+  // overlaps it by several pixels.
+  measured.links.forEach((one, index) => {
+    for (const other of measured.links.slice(index + 1)) {
+      const across = Math.min(one.right, other.right) - Math.max(one.left, other.left);
+      const down = Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top);
+      expect(across > 0.1 && down > 0.1, context).toBe(false);
+    }
+  });
+}
+
+// A link in a sentence is as high as its words (styles.css: the boxes whose lines are lines of text). With a 24 px box
+// in the line, the text under "Swap to" moved down 3.7 px when the link came, the lines of the -no_taxid_expansion note
+// at 390 px were 18.3, 24 and 24 px high, and with 24 px boxes kept in 18.3 px lines its two links overlapped at 320 px.
+test('at 390 and 320 px a link in a sentence is as high as its words: lines keep the text height, links do not overlap', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openSearch(page);
+  await program(page, 'blastn');
+  await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTT\n');
+  await paste(page, 'subject', `>s1\n${'ACGTACGTAC'.repeat(10)}\n`);
+  await page.getByTestId('subject-region-start').fill('60');
+  await page.getByTestId('subject-region-stop').fill('5');
+  await expect(page.getByTestId('subject-region-swap')).toBeVisible();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expectTextLines(page, 'subject-region-swap', 1);
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('subject-source-database').check();
+  await page.getByTestId('subject-db-files-input').setInputFiles([
+    { name: 'a5.nin', mimeType: 'application/octet-stream', buffer: Buffer.from('0') },
+    { name: 'a5.nhr', mimeType: 'application/octet-stream', buffer: Buffer.from('1') },
+    { name: 'a5.nsq', mimeType: 'application/octet-stream', buffer: Buffer.from('2') },
+  ]);
+  if ((await page.getByTestId('subject-db-filters').getAttribute('open')) === null) await page.getByTestId('subject-db-filters-toggle').click();
+  await page.getByTestId('db-filter-no_taxid_expansion').check();
+  await openParameters(page);
+  await page.getByTestId('param-window_masker_db').check();
+  // The taxonomy ID is typed in FASTA mode; back in Database mode it meets -no_taxid_expansion.
+  await page.getByTestId('subject-source-fasta').check();
+  await page.getByTestId('param-window_masker_db-by').selectOption('taxid');
+  await page.getByTestId('param-window_masker_db-taxid').fill('562');
+  await page.getByTestId('subject-source-database').check();
+  await expect(page.getByTestId('param-window_masker_db-no-taxid-conflict')).toBeVisible();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expectTextLines(page, 'param-window_masker_db-use-file', 2);
+  }
+});

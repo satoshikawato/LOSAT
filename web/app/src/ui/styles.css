@@ -1411,12 +1411,19 @@ details > summary {
   margin-right: 8px;
 }
 
-/* An inline link keeps its 24 px target (button.link) but takes no more of the line than its words: the negative
-   block margins give back what the 24 px adds to the line's height, so the line is as high with the link as without
-   it, and the sentence does not move when the link comes or goes (a counts line's Delete:
-   window-masker-taxid.spec.ts, expectSteady). */
-.hint-line > button.link {
-  margin-block: min(0px, (1lh - 24px) / 2);
+/* A link in a sentence (running text with other words on its line) is as high as its words, as before the 24 px of
+   button.link: its line keeps the text's height (20.3 px in a 14 px line of 1.45; 18.3 px in the 12.6 px of a
+   .db-conflict-note), a sentence does not move when its link comes or goes (Swap to, a counts line's Delete), the lines
+   of a wrapped paragraph stay even, and two links on consecutive lines do not overlap (a 24 px box on an 18.3 px line
+   reaches into the next line's link, which then takes some of its clicks). WCAG 2.5.8 exempts such a link: its size is
+   set by the line height of the text around it. A link that stands alone (the only thing on its line, or an item of a
+   flex or grid row: the Clear under a pasted text, .range-buttons, .source-head, .wm-counts-pick .file-name) keeps its
+   24 px. The list names the boxes whose lines are lines of text: paragraphs (not the two that are flex rows), a sentence
+   with its "?" (.hint-line) or without one (.text-line). A new link in a sentence goes in a box of this list; a flex or
+   grid container never goes in it. Guards: viewport.spec.ts (Swap to and the -no_taxid_expansion note),
+   window-masker-taxid.spec.ts (the counts line). */
+:is(p:not(.run-status-line, .alignments-summary), .hint-line, .text-line) > button.link {
+  min-height: 0;
 }
 
 .hint-line > .help-tip {

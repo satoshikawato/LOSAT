@@ -271,17 +271,19 @@ function onSessionChange(event: Event): void {
         </label>
         <div class="param-control">
           <div class="control-tip bf-outfmt-row" :class="{ custom: customOutfmt }">
-            <select
-              id="bf-outfmt"
-              :value="outfmtSelectValue"
-              data-testid="bf-outfmt-select"
-              @change="onOutfmtSelect(($event.target as HTMLSelectElement).value)"
-            >
-              <option v-for="choice in BLAST_FORMATTER_OUTFMT_CHOICES" :key="choice.value" :value="choice.value">
-                {{ choice.label }}
-              </option>
-              <option :value="OTHER_OUTFMT">Other / custom format…</option>
-            </select>
+            <span class="select-clip">
+              <select
+                id="bf-outfmt"
+                :value="outfmtSelectValue"
+                data-testid="bf-outfmt-select"
+                @change="onOutfmtSelect(($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="choice in BLAST_FORMATTER_OUTFMT_CHOICES" :key="choice.value" :value="choice.value">
+                  {{ choice.label }}
+                </option>
+                <option :value="OTHER_OUTFMT">Other / custom format…</option>
+              </select>
+            </span>
             <div class="control-tip bf-outfmt-tail">
               <input
                 v-if="customOutfmt"

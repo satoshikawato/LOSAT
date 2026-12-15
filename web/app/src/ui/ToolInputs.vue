@@ -12,7 +12,6 @@ import type { ToolDraft, ToolDraftState } from '../application/tool-draft';
 import { stageBlockParameter, toToolParameterField } from '../domain/tools';
 import type { SavedCountsEntry } from '../ports/counts';
 import type { FormModel } from './form-model';
-import OptionName from './OptionName.vue';
 import ParameterField from './ParameterField.vue';
 import ToolCountsPicker from './ToolCountsPicker.vue';
 import ToolFastaInputs from './ToolFastaInputs.vue';
@@ -52,11 +51,9 @@ function onDrop(event: DragEvent): void {
 
     <template v-if="state.stage === 'convert'">
       <div class="param-row">
-        <label class="param-label" for="wm-convert-select">
-          Counts file <OptionName class="flag" name="-in" />
-        </label>
         <ToolCountsPicker
           prefix="convert"
+          flag="-in"
           :source="state.convertSource"
           :session-counts="sessionCounts"
           :saved-counts="savedCounts"
@@ -79,11 +76,9 @@ function onDrop(event: DragEvent): void {
   <fieldset v-if="state.stage === 'mask'" class="search-block" data-testid="wm-counts-block">
     <legend>Counts</legend>
     <div class="param-row">
-      <label class="param-label" for="wm-ustat-select">
-        Counts file <OptionName class="flag" name="-ustat" />
-      </label>
       <ToolCountsPicker
         prefix="ustat"
+        flag="-ustat"
         :source="state.ustatSource"
         :session-counts="sessionCounts"
         :saved-counts="savedCounts"

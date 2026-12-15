@@ -900,13 +900,6 @@ pub fn psiblast_search_cuts(command: &Commands, numbers: &[i32]) -> Vec<ListCut>
     crate::api::search_cuts(command, numbers)
 }
 
-// The rerun of psiblast's archive that shared another format's search and had to stop
-// (`api::archive_rerun`): the adapter's `search` classifies the archive's end after the joined
-// search and runs the archive alone where the round driver stopped it.
-pub use crate::api::archive_rerun::{
-    archive_end, ArchiveDiverged, ArchiveEnd, CountingWriter, SkippingWriter,
-};
-
 // The searches: each program's `run_local` over records in memory and its `run_local_database`
 // over the database of `-db` (opened by name with the run's application settings, as the command
 // line opens it: LOSAT Web's host gives the engine the run's working directory, line WQA D12a), the

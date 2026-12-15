@@ -12234,7 +12234,7 @@ impl SetWrites {
                 .enumerate()
                 .filter(|&(format, _)| in_set(later + 1, format))
                 .map(|(_, outfmt)| outfmt);
-            if !formats.clone().any(BlastpReport::is_tabular) {
+            if !formats.clone().any(|outfmt| outfmt.is_tabular()) {
                 continue;
             }
             let reads = formats.any(|outfmt| outfmt.is_tabular() && outfmt.reads_subjects());

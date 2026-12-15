@@ -10,7 +10,7 @@
 //
 // Every program that LOSAT Web runs is covered: BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 import type { OutputFormat } from 'losat/domain';
@@ -20,12 +20,13 @@ import { optionKey } from '../../src/domain/verification';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { formatLabel } from '../../src/domain/output-format';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
-import { BUILD_HAS_ENGINE, ENGINE_WRITES_ARCHIVE, sessionDirectories, sessionFiles } from './support/browser';
+import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { E2E_ORIGIN } from './support/origin';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { chooseRun, commandPattern, fasta, inputNames, madeName, openFiles, openParameters, openSearch, paste, program, showDotPlot, showOutput, submit, task, waitStatus } from './support/search';
 import { repeats } from './support/synthetic';
+import { resultsFiles, storedZipEntries } from './support/zip';
 import { parseShellWords } from './walk/model';
 import { axeViolations } from './support/axe';
 
@@ -37,11 +38,10 @@ type Tab = 'hits' | 'dotplot' | 'details' | 'outputs';
 const FORMATS = [0, 6, 7] as const satisfies readonly OutputFormat[];
 /**
  * The formats that a search of program `id` without its own -outfmt offers in the Outputs and "Download All"
- * (`formatChoices`): every format of the program where the engine writes the run's archive (the engine's *describe* of
- * it, `outfmts`, the describe snapshot `DESCRIBE`), those not stored made from it (WUX-3 design §5.4), else the formats
- * that every run stores (FORMATS; line WUX's D-33-1).
+ * (`formatChoices`): every format of the program (the engine's *describe* of it, `outfmts`, the describe snapshot
+ * `DESCRIBE`), those not stored made from the run's archive, which every search writes (WUX-3 design §5.4, step W1).
  */
-const offeredFormats = (id: string): readonly number[] => (ENGINE_WRITES_ARCHIVE ? DESCRIBE[id]!.outfmts : FORMATS);
+const offeredFormats = (id: string): readonly number[] => DESCRIBE[id]!.outfmts;
 const LABELS: Readonly<Record<ProgramId, string>> = { blastn: 'BLASTN', blastp: 'BLASTP', blastx: 'BLASTX', tblastn: 'TBLASTN', tblastx: 'TBLASTX' };
 /** The tabs' test IDs (the Hits view with its four sections including Dot Plot, Outputs, Run details). */
 const TABS: Readonly<Record<Exclude<Tab, 'dotplot'>, string>> = {
@@ -3117,46 +3117,6 @@ test("Additional options' -outfmt with fields adds its output to the Outputs, Do
   ]);
 });
 
-/** The CRC-32 of ZIP (ISO-HDLC). */
-function crc32(bytes: Uint8Array): number {
-  let crc = ~0;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let k = 0; k < 8; k++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
-  }
-  return ~crc >>> 0;
-}
-
-/**
- * The entries of a ZIP archive of stored files (the adapter's archive of outfmt 13 and 14), as name and bytes in the order
- * of its central directory, read as a ZIP reader reads them: the end record, each central header, its local header with
- * the same CRC-32 and size, and the bytes, whose CRC-32 is checked.
- */
-function storedZipEntries(archive: Buffer): Array<readonly [string, Buffer]> {
-  const end = archive.length - 22;
-  expect(archive.readUInt32LE(end), 'the end of central directory record').toBe(0x06054b50);
-  const count = archive.readUInt16LE(end + 10);
-  let at = archive.readUInt32LE(end + 16);
-  const entries: Array<readonly [string, Buffer]> = [];
-  for (let i = 0; i < count; i++) {
-    expect(archive.readUInt32LE(at), 'a central header').toBe(0x02014b50);
-    expect(archive.readUInt16LE(at + 10), 'stored').toBe(0);
-    const crc = archive.readUInt32LE(at + 16);
-    const size = archive.readUInt32LE(at + 24);
-    const nameLength = archive.readUInt16LE(at + 28);
-    const name = archive.subarray(at + 46, at + 46 + nameLength).toString('utf8');
-    const local = archive.readUInt32LE(at + 42);
-    expect(archive.readUInt32LE(local), name).toBe(0x04034b50);
-    expect([archive.readUInt32LE(local + 14), archive.readUInt32LE(local + 22)], name).toEqual([crc, size]);
-    const data = local + 30 + archive.readUInt16LE(local + 26) + archive.readUInt16LE(local + 28);
-    const bytes = archive.subarray(data, data + size);
-    expect(crc32(bytes), name).toBe(crc);
-    entries.push([name, bytes]);
-    at += 46 + nameLength + archive.readUInt16LE(at + 30);
-  }
-  return entries;
-}
-
 /** A SAM document without the CL tag of its @PG line, where the CLI writes its own command line (the SAM rows' rule). */
 const withoutCl = (sam: string) => sam.replace(/(\n@PG\tID:0\tVN:[^\t\n]*)\tCL:[^\n]*?(\tPN:blastn\n)/, '$1$2');
 
@@ -3244,13 +3204,8 @@ test("Additional options' -outfmt of another format adds its output to the Outpu
       expect(cli.status, String(cli.stderr)).toBe(0);
       expect(saved[0]!.length).toBeGreaterThan(0);
       if (files) {
-        const ext = outfmt === '13' ? 'json' : 'xml';
         const entries = storedZipEntries(saved[0]!);
-        const expected: Array<readonly [string, Buffer]> = [];
-        for (let n = 1; existsSync(join(directory, `results_${n}.${ext}`)); n++) {
-          expected.push([`results_${n}.${ext}`, readFileSync(join(directory, `results_${n}.${ext}`))]);
-        }
-        expected.push([`results.${ext}`, readFileSync(join(directory, 'results'))]);
+        const expected = resultsFiles(directory, outfmt);
         expect(expected.length).toBeGreaterThan(1);
         expect(entries.map(([name]) => name)).toEqual(expected.map(([name]) => name));
         for (const [index, [name, bytes]] of entries.entries()) expect(bytes.equals(expected[index]![1]), name).toBe(true);
@@ -3351,7 +3306,6 @@ test('a made format: Download shows its progress, Cancel ends it, a second Downl
 // PR #2072 review round 2 L3: a tag of the run's own -outfmt 17, unticked and ticked again, goes back to its place in the
 // run's own value, in either order: the output that the run wrote, served as written (one step on the Command: line).
 test("a tag of the run's own -outfmt 17, ticked again, gives the run's own output", async ({ page }) => {
-  test.skip(!ENGINE_WRITES_ARCHIVE, "Tags are offered for a run that keeps its archive: with the browser's engine after WUX-3 W1");
   await openSearch(page);
   const owns = ['17 SR SQ', '17 SQ SR'];
   for (const [index, own] of owns.entries()) {
@@ -3412,10 +3366,8 @@ test("the output of a long -outfmt fits a phone's width", async ({ page }) => {
   await expect(page.getByTestId('results-download-custom')).toBeVisible();
   const wide = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
   expect(wide[0], 'the page is wider than the window').toBeLessThanOrEqual(wide[1]!);
-  // Columns and Delimiter make another value from the run's archive: offered only where the engine wrote one (D-33-1).
-  const made = ['column-picker', 'output-delimiter'];
-  if (!ENGINE_WRITES_ARCHIVE) for (const id of made) await expect(page.getByTestId(id), id).toHaveCount(0);
-  for (const id of ['output-format', ...(ENGINE_WRITES_ARCHIVE ? made : []), 'export-output', 'results-download-custom', 'result-command']) {
+  // Columns and Delimiter, which make another value from the run's archive, fit too.
+  for (const id of ['output-format', 'column-picker', 'output-delimiter', 'export-output', 'results-download-custom', 'result-command']) {
     const box = (await page.getByTestId(id).boundingBox())!;
     expect(box.x + box.width, id).toBeLessThanOrEqual(390);
   }

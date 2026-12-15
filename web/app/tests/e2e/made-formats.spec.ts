@@ -1,9 +1,9 @@
 // Outputs made from a run's archive (WUX-3 design §5.3, §5.4, §7): the bytes that the Outputs save for a format made by
 // blast_formatter are those of the two-step command that its Command: line shows, run by the native CLI of the same build
-// (LOSAT_WEB_NATIVE). On this branch a search writes its archive only where its own -outfmt is 11 (the adapter writes stream
-// 13 for every search in step W1), so these runs ask for -outfmt 11 and the Outputs make the other formats from it.
+// (LOSAT_WEB_NATIVE). Every search writes its archive (the adapter's stream 13, ABI v2 version 19; line WUX's WUX-3 step W1):
+// the Outputs make the other formats from it, for a run whose own -outfmt is 11 and for a default run alike.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Download, type Page } from '@playwright/test';
 import { test } from './support/test';
@@ -11,6 +11,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { chooseRun, inputNames, madeName, openParameters, openSearch, openToolTab, paste, program, submit, waitStatus } from './support/search';
+import { resultsFiles, storedZipEntries } from './support/zip';
 import { parseShellWords } from './walk/model';
 
 test.setTimeout(300_000);
@@ -43,12 +44,26 @@ const PROTEIN = { query: fasta(records('ChdeNMV.faa').slice(0, 3)), subject: fas
 /** A nucleotide query against the proteins that it codes for (3 HSPs). */
 const TRANSLATED = { query: `>qx\n${records('AvCLPV.fasta')[0]!.residues.slice(0, 3000)}\n`, subject: fasta(records('AvCLPV.faa').slice(0, 5)) };
 
-/** Runs search `run` of `programName` with `-outfmt 11` and `extra`, and opens its Outputs. */
-async function archiveRun(
+/** A search's inputs: a pasted query, and a pasted subject or none (a database, `-db`). */
+interface Inputs {
+  readonly query: string;
+  readonly subject?: string;
+}
+
+/** The formats of each program (the engine's *describe* of it, `outfmts`; the describe snapshot, as results.spec.ts reads it). */
+const OUTFMTS = Object.fromEntries(
+  Object.entries(JSON.parse(readFileSync(join(REPOSITORY, 'web/app/src/infra/fake/describe.json'), 'utf8')) as Record<string, { outfmts: number[] }>).map(
+    ([id, { outfmts }]) => [id, outfmts.map(String)],
+  ),
+) as Record<string, string[]>;
+
+/** Runs search `run` of `programName` with `-outfmt <own>` (none: a default run) and form fields `fields`, and opens its Outputs. */
+async function searchRun(
   page: Page,
   run: number,
   programName: string,
-  inputs: { readonly query: string; readonly subject: string },
+  inputs: Inputs & { readonly subject: string },
+  own?: string,
   fields: Readonly<Record<string, string>> = {},
 ): Promise<void> {
   await program(page, programName);
@@ -57,21 +72,37 @@ async function archiveRun(
   await openParameters(page);
   // A form field's option is set in its field (Additional options refuses it: "-num_alignments is set in the form").
   for (const [name, value] of Object.entries(fields)) await page.getByTestId(`param-${name}`).fill(value);
-  await page.getByTestId('param-extra').fill('-outfmt 11');
+  await page.getByTestId('param-extra').fill(own === undefined ? '' : `-outfmt ${own}`);
   await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
   await submit(page);
+  await openOutputs(page, run, own);
+}
+
+/** Waits for search `run` and opens its Outputs: the run's own -outfmt value is chosen first, else its outfmt 0. */
+async function openOutputs(page: Page, run: number, own: string | undefined): Promise<void> {
   await waitStatus(page, run, 'completed');
   await chooseRun(page, run);
   await page.getByTestId('results-view-outputs').click();
-  // The run's own value (11) is chosen first.
-  await expect(page.getByTestId('output-format')).toHaveValue('own');
+  await expect(page.getByTestId('output-format')).toHaveValue(own === undefined ? '0' : 'own');
+}
+
+/** Runs search `run` of `programName` with `-outfmt 11` and form fields `fields`, and opens its Outputs. */
+const archiveRun = (
+  page: Page,
+  run: number,
+  programName: string,
+  inputs: Inputs & { readonly subject: string },
+  fields: Readonly<Record<string, string>> = {},
+): Promise<void> => searchRun(page, run, programName, inputs, '11', fields);
+
+/** The file that `click` downloads: its bytes and the name that the page gives it. */
+async function download(page: Page, click: () => Promise<void>): Promise<{ readonly bytes: Buffer; readonly name: string }> {
+  const [file]: [Download, void] = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), click()]);
+  return { bytes: readFileSync((await file.path())!), name: file.suggestedFilename() };
 }
 
 /** The bytes of the file that `click` downloads. */
-async function downloaded(page: Page, click: () => Promise<void>): Promise<Buffer> {
-  const [download]: [Download, void] = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), click()]);
-  return readFileSync((await download.path())!);
-}
+const downloaded = async (page: Page, click: () => Promise<void>): Promise<Buffer> => (await download(page, click)).bytes;
 
 /** The steps of the Command: line shown (`A && B`), each as its words. */
 async function commandSteps(page: Page): Promise<string[][]> {
@@ -79,16 +110,25 @@ async function commandSteps(page: Page): Promise<string[][]> {
   return text.split(' && ').map((step) => parseShellWords(step));
 }
 
+/** The words of a step from `losat` on (without the `BLASTDB=` before it). */
+const fromLosat = (words: readonly string[]): readonly string[] => words.slice(words.indexOf('losat'));
+
 /**
  * Runs `steps` (the Command: line's words) with the native CLI in a new folder that holds the run's inputs under the names
- * that its first step gives them, as a shell runs `A && B` there, and gives the standard output of the last step.
+ * that its first step gives them (and the files that `setUp` puts there: a database), as a shell runs `A && B` there,
+ * and gives the standard output of the last step and the folder, where the files that the steps wrote are.
  */
-function nativeSteps(steps: readonly (readonly string[])[], inputs: { readonly query: string; readonly subject: string }): Buffer {
+function nativeSteps(
+  steps: readonly (readonly string[])[],
+  inputs: Inputs,
+  setUp: (directory: string) => void = () => {},
+): { readonly stdout: Buffer; readonly directory: string } {
   mkdirSync(test.info().outputPath(), { recursive: true });
   const directory = mkdtempSync(join(test.info().outputPath(), 'native-'));
-  const names = inputNames(steps[0]!.join(' '));
+  const names = inputNames(fromLosat(steps[0]!).join(' '));
   writeFileSync(join(directory, names.query), inputs.query);
-  writeFileSync(join(directory, names.subject), inputs.subject);
+  if (inputs.subject !== undefined) writeFileSync(join(directory, names.subject), inputs.subject);
+  setUp(directory);
   let stdout = Buffer.alloc(0);
   for (const words of steps) {
     const at = words.indexOf('losat');
@@ -99,7 +139,7 @@ function nativeSteps(steps: readonly (readonly string[])[], inputs: { readonly q
     expect(cli.status, `${words.join(' ')}: ${cli.stderr.toString()}`).toBe(0);
     stdout = cli.stdout;
   }
-  return stdout;
+  return { stdout, directory };
 }
 
 /**
@@ -114,33 +154,38 @@ function withoutSamCommandLine(bytes: Buffer): Buffer {
 const archiveName = (run: number, programName: string): RegExp =>
   new RegExp(`^${madeName(run, programName, 'query').replace(String.raw`\.query\.fa`, String.raw`\.outfmt11\.asn`)}$`);
 
-/** Chooses -outfmt `value`, checks its two-step Command: line, makes it with Download, and gives the saved bytes and the native CLI's. */
+/**
+ * Chooses -outfmt `value`, checks its two-step Command: line (each step with the run's `BLASTDB=`, `env`, where it has one),
+ * makes it with Download, and gives the saved bytes and file name, and the native CLI's standard output and folder.
+ */
 async function made(
   page: Page,
   run: number,
   programName: string,
-  inputs: { readonly query: string; readonly subject: string },
+  inputs: Inputs,
   choose: () => Promise<unknown>,
   outfmt: string,
-): Promise<{ readonly web: Buffer; readonly cli: Buffer; readonly steps: string[][] }> {
+  { env = [], setUp }: { readonly env?: readonly string[]; readonly setUp?: (directory: string) => void } = {},
+): Promise<{ readonly web: Buffer; readonly file: string; readonly cli: Buffer; readonly directory: string; readonly steps: string[][] }> {
   await choose();
   // The command of a format not made yet: the run's archive under its name, then blast_formatter (WUX-3 design §5.4).
   const steps = await commandSteps(page);
   expect(steps, 'two steps').toHaveLength(2);
   const name = steps[0]![steps[0]!.length - 1]!;
   expect(name).toMatch(archiveName(run, programName));
-  expect(steps[0]!.slice(0, 2)).toEqual(['losat', programName]);
+  expect(steps[0]!.slice(0, env.length + 2)).toEqual([...env, 'losat', programName]);
   expect(steps[0]!.slice(-4)).toEqual(['-outfmt', '11', '-out', name]);
-  expect(steps[1]!.slice(0, 4)).toEqual(['losat', 'blast_formatter', '-archive', name]);
+  expect(steps[1]!.slice(0, env.length + 4)).toEqual([...env, 'losat', 'blast_formatter', '-archive', name]);
   expect(steps[1]![steps[1]!.indexOf('-outfmt') + 1]).toBe(outfmt);
-  const web = await downloaded(page, () => page.getByTestId('export-output').click());
+  const web = await download(page, () => page.getByTestId('export-output').click());
   await expect(page.getByTestId('format-progress')).toHaveCount(0);
   // Made: the same command, and a second Download saves the same bytes at once (nothing is made again).
   expect(await commandSteps(page)).toEqual(steps);
   const again = await downloaded(page, () => page.getByTestId('export-output').click());
   await expect(page.getByTestId('format-progress')).toHaveCount(0);
-  expect(again.equals(web), 'the second Download').toBe(true);
-  return { web, cli: nativeSteps(steps, inputs), steps };
+  expect(again.equals(web.bytes), 'the second Download').toBe(true);
+  const cli = nativeSteps(steps, inputs, setUp);
+  return { web: web.bytes, file: web.name, cli: cli.stdout, directory: cli.directory, steps };
 }
 
 test('blastn: made 5, 6 with a delimiter and columns, and 17 SQ are the bytes of their Command: line on the CLI', async ({ page }) => {
@@ -162,8 +207,8 @@ test('blastn: made 5, 6 with a delimiter and columns, and 17 SQ are the bytes of
       await page.getByTestId('output-delimiter').fill(',');
       await page.getByTestId('output-delimiter').press('Tab');
     },
-    // std is blast_formatter's (its -outfmt help: `std = 'qaccver saccver pident ...'`), with qcovs added.
-    '6 delim=, qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore qcovs',
+    // No column chosen is the engine's keyword std (line WUX's D-W1b-3), and qcovs is added after it.
+    '6 delim=, std qcovs',
   );
   expect(delimited.web.equals(delimited.cli), 'blastn outfmt 6 delim=, std qcovs').toBe(true);
   expect(delimited.web.toString('utf8').split('\n')[0]!.split(',')).toHaveLength(13);
@@ -197,25 +242,127 @@ test('blastn: a made 17 carries CL:losat blast_formatter and the Command: line\'
   expect(line).toContain(`\tCL:losat blast_formatter ${words.map((word) => `${word} `).join('')}\t`);
 });
 
-// Line WUX's D-33-1 (2026-12-09): on this branch the engine writes no archive (stream 13) for a run without -outfmt 11
-// (the adapter writes it in step W1; ENGINE_WRITES_ARCHIVE of support/browser.ts), so a default run offers only the
-// outputs that it stored: no format made from an archive, no "Format archive…", no word of a lost archive, and Format
-// Archive lists none of it. W1 turns this test into a default run's made 5 == the two-step CLI (PLAN §4 W1).
-test('blastn: a default run whose engine wrote no archive offers only its stored formats, and Format Archive lists none', async ({ page }) => {
-  await program(page, 'blastn');
-  await paste(page, 'query', NUCLEOTIDE.query);
-  await paste(page, 'subject', NUCLEOTIDE.subject);
-  await submit(page);
-  await waitStatus(page, 1, 'completed');
-  await chooseRun(page, 1);
-  await page.getByTestId('results-view-outputs').click();
-  const values = await page.getByTestId('output-format').locator('option').evaluateAll((list) => list.map((option) => (option as HTMLOptionElement).value));
-  expect(values).toEqual(['0', '6', '7']);
-  await expect(page.getByTestId('outputs-not-made')).toHaveCount(0);
+// A default run keeps its archive (the adapter's stream 13 for every search, line WUX's WUX-3 step W1): it offers every
+// format of its program (the engine's describe, `outfmts`), its made 5 is the bytes of its two-step Command: line on the
+// CLI (line WUX's D-33-1, the acceptance of W1), and its 11 is that archive, served as stored: the bytes of the first step,
+// which Format Archive lists under its name.
+test('blastn: a default run offers every format of the program, its made 5 is the bytes of its Command: line on the CLI, and its 11 is the stored archive', async ({
+  page,
+}) => {
+  await searchRun(page, 1, 'blastn', NUCLEOTIDE);
+  const format = page.getByTestId('output-format');
+  const values = await format.locator('option').evaluateAll((list) => list.map((option) => (option as HTMLOptionElement).value));
+  expect(values).toEqual(OUTFMTS['blastn']);
   await expect(page.getByTestId('outputs-archive-lost')).toHaveCount(0);
-  await expect(page.getByTestId('format-archive-action')).toHaveCount(0);
+
+  const xml = await made(page, 1, 'blastn', NUCLEOTIDE, () => format.selectOption('5'), '5');
+  expect(xml.web.equals(xml.cli), 'blastn default run, outfmt 5').toBe(true);
+  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:5');
+
+  // 11: the run's archive as stored, whose one-step command is the first step of a made format without its -out.
+  await format.selectOption('11');
+  await expect(page.getByTestId('outputs-not-made')).toHaveCount(0);
+  await expect(page.getByTestId('result-output')).toContainText('Blast4-archive');
+  expect(await commandSteps(page)).toEqual([xml.steps[0]!.slice(0, -2)]);
+  const archive = await downloaded(page, () => page.getByTestId('export-output').click());
+  const name = xml.steps[0]![xml.steps[0]!.length - 1]!;
+  expect(archive.equals(readFileSync(join(xml.directory, name))), 'the stored archive is the bytes of -outfmt 11 on the CLI').toBe(true);
+  await expect(page.getByTestId('format-archive-action')).toBeVisible();
   await openToolTab(page, 'blast-formatter');
-  await expect(page.getByTestId('bf-session-count')).toHaveText('(0)');
+  await expect(page.getByTestId('bf-session-count')).toHaveText('(1)');
+  await page.getByTestId('bf-source-session').check();
+  await expect(page.getByTestId('bf-session-select').locator('option')).toHaveText([`Run 1 · blastn (${name})`]);
+});
+
+// Made 13 and 14 (line WUX's W5-b): Download saves blast_formatter's files as the one ZIP that the engine gives
+// (`results.zip`, ABI v2 §5 row 12) under the format's name (`…outfmt13.zip`, `…outfmt14.zip`). Its entries are named as
+// those of the search's own 13 and 14 (runs 1 and 2), and hold the bytes of the files of `blast_formatter -outfmt 13|14
+// -out results` on the CLI, which may differ from those that the search writes, as NCBI's do.
+test("blastn: a made 13 and 14 are the one ZIP of the files of their Command: line on the CLI, named as the search's own", async ({ page }) => {
+  const own: Record<string, string[]> = {};
+  for (const [index, outfmt] of ['13', '14'].entries()) {
+    const run = index + 1;
+    if (run > 1) await page.getByTestId('tab-search').click();
+    await searchRun(page, run, 'blastn', NUCLEOTIDE, outfmt);
+    const stored = await download(page, () => page.getByTestId('export-output').click());
+    expect(stored.name).toMatch(new RegExp(`^losat-run${run}-blastn-.*\\.outfmt${outfmt}\\.zip$`));
+    own[outfmt] = storedZipEntries(stored.bytes).map(([entry]) => entry);
+  }
+  await page.getByTestId('tab-search').click();
+  await searchRun(page, 3, 'blastn', NUCLEOTIDE);
+  for (const outfmt of ['13', '14']) {
+    const files = await made(page, 3, 'blastn', NUCLEOTIDE, () => page.getByTestId('output-format').selectOption(outfmt), outfmt);
+    expect(files.steps[1]!.slice(-2)).toEqual(['-out', 'results']);
+    expect(files.file).toMatch(new RegExp(`^losat-run3-blastn-.*\\.outfmt${outfmt}\\.zip$`));
+    const entries = storedZipEntries(files.web);
+    const cli = resultsFiles(files.directory, outfmt);
+    expect(entries.map(([entry]) => entry), `outfmt ${outfmt}: the names of the search's own ZIP`).toEqual(own[outfmt]);
+    expect(entries.map(([entry]) => entry)).toEqual(cli.map(([entry]) => entry));
+    for (const [index, [entry, bytes]] of entries.entries()) expect(bytes.equals(cli[index]![1]), `outfmt ${outfmt}: ${entry}`).toBe(true);
+  }
+});
+
+/** The protein database of LOSAT/tests/db_search/taxfilter (`tfp`), with its taxonomy (taxonomy4blast.sqlite3, taxdb). */
+function proteinDatabase(directory: string): string[] {
+  mkdirSync(directory, { recursive: true });
+  const taxfilter = join(REPOSITORY, 'LOSAT/tests/db_search/taxfilter');
+  const sources = [
+    ...readdirSync(taxfilter)
+      .filter((name) => name.startsWith('tfp.') || name === 'taxonomy4blast.sqlite3')
+      .map((name) => join(taxfilter, name)),
+    join(REPOSITORY, 'LOSAT/tests/seqdb/taxdb/good/taxdb.bti'),
+    join(REPOSITORY, 'LOSAT/tests/seqdb/taxdb/good/taxdb.btd'),
+  ];
+  return sources.map((source) => {
+    const target = join(directory, source.slice(source.lastIndexOf('/') + 1));
+    copyFileSync(source, target);
+    return target;
+  });
+}
+
+// A made format of a -db run (line WUX's W5-c): blast_formatter reads the database and its taxonomy as the search did,
+// with the run's BLASTDB. Chromium picks the database's folder, whose taxonomy files the command finds along
+// `BLASTDB=protdb`; the other browsers pick its files, found in the current directory (as database-ui.spec.ts does).
+test("blastp -db: a made 1, and a made 6 with sscinames, are the bytes of their Command: line on the CLI with the run's BLASTDB", async ({
+  page,
+  browserName,
+}) => {
+  const folderPick = browserName === 'chromium';
+  const protdb = test.info().outputPath('protdb');
+  const files = proteinDatabase(protdb);
+  const query = readFileSync(join(REPOSITORY, 'LOSAT/tests/db_search/taxfilter/q.faa'), 'utf8');
+  await program(page, 'blastp');
+  await paste(page, 'query', query);
+  await page.getByTestId('subject-source-database').check();
+  if (folderPick) await page.getByTestId('subject-db-folder-input').setInputFiles(protdb);
+  else await page.getByTestId('subject-db-files-input').setInputFiles(files);
+  await expect(page.getByTestId('subject-db-selected')).toContainText(folderPick ? 'protdb/tfp' : 'tfp');
+  await submit(page);
+  await openOutputs(page, 1, undefined);
+
+  const env = folderPick ? ['BLASTDB=protdb'] : [];
+  // The CLI's folder holds the database as the page picked it: the folder `protdb`, or its files.
+  const setUp = (directory: string) => void proteinDatabase(folderPick ? join(directory, 'protdb') : directory);
+  const format = page.getByTestId('output-format');
+  const pairwise = await made(page, 1, 'blastp', { query }, () => format.selectOption('1'), '1', { env, setUp });
+  expect(pairwise.steps[0]).toContain(folderPick ? 'protdb/tfp' : 'tfp');
+  expect(pairwise.web.equals(pairwise.cli), 'blastp -db outfmt 1').toBe(true);
+
+  const names = await made(
+    page,
+    1,
+    'blastp',
+    { query },
+    async () => {
+      await format.selectOption('6');
+      await page.getByTestId('column-add').selectOption('sscinames');
+    },
+    '6 std sscinames',
+    { env, setUp },
+  );
+  expect(names.web.equals(names.cli), 'blastp -db outfmt 6 std sscinames').toBe(true);
+  // The taxonomy names of taxdb: found by blast_formatter, as by the search.
+  expect(names.web.toString('utf8')).toContain('Homo sapiens');
 });
 
 test('blastp: a made 1 of a -num_alignments 3 run is the bytes of its Command: line on the CLI', async ({ page }) => {
@@ -257,6 +404,6 @@ test('psiblast and blastx: a made 5 and 1, and Format Archive\'s 0 of a blastx s
   await expect(page.getByTestId('tool-run-view')).toHaveAttribute('data-run', '3');
   const web = await downloaded(page, () => page.getByTestId('tool-output-download').click());
   const archive = blastxXml.steps[0]![blastxXml.steps[0]!.length - 1]!;
-  const cli = nativeSteps([blastxXml.steps[0]!, ['losat', 'blast_formatter', '-archive', archive, '-outfmt', '0']], TRANSLATED);
+  const cli = nativeSteps([blastxXml.steps[0]!, ['losat', 'blast_formatter', '-archive', archive, '-outfmt', '0']], TRANSLATED).stdout;
   expect(web.equals(cli), 'blastx archive in Format Archive, outfmt 0').toBe(true);
 });

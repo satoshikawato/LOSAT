@@ -4,6 +4,7 @@
 //! pipes or heaps; each program's adapter (`algorithm/<program>/blast_xml.rs`) builds them.
 
 use crate::common::GapEditOp;
+use crate::core::subject_pos::SubjectPos;
 
 use super::matrix::FormattingMatrix;
 use super::subjects::SubjectNames;
@@ -124,7 +125,62 @@ impl XmlStats {
     }
 }
 
+/// What NCBI's result of a query (`CSearchResults`) holds where its XML2 `Search` is made. The
+/// `Search` of a result without an alignment set has no `hits` member and adds ` \nNo hits found`
+/// to its message (blastxml2_format.cpp:614-622); the masks it lists are those of the result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultSet {
+    /// An alignment set (empty when nothing was found) and the query's masks.
+    Searched,
+    /// The result of a query of a batch that NCBI did not search (no valid context of the query
+    /// in it), made without the search: no alignment set and no masks. The merge of several RPS
+    /// volumes makes a set for every query (rpsblast_local.cpp:139-185): `Searched`.
+    Unsearched,
+    /// blast_formatter's result of a query with alignments at a hitlist size of 0
+    /// (`-num_alignments 0` at a format above 4, or the archive's own hitlist size of 0):
+    /// `TrimSeqAlign` resets its alignment set before the report is made; its masks stay. NCBI's search programs stop at a hitlist size of 0
+    /// before they search (`No hits are being saved`), so only blast_formatter makes it.
+    Trimmed,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2362
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:347-358
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1511-1516
+impl ResultSet {
+    /// The result of a query of a batch: `Searched` when the batch was searched (or the RPS
+    /// merge made its set), `Unsearched` otherwise.
+    pub fn of_batch(searched: bool) -> Self {
+        if searched {
+            ResultSet::Searched
+        } else {
+            ResultSet::Unsearched
+        }
+    }
+
+    /// The result of a searched query (`aligned`: it has alignments) after `TrimSeqAlign` to
+    /// `hitlist_size`: a result without alignments keeps its empty set, a size of 0 resets the set
+    /// of one with alignments, any other size keeps one.
+    pub fn trimmed_to(hitlist_size: u32, aligned: bool) -> Self {
+        if hitlist_size == 0 && aligned {
+            ResultSet::Trimmed
+        } else {
+            ResultSet::Searched
+        }
+    }
+
+    /// Whether the result has an alignment set (the set that the XML2 report data reads of it).
+    pub fn has_alignment_set(self) -> bool {
+        self == ResultSet::Searched
+    }
+
+    /// Whether the result holds the query's masks.
+    pub fn has_masks(self) -> bool {
+        self != ResultSet::Unsearched
+    }
+}
+
 /// A query of the search (an `Iteration`).
+#[derive(Clone, Copy)]
 pub struct XmlQuery<'a> {
     /// `Iteration_query-ID`: `Query_N` (`CBlastFormatUtil::GetSeqIdString`).
     pub id: &'a [u8],
@@ -137,12 +193,9 @@ pub struct XmlQuery<'a> {
     pub stats: XmlStats,
     /// `Iteration_message` (`names::xml_message`); none when empty.
     pub message: Option<&'a [u8]>,
-    /// Whether NCBI's result of the query has an alignment set: its batch was searched (it has a
-    /// valid context in it), or the merge of several RPS volumes made one for every query
-    /// (rpsblast_local.cpp:139-185). The XML2 `Search` of a query without one has no `hits`
-    /// member and adds ` \nNo hits found` to its message (blastxml2_format.cpp:614-622);
-    /// outfmt 5 does not read it.
-    pub searched: bool,
+    /// What NCBI's result of the query holds where the report is made: XML2 reads it, outfmt 5
+    /// does not.
+    pub result: ResultSet,
     /// The query's masked regions in NCBI's order and frames (`TMaskedQueryRegions`):
     /// outfmt 5 masks an HSP's row with the regions of the HSP's own frame, XML2 lists every
     /// region of a plus frame in `Search_query-masking` and masks with the regions of frame 0
@@ -156,6 +209,13 @@ pub struct XmlQuery<'a> {
     /// report, shown with the id, title and length of the report's first `Search` and masked by
     /// its masks. Read by no other document.
     pub joins_held: bool,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:129-153
+    /// Whether NCBI's scope gets a Bioseq for the query where the XML2 and JSON documents make its
+    /// report after the scope dropped it (`blast_xml2::Xml2Run::query_dropped`): a database
+    /// sequence with its Seq-id (`report::query_bioseq::DroppedFind`), whose id and title the
+    /// report shows and whose letters its HSPs' query rows hold; the HSPs of a dropped query that it
+    /// does not get are the `catch`'s. Read by XML2 alone.
+    pub found: bool,
 }
 
 /// A subject with HSPs (a `Hit`).
@@ -167,7 +227,7 @@ pub struct XmlHit<'a> {
     pub title: &'a [u8],
     pub accession: &'a [u8],
     /// `Hit_len`: the length of the subject's record.
-    pub len: i32,
+    pub len: SubjectPos,
     /// The Blast-def-line's taxid of a `-db` sequence, 0 for none (XML2's `HitDescr_taxid`).
     pub taxid: i32,
     /// What the taxonomy database said about the taxid (XML2's `HitDescr_sciname`); outfmt 5
@@ -193,12 +253,12 @@ pub struct XmlHit<'a> {
 impl<'a> XmlHit<'a> {
     /// The `Hit` of a subject with the names `names` and the record length `len`, or the length
     /// that NCBI reads in its place (`SubjectNames::given_length`; NCBI's `int`).
-    pub(crate) fn of(names: &'a SubjectNames, len: i32) -> Self {
+    pub(crate) fn of(names: &'a SubjectNames, len: SubjectPos) -> Self {
         XmlHit {
             id: &names.id,
             title: &names.title,
             accession: &names.accession,
-            len: names.given_length.map_or(len, |given| given as i32),
+            len: names.given_length.map_or(len, |given| given as SubjectPos),
             taxid: names.taxid,
             taxonomy: &names.taxonomy,
             descriptions: &names.descriptions,
@@ -252,8 +312,8 @@ pub struct XmlHsp<'a> {
     pub evalue: f64,
     pub query_from: i32,
     pub query_to: i32,
-    pub hit_from: i32,
-    pub hit_to: i32,
+    pub hit_from: SubjectPos,
+    pub hit_to: SubjectPos,
     pub query_frame: i32,
     pub hit_frame: i32,
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259

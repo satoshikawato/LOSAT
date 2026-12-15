@@ -268,7 +268,7 @@ pub(super) fn print_timing() {
         load(&PREFAULT_ROUNDS),
         load(&PREFAULT_TOUCHES)
     ));
-    eprintln!("{line}");
+    crate::report::ostream::diag_line!("{line}");
 }
 
 /// No NCBI counterpart (scheduling only): one unmasked range of one query that the loop of

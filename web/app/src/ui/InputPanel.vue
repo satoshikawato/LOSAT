@@ -467,7 +467,6 @@ function onDrop(event: DragEvent): void {
               <button type="button" class="link" data-testid="query-file-remove" @click="draft.setQueryFile(undefined)">Remove</button>
             </template>
           </div>
-          <p class="db-privacy muted">Read locally in this browser; nothing is uploaded.</p>
         </div>
       </div>
 

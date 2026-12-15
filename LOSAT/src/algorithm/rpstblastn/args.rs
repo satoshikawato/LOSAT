@@ -269,7 +269,7 @@ impl RpstblastnArgs {
             // The command line's `run` makes the file (`RunSetup::open`); only LOSAT Web's
             // records searches take it here, and they do not run RPSTBLASTN.
             strategy: None,
-            scope_refusal: None,
+            batch_scope: None,
         })
     }
 

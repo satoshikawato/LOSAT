@@ -573,6 +573,8 @@ fn posts_equal_what_makeblastdb_posts() {
     for line in text.lines().filter(|l| l.starts_with("RUN\t")) {
         let f: Vec<&str> = line.split('\t').collect();
         let (file, ncbi) = (f[1], unescape_bytes(f[5]));
+        // NCBI's text in LOSAT's words (`crate::wording::losat_bytes`).
+        let ncbi = crate::wording::losat_bytes(&ncbi).into_owned();
         let mut posted = Vec::new();
         if let Ok(mut reader) = MaskFileReader::open(&parse_dir().join(file)) {
             let mut warned = false;

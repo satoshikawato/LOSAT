@@ -1,0 +1,72 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nucleotide slices of two shrimp viruses
+           5 sequences; 33,385 total letters
+
+
+
+Query= q1 a
+
+Length=30
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+m_plus MelaMJNV 36001-44000 with ambiguity codes and an N block       58.5    1e-15
+
+
+>m_plus MelaMJNV 36001-44000 with ambiguity codes and an N block
+Length=8000
+
+ Score = 58.5 bits (140),  Expect = 1e-15, Method: Compositional matrix adjust.
+ Identities = 28/30 (93%), Positives = 30/30 (100%), Gaps = 0/30 (0%)
+ Frame = +3
+
+Query  1     MASLGLLSTLRGILQGKRNADIENLISKLH  30
+             MASLGLLSTLRGILQGKRNADIEN++SKLH
+Sbjct  933   MASLGLLSTLRGILQGKRNADIENIMSKLH  1022
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.137    0.359    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 277575
+
+
+Query= q1 a
+
+Length=30
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+  Database: nucleotide slices of two shrimp viruses
+    Posted date:  Oct 15, 2026  10:35 PM
+  Number of letters in database: 33,385
+  Number of sequences in database:  5
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

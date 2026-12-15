@@ -1619,7 +1619,7 @@ impl BlastpPrelimKernel<'_> {
                 if blastp_trace_matches_pair(target, ctx.q_idx + x_trace_query_base, s_idx as u32)
                     && blastp_trace_init_hsp_overlaps_target(target, &init_hsp)
                 {
-                    eprintln!(
+                    crate::report::ostream::diag_line!(
                         "[BLASTP_TRACE_HSP] init hit_index={} q_idx={} s_idx={} ungapped=q{}..{} s{}..{} seed=({}, {}) score={} cutoff={} mode={:?} tree_contains={}",
                         hit_index,
                         ctx.q_idx + x_trace_query_base,
@@ -1688,7 +1688,7 @@ impl BlastpPrelimKernel<'_> {
                         == Some(target.s_start)
                     && usize::try_from(preliminary_hsp.subject_end).ok() == Some(target.s_end)
                 {
-                    eprintln!(
+                    crate::report::ostream::diag_line!(
                         "[BLASTP_TRACE_HSP] preliminary_gapped hit_index={} q={}..{} s={}..{} gapped_start=({}, {}) raw_score={} cutoff={} mode={:?}",
                         hit_index,
                         preliminary_hsp.query_start + 1,

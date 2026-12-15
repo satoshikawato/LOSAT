@@ -1,0 +1,105 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "tests/db_search/kb12c/kcp"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "kco1",
+              "query_title": "kc12c own_lcl subject",
+              "query_len": 320,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "kcb0",
+                      "accession": "kcb0",
+                      "title": "kc12c own_lcl better"
+                    }
+                  ],
+                  "len": 200,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 420.239,
+                      "score": 1079,
+                      "evalue": 5.48932e-154,
+                      "identity": 3,
+                      "positive": 17,
+                      "query_from": 1,
+                      "query_to": 200,
+                      "hit_from": 1,
+                      "hit_to": 200,
+                      "align_len": 200,
+                      "gaps": 0,
+                      "qseq": "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW--------------------------------------------------------------------------------",
+                      "hseq": "QFSPMAFKTTLWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQIWSNNTPHAFQMCQSLNRKITGTSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTCIPPRGQDNLPPTQFWCKRPKTAIYVMFQELDEYSSMDLQNQSRIEFFSRFKKPKGNMIDIWTIDSVTQVVKILLTKQRTE",
+                      "midline": "        T      + +   F++              D       +++                             +       + ++    +      +              +                                                                                   "
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "kco1",
+                      "accession": "kco1",
+                      "title": "kc12c own_lcl subject"
+                    }
+                  ],
+                  "len": 120,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 263.077,
+                      "score": 671,
+                      "evalue": 3.75656e-93,
+                      "identity": 0,
+                      "positive": 0,
+                      "query_from": 201,
+                      "query_to": 320,
+                      "hit_from": 1,
+                      "hit_to": 120,
+                      "align_len": 120,
+                      "gaps": 0,
+                      "qseq": "------------------------------------------------------------------------------------------------------------------------",
+                      "hseq": "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW",
+                      "midline": "                                                                                                                        "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 20,
+                "db_len": 3200,
+                "hsp_len": 42,
+                "eff_space": 656080,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

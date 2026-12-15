@@ -220,7 +220,7 @@ function onSessionChange(event: Event): void {
                 Remove
               </button>
             </span>
-            <span v-else class="param-hint">Drop a BLAST archive here (<OptionName name="-outfmt" /> 11)</span>
+            <span v-else class="param-hint">or drop a file here</span>
           </div>
         </div>
       </div>
@@ -258,7 +258,7 @@ function onSessionChange(event: Event): void {
       </div>
 
       <ToolRunFiles :draft="draft" :files="state.runFiles" :error="state.runFilesError" prefix="bf"
-        >Files opened by name (<OptionName name="-conffile" />, BLAST database files)</ToolRunFiles
+        ><OptionName name="-conffile" />, BLAST databases</ToolRunFiles
       >
     </fieldset>
 
@@ -315,7 +315,7 @@ function onSessionChange(event: Event): void {
             @input="draft.setOutName(($event.target as HTMLInputElement).value)"
           />
           <span class="hint-line">
-            <span class="param-hint">Output file name (type <code>-</code> for standard output)</span>
+            <span class="param-hint">Type <code>-</code> for standard output</span>
             <HelpTip v-if="outHelp" id="bf-out-help" :text="outHelp" label="Help for -out" />
           </span>
         </div>

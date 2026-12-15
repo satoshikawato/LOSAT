@@ -490,7 +490,9 @@ fn a_closed_pipe_ends_the_log_at_its_line() {
 }
 
 /// A write of the log that fails loses its line, and the stream writes nothing after it
-/// (`badbit`), even where the device takes the later writes (line RG item KC-11b-2).
+/// (`badbit`), even where the device takes the later writes (line RG item KC-11b-2); its flush
+/// returns the error of a failed write, which the run's end reports (`Noted`, `finish`: exit
+/// status 6, line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
 #[test]
 fn after_a_failed_write_the_log_writes_nothing() {
     for failed in 1..=5 {
@@ -501,7 +503,11 @@ fn after_a_failed_write_the_log_writes_nothing() {
         };
         let mut log = cout_log(&mut device);
         write_log_head(&mut log, b"x.fa");
-        log.flush().unwrap();
+        assert_eq!(
+            log.flush().map_err(|error| error.kind()),
+            Err(std::io::ErrorKind::Other),
+            "write {failed}"
+        );
         drop(log);
         assert_eq!(device.count, failed, "write {failed}");
         assert_eq!(device.writes.len(), failed - 1, "write {failed}");

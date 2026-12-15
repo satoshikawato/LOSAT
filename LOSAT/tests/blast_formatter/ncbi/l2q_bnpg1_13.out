@@ -1,0 +1,92 @@
+
+@OUT@/o.json 51
+{
+	"BlastJSON": [
+		{"File": "o.json_1.json" }
+	]
+}
+@OUT@/o_1.json 2292
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), \"A greedy algorithm for aligning DNA sequences\", J Comput Biol 2000; 7(1-2):203-14.",
+      "search_target": {
+        "subjects": [
+          "Subject_1"
+        ]
+      },
+      "params": {
+        "expect": 10,
+        "sc_match": 1,
+        "sc_mismatch": -2,
+        "gap_open": 0,
+        "gap_extend": 0,
+        "filter": "L;m;"
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "AB000011",
+            "query_title": "q1 query one",
+            "query_len": 120,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s1",
+                    "title": "s1 subject one"
+                  }
+                ],
+                "len": 400,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 217.178,
+                    "score": 117,
+                    "evalue": 1.82103e-61,
+                    "identity": 1,
+                    "positive": 1,
+                    "query_from": 1,
+                    "query_to": 21,
+                    "hit_from": 101,
+                    "hit_to": 120,
+                    "align_len": 21,
+                    "gaps": 1,
+                    "qseq": "MKVLAAGIVGLLLAQSPAWAE",
+                    "hseq": "CGCAGTTGGG-TATTGTCCGA",
+                    "midline": "         G           "
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 9,
+              "eff_space": 43401,
+              "kappa": 0.46,
+              "lambda": 1.28,
+              "entropy": 0.85
+            }
+          },
+          {
+            "query_id": "AB000011",
+            "query_title": "q1 query one",
+            "query_len": 120,
+            "hits": [
+            ],
+            "stat": {
+              "hsp_len": 9,
+              "eff_space": 43401,
+              "kappa": 0.46,
+              "lambda": 1.28,
+              "entropy": 0.85
+            },
+            "message": "No hits found"
+          }
+        ]
+      }
+    }
+  }
+}

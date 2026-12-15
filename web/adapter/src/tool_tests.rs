@@ -2224,8 +2224,9 @@ fn a_makeblastdb_check_takes_the_build_s_name_checks() {
 /// (line NP WW4b1 R2, finding 1, 2026-11-28), as the command line writes the log of the library's
 /// run on the disk (`mk.log`): `/dev/stdout` puts it on stream 11 and `/dev/stderr` on stream 3,
 /// each line as it is written; the null device loses it; `/dev/full` fails its writes as the
-/// system's (the library's run of `-logfile /dev/full`); a file outside the working directory is a
-/// file of stream 12 under its name, with the log's bytes, and nothing is written there.
+/// system's (the library's run of `-logfile /dev/full`), and the run ends with exit status 6; a
+/// file outside the working directory is a file of stream 12 under its name, with the log's
+/// bytes, and nothing is written there.
 #[test]
 fn a_makeblastdb_log_goes_where_the_command_line_writes_it() {
     emitted();
@@ -2317,14 +2318,13 @@ fn a_makeblastdb_log_goes_where_the_command_line_writes_it() {
         }
         assert!(!taken(&folder).contains_key("mk.log"));
     }
+    // The failed write of the log ends the run with exit status 6, as the command line's run ends.
     let (ok, stdout, stderr) = library("/dev/full");
+    assert!(!ok, "/dev/full: the library's run fails");
     let calls = tool("/dev/full");
     assert_eq!(
         status(&calls),
-        (
-            STREAM_RESPONSE,
-            format!("{{\"status\":{}}}", if ok { 0 } else { 1 }).into_bytes()
-        ),
+        (STREAM_RESPONSE, b"{\"status\":6}".to_vec()),
         "/dev/full"
     );
     assert_eq!(

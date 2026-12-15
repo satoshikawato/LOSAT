@@ -309,17 +309,14 @@ fn pinned_double_rounding_erfc_and_spouge_calls_match_ncbi_double_bits() {
             f[2].parse().unwrap(),
         );
         let want = hex(f[4]);
-        // The ErfC port above is plain double and double-double arithmetic, so its rows
-        // are exact on every platform. `blast_spouge_stoe` also calls the platform `exp`
-        // three times (the two `exp(-0.5 * f * f)` terms and `exp(-lambda * y)`), and the
-        // E value multiplies them into a product. Apple's libm differs from glibc's by
-        // an ULP per call (PD-LOSAT-PLATFORM-LIBM): platform-checks run 41062695644 read
-        // 2 ULP on macOS arm64 (row `54521 99 256`) and 4 ULP on macOS x64 (row
-        // `24337 600 112`). macOS accepts up to 8 ULP, every other OS stays exact.
-        let max_ulp = if cfg!(target_os = "macos") { 8 } else { 0 };
-        assert!(
-            actual.to_bits().abs_diff(want) <= max_ulp,
-            "{row}: bits {} want {want} (at most {max_ulp} ULP apart)",
+        // Both the ErfC port and `blast_spouge_stoe` (which calls LOSAT's cross-target
+        // glibc 2.35 FMA `exp` implementation three times; #1344, PD-LOSAT-PLATFORM-LIBM
+        // retired on WASI and macOS) match the pinned Linux x86_64 double bits with 0 ULP
+        // on every target, macOS arm64 and macOS x64 included.
+        assert_eq!(
+            actual.to_bits(),
+            want,
+            "{row}: bits {} want {want}",
             actual.to_bits()
         );
     }
@@ -583,7 +580,7 @@ fn unbounded_etos(
     kbp: &KarlinParams,
     gbp: &BlastGumbelBlk,
     m: i32,
-    n: i32,
+    n: i64,
 ) -> Option<i128> {
     let stoe = |score: i128| spouge_stoe_at(score as f64, kbp, gbp, m, n);
     let db_scale_factor = if gbp.db_length != 0 {
@@ -678,7 +675,7 @@ fn the_cutoff_search_is_ncbi_s_without_the_int4_overflow() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:5236-5269
 #[test]
 fn ncbi_s_cutoff_searches_of_the_rnd_pssm_widened() {
-    let etos = |lambda: f64, subject_length: i32, db_length: i64| {
+    let etos = |lambda: f64, subject_length: i64, db_length: i64| {
         let kbp = KarlinParams {
             lambda,
             k: 0.045959763921667597,
@@ -732,7 +729,7 @@ fn a_nan_or_infinite_evalue_gives_ncbi_s_cutoff_of_0() {
         alpha: 1.9,
         beta: -30.0,
     };
-    let scanned = |evalue: f64, m: i32, n: i32| {
+    let scanned = |evalue: f64, m: i32, n: i64| {
         (0..1_000_000)
             .take_while(|&score| spouge_stoe_at(f64::from(score), &kbp, &gbp, m, n) > evalue)
             .last()

@@ -265,25 +265,29 @@ pub(super) fn context_cutoffs(inputs: &CutoffInputs<'_>) -> Result<ContextCutoff
         static PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if diag_enabled && ctx_idx == 0 && !PRINTED.swap(true, std::sync::atomic::Ordering::Relaxed)
         {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[DEBUG CUTOFF] query_len_aa={}, subject_len_nucl={}",
-                query_len_aa, subject_len_nucl
+                query_len_aa,
+                subject_len_nucl
             );
-            eprintln!("[DEBUG CUTOFF] eff_searchsp={}", eff_searchsp);
-            eprintln!(
+            crate::report::ostream::diag_line!("[DEBUG CUTOFF] eff_searchsp={}", eff_searchsp);
+            crate::report::ostream::diag_line!(
                 "[DEBUG CUTOFF] length_adjustment={}",
                 eff_lengths.length_adjustment
             );
-            eprintln!("[DEBUG CUTOFF] cutoff_score_max={}", cutoff_score_max);
-            eprintln!("[DEBUG CUTOFF] gap_trigger={}", gap_trigger);
-            eprintln!("[DEBUG CUTOFF] final cutoff={}", cutoff);
+            crate::report::ostream::diag_line!(
+                "[DEBUG CUTOFF] cutoff_score_max={}",
+                cutoff_score_max
+            );
+            crate::report::ostream::diag_line!("[DEBUG CUTOFF] gap_trigger={}", gap_trigger);
+            crate::report::ostream::diag_line!("[DEBUG CUTOFF] final cutoff={}", cutoff);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:943-946
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:360-374
         // Diagnostic-only dump of the same per-context values that feed
         // word_params->cutoff_score_min and CalculateLinkHSPCutoffs.
         if debug_cutoffs_all {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[DEBUG CUTOFF_ALL] ctx_idx={} q_frame={} query_len_aa={} subject_len_nucl={} eff_searchsp={} length_adjustment={} lambda={:.12e} k={:.12e} h={:.12e} cutoff_score_max={} gap_trigger={} word_cutoff={}",
                 ctx_idx,
                 ctx.frame,
@@ -348,7 +352,7 @@ pub(super) fn context_cutoffs(inputs: &CutoffInputs<'_>) -> Result<ContextCutoff
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:401-416
     if debug_cutoffs_all {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG CUTOFF_ALL] word_params_cutoff_score_min={}",
             cutoff_score_min
         );

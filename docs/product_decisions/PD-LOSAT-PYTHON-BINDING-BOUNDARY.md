@@ -1,5 +1,7 @@
 # Product Decision: LOSAT Python binding boundary
 
+New entries go into `PD-LOSAT-PYTHON-BINDING-BOUNDARY.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-LOSAT-PYTHON-BINDING-BOUNDARY`
 - Version: 1.1
 - Date: 2026-11-05 (1.1: 2026-11-20)

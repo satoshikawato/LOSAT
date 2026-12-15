@@ -6,6 +6,7 @@
 //! `-qcov_hsp_perc`), `Blast_HSPTest` (NCBI's `Int4` counts, widened to `i64`), and the frames
 //! that `Blast_HSPGetTargetTranslation` never translates, with their refusal (TBLASTN, TBLASTX).
 
+use crate::core::subject_pos::{ChunkOrigin, SubjectPos};
 /// Whether an HSP fails NCBI's percent identity or minimal hit length test (`Blast_HSPTest`,
 /// `s_HSPTest`: the HSP is deleted), for every program. The counts are NCBI's `Int4`s widened to
 /// `i64`, so that the programs that count in `usize` pass their lengths unchanged (every `Int4`
@@ -235,18 +236,27 @@ pub(crate) struct ChunkMergeUndefined;
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:96-143
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1464-1537,2857-3035
+///
+/// The subject's offset, end and gapped start are full-subject positions ([`SubjectPos`]: NCBI's
+/// `Int4` widened, for subjects of 2^31 letters or more).
 pub(crate) trait ChunkMergeHsp {
     fn merge_context(&self) -> i32;
     fn merge_subject_frame(&self) -> i32;
     fn merge_q_start(&self) -> i32;
     fn merge_q_end(&self) -> i32;
-    fn merge_s_start(&self) -> i32;
-    fn merge_s_end(&self) -> i32;
+    fn merge_s_start(&self) -> SubjectPos;
+    fn merge_s_end(&self) -> SubjectPos;
     fn merge_score(&self) -> i32;
     fn merge_q_gapped_start(&self) -> i32;
-    fn merge_s_gapped_start(&self) -> i32;
-    fn set_merge_bounds(&mut self, q_start: i32, q_end: i32, s_start: i32, s_end: i32);
-    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: i32);
+    fn merge_s_gapped_start(&self) -> SubjectPos;
+    fn set_merge_bounds(
+        &mut self,
+        q_start: i32,
+        q_end: i32,
+        s_start: SubjectPos,
+        s_end: SubjectPos,
+    );
+    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: SubjectPos);
     fn set_merge_score(&mut self, score: i32);
 }
 
@@ -264,15 +274,13 @@ pub(crate) fn merge_two_chunk_hsps<H: ChunkMergeHsp>(
     let (s_off1, s_end1) = (old.merge_s_start(), old.merge_s_end());
     let (q_off2, q_end2) = (new.merge_q_start(), new.merge_q_end());
     let (s_off2, s_end2) = (new.merge_s_start(), new.merge_s_end());
-    if !allow_gap
-        && i64::from(s_off1) - i64::from(s_off2) - i64::from(q_off1) + i64::from(q_off2) != 0
-    {
+    if !allow_gap && s_off1 - s_off2 - i64::from(q_off1) + i64::from(q_off2) != 0 {
         return Ok(false);
     }
     if old.merge_subject_frame() != new.merge_subject_frame() {
         return Ok(false);
     }
-    let inside = |q: i32, s: i32| q >= q_off1 && q <= q_end1 && s >= s_off1 && s <= s_end1;
+    let inside = |q: i32, s: SubjectPos| q >= q_off1 && q <= q_end1 && s >= s_off1 && s <= s_end1;
     if !inside(q_off2, s_off2) && !inside(q_end2, s_end2) {
         return Ok(false);
     }
@@ -310,12 +318,13 @@ pub(crate) fn merge_two_chunk_hsps<H: ChunkMergeHsp>(
 // incoming HSPs preserving order, and combines the two lists in `ScoreCompareHSPs` order (stable
 // sort when out of order, matching glibc's `qsort` in pinned NCBI BLAST+ 2.17.0).
 /// Merges `incoming` (already offset-adjusted by `Blast_HSPListAdjustOffsets`) into `combined`
-/// across a subject chunk split at `split_offset` with overlap `overlap` (`Blast_HSPListsMerge`),
-/// draining `incoming` so callers can reuse its allocation across chunks.
+/// across a subject chunk split at `split_offset` (the incoming chunk's origin) with overlap
+/// `overlap` (`Blast_HSPListsMerge`), draining `incoming` so callers can reuse its allocation
+/// across chunks.
 pub(crate) fn merge_subject_chunk_hsps<H: ChunkMergeHsp>(
     combined: &mut Vec<H>,
     incoming: &mut Vec<H>,
-    split_offset: i32,
+    split_offset: ChunkOrigin,
     overlap: i32,
     hsp_num_max: usize,
     allow_gap: bool,
@@ -346,7 +355,7 @@ pub(crate) fn merge_subject_chunk_hsps<H: ChunkMergeHsp>(
 pub(crate) fn merge_subject_chunk_hsps_with_sort<H: ChunkMergeHsp>(
     combined: &mut Vec<H>,
     incoming: &mut Vec<H>,
-    split_offset: i32,
+    split_offset: ChunkOrigin,
     overlap: i32,
     hsp_num_max: usize,
     allow_gap: bool,
@@ -360,19 +369,19 @@ pub(crate) fn merge_subject_chunk_hsps_with_sort<H: ChunkMergeHsp>(
         std::mem::swap(combined, incoming);
         return Ok(());
     }
-    let split = i64::from(split_offset);
-    let strip_end = split + i64::from(overlap);
+    let split = split_offset.pos();
+    let strip_end = split_offset.to_full(overlap);
 
     let mut hspcnt1 = 0usize;
     for index1 in 0..combined.len() {
-        if i64::from(combined[index1].merge_s_end()) > split {
+        if combined[index1].merge_s_end() > split {
             combined.swap(hspcnt1, index1);
             hspcnt1 += 1;
         }
     }
     let mut hspcnt2 = 0usize;
     for index2 in 0..incoming.len() {
-        if i64::from(incoming[index2].merge_s_start()) < strip_end {
+        if incoming[index2].merge_s_start() < strip_end {
             incoming.swap(hspcnt2, index2);
             hspcnt2 += 1;
         }
@@ -388,10 +397,10 @@ pub(crate) fn merge_subject_chunk_hsps_with_sort<H: ChunkMergeHsp>(
                 {
                     continue;
                 }
-                let end_diag = i64::from(combined[index1].merge_q_end())
-                    - i64::from(combined[index1].merge_s_end());
-                let start_diag = i64::from(incoming[index2].merge_q_start())
-                    - i64::from(incoming[index2].merge_s_start());
+                let end_diag =
+                    i64::from(combined[index1].merge_q_end()) - combined[index1].merge_s_end();
+                let start_diag =
+                    i64::from(incoming[index2].merge_q_start()) - incoming[index2].merge_s_start();
                 if (end_diag - start_diag).abs() < OVERLAP_DIAG_CLOSE {
                     match merge_two_chunk_hsps(&mut combined[index1], &incoming[index2], allow_gap)
                     {

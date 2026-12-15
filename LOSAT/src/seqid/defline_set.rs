@@ -496,10 +496,21 @@ pub fn match_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 }
 
 /// Calls `emit` for each key of [`match_keys`] without allocating a `Vec`.
-fn match_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
-    use std::hash::{Hash, Hasher};
+fn match_keys_with(id: &ParsedSeqId, emit: impl FnMut(u64)) {
+    match_keys_hashed::<std::hash::DefaultHasher>(id, emit);
+}
+
+/// Calls `emit` for each key of [`match_keys`] as the hasher `H` hashes its values: keys that a
+/// caller compares with keys of the same `H` alone (`blast_formatter::tabular::shown_of`'s index
+/// of one request's queries) can take a hasher faster than [`match_keys`]'s, which other key sets
+/// share (`scope_keys`).
+pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
+    id: &ParsedSeqId,
+    mut emit: impl FnMut(u64),
+) {
+    use std::hash::Hash;
     let mut key = |parts: &[&[u8]]| {
-        let mut hasher = std::hash::DefaultHasher::new();
+        let mut hasher = H::default();
         parts.hash(&mut hasher);
         emit(hasher.finish());
     };

@@ -870,7 +870,7 @@ fn is_line_gvf(line: &[u8]) -> Result<bool, Stop> {
     }
     let Some(attrs) = tokens.get(8) else {
         return Err(Stop::Undecided(
-            "TestFormatGvf reads the ninth column of a GVF line of eight",
+            "NCBI's test for a GVF file reads the ninth column of a GVF line of eight",
         ));
     };
     Ok(contains(attrs, b"ID=") && contains(attrs, b"Variant_seq="))
@@ -1148,7 +1148,8 @@ fn is_line_phrap_id(line: &[u8]) -> Result<bool, Stop> {
     match values.get(0) {
         Some(b"DNA") => Ok(true),
         Some(b"AS") => {
-            const PAST: &str = "TestFormatPhrapAce reads past the tokens of an AS line";
+            const PAST: &str =
+                "NCBI's test for a Phrap ACE file reads past the tokens of an AS line";
             let Some(second) = values.get(1) else {
                 return Err(Stop::Undecided(PAST));
             };

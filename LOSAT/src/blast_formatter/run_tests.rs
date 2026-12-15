@@ -201,6 +201,25 @@ fn an_archive_that_opens_is_formatted() {
     );
 }
 
+/// An archive with a query position that NCBI's storage does not hold (a Dense-seg's query start
+/// of 2^31, past `Int4`) ends the run in NCBI's overflow exception before anything is written, as
+/// NCBI's reader throws it there.
+#[test]
+fn a_query_position_past_ncbi_s_storage_ends_in_ncbi_s_overflow() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/archive_read/blastn_multi.asn"
+    ))
+    .expect("the fixture");
+    let starts =
+        |query: i64| format!("starts {{\n            {query},\n            50\n          }}");
+    assert!(text.contains(&starts(0)));
+    let edited = text.replacen(&starts(0), &starts(1 << 31), 1);
+    let (status, out, err) = run_words(&["-archive", "-", "-outfmt", "6"], edited.as_bytes());
+    assert_eq!((status, out.as_str()), (255, ""), "{err}");
+    assert!(err.contains("number overflow in line"), "{err}");
+}
+
 // `CATCH_ALL`'s posts go where the diagnostics go: the `-logfile` file.
 #[test]
 fn the_run_s_errors_go_to_the_logfile() {
@@ -285,4 +304,146 @@ fn check_in_mirrors_run_before_opening_archive() {
             format!("Error: {}\n", super::refusals::Refusal::Rid.reason())
         )
     );
+}
+
+/// Loads the `blastn_subject_mixnh.asn` fixture together with the byte range of its first
+/// `segs denseg { ... }` block.
+fn mixnh_first_denseg() -> (String, usize, usize) {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/archive_read/blastn_subject_mixnh.asn"
+    ))
+    .expect("the fixture");
+    let start = text.find("segs denseg {").expect("first denseg");
+    let end = start
+        + text[start..]
+            .find("\n        }\n      }")
+            .expect("denseg end")
+        + "\n        }".len();
+    (text, start, end)
+}
+
+fn format_tab_coords(archive: &str) -> (i32, String, String) {
+    run_words(
+        &["-archive", "-", "-outfmt", "6 qstart qend sstart send"],
+        archive.as_bytes(),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230, 780-790
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:243-246
+// A Std-seg whose intervals run backwards (`from 100, to 98` on both rows, as in TXw): in tabular
+// output (`-outfmt "6 qstart qend sstart send"`) it prints NCBI's wrapped 32-bit stops (`101 99
+// 101 99`), and in `-outfmt 5` its empty range throws NCBI's `Row is empty` (posted in LOSAT's
+// words, `Seq-align range: Row is empty`), which iteration 2 catches (empty `<Iteration_hits>`,
+// exit status 0, iteration 3 continues).
+#[test]
+fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
+    let (text, start, end) = mixnh_first_denseg();
+    let std_seg = "segs std {\n          {\n            dim 2,\n            ids {\n              \
+                   local str \"Query_2\",\n              local str \"Subject_9\"\n            },\n\
+                   loc {\n              int {\n                from 100,\n                to 98,\n\
+                   strand plus,\n                id local str \"Query_2\"\n              },\n\
+                   int {\n                from 100,\n                to 98,\n                \
+                   strand plus,\n                id local str \"Subject_9\"\n              }\n\
+                   }\n          }\n        }";
+    let edited = format!("{}{std_seg}{}", &text[..start], &text[end..]);
+    let (status, out, err) = format_tab_coords(&edited);
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(out.lines().next(), Some("101\t99\t101\t99"), "{out}");
+
+    let (status, out, err) = run_words(&["-archive", "-", "-outfmt", "5"], edited.as_bytes());
+    assert_eq!(status, 0, "{err}");
+    assert!(
+        out.contains(
+            "<Iteration_iter-num>2</Iteration_iter-num>\n  \
+             <Iteration_query-ID>Query_2</Iteration_query-ID>\n  \
+             <Iteration_query-def>mq1 query matching several subjects</Iteration_query-def>\n  \
+             <Iteration_query-len>600</Iteration_query-len>\n\
+             <Iteration_hits>\n\n\
+             <Iteration>\n  \
+             <Iteration_iter-num>3</Iteration_iter-num>"
+        ),
+        "{out}"
+    );
+    assert!(
+        err.contains("Error: Cannot write a query to the XML report:")
+            && err.contains("Seq-align range: Row is empty"),
+        "{err}"
+    );
+}
+
+// No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40):
+// `blast_formatter` formats exact 64-bit subject coordinates without u32 truncation for:
+// (a) two non-overlapping Dense-segs on the same subject spanning >= 2^32 (`-outfmt 1` to `4`,
+//     in both orders);
+// (b) a single Dense-seg whose subject starts jump by >= 2^32 (`-outfmt 0` and `6`).
+// NCBI BLAST+ 2.17.0 rejects both archives with `number overflow` (exit status 255).
+#[test]
+fn blast_formatter_keeps_true_subject_positions_across_u32_jumps_in_pairwise_and_query_anchored() {
+    let (text, start, end) = mixnh_first_denseg();
+
+    // Single Dense-seg jumping from subject 0 to 5_000_000_000: tabular (`-outfmt 6`) exercises
+    // `Denseg::pair` / `set_pair` without u32 truncation; `-outfmt 0` refuses a non-edit-script
+    // Dense-seg explicitly rather than truncating.
+    let jumping = "segs denseg {\n          dim 2,\n          numseg 2,\n          ids {\n            \
+                   local str \"Query_2\",\n            local str \"Subject_9\"\n          },\n          \
+                   starts {\n            0,\n            0,\n            100,\n            \
+                   5000000000\n          },\n          lens {\n            60,\n            \
+                   60\n          },\n          strands {\n            plus,\n            plus,\n            \
+                   plus,\n            plus\n          }\n        }";
+    let edited_jump = format!("{}{jumping}{}", &text[..start], &text[end..]);
+    let (status, out6, err6) = format_tab_coords(&edited_jump);
+    assert_eq!(status, 0, "{err6}");
+    assert_eq!(out6.lines().next(), Some("1\t160\t1\t5000000060"), "{out6}");
+    let (status0, _out0, err0) =
+        run_words(&["-archive", "-", "-outfmt", "0"], edited_jump.as_bytes());
+    assert_eq!(status0, 1, "{err0}");
+    assert!(
+        err0.contains("not those of an edit script of BLAST's"),
+        "{err0}"
+    );
+
+    // Two non-overlapping Dense-segs on the same subject (`Subject_9`): one at 50, one at
+    // 5_000_000_050. Replace the first Seq-align with two Seq-aligns in both orders and check
+    // pairwise (`-outfmt 0`) and query-anchored (`-outfmt 1` to `4`).
+    let align_start = text[..start]
+        .rfind("\n      {")
+        .expect("first seq-align start");
+    let align_end = end + "\n      }".len();
+    let template = &text[align_start..align_end];
+    let make_align = |q_start: i64, s_start: i64| {
+        let seg = format!(
+            "segs denseg {{\n          dim 2,\n          numseg 1,\n          ids {{\n            \
+             local str \"Query_2\",\n            local str \"Subject_9\"\n          }},\n          \
+             starts {{\n            {q_start},\n            {s_start}\n          }},\n          \
+             lens {{\n            60\n          }},\n          strands {{\n            plus,\n            \
+             plus\n          }}\n        }}"
+        );
+        let rel_start = start - align_start;
+        let rel_end = end - align_start;
+        format!("{}{seg}{}", &template[..rel_start], &template[rel_end..])
+    };
+    let low = make_align(0, 50);
+    let high = make_align(200, 5_000_000_050);
+    for pair in [format!("{low},{high}"), format!("{high},{low}")] {
+        let archive = format!("{}{pair}{}", &text[..align_start], &text[align_end..]);
+        for fmt in ["0", "1", "2", "3", "4"] {
+            let (status, out, err) =
+                run_words(&["-archive", "-", "-outfmt", fmt], archive.as_bytes());
+            assert_eq!(status, 0, "outfmt {fmt}: {err}");
+            assert!(
+                out.contains("51") && out.contains("110"),
+                "outfmt {fmt} missing low subject coords:\n{out}"
+            );
+            assert!(
+                out.contains("5000000051") && out.contains("5000000110"),
+                "outfmt {fmt} missing high subject coords:\n{out}"
+            );
+            assert!(
+                !out.contains("705032755"),
+                "outfmt {fmt} truncated 5000000051 mod 2^32:\n{out}"
+            );
+        }
+    }
 }

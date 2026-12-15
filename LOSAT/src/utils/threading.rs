@@ -383,17 +383,10 @@ pub fn diagnostics_enabled() -> bool {
     })
 }
 
-// Diagnostic lines go out as one write, so a line another thread or the host
-// writes at the same time (stderr is unbuffered) never lands inside it.
-pub(crate) fn write_diagnostic_line(line: String) {
-    use std::io::Write;
-    let _ = std::io::stderr().write_all(line.as_bytes());
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:147,177-188
 fn report_pool(program: &str, requested: usize, pool: usize) {
     if diagnostics_enabled() {
-        write_diagnostic_line(format!("[losat-thread-pool] program={program} requested_threads={requested} pool_threads={pool} caller_participates={} measured_activity=null\n", pool > 0));
+        crate::report::ostream::diagnostic_post(format!("[losat-thread-pool] program={program} requested_threads={requested} pool_threads={pool} caller_participates={} measured_activity=null\n", pool > 0).as_bytes());
     }
 }
 
@@ -415,7 +408,7 @@ pub fn report_stage(program: &str, stage: &str, work_items: usize, parallel: boo
 #[cold]
 #[inline(never)]
 fn report_stage_line(program: &str, stage: &str, work_items: usize, parallel: bool) {
-    write_diagnostic_line(format!("[losat-thread-stage] program={program} stage={stage} work_items={work_items} parallel_selected={parallel} measured_activity=null\n"));
+    crate::report::ostream::diagnostic_post(format!("[losat-thread-stage] program={program} stage={stage} work_items={work_items} parallel_selected={parallel} measured_activity=null\n").as_bytes());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1659-1664
@@ -443,6 +436,107 @@ pub(crate) fn probe_write(message: String) {
         .expect("diagnostic worker log must be writable");
     file.write_all(message.as_bytes())
         .expect("diagnostic worker log write");
+}
+
+// No NCBI counterpart: scheduling wakeup for a pool worker waiting in `blastx::native::x_flow`.
+// `seq` advances whenever a batch finishes or pool work is spawned; `sleepers` counts threads
+// parked on the condvar, so `x_flow_wake` does one atomic add + load when nobody is sleeping.
+#[cfg(feature = "parallel")]
+mod x_flow_signal {
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex, PoisonError};
+    use std::time::Duration;
+
+    struct Signal {
+        seq: AtomicU64,
+        sleepers: AtomicUsize,
+        mu: Mutex<()>,
+        cv: Condvar,
+    }
+
+    static SIGNAL: Signal = Signal {
+        seq: AtomicU64::new(0),
+        sleepers: AtomicUsize::new(0),
+        mu: Mutex::new(()),
+        cv: Condvar::new(),
+    };
+
+    const WAIT_SPINS: u32 = 1 << 11;
+    // The longest a waiter sleeps without a wakeup: the 1 ms of the poll this signal replaced.
+    // Pool work spawned by code that does not call `x_flow_wake` (the searches' own tasks inside
+    // a batch) wakes no one, so the flow's writing thread finds it, or a result, no later than
+    // it did with the poll.
+    const FALLBACK_TIMEOUT: Duration = Duration::from_millis(1);
+
+    #[inline(always)]
+    pub(super) fn seq() -> u64 {
+        SIGNAL.seq.load(Ordering::Acquire)
+    }
+
+    #[inline(always)]
+    pub(super) fn wake() {
+        SIGNAL.seq.fetch_add(1, Ordering::SeqCst);
+        if SIGNAL.sleepers.load(Ordering::SeqCst) > 0 {
+            let _guard = SIGNAL.mu.lock().unwrap_or_else(PoisonError::into_inner);
+            SIGNAL.cv.notify_all();
+        }
+    }
+
+    pub(super) fn wait(seen: u64, has_ready: impl FnMut() -> bool) {
+        wait_up_to(seen, has_ready, FALLBACK_TIMEOUT);
+    }
+
+    /// `wait` with `timeout` for the longest sleep without a wakeup (`FALLBACK_TIMEOUT`; the tests
+    /// sleep longer, so that only a wakeup ends their sleep at once).
+    pub(super) fn wait_up_to(seen: u64, mut has_ready: impl FnMut() -> bool, timeout: Duration) {
+        for _ in 0..WAIT_SPINS {
+            if SIGNAL.seq.load(Ordering::Acquire) != seen {
+                return;
+            }
+            std::hint::spin_loop();
+        }
+        if has_ready() {
+            return;
+        }
+        struct Sleeper;
+        impl Drop for Sleeper {
+            fn drop(&mut self) {
+                SIGNAL.sleepers.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let guard = SIGNAL.mu.lock().unwrap_or_else(PoisonError::into_inner);
+        SIGNAL.sleepers.fetch_add(1, Ordering::SeqCst);
+        let _sleeper = Sleeper;
+        if SIGNAL.seq.load(Ordering::SeqCst) != seen || has_ready() {
+            return;
+        }
+        let _ = SIGNAL
+            .cv
+            .wait_timeout(guard, timeout)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
+/// No NCBI counterpart (scheduling only): the current wakeup generation of `x_flow_wake`.
+#[cfg(feature = "parallel")]
+#[inline(always)]
+pub(crate) fn x_flow_seq() -> u64 {
+    x_flow_signal::seq()
+}
+
+/// No NCBI counterpart (scheduling only): wakes any pool worker waiting in `x_flow_wait` after a
+/// batch completes or new pool tasks are spawned.
+#[cfg(feature = "parallel")]
+#[inline(always)]
+pub(crate) fn x_flow_wake() {
+    x_flow_signal::wake();
+}
+
+/// No NCBI counterpart (scheduling only): waits for `x_flow_wake` to advance past `seen` or for
+/// `has_ready` to report an arrived batch result.
+#[cfg(feature = "parallel")]
+pub(crate) fn x_flow_wait(seen: u64, has_ready: impl FnMut() -> bool) {
+    x_flow_signal::wait(seen, has_ready);
 }
 
 #[cfg(test)]

@@ -80,11 +80,12 @@ fn titles_follow_parse_defline() {
 fn title_warnings_come_at_the_end_of_the_record() {
     let nucleotide_warning = "FASTA-Reader: Title ends with at least 20 valid nucleotide characters.  Was the sequence accidentally put in the title line?\n";
     let (_, messages, _) = read(b">q1 ACGTACGTACGTACGTACGT\nAC-GT1\n", false);
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         messages,
-        format!(
+        crate::wording::losat_text(&format!(
             "CFastaReader: Hyphens are invalid and will be ignored around line 2\nFASTA-Reader: Ignoring invalid residues at position(s): On line 2: 6\n{nucleotide_warning}"
-        )
+        ))
     );
     for (title, warns) in [
         (&b">q1 ACGTACGTACGTACGTACGT  \nA\n"[..], false),
@@ -115,15 +116,21 @@ fn data_lines_follow_parse_data_line() {
     );
     assert!(error.is_none());
     assert_eq!(records[0].sequence, b"ACGTactT");
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         messages,
-        "CFastaReader: Hyphens are invalid and will be ignored around line 7\nFASTA-Reader: Ignoring invalid residues at position(s): On line 7: 4-6\n"
+        crate::wording::losat_text(
+            "CFastaReader: Hyphens are invalid and will be ignored around line 7\nFASTA-Reader: Ignoring invalid residues at position(s): On line 7: 4-6\n"
+        )
     );
     let (records, messages, _) = read(b">p\nACDEFGHIKLMNPQRSTVWYUOJBZX*\nac-1\n", true);
     assert_eq!(records[0].sequence, b"ACDEFGHIKLMNPQRSTVWYUOJBZX*ac");
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         messages,
-        "CFastaReader: Hyphens are invalid and will be ignored around line 3\nFASTA-Reader: Ignoring invalid residues at position(s): On line 3: 4\n"
+        crate::wording::losat_text(
+            "CFastaReader: Hyphens are invalid and will be ignored around line 3\nFASTA-Reader: Ignoring invalid residues at position(s): On line 3: 4\n"
+        )
     );
     // U+00A0 is two bad bytes (not white space for `isspace` in the C locale); a byte
     // order mark before the sequence is three. The lines are long enough to pass
@@ -196,9 +203,12 @@ fn gap_lines_become_runs_of_n_or_x() {
     // `>?abc` has no digits ("Bad gap size", size 1), and the `abc` left after them is
     // not a `[key=value]` modifier, so the modifier loop warns once and gives up
     // (fasta.cpp:1118-1166; oracle scratch_RD/g_abc: both warnings for line 3).
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         messages,
-        "CFastaReader: Bad gap size at line 6\nCFastaReader: Bad gap size at line 7\nCFastaReader: Problem parsing gap mods at line 7\n"
+        crate::wording::losat_text(
+            "CFastaReader: Bad gap size at line 6\nCFastaReader: Bad gap size at line 7\nCFastaReader: Problem parsing gap mods at line 7\n"
+        )
     );
     let (records, _, _) = read(b">p\nAC\n>?2\nW\n", true);
     assert_eq!(records[0].sequence, b"ACXXW");
@@ -211,7 +221,27 @@ fn gap_lines_become_runs_of_n_or_x() {
     );
     assert_eq!(
         messages,
-        "Unknown gap modifier name(s): bar\nUnknown gap modifier name(s): foo\nUnknown gap-type: x\nUnknown linkage-evidence: pcr;bogus\nFASTA-Reader: Unknown gap-type can have linkage-evidence of type 'unspecified' only.\nCFastaReader: Problem parsing gap mods at line 6\nCFastaReader: This gap-type should have at least one specified linkage-evidence.\nThere were conflicting gap-types around line 8\n"
+        crate::wording::losat_text(
+            "Unknown gap modifier name(s): bar\nUnknown gap modifier name(s): foo\nUnknown gap-type: x\nUnknown linkage-evidence: pcr;bogus\nFASTA-Reader: Unknown gap-type can have linkage-evidence of type 'unspecified' only.\nCFastaReader: Problem parsing gap mods at line 6\nCFastaReader: This gap-type should have at least one specified linkage-evidence.\nThere were conflicting gap-types around line 8\n"
+        )
+    );
+}
+
+// A gap line's modifier value or name that a warning quotes stays as it is, also where it reads
+// like an NCBI text that LOSAT writes in its own words (the one table's kept piece,
+// `crate::wording::quoted_modifier`, which `internal_names_bytes` applies). NCBI BLAST+ 2.17.0's
+// `blastn -query` wrote these two lines for this input (task folder remaining-gaps-20261112, F3
+// TAG-C, 2026-12-05).
+#[test]
+fn quoted_gap_modifiers_stay_as_they_are() {
+    let (_, messages, error) = read(
+        b">q\nACGTACGTACGTACGTACGTACGT\n>?5 [gap-type=CFastaReader: x]\n>?5 [gap-type=centromere] [linkage-evidence=map] [CFastaReader: y=1]\nACGTACGTACGTACGTACGT\n",
+        false,
+    );
+    assert!(error.is_none());
+    assert_eq!(
+        messages,
+        "Unknown gap-type: CFastaReader: x\nUnknown gap modifier name(s): CFastaReader: y\n"
     );
 }
 
@@ -231,9 +261,12 @@ fn gap_types_are_looked_up_as_c_strings() {
     );
     assert!(error.is_none());
     assert_eq!(records.len(), 1);
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         messages,
-        "CFastaReader: This gap-type should have at least one specified linkage-evidence.\nUnknown gap-type: \0telomere\nThere were conflicting gap-types around line 6\nFASTA-Reader: Unknown gap-type can have linkage-evidence of type 'unspecified' only.\n"
+        crate::wording::losat_text(
+            "CFastaReader: This gap-type should have at least one specified linkage-evidence.\nUnknown gap-type: \0telomere\nThere were conflicting gap-types around line 6\nFASTA-Reader: Unknown gap-type can have linkage-evidence of type 'unspecified' only.\n"
+        )
     );
     // The keys and the linkage evidence are compared as whole byte strings.
     let (_, messages, _) = read(
@@ -617,11 +650,13 @@ fn first_lines_without_data_loaders() {
 
 /// The lines of the hyphen warnings in `messages`.
 fn hyphen_lines(messages: &str) -> Vec<u64> {
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+    let hyphens = crate::wording::losat_text(
+        "CFastaReader: Hyphens are invalid and will be ignored around line ",
+    );
     messages
         .lines()
-        .filter_map(|line| {
-            line.strip_prefix("CFastaReader: Hyphens are invalid and will be ignored around line ")
-        })
+        .filter_map(|line| line.strip_prefix(&*hyphens))
         .map(|number| number.parse().unwrap())
         .collect()
 }
@@ -1069,11 +1104,12 @@ fn read_subjects_writes_messages_per_record_and_stops_at_a_range_past_the_end() 
         )
     );
     // s1's hyphen and title warnings and s2's title warning; s3 is never read.
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(written).unwrap(),
-        format!(
+        crate::wording::losat_text(&format!(
             "CFastaReader: Hyphens are invalid and will be ignored around line 2\n{NUC_TITLE_WARNING}{NUC_TITLE_WARNING}"
-        )
+        ))
     );
 
     // A range that starts just past a record's end (from == length) is not an error, and
@@ -1098,9 +1134,10 @@ fn read_subjects_writes_messages_per_record_and_stops_at_a_range_past_the_end() 
         ]
     );
     assert_eq!(written.iter().filter(|&&byte| byte == b'\n').count(), 4);
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         records[0].warnings,
-        format!("CFastaReader: Hyphens are invalid and will be ignored around line 2\n{NUC_TITLE_WARNING}").into_bytes()
+        crate::wording::losat_text(&format!("CFastaReader: Hyphens are invalid and will be ignored around line 2\n{NUC_TITLE_WARNING}")).into_owned().into_bytes()
     );
     let without_range = read_subjects(
         &mut FastaInputSource::from_bytes(input, config),

@@ -37,32 +37,39 @@ async function press(page: Page, key: string, chosen: string): Promise<void> {
   expect(await focused(page)).toBe(chosen);
 }
 
-const MAIN = ['tab-search', 'tab-results', 'tab-windowmasker', 'tab-masking', 'tab-makeblastdb', 'tab-blast-formatter'];
-const VIEWS = ['results-view-hits', 'pane-dotplot', 'results-view-details', 'results-view-outputs'];
+const MAIN = ['tab-search', 'tab-results', 'tab-tools'];
+const TOOLS = ['tab-windowmasker', 'tab-masking', 'tab-makeblastdb', 'tab-blast-formatter'];
+const VIEWS = ['results-view-hits', 'results-view-outputs', 'results-view-details'];
 const FORMATS = ['format-0', 'format-6', 'format-7'];
 const PROTEIN = 'MKLVVLAAGGHHKLMKLVVLAAGGHHKLMSTNPKPQRKTKRNTNRRPQDVKFPGG';
 
-test('Search, Results, WindowMasker, Masking, makeblastdb and Format Archive, the results views and the output formats are tabs that the arrow keys reach', async ({ page }) => {
+test('Search, Results, Tools and its sub-tabs, the results views and the output formats are tabs that the arrow keys reach', async ({ page }) => {
   await openSearch(page);
   await expectTabs(page, 'Main', MAIN, 'tab-search');
   await page.getByTestId('tab-search').focus();
   await press(page, 'ArrowRight', 'tab-results');
   await expectTabs(page, 'Main', MAIN, 'tab-results');
   await expect(page.getByTestId('results-panel')).toBeVisible();
-  await press(page, 'ArrowRight', 'tab-windowmasker');
-  await expectTabs(page, 'Main', MAIN, 'tab-windowmasker');
+  await press(page, 'ArrowRight', 'tab-tools');
+  await expectTabs(page, 'Main', MAIN, 'tab-tools');
+  await expectTabs(page, 'Tools', TOOLS, 'tab-windowmasker');
   await expect(page.getByTestId('wm-panel')).toBeVisible();
+  await page.getByTestId('tab-windowmasker').focus();
   await press(page, 'ArrowRight', 'tab-masking');
-  await expectTabs(page, 'Main', MAIN, 'tab-masking');
+  await expectTabs(page, 'Tools', TOOLS, 'tab-masking');
   await expect(page.getByTestId('ms-panel')).toBeVisible();
   await press(page, 'ArrowRight', 'tab-makeblastdb');
-  await expectTabs(page, 'Main', MAIN, 'tab-makeblastdb');
+  await expectTabs(page, 'Tools', TOOLS, 'tab-makeblastdb');
   await expect(page.getByTestId('mk-panel')).toBeVisible();
   await press(page, 'ArrowRight', 'tab-blast-formatter');
-  await expectTabs(page, 'Main', MAIN, 'tab-blast-formatter');
+  await expectTabs(page, 'Tools', TOOLS, 'tab-blast-formatter');
   await expect(page.getByTestId('bf-panel')).toBeVisible();
-  await press(page, 'ArrowRight', 'tab-search');
+  await press(page, 'ArrowRight', 'tab-windowmasker');
   await press(page, 'End', 'tab-blast-formatter');
+  await press(page, 'Home', 'tab-windowmasker');
+  await page.getByTestId('tab-tools').focus();
+  await press(page, 'ArrowRight', 'tab-search');
+  await press(page, 'End', 'tab-tools');
   await press(page, 'Home', 'tab-search');
   await expect(page.getByTestId('search-panel')).toBeVisible();
 
@@ -74,17 +81,17 @@ test('Search, Results, WindowMasker, Masking, makeblastdb and Format Archive, th
   await chooseRun(page, 1);
   await expectTabs(page, 'Main', MAIN, 'tab-results');
   await expectTabs(page, 'Results view', VIEWS, 'results-view-hits');
-  await page.getByTestId('results-view-hits').focus();
-  await press(page, 'ArrowRight', 'pane-dotplot');
   await expect(page.getByTestId('results-dotplot')).toBeVisible();
-  await expectTabs(page, 'Results view', VIEWS, 'pane-dotplot');
-  await press(page, 'End', 'results-view-outputs');
+  await page.getByTestId('results-view-hits').focus();
+  await press(page, 'ArrowRight', 'results-view-outputs');
   await expectTabs(page, 'Results view', VIEWS, 'results-view-outputs');
+  await press(page, 'End', 'results-view-details');
+  await expectTabs(page, 'Results view', VIEWS, 'results-view-details');
   await press(page, 'ArrowRight', 'results-view-hits');
   await expect(page.getByTestId('results-hits')).toBeVisible();
-  await press(page, 'ArrowLeft', 'results-view-outputs');
   await press(page, 'ArrowLeft', 'results-view-details');
-  await expectTabs(page, 'Results view', VIEWS, 'results-view-details');
+  await press(page, 'ArrowLeft', 'results-view-outputs');
+  await expectTabs(page, 'Results view', VIEWS, 'results-view-outputs');
   await press(page, 'Home', 'results-view-hits');
   // One Tab stop: Tab leaves the list from the chosen tab, and Shift+Tab comes back to it.
   await page.keyboard.press('Tab');

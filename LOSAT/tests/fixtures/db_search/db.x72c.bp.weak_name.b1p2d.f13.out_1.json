@@ -1,0 +1,98 @@
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/kb12c/kcp"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "KCNAMEE",
+          "query_title": "q weak_name pos2",
+          "query_len": 320,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "kcb4",
+                  "accession": "kcb4",
+                  "title": "kc12c weak_name better"
+                }
+              ],
+              "len": 200,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 421.394,
+                  "score": 1082,
+                  "evalue": 1.57405e-154,
+                  "identity": 200,
+                  "positive": 200,
+                  "query_from": 1,
+                  "query_to": 200,
+                  "hit_from": 1,
+                  "hit_to": 200,
+                  "align_len": 200,
+                  "gaps": 0,
+                  "qseq": "CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEESHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQHDLCQIVNHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNHDSAMYYESRFWNLPWPPEYV",
+                  "hseq": "CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEESHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQHDLCQIVNHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNHDSAMYYESRFWNLPWPPEYV",
+                  "midline": "CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEESHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQHDLCQIVNHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNHDSAMYYESRFWNLPWPPEYV"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gb||KCNAMEE",
+                  "accession": "KCNAMEE",
+                  "title": "q weak_name pos2"
+                }
+              ],
+              "len": 320,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 255.758,
+                  "score": 652,
+                  "evalue": 2.48739e-90,
+                  "identity": 5,
+                  "positive": 15,
+                  "query_from": 201,
+                  "query_to": 320,
+                  "hit_from": 1,
+                  "hit_to": 120,
+                  "align_len": 120,
+                  "gaps": 0,
+                  "qseq": "FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVCRAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK",
+                  "hseq": "CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEESHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQH",
+                  "midline": " F  N        L   + M ++ +     +      +         +                          +                                  + D+       "
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 20,
+            "db_len": 3200,
+            "hsp_len": 42,
+            "eff_space": 656080,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+}

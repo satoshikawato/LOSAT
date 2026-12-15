@@ -2151,6 +2151,10 @@ pub(crate) fn blast_redo_one_match_with_workspace_queries_and_matrix<'seq>(
             };
 
             if hsp_index == 0 || (subject_maybe_biased && near_identical != old_near_identical) {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1194-1197
+                // The previous range of this window is released before the next one is read, so
+                // the two copies of the window's sequences are never held together.
+                drop(range_result.take());
                 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1188-1210
                 // No NCBI counterpart: the result of this call made ahead (same window, HSP index,
                 // near-identical status and bias flag) is used. It does not change any value NCBI

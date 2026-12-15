@@ -490,12 +490,12 @@ COPIES = {"blastn": 72, "blastp": 30, "tblastn": 16, "blastx": 72, "tblastx": 10
 def reader_error() -> list[dict]:
     """A query whose reader fails on a record of its second query batch (line WQA's sweep, D10,
     2026-11-19): the CLI searches the first batch, writes its report and ends with the reader's error
-    (`CFastaReader: Near line N, ...`, exit 1) in the batch that reads the record; `register` takes
+    (`FASTA input: Near line N, ...`, exit 1) in the batch that reads the record; `register` takes
     the records before it with the error (abi_v2.md §4), and the run ends with the same error. The
     records fill more than each program's first batch (BLASTP 10000 letters, TBLASTN 20000, BLASTX
     and TBLASTX 10002, BLASTN's `CBatchSizeMixer` batch for a subject of 5000 letters), as in
     LOSAT/src/api/reader_end_tests.rs; the inputs are written under LOSAT/target, as
-    window_masker's. A BLASTP search with -parse_deflines: two records of one ID with another defline in the first batch
+    window_masker's. A BLASTP search with -parse_deflines: two records of one ID in the first batch
     end the CLI there, before the record of the second batch whose Seq-id names a nucleotide
     sequence (`register_inputs` reads it, and the run ends with the first batch's error, after the
     CLI writes the outfmt 0 prolog, as NCBI writes it when it stops in its first batch: line WQA D10
@@ -547,7 +547,9 @@ def reader_error() -> list[dict]:
                                                       "-subject", str(directory / f"{program}.s.fa")],
                          "cwd": str(engine), "cases": [f"reader_error.{program}"], "frozen": {}, "expect": "failure",
                          "sends": [0]})
-    names = ["q1", "q1 other", *(f"q{i}" for i in range(3, 12)), "ref|NM_000001.1|"]
+    # A record whose ids meet q1's in part ends the run in batch 1 (two records named q1 are searched
+    # as NCBI BLAST+ searches them, line RG-KB item 7d).
+    names = ["q1", "gi|5|lcl|q1", *(f"q{i}" for i in range(3, 12)), "ref|NM_000001.1|"]
     (engine / directory / "blastp_pd.q.fa").write_bytes(fasta(names, residues))
     (engine / directory / "blastp_pd.s.fa").write_bytes(fasta(["s1"], residues[:300]))
     searches.append({"program": "blastp", "argv": ["blastp", "-query", str(directory / "blastp_pd.q.fa"),
@@ -794,23 +796,24 @@ OUT_PSSM_NAMES = [
     # built or installed it writes, runs (`Text file busy`), and another process's `exe` is not followed (M-b).
     "/sys/" + "a" * 256, "/sys/kernel/" + "a" * 256, "/proc/self/exe", "/proc/thread-self/exe", "/proc/1/exe",
     # Procfs's links `/proc/net` (`self/net`) and `/proc/mounts` (`self/mounts`), with `..` after them (M-c).
-    "/proc/net/../status", "/proc/net/../fd/1", "/proc/net/../cwd/q1b_gi.faa/x.asn", "/proc/net/../nosuch/x.asn",
+    "/proc/net/../status", "/proc/net/../cwd/q1b_gi.faa/x.asn", "/proc/net/../nosuch/x.asn",
     "/proc/mounts/../x.asn", "/proc/cpuinfo/../x.asn",
 ]
-# The names above that are the CLI's standard output where V-ABI runs it (`/proc/net/..` is `/proc/self`, and fd 1 is the
-# pipe of `spawnSync`): the CLI refuses them before the search ("an -out_pssm file that is also the standard output",
-# `check_pssm_files`, line PS item PS3), so its outfmt 0 file is empty, and LOSAT Web gives the same refusal. NCBI 2.17.0
-# writes the PSSM to that pipe and completes (status 0, line WQA D34, 2026-12-01): the refusal is LOSAT's own.
-OUT_PSSM_STANDARD_OUTPUT = {"/proc/net/../fd/1"}
+# `/proc/net/../fd/1` (the CLI's standard output where V-ABI runs it: `/proc/net/..` is `/proc/self`, and fd 1 is the
+# pipe of `spawnSync`) is not here: NCBI 2.17.0 writes the PSSM to that pipe and completes (status 0), and so do the
+# CLI and LOSAT Web, so it is no failure. LOSAT Web reads the name as its standard output
+# (`run_files_tests.rs` `a_receiver_reads_an_output_name_as_the_command_line_on_linux`), and a PSSM file of a
+# standard stream is appended to the run's file of that stream (`run_files_tests.rs`
+# `a_pssm_file_of_a_standard_stream_is_the_run_s_file_of_the_stream`); no V-ABI case runs it.
 
 
 def out_pssm_names() -> list[dict]:
     """PSIBLAST runs whose `-out_pssm` names a file that the run cannot open (line WQA D34 review r1, M2,
     2026-11-28), with the PSSM of each round (`-num_iterations 2`, `rounds::RoundFiles`) and of the last round only
-    (`-num_iterations 1 -save_pssm_after_last_round`, `pssm::PssmFiles`): the CLI refuses after the query's report
-    (NCBI 2.17.0 stops there with its write error, status 0), with the system's words for the name (`No such file
-    or directory (os error 2)`); LOSAT Web's run gives the same error and the same report (`OUT_PSSM_NAMES`). A name
-    that is the CLI's standard output is refused before the search, with no report (`OUT_PSSM_STANDARD_OUTPUT`)."""
+    (`-num_iterations 1 -save_pssm_after_last_round`, `pssm::PssmFiles`): NCBI 2.17.0 stops after the query's
+    report with its serial stream's post of the write fault, status 0, and the CLI then with `BLAST failed to write
+    output`, status 6 (Owner decision RGCUT-1, 2026-12-04: a failed write is never a silent difference); LOSAT Web's
+    run gives the same error and the same report (`OUT_PSSM_NAMES`)."""
     searches = []
     for mode, options in (("rounds", ["-num_iterations", "2"]),
                           ("last", ["-num_iterations", "1", "-save_pssm_after_last_round"])):
@@ -818,8 +821,7 @@ def out_pssm_names() -> list[dict]:
             searches.append({"program": "psiblast", "cwd": str(REPO / "LOSAT/tests/fasta/psiblast"),
                              "argv": ["psiblast", "-query", "q1b_gi.faa", "-subject", "q1_subj_ids.faa", *options,
                                       "-out_pssm", name],
-                             "cases": [f"out_pssm.{mode}.{index}"], "frozen": {}, "expect": "failure",
-                             **({"prolog": False} if name in OUT_PSSM_STANDARD_OUTPUT else {})})
+                             "cases": [f"out_pssm.{mode}.{index}"], "frozen": {}, "expect": "failure"})
     return searches
 
 
@@ -1508,15 +1510,17 @@ def makeblastdb() -> list[dict]:
     add("logfile", "-in pq.faa -dbtype prot -out db -logfile mk.log")
     add("logfile.append", "-in pq.faa -dbtype prot -out db -logfile mk.log", published=with_log)
     # The device model of `-logfile` (abi_v2.md §4): devices, a file outside the run's folder, names that do not open.
-    for case_id, name in (("dev_null", "/dev/null"), ("dev_stdout", "/dev/stdout"), ("dev_stderr", "/dev/stderr"),
-                          ("dev_full", "/dev/full"), ("outside", "/tmp/<id>.log")):
-        add(f"logfile.{case_id}", f"-in pq.faa -dbtype prot -out db -logfile {name}")
+    # A log that cannot be written (`/dev/full`) ends the run with exit status 6, as the command line's run ends.
+    for case_id, name, expect in (("dev_null", "/dev/null", None), ("dev_stdout", "/dev/stdout", None),
+                                  ("dev_stderr", "/dev/stderr", None), ("dev_full", "/dev/full", "failure"),
+                                  ("outside", "/tmp/<id>.log", None)):
+        add(f"logfile.{case_id}", f"-in pq.faa -dbtype prot -out db -logfile {name}", expect)
     add("logfile.outside.threaded", "-in pq.faa -dbtype prot -out db -logfile /tmp/<id>.log", threaded=True)
     add("logfile.nodir", "-in pq.faa -dbtype prot -out db -logfile nodir/mk.log", "failure")
     add("logfile.folder", "-in pq.faa -dbtype prot -out db -logfile sub", "failure", published=with_folder)
     # The other names outside the run's folder, in a folder that neither machine has: the CLI's answer there (§3, §4;
-    # a missing mask file is ignored with a message, and the GI-mask and metadata files that do not open are not
-    # written, exit status 0, as on the command line).
+    # a missing mask file is ignored with a message and `-metadata_output_prefix` only names the files in the metadata,
+    # exit status 0; a GI-mask file that does not open ends the run with exit status 6, as on the command line).
     missing = "/losat-v-abi-missing"
     for case_id, words, expect in (
             ("in", f"-in {missing}/x.fna -dbtype nucl -out db", "failure"),
@@ -1524,7 +1528,7 @@ def makeblastdb() -> list[dict]:
             ("mask_data", f"-in mask/nucl.fna -dbtype nucl -mask_data {missing}/d.asnb -out db", None),
             ("taxid_map", f"-in ns.fna -dbtype nucl -parse_seqids -taxid_map {missing}/t.txt -out db", "failure"),
             ("gi_mask_name", f"-in gi/nucl.fa -dbtype nucl -parse_seqids -title t -mask_data gi/dust.asnb -gi_mask "
-                             f"-gi_mask_name {missing}/m -out db", None),
+                             f"-gi_mask_name {missing}/m -out db", "failure"),
             ("metadata_output_prefix", f"-in pq.faa -dbtype prot -out db -metadata_output_prefix {missing}/", None)):
         add(f"outside_missing.{case_id}", words, expect)
     # A database outside the run's folder where the model's user makes files (abi_v2.md §4; line NP WW4i, 2026-11-28;

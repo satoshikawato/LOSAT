@@ -143,6 +143,7 @@ pub(super) fn run_case_with(
             LINUX,
             indices,
             crate::report::run_files::OpenFiles::disk(),
+            None,
         )
         .unwrap();
         for (i, date) in column_dates.iter().enumerate() {
@@ -1202,7 +1203,11 @@ fn outcomes_become_makeblastdb_s_status_and_text() {
         describe(MaskDataError::File(MaskFileError::Ncbi(WriteDbError::Std(
             "basic_string::_M_create".into()
         )))),
-        Some((255, "Error: basic_string::_M_create".to_string()))
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+        Some((
+            255,
+            crate::wording::losat_text("Error: basic_string::_M_create").into_owned()
+        ))
     );
     assert_eq!(
         describe(MaskDataError::File(MaskFileError::Unsupported(
@@ -1283,6 +1288,7 @@ fn the_message_of_a_run_without_matching_masks_is_ncbi_s() {
         LINUX,
         Indices::default(),
         crate::report::run_files::OpenFiles::disk(),
+        None,
     )
     .unwrap();
     let mut messages: Vec<u8> = Vec::new();

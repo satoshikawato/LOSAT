@@ -267,6 +267,11 @@ pub(crate) fn parse_std_align(
     let mut dom = DomAlign::empty(align, pssm_id);
     let mut qstrand = STRAND_OTHER;
     for &StdPair { query, hit } in segs {
+        if query == StdLoc::NullElement {
+            return Err(
+                "a Std-seg alignment that reaches a NULL Std-seg or query Seq-loc (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+            );
+        }
         if query == StdLoc::Missing {
             return Err(
                 "a Std-seg without locations (NCBI reads past them) is not supported by LOSAT's rpsbproc".to_string(),
@@ -274,6 +279,11 @@ pub(crate) fn parse_std_align(
         }
         if query == StdLoc::Null {
             continue;
+        }
+        if hit == StdLoc::NullElement {
+            return Err(
+                "a Std-seg that reaches a NULL subject Seq-loc (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+            );
         }
         if hit == StdLoc::Missing {
             return Err(

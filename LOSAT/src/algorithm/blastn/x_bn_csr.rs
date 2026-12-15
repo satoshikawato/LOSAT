@@ -145,7 +145,7 @@ static BUILT_WORDS: AtomicU64 = AtomicU64::new(0);
 pub(super) fn print_summary() {
     let load = |c: &AtomicU64| c.load(Ordering::Relaxed);
     if std::env::var_os("LOSAT_TIMING").is_some() && load(&BUILDS) > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_bn_csr: builds={} parallel={} words={} popcnt={}",
             load(&BUILDS),
             load(&BUILDS_ON_POOL),

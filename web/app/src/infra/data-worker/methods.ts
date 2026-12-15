@@ -88,6 +88,66 @@ const complete: [Missing] extends [never] ? true : Missing = true;
 void complete;
 
 /**
+ * What a call of the Data worker waits for before the worker serves it (serve.ts), one entry per method:
+ * - `lock`: the session's lock (session.ts, the first step of its start, before the storage): held, or known not to be.
+ *   The page learns from that lock's release that the worker ended (gateway.ts, lifeLock), so no call is answered before
+ *   it is known. A source's reading needs nothing else: the Data worker keeps a source as the File it was given and its
+ *   record tables in memory (DataService). Nor do the engine's calls and the inflation of a downloaded Example set.
+ * - `session`: the rest of the session's start: the storage that the runs, the tool runs, the session files and the
+ *   storage status use (DataService.opened). It settles once, with the storage in OPFS or in memory.
+ * - `examples`, `counts`: the saved Example sets (examples/ in OPFS) and the saved WindowMasker counts (windowmasker/),
+ *   each opened after the session, or none where the session keeps its data in memory.
+ *
+ * Until line WUX's fix of 2026-12-06 every call waited for all of them: a pasted query, read from the File in memory,
+ * stayed "Reading the records…" while the browser opened the site's storage (3-21 s in Firefox on a busy disk).
+ */
+export type DataWorkerNeed = 'lock' | 'session' | 'examples' | 'counts';
+
+export const DATA_WORKER_NEEDS = {
+  addSource: 'lock',
+  indexSource: 'lock',
+  reviseDataset: 'lock',
+  buildRunInput: 'lock',
+  checkInput: 'lock',
+  previewSource: 'lock',
+  dropSource: 'lock',
+  openRun: 'session',
+  commitRun: 'session',
+  discardRun: 'session',
+  keepFailedRun: 'session',
+  readOutput: 'session',
+  readOutputRange: 'session',
+  readHits: 'session',
+  readHitTable: 'session',
+  readDiagnostics: 'session',
+  deleteRun: 'session',
+  storageInfo: 'session',
+  checkStoredResults: 'session',
+  openToolRun: 'session',
+  toolOutput: 'session',
+  readToolOutputRange: 'session',
+  getToolOutputFile: 'session',
+  inflateToSessionFile: 'session',
+  dropSessionFile: 'session',
+  readExample: 'examples',
+  saveExample: 'examples',
+  deleteExample: 'examples',
+  readCounts: 'counts',
+  listCounts: 'counts',
+  beginCounts: 'counts',
+  appendCounts: 'counts',
+  finishCounts: 'counts',
+  closeCounts: 'counts',
+  deleteCounts: 'counts',
+  inflateFile: 'lock',
+  describe: 'lock',
+  describeTool: 'lock',
+  start: 'lock',
+  validate: 'lock',
+  lifeLock: 'lock',
+} as const satisfies Record<(typeof DATA_WORKER_METHODS)[number], DataWorkerNeed>;
+
+/**
  * A message of a run's output that the page posts to the Data worker beside the calls (gateway.ts, the sink of `openRun`;
  * losat/ports: run-output.ts), with a chunk's bytes moved: the Data worker gives it to the run (DataService.postRunOutput).
  */

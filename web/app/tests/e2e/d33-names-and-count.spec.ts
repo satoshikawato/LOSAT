@@ -15,7 +15,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { nativeRun } from './support/makeblastdb-native';
 import { NATIVE } from './support/native';
-import { checked, described, openFiles, openParameters, openSearch, paste, pickRun, program, submit, waitStatus } from './support/search';
+import { checked, described, openFiles, openParameters, openSearch, openToolTab, paste, pickRun, program, submit, waitStatus } from './support/search';
 
 test.setTimeout(240_000);
 test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine runs no database search and prints no help or version: the engine build runs these tests');
@@ -137,7 +137,7 @@ test('the button names no count of an older argv after a help or version word is
 });
 
 test('the WindowMasker button names no count for a help or version word, which starts one print request (S4-8, R1 M3)', async ({ page }) => {
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
   await described(page, 'wm-panel', 'ready');
   const files = ['a', 'b'].map((name) => ({
     name: `${name}.fa`,
@@ -163,7 +163,7 @@ test('the WindowMasker button names no count for a help or version word, which s
 });
 
 test('the Masking button names no count for a help or version word, which starts one print request (S4-8, R2 H1)', async ({ page }) => {
-  await page.getByTestId('tab-masking').click();
+  await openToolTab(page, 'masking');
   await described(page, 'ms-panel', 'ready');
   const files = ['a', 'b'].map((name) => ({
     name: `${name}.fa`,
@@ -216,12 +216,12 @@ test('a tool tab names a file whose name starts or ends with a space as the run 
   const file = (name: string, buffer: Buffer) => ({ name, mimeType: 'application/octet-stream', buffer });
 
   // WindowMasker: Make counts of 'a.fa ', then Mask with the counts file ' c.ascii' and the -ids file ' ids.txt'.
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
   await described(page, 'wm-panel', 'ready');
   await page.getByTestId('wm-fasta-files').setInputFiles([file('a.fa ', fasta)]);
   await expect(page.getByTestId('wm-command')).toHaveText("losat windowmasker -mk_counts -in 'a.fa ' -out wmasker.ascii");
   await runTool(page, 'wm', 1);
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
   await page.getByTestId('wm-stage-mask').check();
   await page.getByTestId('wm-ustat-file').setInputFiles([file(' c.ascii', counts)]);
   const toggle = page.getByTestId('wm-options-toggle');
@@ -236,7 +236,7 @@ test('a tool tab names a file whose name starts or ends with a space as the run 
   expect(wm.toString(), 'windowmasker -ustat -in -ids').toBe(wmNative.stdout.toString());
 
   // DustMasker: -in ' b.fa'.
-  await page.getByTestId('tab-masking').click();
+  await openToolTab(page, 'masking');
   await described(page, 'ms-panel', 'ready');
   await page.getByTestId('ms-fasta-files').setInputFiles([file(' b.fa', fasta)]);
   await expect(page.getByTestId('ms-command')).toHaveText("losat dustmasker -in ' b.fa'");
@@ -248,7 +248,7 @@ test('a tool tab names a file whose name starts or ends with a space as the run 
 
   // Format Archive: -archive 'bn.asn '.
   const archive = readFileSync(join(REPOSITORY, 'LOSAT/tests/blast_formatter/in/bn.asn'));
-  await page.getByTestId('tab-blast-formatter').click();
+  await openToolTab(page, 'blast-formatter');
   await described(page, 'bf-panel', 'ready');
   await page.getByTestId('bf-archive-file-input').setInputFiles([file('bn.asn ', archive)]);
   await expect(page.getByTestId('bf-command')).toHaveText("losat blast_formatter -archive 'bn.asn '");

@@ -7,6 +7,7 @@
 
 /// `stderr` without the lines of LLVM's profile runtime ("LLVM Profile Error: ...") in an
 /// instrumented build (`LLVM_PROFILE_FILE` set); `stderr` as it is otherwise.
+#[cfg(target_os = "linux")]
 pub(crate) fn without_profile_errors(stderr: &[u8]) -> Vec<u8> {
     if std::env::var_os("LLVM_PROFILE_FILE").is_none() {
         return stderr.to_vec();

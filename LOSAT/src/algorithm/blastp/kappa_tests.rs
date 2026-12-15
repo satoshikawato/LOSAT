@@ -718,6 +718,71 @@ fn x_masked_subject_range_carries_the_composition_of_its_bytes() {
     }
 }
 
+// A cache hit rebuilds the masked range from the subject's letters and the intervals that SEG
+// masked on the miss: the same bytes, bias flag and composition as the miss, whether or not the
+// hit first copied the range for the near-identical test, and from the shared store too.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1625-1640
+#[test]
+fn x_seg_store_hit_rebuilds_the_masked_range_of_the_miss() {
+    let mut matching_residues = vec![1u8; 80];
+    for (i, residue) in matching_residues.iter_mut().enumerate().skip(40) {
+        *residue = 1 + (i % 19) as u8;
+    }
+    let matching_seq = BlastCompoMatchingSequence::new(0, &matching_residues);
+    let subject_range = BlastCompoSequenceRange {
+        begin: 0,
+        end: 80,
+        context: 0,
+    };
+    let params = test_redo_align_params();
+    let query = BlastCompoSequenceData::from_ncbistdaa(&[2u8; 80]);
+    let query_range = subject_range;
+    let align = blast_compo_alignment_new(
+        80,
+        EMatrixAdjustRule::DontAdjustMatrix,
+        0,
+        80,
+        0,
+        0,
+        80,
+        0,
+        None,
+    );
+    let words = build_query_word_hashes(query.data());
+    let get = |cache: &mut BlastpKappaSubjectRangeCache, test_identical: bool| {
+        build_subject_range_data(
+            &matching_seq,
+            &subject_range,
+            &query,
+            &query_range,
+            Some(&words),
+            &align,
+            test_identical,
+            true,
+            &params,
+            Some(cache),
+        )
+    };
+    let shared = std::sync::Arc::new(XSharedSubjectRanges::new());
+    for mut cache in [
+        BlastpKappaSubjectRangeCache::new(None),
+        BlastpKappaSubjectRangeCache::new(Some(shared.clone())),
+    ] {
+        let miss = get(&mut cache, false);
+        assert!(miss.subject.data().contains(&ncbistdaa::X));
+        assert!(miss.subject.data().iter().any(|&r| r != ncbistdaa::X));
+        // A zero sentinel on each side of the range's 80 letters.
+        assert_eq!(miss.subject.buffer.len(), 82);
+        assert_eq!((miss.subject.buffer[0], miss.subject.buffer[81]), (0, 0));
+        for test_identical in [false, true] {
+            let hit = get(&mut cache, test_identical);
+            assert_eq!(hit.subject, miss.subject);
+            assert_eq!(hit.subject_maybe_biased, miss.subject_maybe_biased);
+            assert_eq!(hit.x_subject_composition, miss.x_subject_composition);
+        }
+    }
+}
+
 #[test]
 fn test_subject_seg_skips_exact_near_identical_subject() {
     let residues = vec![1u8; 80];

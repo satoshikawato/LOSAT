@@ -22,18 +22,18 @@ fn the_gumbel_block_gives_spouges_values() {
     for (score, m, n) in [(48, 302, 250), (25, 302, 10), (120, 87, 1_400)] {
         assert_eq!(
             stats.e_value(score, &kbp, m, n).to_bits(),
-            blast_spouge_stoe(score, &kbp, &gumbel, m, n).to_bits()
+            blast_spouge_stoe(score, &kbp, &gumbel, m, i64::from(n)).to_bits()
         );
         // RPS-BLAST's swapped roles reach Spouge's function as given.
         assert_eq!(
             stats.e_value(score, &kbp, n, m).to_bits(),
-            blast_spouge_stoe(score, &kbp, &gumbel, n, m).to_bits()
+            blast_spouge_stoe(score, &kbp, &gumbel, n, i64::from(m)).to_bits()
         );
     }
     for (evalue, m, n) in [(50.0, 302, 10), (10.0, 87, 1_400)] {
         assert_eq!(
             stats.hit_cutoff(evalue, &kbp, m, n),
-            blast_spouge_etos(evalue, &kbp, &gumbel, m, n)
+            blast_spouge_etos(evalue, &kbp, &gumbel, m, i64::from(n))
         );
     }
 }

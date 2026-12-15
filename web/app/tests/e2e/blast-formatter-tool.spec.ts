@@ -14,7 +14,8 @@ import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
-import { checked, described, openSearch, paste, program, submit, waitStatus } from './support/search';
+import { checked, described, openSearch, openToolTab, paste, program, submit, waitStatus } from './support/search';
+import { fullPageScreenshot } from './support/screenshot';
 
 const BF_DIR = join(REPOSITORY, 'LOSAT/tests/blast_formatter');
 const SCREENSHOT_DIR = process.env['LOSAT_E2E_SCREENSHOT_DIR'];
@@ -61,7 +62,7 @@ const DESKTOP_VIEWPORT = { width: 1280, height: 900 };
 const MOBILE_VIEWPORT = { width: 390, height: 844 };
 
 async function clickBfTab(page: Page): Promise<void> {
-  await page.getByTestId('tab-blast-formatter').click();
+  await openToolTab(page, 'blast-formatter');
 }
 
 async function expectBfPanelVisible(page: Page): Promise<void> {
@@ -95,7 +96,7 @@ async function maybeShot(page: Page, name: string, viewport?: { readonly width: 
   if (!SCREENSHOT_DIR) return;
   if (viewport !== undefined) await page.setViewportSize(viewport);
   mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  await page.screenshot({ path: join(SCREENSHOT_DIR, name), fullPage: true });
+  await fullPageScreenshot(page, { path: join(SCREENSHOT_DIR, name) });
 }
 
 async function resetDesktopViewport(page: Page): Promise<void> {
@@ -245,9 +246,9 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
     await resetDesktopViewport(page);
   }
 
-  // Verify Support badge on Run details tab for completed blast_formatter run.
+  // Supported runs hide the verification badge on Run details.
   await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('verification-badge')).toContainText('Supported');
+  await expect(page.getByTestId('verification-badge')).toHaveCount(0);
 
   // 2. Local -db archive (db.asn + in/db/s3.*) with -out report.json.
   await clickBfTab(page);
@@ -344,6 +345,7 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
   // Click "Format archive…" -> opens Format Archive tab with session archive preselected.
   await page.getByTestId('format-archive-action').click();
   await expectBfPanelVisible(page);
+  await expect(page.getByTestId('tab-blast-formatter')).toBeFocused();
   await expect(page.getByTestId('bf-source-session')).toBeChecked();
   // Clear the -out of step 2 so that the session archive is formatted to the standard output in outfmt 8.
   await page.getByTestId('bf-out').fill('');

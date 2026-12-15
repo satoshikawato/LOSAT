@@ -1,0 +1,8 @@
+# RPSBLAST 2.17.0+
+# Query: CDD:101 q own_gnl pos2
+# Database: rps_mini
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+CDD:101	CDD:102	100.000	180	0	0	1	180	1	180	6.59e-125	345
+CDD:101	CDD:101	7.368	190	176	0	181	370	1	190	1.28e-119	332
+# BLAST processed 1 queries

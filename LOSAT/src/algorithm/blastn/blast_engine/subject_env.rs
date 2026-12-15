@@ -183,17 +183,24 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
 
     if debug_mode {
         // Build marker to verify correct code is running
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG] BLEMIR build: 2024-12-24-v7 (adaptive banding with MAX_WINDOW_SIZE=50000)"
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG] Task: {}, Scoring: reward={}, penalty={}, gap_open={}, gap_extend={}",
-            args.task, config.reward, config.penalty, config.gap_open, config.gap_extend
+            args.task,
+            config.reward,
+            config.penalty,
+            config.gap_open,
+            config.gap_extend
         );
         if let Some((q_start, q_end, s_start, s_end)) = debug_window {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[DEBUG] Focusing on window: query {}-{}, subject {}-{}",
-                q_start, q_end, s_start, s_end
+                q_start,
+                q_end,
+                s_start,
+                s_end
             );
         }
     }

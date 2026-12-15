@@ -91,7 +91,7 @@ fn parse_seed(raw: &str) -> Option<(usize, usize)> {
         .filter(|part| !part.is_empty())
         .collect();
     if parts.len() != 2 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TRACE_BLASTN] invalid LOSAT_TRACE_BLASTN_SEED (expected 2 integers): {:?}",
             raw
         );
@@ -106,7 +106,7 @@ fn parse_target(raw: &str) -> Option<TraceBlastnTarget> {
         .filter(|part| !part.is_empty())
         .collect();
     if parts.len() != 4 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TRACE_BLASTN] invalid LOSAT_TRACE_BLASTN_HSP (expected 4 integers): {:?}",
             raw
         );
@@ -130,7 +130,7 @@ fn parse_stage(raw: &str) -> Option<StageFilter> {
         "purge" | "reeval" | "tree" => Some(StageFilter::Purge),
         "hitlist" | "final" => Some(StageFilter::Hitlist),
         other => {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TRACE_BLASTN] invalid LOSAT_TRACE_BLASTN_STAGE {:?}; using all",
                 other
             );
@@ -318,6 +318,6 @@ fn ranges_overlap(a_start: i64, a_end: i64, b_start: i64, b_end: i64) -> bool {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-472
 pub fn log(stage: &str, message: impl AsRef<str>) {
     if enabled() {
-        eprintln!("[TRACE_BLASTN] stage={} {}", stage, message.as_ref());
+        crate::report::ostream::diag_line!("[TRACE_BLASTN] stage={} {}", stage, message.as_ref());
     }
 }

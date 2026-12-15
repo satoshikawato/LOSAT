@@ -21,7 +21,7 @@ export interface ReaderStop {
    * (review M2, 2026-11-20).
    */
   readonly defline: boolean;
-  /** The reader's message (`CFastaReader: Near line …`). */
+  /** The reader's message in LOSAT's words (`FASTA input: Near line …`, NCBI's `CFastaReader: Near line …`). */
   readonly message: string;
 }
 

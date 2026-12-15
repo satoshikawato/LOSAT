@@ -8,6 +8,7 @@ import {
   formatCounted,
   formatDateTime,
   formatRuns,
+  formatThreadsDetail,
   framesLabel,
   framesPhrase,
   framesText,
@@ -41,6 +42,17 @@ describe('formatCounted', () => {
     expect(formatCounted(1, 'HSP')).toBe('1 HSP');
     expect(formatCounted(12345, 'HSP')).toBe('12,345 HSPs');
     expect(formatCounted(0, 'HSP')).toBe('0 HSPs');
+  });
+});
+
+describe('formatThreadsDetail', () => {
+  it('formats auto, matched, fallback, and unstarted thread counts in one line', () => {
+    expect(formatThreadsDetail('auto', 8)).toBe('8 (Auto)');
+    expect(formatThreadsDetail('auto', 1)).toBe('1 (Auto)');
+    expect(formatThreadsDetail(4, 4)).toBe('4');
+    expect(formatThreadsDetail(4, 1)).toBe('1 (4 requested)');
+    expect(formatThreadsDetail('auto', undefined)).toBe('Auto');
+    expect(formatThreadsDetail(4, undefined)).toBe('4');
   });
 });
 

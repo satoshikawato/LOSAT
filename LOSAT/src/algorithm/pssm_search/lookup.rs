@@ -314,8 +314,8 @@ fn finalize(
         }
     }
     BlastAaLookupTable {
-        backbone,
-        overflow,
+        backbone: backbone.into(),
+        overflow: overflow.into(),
         pv,
         // One context, at offset 0 of the query.
         frame_bases: vec![0],

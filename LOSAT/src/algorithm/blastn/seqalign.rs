@@ -20,6 +20,7 @@
 //! - the query length of the construction: the searched length (`query_data.GetSeqLength`,
 //!   blast_seqalign.cpp:1972, with `-query_loc` the interval's).
 
+use crate::core::subject_pos::SubjectPos;
 use anyhow::Result;
 
 use super::hsp::BlastnHitList;
@@ -97,8 +98,8 @@ pub(crate) fn query_records<'a>(
                 q_offset: hsp.internal_q_offset_0,
                 q_end: hsp.internal_q_end_0,
                 q_left_out: 0,
-                s_offset: hsp.internal_s_offset_0 as i32,
-                s_end: hsp.internal_s_end_0 as i32,
+                s_offset: hsp.internal_s_offset_0 as SubjectPos,
+                s_end: hsp.internal_s_end_0 as SubjectPos,
                 q_frame: if hsp.query_frame < 0 { -1 } else { 1 },
                 s_frame: 1,
                 score: hsp.raw_score,

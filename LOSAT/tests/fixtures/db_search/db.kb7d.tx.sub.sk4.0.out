@@ -1,0 +1,2477 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/xslice.fna).
+           6 sequences; 13,293 total letters
+
+
+
+Query= q1 a
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block       190     2e-52  1
+v_slice LvMJNV 37001-39000 with ambiguity codes                       24.9    0.016  1
+m_minus MelaMJNV 59301-61700 with ambiguity codes                     22.6    0.077  1
+v_far_22pct LvMJNV 28501-30700 diverged                               17.6    2.5    1
+v_mut_8pct LvMJNV 28501-30700 with substitutions and indels           17.6    2.5    1
+
+
+>m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block
+Length=4500
+
+ Score = 190 bits (410),  Expect = 2e-52
+ Identities = 79/79 (100%), Positives = 79/79 (100%), Gaps = 0/79 (0%)
+ Frame = +2/+3
+
+Query  2     DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNVVLVIFLNFYEYSCLYLLFDSIHFSNYE  181
+             DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNVVLVIFLNFYEYSCLYLLFDSIHFSNYE
+Sbjct  1002  DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNVVLVIFLNFYEYSCLYLLFDSIHFSNYE  1181
+
+Query  182   TTISLNSLR**QKS*CRHP  238
+             TTISLNSLR**QKS*CRHP
+Sbjct  1182  TTISLNSLR**QKS*CRHP  1238
+
+
+ Score = 188 bits (405),  Expect = 9e-52
+ Identities = 79/79 (100%), Positives = 79/79 (100%), Gaps = 0/79 (0%)
+ Frame = +3/+1
+
+Query  3     MNMYGSSGSIERHDFLCVLAVNVVNEKIYLIMWFWLFFLISMSILVCIFYLIVFIFPIMR  182
+             MNMYGSSGSIERHDFLCVLAVNVVNEKIYLIMWFWLFFLISMSILVCIFYLIVFIFPIMR
+Sbjct  1003  MNMYGSSGSIERHDFLCVLAVNVVNEKIYLIMWFWLFFLISMSILVCIFYLIVFIFPIMR  1182
+
+Query  183   RLYLLILLGSNKKVNVVIQ  239
+             RLYLLILLGSNKKVNVVIQ
+Sbjct  1183  RLYLLILLGSNKKVNVVIQ  1239
+
+
+ Score = 187 bits (403),  Expect = 2e-51
+ Identities = 79/79 (100%), Positives = 79/79 (100%), Gaps = 0/79 (0%)
+ Frame = -3/-2
+
+Query  238   WMTTLTFLLLPKRIKRYSRLIIGKMNTIK*KIQTRILIEIKKNNQNHIIKYIFSFTTFTA  59
+             WMTTLTFLLLPKRIKRYSRLIIGKMNTIK*KIQTRILIEIKKNNQNHIIKYIFSFTTFTA
+Sbjct  1238  WMTTLTFLLLPKRIKRYSRLIIGKMNTIK*KIQTRILIEIKKNNQNHIIKYIFSFTTFTA  1059
+
+Query  58    RTHKKSCLSILPEEPYMFI  2
+             RTHKKSCLSILPEEPYMFI
+Sbjct  1058  RTHKKSCLSILPEEPYMFI  1002
+
+
+ Score = 186 bits (401),  Expect = 3e-51
+ Identities = 79/79 (100%), Positives = 79/79 (100%), Gaps = 0/79 (0%)
+ Frame = -2/-1
+
+Query  239   LDDDINFFVTT*EN*EI*SSHNWKNEYYQIKDTNKNTHRN*EK*PKPHY*IYLFIYDIYR  60
+             LDDDINFFVTT*EN*EI*SSHNWKNEYYQIKDTNKNTHRN*EK*PKPHY*IYLFIYDIYR
+Sbjct  1239  LDDDINFFVTT*EN*EI*SSHNWKNEYYQIKDTNKNTHRN*EK*PKPHY*IYLFIYDIYR  1060
+
+Query  59    QDT*EIVSFNTS*RTVHVH  3
+             QDT*EIVSFNTS*RTVHVH
+Sbjct  1059  QDT*EIVSFNTS*RTVHVH  1003
+
+
+ Score = 155 bits (332),  Expect = 1e-41
+ Identities = 80/80 (100%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
+ Frame = -1/-3
+
+Query  240   SG*RH*LFCYYLRELRDIVVS*LEK*ILSNKRYKQEYS*klrkitkttlLNISFHLRHLP  61
+             SG*RH*LFCYYLRELRDIVVS*LEK*ILSNKRYKQEYS*KLRKITKTTLLNISFHLRHLP
+Sbjct  1240  SG*RH*LFCYYLRELRDIVVS*LEK*ILSNKRYKQEYS*KLRKITKTTLLNISFHLRHLP  1061
+
+Query  60    PGHIRNRVFQYFLKNRTCSS  1
+             PGHIRNRVFQYFLKNRTCSS
+Sbjct  1060  PGHIRNRVFQYFLKNRTCSS  1001
+
+
+ Score = 84.9 bits (179),  Expect(2) = 5e-33
+ Identities = 37/37 (100%), Positives = 37/37 (100%), Gaps = 0/37 (0%)
+ Frame = +1/+2
+
+Query  1     R*TCTVLQEVLKDTISYVSWR*MS*MKRYI**CGFGY  111
+             R*TCTVLQEVLKDTISYVSWR*MS*MKRYI**CGFGY
+Sbjct  1001  R*TCTVLQEVLKDTISYVSWR*MS*MKRYI**CGFGY  1111
+
+
+ Score = 61.1 bits (127),  Expect(2) = 5e-33
+ Identities = 30/30 (100%), Positives = 30/30 (100%), Gaps = 0/30 (0%)
+ Frame = +1/+2
+
+Query  151   I**YSFFQL*DDYIS*FS*VVTKKLMSSSR  240
+             I**YSFFQL*DDYIS*FS*VVTKKLMSSSR
+Sbjct  1151  I**YSFFQL*DDYIS*FS*VVTKKLMSSSR  1240
+
+
+ Score = 22.6 bits (43),  Expect = 0.077
+ Identities = 10/27 (37%), Positives = 14/27 (52%), Gaps = 0/27 (0%)
+ Frame = +2/-2
+
+Query  107   VIFLNFYEYSCLYLLFDSIHFSNYETT  187
+             +I  +F  Y  +YLL   I+  NY  T
+Sbjct  1496  II*THFIIYRYIYLLLICIYIQNYTYT  1416
+
+
+ Score = 18.5 bits (34),  Expect = 1.3
+ Identities = 10/36 (28%), Positives = 20/36 (56%), Gaps = 0/36 (0%)
+ Frame = +2/-3
+
+Query  83    DIFNNVVLVIFLNFYEYSCLYLLFDSIHFSNYETTI  190
+             +IF  + L+   + +EY+  +    +I   N++TTI
+Sbjct  2434  NIFCFMKLIAKYHSWEYNXPFENVHNIFKINHQTTI  2327
+
+
+ Score = 18.5 bits (34),  Expect = 1.4
+ Identities = 6/19 (32%), Positives = 10/19 (53%), Gaps = 0/19 (0%)
+ Frame = +3/+3
+
+Query  84    IYLIMWFWLFFLISMSILV  140
+             +Y  +W++    I   ILV
+Sbjct  2382  LYSQLWYFAMSFIKQKILV  2438
+
+
+ Score = 18.0 bits (33),  Expect = 1.8
+ Identities = 5/9 (56%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-3
+
+Query  98    HY*IYLFIY  72
+             H *IY+++Y
+Sbjct  1597  HT*IYIYVY  1571
+
+
+ Score = 17.1 bits (31),  Expect(2) = 2.6
+ Identities = 7/15 (47%), Positives = 10/15 (67%), Gaps = 0/15 (0%)
+ Frame = -3/+1
+
+Query  214  LLPKRIKRYSRLIIG  170
+            L+P  + R S LI+G
+Sbjct  262  LIPS*VIRLSILIVG  306
+
+
+ Score = 15.3 bits (27),  Expect(2) = 2.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89   IYLFIY  72
+            IY+F+Y
+Sbjct  368  IYIFMY  385
+
+
+ Score = 17.1 bits (31),  Expect = 3.5
+ Identities = 4/6 (67%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  173   WKNEYY  156
+             WK+ YY
+Sbjct  3122  WKHSYY  3139
+
+
+ Score = 15.7 bits (28),  Expect = 9.0
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = +2/-2
+
+Query  125   YEYSCLYLL  151
+             Y ++ LYLL
+Sbjct  3071  YRHTXLYLL  3045
+
+
+ Score = 15.7 bits (28),  Expect = 9.0
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -3/+2
+
+Query  226   LTFLLLPK  203
+             + FLLLP+
+Sbjct  3665  ICFLLLPR  3688
+
+
+ Score = 15.7 bits (28),  Expect = 9.0
+ Identities = 4/10 (40%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = -2/+2
+
+Query  155   QIKDTNKNTH  126
+             ++KD+   TH
+Sbjct  4133  RVKDSKAGTH  4162
+
+
+>v_slice LvMJNV 37001-39000 with ambiguity codes
+Length=2000
+
+ Score = 24.9 bits (48),  Expect = 0.016
+ Identities = 9/44 (20%), Positives = 22/44 (50%), Gaps = 0/44 (0%)
+ Frame = +3/-3
+
+Query  39    HDFLCVLAVNVVNEKIYLIMWFWLFFLISMSILVCIFYLIVFIF  170
+             HD    + + +    IY+ ++ +++  I + I + I+  I  I+
+Sbjct  1917  HDIYIYIYIYIYYIYIYIYIYIYIYIYIYIYIYIYIYIYIYIIY  1786
+
+
+ Score = 22.1 bits (42),  Expect = 0.11
+ Identities = 9/40 (23%), Positives = 21/40 (53%), Gaps = 0/40 (0%)
+ Frame = +3/-2
+
+Query  84    IYLIMWFWLFFLISMSILVCIFYLIVFIFPIMRRLYLLIL  203
+             IY+ ++ +++  I + I + I Y+      I   +Y+L +
+Sbjct  1993  IYIYIYIYIYIYIYIYIYIYISYIYT*YIYIYIYIYILYI  1874
+
+
+ Score = 21.2 bits (40),  Expect = 0.20
+ Identities = 7/12 (58%), Positives = 9/12 (75%), Gaps = 0/12 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIYDIYRQD  54
+             IY++IY IY  D
+Sbjct  1947  IYIYIYHIYIHD  1912
+
+
+ Score = 20.8 bits (39),  Expect = 0.27
+ Identities = 6/25 (24%), Positives = 15/25 (60%), Gaps = 0/25 (0%)
+ Frame = +3/-1
+
+Query  84    IYLIMWFWLFFLISMSILVCIFYLI  158
+             IY+ ++ +++  I + I +   Y+I
+Sbjct  1985  IYIYIYIYIYIYIYIYIYIIYIYMI  1911
+
+
+ Score = 20.3 bits (38),  Expect = 0.38
+ Identities = 7/29 (24%), Positives = 17/29 (59%), Gaps = 0/29 (0%)
+ Frame = +3/-3
+
+Query  84    IYLIMWFWLFFLISMSILVCIFYLIVFIF  170
+             IY+ ++      I + I + I+Y+ ++I+
+Sbjct  1947  IYIYIYHIYIHDIYIYIYIYIYYIYIYIY  1861
+
+
+ Score = 20.3 bits (38),  Expect = 0.38
+ Identities = 6/9 (67%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIYDIY  63
+             IY++IY IY
+Sbjct  1863  IYIYIYSIY  1889
+
+
+ Score = 20.3 bits (38),  Expect = 0.38
+ Identities = 6/12 (50%), Positives = 9/12 (75%), Gaps = 0/12 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIYDIYRQD  54
+             IY++IY +Y  D
+Sbjct  1896  IYIYIYHVYIYD  1931
+
+
+ Score = 19.9 bits (37),  Expect = 0.52
+ Identities = 6/9 (67%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIYDIY  63
+             IY++IY IY
+Sbjct  1901  IYIYIYTIY  1875
+
+
+ Score = 19.4 bits (36),  Expect = 0.71
+ Identities = 6/11 (55%), Positives = 9/11 (82%), Gaps = 0/11 (0%)
+ Frame = -2/+1
+
+Query  104   KPHY*IYLFIY  72
+             +P Y IY++IY
+Sbjct  1780  RPVYDIYIYIY  1812
+
+
+ Score = 19.4 bits (36),  Expect = 0.71
+ Identities = 6/11 (55%), Positives = 9/11 (82%), Gaps = 0/11 (0%)
+ Frame = -2/+3
+
+Query  95    Y*IYLFIYDIY  63
+             Y  +++IYDIY
+Sbjct  1905  YIYHVYIYDIY  1937
+
+
+ Score = 18.9 bits (35),  Expect = 0.98
+ Identities = 6/9 (67%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIYDIY  63
+             IY++IY IY
+Sbjct  1949  IYIYIYIIY  1923
+
+
+ Score = 18.9 bits (35),  Expect = 0.98
+ Identities = 6/9 (67%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIYDIY  63
+             IY++IY IY
+Sbjct  1899  IYIYIYYIY  1873
+
+
+ Score = 18.9 bits (35),  Expect = 0.98
+ Identities = 6/9 (67%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIYDIY  63
+             IY++IY IY
+Sbjct  1812  IYIYIYIIY  1786
+
+
+ Score = 18.9 bits (35),  Expect = 0.98
+ Identities = 5/9 (56%), Positives = 9/9 (100%), Gaps = 0/9 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIYDIY  63
+             IY++IY+I+
+Sbjct  1752  IYIYIYEIH  1726
+
+
+ Score = 18.9 bits (35),  Expect = 0.98
+ Identities = 10/41 (24%), Positives = 18/41 (44%), Gaps = 0/41 (0%)
+ Frame = -3/+2
+
+Query  148   KIQTRILIEIKKNNQNHIIKYIFSFTTFTARTHKKSCLSIL  26
+             KI   + I  +KNN  ++  Y++        T     L++L
+Sbjct  1205  KIXQSLFIIYQKNNSVNLGMYVYQIIE*MIXTXXXXQLTVL  1327
+
+
+ Score = 18.9 bits (35),  Expect = 0.98
+ Identities = 7/23 (30%), Positives = 11/23 (48%), Gaps = 0/23 (0%)
+ Frame = +2/+2
+
+Query  116   LNFYEYSCLYLLFDSIHFSNYET  184
+             + FY Y    ++   +  SNY T
+Sbjct  1616  IRFYXYRIKNIIIAILDNSNYST  1684
+
+
+ Score = 18.9 bits (35),  Expect = 0.98
+ Identities = 6/13 (46%), Positives = 9/13 (69%), Gaps = 0/13 (0%)
+ Frame = -2/+3
+
+Query  98    HY*IYLFIYDIYR  60
+             H  IY++IY  Y+
+Sbjct  1734  HIYIYIYIYIYYK  1772
+
+
+ Score = 18.5 bits (34),  Expect = 1.3
+ Identities = 5/9 (56%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIYDIY  63
+             IY++IY +Y
+Sbjct  1861  IYIYIYIVY  1887
+
+
+ Score = 18.0 bits (33),  Expect = 1.8
+ Identities = 5/9 (56%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIYDIY  63
+             IY++IY +Y
+Sbjct  1903  IYIYIYILY  1877
+
+
+ Score = 17.6 bits (32),  Expect = 2.5
+ Identities = 5/9 (56%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIYDIY  63
+             IY++IY +Y
+Sbjct  1894  IYIYIYIMY  1920
+
+
+ Score = 17.1 bits (31),  Expect = 3.5
+ Identities = 8/18 (44%), Positives = 9/18 (50%), Gaps = 0/18 (0%)
+ Frame = +2/-2
+
+Query  137   CLYLLFDSIHFSNYETTI  190
+             C+  LFD    SNY   I
+Sbjct  1426  CVVNLFDRYLPSNYSIGI  1373
+
+
+ Score = 17.1 bits (31),  Expect = 3.5
+ Identities = 5/29 (17%), Positives = 15/29 (52%), Gaps = 0/29 (0%)
+ Frame = +3/+2
+
+Query  84    IYLIMWFWLFFLISMSILVCIFYLIVFIF  170
+             IY+ ++    ++     + CI+   ++I+
+Sbjct  1859  IYIYIYI*YIYIYIYIYISCIYI*YIYIY  1945
+
+
+ Score = 16.6 bits (30),  Expect = 4.8
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/-1
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1919  YMIYIYIY  1896
+
+
+ Score = 16.6 bits (30),  Expect = 4.8
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIYDIY  63
+             IY++IY  Y
+Sbjct  1905  IYIYIYIYY  1879
+
+
+ Score = 16.6 bits (30),  Expect = 4.8
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/-1
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1886  YTIYIYIY  1863
+
+
+ Score = 16.6 bits (30),  Expect = 4.8
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/-3
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1884  YYIYIYIY  1861
+
+
+ Score = 16.6 bits (30),  Expect = 4.8
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIYDI  66
+             IY++IY I
+Sbjct  1810  IYIYIYHI  1787
+
+
+ Score = 16.6 bits (30),  Expect = 4.8
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/-3
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1770  YNIYIYIY  1747
+
+
+ Score = 16.6 bits (30),  Expect = 4.8
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/+2
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1787  YMIYIYIY  1810
+
+
+ Score = 16.6 bits (30),  Expect = 4.8
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/+3
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1878  YSIYIYIY  1901
+
+
+ Score = 16.6 bits (30),  Expect = 4.8
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/+1
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1924  YMIYIYIY  1947
+
+
+ Score = 16.6 bits (30),  Expect = 4.8
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/+3
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1926  YDIYIYIY  1949
+
+
+ Score = 16.2 bits (29),  Expect = 6.6
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIYDIY  63
+             IY++IY  Y
+Sbjct  1951  IYIYIYISY  1925
+
+
+ Score = 16.2 bits (29),  Expect = 6.6
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIYDIY  63
+             IY++IY  Y
+Sbjct  1814  IYIYIYISY  1788
+
+
+ Score = 16.2 bits (29),  Expect = 6.6
+ Identities = 4/6 (67%), Positives = 4/6 (67%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  173   WKNEYY  156
+             W N YY
+Sbjct  1682  WNNYYY  1665
+
+
+ Score = 15.7 bits (28),  Expect = 9.0
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIYDI  66
+             IY++IY I
+Sbjct  1747  IYIYIYII  1770
+
+
+>m_minus MelaMJNV 59301-61700 with ambiguity codes
+Length=2400
+
+ Score = 22.6 bits (43),  Expect = 0.077
+ Identities = 9/18 (50%), Positives = 12/18 (67%), Gaps = 0/18 (0%)
+ Frame = -3/+1
+
+Query  79   SFTTFTARTHKKSCLSIL  26
+            SFTT T  + K SC+ +L
+Sbjct  766  SFTTVTKPSSKISCIVVL  819
+
+
+ Score = 17.6 bits (32),  Expect = 2.5
+ Identities = 6/10 (60%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = +2/-2
+
+Query  101   VLVIFLNFYE  130
+             V  +FLN YE
+Sbjct  1166  VAKVFLNIYE  1137
+
+
+>v_far_22pct LvMJNV 28501-30700 diverged
+Length=2200
+
+ Score = 17.6 bits (32),  Expect = 2.5
+ Identities = 7/17 (41%), Positives = 11/17 (65%), Gaps = 0/17 (0%)
+ Frame = -3/-2
+
+Query  139  TRILIEIKKNNQNHIIK  89
+            T+ILI  +KNN    ++
+Sbjct  99   TQILIIKRKNNGGKTVR  49
+
+
+ Score = 16.2 bits (29),  Expect = 6.6
+ Identities = 6/16 (38%), Positives = 9/16 (56%), Gaps = 0/16 (0%)
+ Frame = -2/-1
+
+Query  146  DTNKNTHRN*EK*PKP  99
+            D   +T+RN  + P P
+Sbjct  541  DPRLHTYRNLRQVPSP  494
+
+
+ Score = 16.2 bits (29),  Expect = 6.6
+ Identities = 6/27 (22%), Positives = 15/27 (56%), Gaps = 0/27 (0%)
+ Frame = +3/+1
+
+Query  120   ISMSILVCIFYLIVFIFPIMRRLYLLI  200
+             I+M     +  +  F+F +++  Y+L+
+Sbjct  2017  INMYC*TVLILMFAFVFCVVQ*PYILM  2097
+
+
+ Score = 15.7 bits (28),  Expect = 9.0
+ Identities = 5/10 (50%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = +2/+2
+
+Query  2     DEHVRFFRKY  31
+             DEH +  R+Y
+Sbjct  1658  DEHPKQHRQY  1687
+
+
+>v_mut_8pct LvMJNV 28501-30700 with substitutions and indels
+Length=2185
+
+ Score = 17.6 bits (32),  Expect = 2.5
+ Identities = 4/7 (57%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2/+1
+
+Query  119   NFYEYSC  139
+             +FY+Y C
+Sbjct  1612  HFYDYQC  1632
+
+
+ Score = 17.6 bits (32),  Expect = 2.5
+ Identities = 10/32 (31%), Positives = 17/32 (53%), Gaps = 0/32 (0%)
+ Frame = -3/-2
+
+Query  205  KRIKRYSRLIIGKMNTIK*KIQTRILIEIKKN  110
+            K++  + +LII        +++  I I IKKN
+Sbjct  171  KKV*FFLKLIIDGTLAYTTQVKDSIKIVIKKN  76
+
+
+ Score = 17.1 bits (31),  Expect = 3.5
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = +3/+2
+
+Query  99    WFWLFF  116
+             WF++FF
+Sbjct  2045  WFFVFF  2062
+
+
+ Score = 16.6 bits (30),  Expect = 4.8
+ Identities = 5/10 (50%), Positives = 8/10 (80%), Gaps = 0/10 (0%)
+ Frame = -3/+1
+
+Query  103  NHIIKYIFSF  74
+            +HI+ +IF F
+Sbjct  187  SHILVFIFLF  216
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 249342
+
+
+Query= q1 a
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block       163     2e-44  1
+v_slice LvMJNV 37001-39000 with ambiguity codes                       24.9    0.012  1
+m_minus MelaMJNV 59301-61700 with ambiguity codes                     22.6    0.059  1
+v_far_22pct LvMJNV 28501-30700 diverged                               17.6    2.0    1
+v_mut_8pct LvMJNV 28501-30700 with substitutions and indels           17.6    2.0    1
+
+
+>m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block
+Length=4500
+
+ Score = 163 bits (351),  Expect = 2e-44
+ Identities = 66/66 (100%), Positives = 66/66 (100%), Gaps = 0/66 (0%)
+ Frame = +2/+3
+
+Query  2     DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNVVLVIFLNFYEYSCLYLLFDSIHFSNYE  181
+             DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNVVLVIFLNFYEYSCLYLLFDSIHFSNYE
+Sbjct  1002  DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNVVLVIFLNFYEYSCLYLLFDSIHFSNYE  1181
+
+Query  182   TTISLN  199
+             TTISLN
+Sbjct  1182  TTISLN  1199
+
+
+ Score = 160 bits (344),  Expect = 2e-43
+ Identities = 66/66 (100%), Positives = 66/66 (100%), Gaps = 0/66 (0%)
+ Frame = +3/+1
+
+Query  3     MNMYGSSGSIERHDFLCVLAVNVVNEKIYLIMWFWLFFLISMSILVCIFYLIVFIFPIMR  182
+             MNMYGSSGSIERHDFLCVLAVNVVNEKIYLIMWFWLFFLISMSILVCIFYLIVFIFPIMR
+Sbjct  1003  MNMYGSSGSIERHDFLCVLAVNVVNEKIYLIMWFWLFFLISMSILVCIFYLIVFIFPIMR  1182
+
+Query  183   RLYLLI  200
+             RLYLLI
+Sbjct  1183  RLYLLI  1200
+
+
+ Score = 157 bits (337),  Expect = 2e-42
+ Identities = 66/66 (100%), Positives = 66/66 (100%), Gaps = 0/66 (0%)
+ Frame = -2/-1
+
+Query  200   N*EI*SSHNWKNEYYQIKDTNKNTHRN*EK*PKPHY*IYLFIYDIYRQDT*EIVSFNTS*  21
+             N*EI*SSHNWKNEYYQIKDTNKNTHRN*EK*PKPHY*IYLFIYDIYRQDT*EIVSFNTS*
+Sbjct  1200  N*EI*SSHNWKNEYYQIKDTNKNTHRN*EK*PKPHY*IYLFIYDIYRQDT*EIVSFNTS*  1021
+
+Query  20    RTVHVH  3
+             RTVHVH
+Sbjct  1020  RTVHVH  1003
+
+
+ Score = 155 bits (333),  Expect = 6e-42
+ Identities = 66/66 (100%), Positives = 66/66 (100%), Gaps = 0/66 (0%)
+ Frame = -3/-2
+
+Query  199   IKRYSRLIIGKMNTIK*KIQTRILieikknnqnhiiKYIFSFTTFTARTHKKSCLSILPE  20
+             IKRYSRLIIGKMNTIK*KIQTRILIEIKKNNQNHIIKYIFSFTTFTARTHKKSCLSILPE
+Sbjct  1199  IKRYSRLIIGKMNTIK*KIQTRILIEIKKNNQNHIIKYIFSFTTFTARTHKKSCLSILPE  1020
+
+Query  19    EPYMFI  2
+             EPYMFI
+Sbjct  1019  EPYMFI  1002
+
+
+ Score = 122 bits (260),  Expect = 7e-32
+ Identities = 66/66 (100%), Positives = 66/66 (100%), Gaps = 0/66 (0%)
+ Frame = -1/-3
+
+Query  198   LRDIVVS*LEK*ILSNKRYKQEYS*KLRKITKTTLLNISFHLRHLPPGHIRNRVFQYFLK  19
+             LRDIVVS*LEK*ILSNKRYKQEYS*KLRKITKTTLLNISFHLRHLPPGHIRNRVFQYFLK
+Sbjct  1198  LRDIVVS*LEK*ILSNKRYKQEYS*KLRKITKTTLLNISFHLRHLPPGHIRNRVFQYFLK  1019
+
+Query  18    NRTCSS  1
+             NRTCSS
+Sbjct  1018  NRTCSS  1001
+
+
+ Score = 84.9 bits (179),  Expect(2) = 5e-25
+ Identities = 37/37 (100%), Positives = 37/37 (100%), Gaps = 0/37 (0%)
+ Frame = +1/+2
+
+Query  1     R*TCTVLQEVLKDTISYVSWR*MS*MKRYI**CGFGY  111
+             R*TCTVLQEVLKDTISYVSWR*MS*MKRYI**CGFGY
+Sbjct  1001  R*TCTVLQEVLKDTISYVSWR*MS*MKRYI**CGFGY  1111
+
+
+ Score = 33.6 bits (67),  Expect(2) = 5e-25
+ Identities = 16/16 (100%), Positives = 16/16 (100%), Gaps = 0/16 (0%)
+ Frame = +1/+2
+
+Query  151   I**YSFFQL*DDYIS*  198
+             I**YSFFQL*DDYIS*
+Sbjct  1151  I**YSFFQL*DDYIS*  1198
+
+
+ Score = 22.6 bits (43),  Expect = 0.059
+ Identities = 10/27 (37%), Positives = 14/27 (52%), Gaps = 0/27 (0%)
+ Frame = +2/-2
+
+Query  107   VIFLNFYEYSCLYLLFDSIHFSNYETT  187
+             +I  +F  Y  +YLL   I+  NY  T
+Sbjct  1496  II*THFIIYRYIYLLLICIYIQNYTYT  1416
+
+
+ Score = 18.5 bits (34),  Expect = 1.0
+ Identities = 10/36 (28%), Positives = 20/36 (56%), Gaps = 0/36 (0%)
+ Frame = +2/-3
+
+Query  83    DIFNNVVLVIFLNFYEYSCLYLLFDSIHFSNYETTI  190
+             +IF  + L+   + +EY+  +    +I   N++TTI
+Sbjct  2434  NIFCFMKLIAKYHSWEYNXPFENVHNIFKINHQTTI  2327
+
+
+ Score = 18.5 bits (34),  Expect = 1.0
+ Identities = 6/19 (32%), Positives = 10/19 (53%), Gaps = 0/19 (0%)
+ Frame = +3/+3
+
+Query  84    IYLIMWFWLFFLISMSILV  140
+             +Y  +W++    I   ILV
+Sbjct  2382  LYSQLWYFAMSFIKQKILV  2438
+
+
+ Score = 18.0 bits (33),  Expect = 1.4
+ Identities = 5/9 (56%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-3
+
+Query  98    HY*IYLFIY  72
+             H *IY+++Y
+Sbjct  1597  HT*IYIYVY  1571
+
+
+ Score = 17.1 bits (31),  Expect = 2.7
+ Identities = 4/6 (67%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  173   WKNEYY  156
+             WK+ YY
+Sbjct  3122  WKHSYY  3139
+
+
+ Score = 15.7 bits (28),  Expect = 7.0
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = +2/-2
+
+Query  125   YEYSCLYLL  151
+             Y ++ LYLL
+Sbjct  3071  YRHTXLYLL  3045
+
+
+ Score = 15.7 bits (28),  Expect = 7.0
+ Identities = 4/10 (40%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = -2/+2
+
+Query  155   QIKDTNKNTH  126
+             ++KD+   TH
+Sbjct  4133  RVKDSKAGTH  4162
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89   IYLFIY  72
+            IY+F+Y
+Sbjct  368  IYIFMY  385
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1571  IYIYIY  1588
+
+
+>v_slice LvMJNV 37001-39000 with ambiguity codes
+Length=2000
+
+ Score = 24.9 bits (48),  Expect = 0.012
+ Identities = 9/44 (20%), Positives = 22/44 (50%), Gaps = 0/44 (0%)
+ Frame = +3/-3
+
+Query  39    HDFLCVLAVNVVNEKIYLIMWFWLFFLISMSILVCIFYLIVFIF  170
+             HD    + + +    IY+ ++ +++  I + I + I+  I  I+
+Sbjct  1917  HDIYIYIYIYIYYIYIYIYIYIYIYIYIYIYIYIYIYIYIYIIY  1786
+
+
+ Score = 21.7 bits (41),  Expect = 0.11
+ Identities = 9/38 (24%), Positives = 20/38 (53%), Gaps = 0/38 (0%)
+ Frame = +3/-2
+
+Query  84    IYLIMWFWLFFLISMSILVCIFYLIVFIFPIMRRLYLL  197
+             IY+ ++ +++  I + I + I Y+      I   +Y+L
+Sbjct  1993  IYIYIYIYIYIYIYIYIYIYISYIYT*YIYIYIYIYIL  1880
+
+
+ Score = 21.2 bits (40),  Expect = 0.15
+ Identities = 7/12 (58%), Positives = 9/12 (75%), Gaps = 0/12 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIYDIYRQD  54
+             IY++IY IY  D
+Sbjct  1947  IYIYIYHIYIHD  1912
+
+
+ Score = 20.8 bits (39),  Expect = 0.21
+ Identities = 6/25 (24%), Positives = 15/25 (60%), Gaps = 0/25 (0%)
+ Frame = +3/-1
+
+Query  84    IYLIMWFWLFFLISMSILVCIFYLI  158
+             IY+ ++ +++  I + I +   Y+I
+Sbjct  1985  IYIYIYIYIYIYIYIYIYIIYIYMI  1911
+
+
+ Score = 20.3 bits (38),  Expect = 0.29
+ Identities = 7/29 (24%), Positives = 17/29 (59%), Gaps = 0/29 (0%)
+ Frame = +3/-3
+
+Query  84    IYLIMWFWLFFLISMSILVCIFYLIVFIF  170
+             IY+ ++      I + I + I+Y+ ++I+
+Sbjct  1947  IYIYIYHIYIHDIYIYIYIYIYYIYIYIY  1861
+
+
+ Score = 20.3 bits (38),  Expect = 0.29
+ Identities = 6/9 (67%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIYDIY  63
+             IY++IY IY
+Sbjct  1863  IYIYIYSIY  1889
+
+
+ Score = 20.3 bits (38),  Expect = 0.29
+ Identities = 6/12 (50%), Positives = 9/12 (75%), Gaps = 0/12 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIYDIYRQD  54
+             IY++IY +Y  D
+Sbjct  1896  IYIYIYHVYIYD  1931
+
+
+ Score = 19.9 bits (37),  Expect = 0.40
+ Identities = 6/9 (67%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIYDIY  63
+             IY++IY IY
+Sbjct  1901  IYIYIYTIY  1875
+
+
+ Score = 19.4 bits (36),  Expect = 0.55
+ Identities = 6/11 (55%), Positives = 9/11 (82%), Gaps = 0/11 (0%)
+ Frame = -2/+1
+
+Query  104   KPHY*IYLFIY  72
+             +P Y IY++IY
+Sbjct  1780  RPVYDIYIYIY  1812
+
+
+ Score = 19.4 bits (36),  Expect = 0.55
+ Identities = 6/11 (55%), Positives = 9/11 (82%), Gaps = 0/11 (0%)
+ Frame = -2/+3
+
+Query  95    Y*IYLFIYDIY  63
+             Y  +++IYDIY
+Sbjct  1905  YIYHVYIYDIY  1937
+
+
+ Score = 18.9 bits (35),  Expect = 0.75
+ Identities = 6/9 (67%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIYDIY  63
+             IY++IY IY
+Sbjct  1949  IYIYIYIIY  1923
+
+
+ Score = 18.9 bits (35),  Expect = 0.75
+ Identities = 6/9 (67%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIYDIY  63
+             IY++IY IY
+Sbjct  1899  IYIYIYYIY  1873
+
+
+ Score = 18.9 bits (35),  Expect = 0.75
+ Identities = 6/9 (67%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIYDIY  63
+             IY++IY IY
+Sbjct  1812  IYIYIYIIY  1786
+
+
+ Score = 18.9 bits (35),  Expect = 0.75
+ Identities = 5/9 (56%), Positives = 9/9 (100%), Gaps = 0/9 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIYDIY  63
+             IY++IY+I+
+Sbjct  1752  IYIYIYEIH  1726
+
+
+ Score = 18.9 bits (35),  Expect = 0.75
+ Identities = 10/41 (24%), Positives = 18/41 (44%), Gaps = 0/41 (0%)
+ Frame = -3/+2
+
+Query  148   KIQTRILieikknnqnhiiKYIFSFTTFTARTHKKSCLSIL  26
+             KI   + I  +KNN  ++  Y++        T     L++L
+Sbjct  1205  KIXQSLFIIYQKNNSVNLGMYVYQIIE*MIXTXXXXQLTVL  1327
+
+
+ Score = 18.9 bits (35),  Expect = 0.75
+ Identities = 7/23 (30%), Positives = 11/23 (48%), Gaps = 0/23 (0%)
+ Frame = +2/+2
+
+Query  116   LNFYEYSCLYLLFDSIHFSNYET  184
+             + FY Y    ++   +  SNY T
+Sbjct  1616  IRFYXYRIKNIIIAILDNSNYST  1684
+
+
+ Score = 18.9 bits (35),  Expect = 0.75
+ Identities = 6/13 (46%), Positives = 9/13 (69%), Gaps = 0/13 (0%)
+ Frame = -2/+3
+
+Query  98    HY*IYLFIYDIYR  60
+             H  IY++IY  Y+
+Sbjct  1734  HIYIYIYIYIYYK  1772
+
+
+ Score = 18.5 bits (34),  Expect = 1.0
+ Identities = 5/9 (56%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIYDIY  63
+             IY++IY +Y
+Sbjct  1861  IYIYIYIVY  1887
+
+
+ Score = 18.0 bits (33),  Expect = 1.4
+ Identities = 5/9 (56%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIYDIY  63
+             IY++IY +Y
+Sbjct  1903  IYIYIYILY  1877
+
+
+ Score = 17.6 bits (32),  Expect = 2.0
+ Identities = 5/9 (56%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIYDIY  63
+             IY++IY +Y
+Sbjct  1894  IYIYIYIMY  1920
+
+
+ Score = 17.1 bits (31),  Expect = 2.7
+ Identities = 8/18 (44%), Positives = 9/18 (50%), Gaps = 0/18 (0%)
+ Frame = +2/-2
+
+Query  137   CLYLLFDSIHFSNYETTI  190
+             C+  LFD    SNY   I
+Sbjct  1426  CVVNLFDRYLPSNYSIGI  1373
+
+
+ Score = 17.1 bits (31),  Expect = 2.7
+ Identities = 5/29 (17%), Positives = 15/29 (52%), Gaps = 0/29 (0%)
+ Frame = +3/+2
+
+Query  84    IYLIMWFWLFFLISMSILVCIFYLIVFIF  170
+             IY+ ++    ++     + CI+   ++I+
+Sbjct  1859  IYIYIYI*YIYIYIYIYISCIYI*YIYIY  1945
+
+
+ Score = 16.6 bits (30),  Expect = 3.7
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/-1
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1919  YMIYIYIY  1896
+
+
+ Score = 16.6 bits (30),  Expect = 3.7
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIYDIY  63
+             IY++IY  Y
+Sbjct  1905  IYIYIYIYY  1879
+
+
+ Score = 16.6 bits (30),  Expect = 3.7
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/-1
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1886  YTIYIYIY  1863
+
+
+ Score = 16.6 bits (30),  Expect = 3.7
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/-3
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1884  YYIYIYIY  1861
+
+
+ Score = 16.6 bits (30),  Expect = 3.7
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIYDI  66
+             IY++IY I
+Sbjct  1810  IYIYIYHI  1787
+
+
+ Score = 16.6 bits (30),  Expect = 3.7
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/-3
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1770  YNIYIYIY  1747
+
+
+ Score = 16.6 bits (30),  Expect = 3.7
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/+2
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1787  YMIYIYIY  1810
+
+
+ Score = 16.6 bits (30),  Expect = 3.7
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/+3
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1878  YSIYIYIY  1901
+
+
+ Score = 16.6 bits (30),  Expect = 3.7
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/+1
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1924  YMIYIYIY  1947
+
+
+ Score = 16.6 bits (30),  Expect = 3.7
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/+3
+
+Query  95    Y*IYLFIY  72
+             Y IY++IY
+Sbjct  1926  YDIYIYIY  1949
+
+
+ Score = 16.2 bits (29),  Expect = 5.1
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIYDIY  63
+             IY++IY  Y
+Sbjct  1951  IYIYIYISY  1925
+
+
+ Score = 16.2 bits (29),  Expect = 5.1
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIYDIY  63
+             IY++IY  Y
+Sbjct  1814  IYIYIYISY  1788
+
+
+ Score = 16.2 bits (29),  Expect = 5.1
+ Identities = 4/6 (67%), Positives = 4/6 (67%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  173   WKNEYY  156
+             W N YY
+Sbjct  1682  WNNYYY  1665
+
+
+ Score = 15.7 bits (28),  Expect = 7.0
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIYDI  66
+             IY++IY I
+Sbjct  1747  IYIYIYII  1770
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1999  IYIYIY  1982
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1997  IYIYIY  1980
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1995  IYIYIY  1978
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1993  IYIYIY  1976
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1991  IYIYIY  1974
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1989  IYIYIY  1972
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1987  IYIYIY  1970
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1985  IYIYIY  1968
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1983  IYIYIY  1966
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1981  IYIYIY  1964
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1979  IYIYIY  1962
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1977  IYIYIY  1960
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1975  IYIYIY  1958
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1973  IYIYIY  1956
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1971  IYIYIY  1954
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1969  IYIYIY  1952
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1967  IYIYIY  1950
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1965  IYIYIY  1948
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1963  IYIYIY  1946
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1961  IYIYIY  1944
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1959  IYIYIY  1942
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1957  IYIYIY  1940
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1955  IYIYIY  1938
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1953  IYIYIY  1936
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1911  IYIYIY  1894
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1909  IYIYIY  1892
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1907  IYIYIY  1890
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1876  IYIYIY  1859
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1874  IYIYIY  1857
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1872  IYIYIY  1855
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1870  IYIYIY  1853
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1868  IYIYIY  1851
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1866  IYIYIY  1849
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1864  IYIYIY  1847
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1862  IYIYIY  1845
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1860  IYIYIY  1843
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1858  IYIYIY  1841
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1856  IYIYIY  1839
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1854  IYIYIY  1837
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1852  IYIYIY  1835
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1850  IYIYIY  1833
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1848  IYIYIY  1831
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1846  IYIYIY  1829
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1844  IYIYIY  1827
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1842  IYIYIY  1825
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1840  IYIYIY  1823
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1838  IYIYIY  1821
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1836  IYIYIY  1819
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1834  IYIYIY  1817
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1832  IYIYIY  1815
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1830  IYIYIY  1813
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1828  IYIYIY  1811
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1826  IYIYIY  1809
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1824  IYIYIY  1807
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1822  IYIYIY  1805
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1820  IYIYIY  1803
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1818  IYIYIY  1801
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1816  IYIYIY  1799
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1766  IYIYIY  1749
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1762  IYIYIY  1745
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1760  IYIYIY  1743
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1758  IYIYIY  1741
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1756  IYIYIY  1739
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1754  IYIYIY  1737
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1735  IYIYIY  1752
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1737  IYIYIY  1754
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1739  IYIYIY  1756
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1741  IYIYIY  1758
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1745  IYIYIY  1762
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1749  IYIYIY  1766
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1797  IYIYIY  1814
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1799  IYIYIY  1816
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1801  IYIYIY  1818
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1803  IYIYIY  1820
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1805  IYIYIY  1822
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1807  IYIYIY  1824
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1809  IYIYIY  1826
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1811  IYIYIY  1828
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1813  IYIYIY  1830
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1815  IYIYIY  1832
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1817  IYIYIY  1834
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1819  IYIYIY  1836
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1821  IYIYIY  1838
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1823  IYIYIY  1840
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1825  IYIYIY  1842
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1827  IYIYIY  1844
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1829  IYIYIY  1846
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1831  IYIYIY  1848
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1833  IYIYIY  1850
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1835  IYIYIY  1852
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1837  IYIYIY  1854
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1839  IYIYIY  1856
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/-2
+
+Query  89   IYLFIY  72
+            IY++IY
+Sbjct  160  IYIYIY  143
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1841  IYIYIY  1858
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1843  IYIYIY  1860
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1845  IYIYIY  1862
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1847  IYIYIY  1864
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1849  IYIYIY  1866
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1851  IYIYIY  1868
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1853  IYIYIY  1870
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1855  IYIYIY  1872
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1857  IYIYIY  1874
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1859  IYIYIY  1876
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1886  IYIYIY  1903
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1888  IYIYIY  1905
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1890  IYIYIY  1907
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1892  IYIYIY  1909
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1934  IYIYIY  1951
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1936  IYIYIY  1953
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1938  IYIYIY  1955
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1940  IYIYIY  1957
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1942  IYIYIY  1959
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1944  IYIYIY  1961
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1946  IYIYIY  1963
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1948  IYIYIY  1965
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1950  IYIYIY  1967
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1952  IYIYIY  1969
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1954  IYIYIY  1971
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1956  IYIYIY  1973
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1958  IYIYIY  1975
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1960  IYIYIY  1977
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1962  IYIYIY  1979
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1964  IYIYIY  1981
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1966  IYIYIY  1983
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1968  IYIYIY  1985
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1970  IYIYIY  1987
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1972  IYIYIY  1989
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1974  IYIYIY  1991
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1976  IYIYIY  1993
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1978  IYIYIY  1995
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+3
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1980  IYIYIY  1997
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+2
+
+Query  89    IYLFIY  72
+             IY++IY
+Sbjct  1982  IYIYIY  1999
+
+
+>m_minus MelaMJNV 59301-61700 with ambiguity codes
+Length=2400
+
+ Score = 22.6 bits (43),  Expect = 0.059
+ Identities = 9/18 (50%), Positives = 12/18 (67%), Gaps = 0/18 (0%)
+ Frame = -3/+1
+
+Query  79   SFTTFTARTHKKSCLSIL  26
+            SFTT T  + K SC+ +L
+Sbjct  766  SFTTVTKPSSKISCIVVL  819
+
+
+ Score = 17.6 bits (32),  Expect = 2.0
+ Identities = 6/10 (60%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = +2/-2
+
+Query  101   VLVIFLNFYE  130
+             V  +FLN YE
+Sbjct  1166  VAKVFLNIYE  1137
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 5/13 (38%), Positives = 7/13 (54%), Gaps = 0/13 (0%)
+ Frame = -2/-3
+
+Query  173   WKNEYYQIKDTNK  135
+             WK +   +  TNK
+Sbjct  2176  WKKQXEVVGVTNK  2138
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 7/10 (70%), Positives = 8/10 (80%), Gaps = 0/10 (0%)
+ Frame = +2/-3
+
+Query  65    KCRK*KDIFN  94
+             K RK*+ IFN
+Sbjct  1792  KKRK*RLIFN  1763
+
+
+>v_far_22pct LvMJNV 28501-30700 diverged
+Length=2200
+
+ Score = 17.6 bits (32),  Expect = 2.0
+ Identities = 7/17 (41%), Positives = 11/17 (65%), Gaps = 0/17 (0%)
+ Frame = -3/-2
+
+Query  139  TRILieikknnqnhiiK  89
+            T+ILI  +KNN    ++
+Sbjct  99   TQILIIKRKNNGGKTVR  49
+
+
+ Score = 16.2 bits (29),  Expect = 5.1
+ Identities = 6/16 (38%), Positives = 9/16 (56%), Gaps = 0/16 (0%)
+ Frame = -2/-1
+
+Query  146  DTNKNTHRN*EK*PKP  99
+            D   +T+RN  + P P
+Sbjct  541  DPRLHTYRNLRQVPSP  494
+
+
+ Score = 16.2 bits (29),  Expect = 5.1
+ Identities = 6/27 (22%), Positives = 15/27 (56%), Gaps = 0/27 (0%)
+ Frame = +3/+1
+
+Query  120   ISMSILVCIFYLIVFIFPIMRRLYLLI  200
+             I+M     +  +  F+F +++  Y+L+
+Sbjct  2017  INMYC*TVLILMFAFVFCVVQ*PYILM  2097
+
+
+ Score = 15.7 bits (28),  Expect = 7.0
+ Identities = 5/10 (50%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = +2/+2
+
+Query  2     DEHVRFFRKY  31
+             DEH +  R+Y
+Sbjct  1658  DEHPKQHRQY  1687
+
+
+>v_mut_8pct LvMJNV 28501-30700 with substitutions and indels
+Length=2185
+
+ Score = 17.6 bits (32),  Expect = 2.0
+ Identities = 4/7 (57%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2/+1
+
+Query  119   NFYEYSC  139
+             +FY+Y C
+Sbjct  1612  HFYDYQC  1632
+
+
+ Score = 17.1 bits (31),  Expect = 2.7
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = +3/+2
+
+Query  99    WFWLFF  116
+             WF++FF
+Sbjct  2045  WFFVFF  2062
+
+
+ Score = 16.6 bits (30),  Expect = 3.7
+ Identities = 5/10 (50%), Positives = 8/10 (80%), Gaps = 0/10 (0%)
+ Frame = -3/+1
+
+Query  103  nhiiKYIFSF  74
+            +HI+ +IF F
+Sbjct  187  SHILVFIFLF  216
+
+
+ Score = 16.2 bits (29),  Expect = 5.1
+ Identities = 9/27 (33%), Positives = 14/27 (52%), Gaps = 0/27 (0%)
+ Frame = -3/-2
+
+Query  190  YSRLIIGKMNTIK*KIQTRILieikkn  110
+            + +LII        +++  I I IKKN
+Sbjct  156  FLKLIIDGTLAYTTQVKDSIKIVIKKN  76
+
+
+ Score = 15.3 bits (27),  Expect = 9.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -1/+1
+
+Query  147  RYKQEY  130
+            RY++EY
+Sbjct  571  RYEEEY  588
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 189156
+
+
+  Database: User specified sequence set (Input: tests/db_search/xslice.fna).
+    Posted date:  Unknown
+  Number of letters in database: 13,293
+  Number of sequences in database:  6
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

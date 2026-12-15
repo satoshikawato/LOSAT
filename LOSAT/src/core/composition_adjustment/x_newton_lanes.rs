@@ -91,7 +91,7 @@ pub(crate) fn print_stats() {
     if std::env::var_os("LOSAT_X_STATS").is_some() {
         let prefetched = PREFETCHED.load(Ordering::Relaxed);
         let hits = HITS.load(Ordering::Relaxed);
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] NEWTONLANES prefetched={} hits={} misses={} unused={} batches={} lane_rounds={} busy_lane_rounds={}",
             prefetched,
             hits,
@@ -102,17 +102,17 @@ pub(crate) fn print_stats() {
             BUSY_LANE_ROUNDS.load(Ordering::Relaxed),
         );
         if prefetched > 0 {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] NEWTONDROP dropped={}",
                 DROPPED.load(Ordering::Relaxed)
             );
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] NEWTONBATCH kept={}",
                 KEPT.load(Ordering::Relaxed)
             );
         }
         if eight_lanes() {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] NEWTONLANES8 batches8={} rounds8={} tail_rounds={}",
                 BATCHES8.load(Ordering::Relaxed),
                 ROUNDS8.load(Ordering::Relaxed),
@@ -1050,7 +1050,10 @@ unsafe fn solve_lanes_avx2<O: BorrowMut<NewtonOutput>>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:752-752
 // No NCBI counterpart: the lane body without target features (Wasm, other targets,
-// LOSAT_X_NEWTONEXACT_LEVEL=0); it does not change any value NCBI computes.
+// LOSAT_X_NEWTONEXACT_LEVEL=0); it does not change any value NCBI computes. Not inlined (placement
+// only), as the AVX2 compilation is not, so that its locals are not a part of the frame of
+// `solve_batch_with`, which stays on the stack under the solver that runs.
+#[inline(never)]
 fn solve_lanes_plain<O: BorrowMut<NewtonOutput>>(
     inputs: &[NewtonInput],
     outputs: &mut [O],

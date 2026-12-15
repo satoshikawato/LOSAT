@@ -4,21 +4,25 @@
 //! A fresh `-dbtype rps` build writes nothing to standard output, so a closed standard-output pipe
 //! builds the full database and exits with status 0 in both NCBI and LOSAT. For `-dbtype delta`,
 //! exclusion lines are written without `endl` to `m_LogFile` (`cout` by default or with
-//! `-logfile -`, 4096-byte pipe buffer; `OfStream` with `-logfile /dev/stdout`, 8191-byte put
-//! area): exclusion text within the stream buffer stays buffered so all volumes are built (14
-//! files, exit 0 in LOSAT), whereas exclusion text that overflows the buffer hits the closed pipe
-//! before any volume is created (0 files; NCBI SIGPIPE 141, LOSAT exit 0). Overwriting an
+//! `-logfile -`; `OfStream` with `-logfile /dev/stdout`; the buffers of NCBI's builds for each
+//! platform, `delta_exclusion_overflow_matches_ncbi_buffer_boundaries`): exclusion text within
+//! the stream buffer stays buffered so all volumes are built (14 files; LOSAT's end of the log
+//! then meets the closed pipe), whereas exclusion text that overflows the buffer hits the closed
+//! pipe before any volume is created (0 files; NCBI SIGPIPE 141). Overwriting an
 //! existing database of the same name deletes its files (`s_DeleteMakeprofileDb`) and then writes
 //! `Deleted existing BLAST database with identical name.` with `endl` to `m_LogFile`: when that
 //! stream is a closed pipe outside Windows, NCBI 2.17.0 is ended by SIGPIPE (exit status 141, no
-//! message) before creating any new volume, and LOSAT stops there with exit status 0 and no
-//! message (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10). When `CWriteDB` writes an
+//! message) before creating any new volume, and LOSAT stops there
+//! (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10). When `CWriteDB` writes an
 //! `ib=...,n4sz=...` line to `cout` (`writedb_convert.cpp:464-466`) on a closed standard-output
 //! pipe (even with `-logfile`), NCBI is ended by SIGPIPE inside `AddSequence` without closing the
 //! database writer, flushing buffered `-logfile` bytes, or running `~CMakeProfileDBApp`, and
-//! LOSAT stops there with exit status 0, empty stderr, and unflushed `-logfile` bytes discarded.
-//! Non-pipe write failures (`/dev/full`) and `-logfile` naming a regular file finish with exit
-//! status 0 in both.
+//! LOSAT stops there, unflushed `-logfile` bytes discarded. Wherever a write met the closed pipe,
+//! LOSAT's run ends with `BLAST failed to write output` on its standard error and exit status 6,
+//! as a failed write ends (the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04; exit status 0 and
+//! no message before). A write that fails otherwise (`/dev/full`), where NCBI finishes with exit
+//! status 0, ends LOSAT's run so too (line RG's RGCUT-1, 「Q-RGCUT=A」 of 2026-12-04); a
+//! `-logfile` naming a regular file finishes with exit status 0 in both.
 //!
 //! What the files hold where the run ends is NCBI's too (probes of 2026-11-27 for line RG item
 //! T8c, `a_closed_pipe_leaves_ncbis_bytes_where_the_run_ends`): NCBI's ended process loses what
@@ -34,26 +38,25 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use crate::closed_pipe::closed_pipe;
+use crate::mac_file_buffer::{self, ncbi_file_on_this_host, pipe_blksize, MacFile};
+
 mod temp_support;
-use temp_support::unique_dir;
+use temp_support::{empty_home, unique_dir};
+
+/// LOSAT's text of a failed write (`cli::NativeError::write_failure`), also that of a closed
+/// pipe (the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04).
+const FAILED_WRITE: &[u8] = b"BLAST failed to write output\n";
 
 fn fixtures_in() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in")
 }
 
-fn closed_pipe() -> Stdio {
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    writer.into()
-}
-
 fn run_makeprofiledb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_losat"));
-    cmd.current_dir(dir)
-        .arg("makeprofiledb")
-        .args(words)
-        .env("HOME", dir)
-        .env("BLAST_USAGE_REPORT", "false")
+    cmd.current_dir(dir).arg("makeprofiledb").args(words);
+    empty_home(&mut cmd, dir);
+    cmd.env("BLAST_USAGE_REPORT", "false")
         .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null")
         .env_remove("BLASTDB")
         .env_remove("NCBI_CONFIG_PATH")
@@ -122,9 +125,9 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
         &["-in", "in/l_p3.lst", "-out", "db2", "-dbtype", "rps"],
         closed_pipe(),
     );
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(6));
     assert!(
-        out.stderr.is_empty(),
+        out.stderr == FAILED_WRITE,
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -156,8 +159,8 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
             ],
             closed_pipe(),
         );
-        assert_eq!(out.status.code(), Some(0), "logfile={flag}");
-        assert!(out.stderr.is_empty(), "logfile={flag}");
+        assert_eq!(out.status.code(), Some(6), "logfile={flag}");
+        assert!(out.stderr == FAILED_WRITE, "logfile={flag}");
         assert!(
             db_files(dir.path(), "db_lf.").is_empty(),
             "logfile={flag}: {:?}",
@@ -196,8 +199,8 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
         ],
         closed_pipe(),
     );
-    assert_eq!(mv_out.status.code(), Some(0));
-    assert!(mv_out.stderr.is_empty());
+    assert_eq!(mv_out.status.code(), Some(6));
+    assert!(mv_out.stderr == FAILED_WRITE);
     assert!(
         db_files(dir.path(), "db_mv").is_empty(),
         "{:?}",
@@ -206,7 +209,7 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
 }
 
 #[test]
-fn overwrite_with_regular_logfile_or_dev_full_completes() {
+fn overwrite_with_regular_logfile_completes_and_dev_full_ends_with_a_failed_write() {
     let dir = unique_dir("losat_mp_pipe_logfile");
     copy_profiles(dir.path(), &["l_p3.lst", "pc.smp", "pe.smp", "pf.smp"]);
 
@@ -244,8 +247,8 @@ fn overwrite_with_regular_logfile_or_dev_full_completes() {
             &["-in", "in/l_p3.lst", "-out", "db_log", "-dbtype", "rps"],
             Stdio::from(full),
         );
-        assert_eq!(out.status.code(), Some(0));
-        assert!(out.stderr.is_empty());
+        assert_eq!(out.status.code(), Some(6));
+        assert!(out.stderr == FAILED_WRITE);
         assert!(db_files(dir.path(), "db_log.").contains(&"db_log.rps".to_string()));
     }
 }
@@ -264,9 +267,9 @@ fn writer_cout_on_closed_stdout_pipe_stops_without_cleanup_even_with_logfile() {
         let mut args = vec!["-in", "list.pn", "-out", db, "-dbtype", "rps"];
         args.extend_from_slice(extra);
         let out = run_makeprofiledb(dir.path(), &args, closed_pipe());
-        assert_eq!(out.status.code(), Some(0), "{db}");
+        assert_eq!(out.status.code(), Some(6), "{db}");
         assert!(
-            out.stderr.is_empty(),
+            out.stderr == FAILED_WRITE,
             "{db}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -281,14 +284,21 @@ fn writer_cout_on_closed_stdout_pipe_stops_without_cleanup_even_with_logfile() {
 fn help_version_and_dryrun_on_closed_stdout_pipe() {
     let dir = unique_dir("losat_mp_pipe_meta");
     copy_profiles(dir.path(), &["l_p3.lst", "pc.smp", "pe.smp", "pf.smp"]);
-    for words in [
-        &["-help"][..],
-        &["-version"][..],
-        &["-in", "in/l_p3.lst", "-out", "db_dry", "-dryrun"][..],
+    // The help and version texts cannot be written: "BLAST failed to write output", exit status
+    // 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A, line RG-T item W2f); a dry
+    // run writes nothing on the standard output.
+    for (words, status, stderr) in [
+        (&["-help"][..], 6, "BLAST failed to write output\n"),
+        (&["-version"][..], 6, "BLAST failed to write output\n"),
+        (
+            &["-in", "in/l_p3.lst", "-out", "db_dry", "-dryrun"][..],
+            0,
+            "",
+        ),
     ] {
         let out = run_makeprofiledb(dir.path(), words, closed_pipe());
-        assert_eq!(out.status.code(), Some(0), "{words:?}");
-        assert!(out.stderr.is_empty(), "{words:?}");
+        assert_eq!(out.status.code(), Some(status), "{words:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), stderr, "{words:?}");
     }
 }
 
@@ -323,9 +333,9 @@ fn delta_buffered_exclusion_completes_on_closed_stdout_pipe() {
         ];
         args.extend_from_slice(extra);
         let out = run_makeprofiledb(dir.path(), &args, closed_pipe());
-        assert_eq!(out.status.code(), Some(0), "{db}");
+        assert_eq!(out.status.code(), Some(6), "{db}");
         assert!(
-            out.stderr.is_empty(),
+            out.stderr == FAILED_WRITE,
             "{db}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -335,23 +345,42 @@ fn delta_buffered_exclusion_completes_on_closed_stdout_pipe() {
     }
 }
 
+/// The bytes that NCBI makeprofiledb 2.17.0's official build for this platform keeps unwritten on
+/// a pipe whose `st_blksize` is `blksize`, of standard output (`cout`) and of an `OfStream` of
+/// `/dev/stdout`. Linux (glibc and libstdc++): `stdout`'s buffer is the block size up to `BUFSIZ`
+/// (8192), and the file buffer holds 8,190 bytes (an 8,191-byte put area). macOS (Apple's C
+/// library and libc++): `stdout`'s buffer is the block size, with no cap, and so is that of the
+/// C `FILE` under libc++'s file buffer, whose 4,096-byte `fwrite`s (the first byte alone, then a
+/// full put area and one byte) fill it before it writes (`mac_file_buffer::kept`; probe of line
+/// RL4, run 48470506653: 234 lines of 70 bytes kept by all three on a pipe of 16,384-byte blocks).
+fn ncbi_kept_on_a_pipe(blksize: usize) -> (usize, usize) {
+    if cfg!(target_os = "macos") {
+        (blksize, mac_file_buffer::kept(blksize))
+    } else {
+        (blksize.min(8192), 8190)
+    }
+}
+
 /// Many excluded delta profiles (70 bytes per line) test NCBI's exact stream buffer thresholds on a
-/// closed stdout pipe: `cout` / `-logfile -` builds all 14 files at 58 lines (4060 <= 4096 bytes)
-/// and stops with 0 files at 59 lines (4130 > 4096 bytes); `-logfile /dev/stdout` (`OfStream`,
-/// 8191-byte put area) builds all 14 files at 117 lines (8190 < 8191) and stops with 0 files at
-/// 118 lines (8260 >= 8191).
+/// closed stdout pipe (`ncbi_kept_on_a_pipe` of the pipe's `st_blksize`): the lines that the
+/// buffer keeps build all 14 files, one line more stops with 0 files. Linux (4,096-byte pipe
+/// blocks): `cout` / `-logfile -` at 58 lines (4060 <= 4096 bytes) and 59 (4130 > 4096);
+/// `-logfile /dev/stdout` at 117 lines (8190 < 8191) and 118 (8260 >= 8191). macOS (16,384-byte
+/// pipe blocks): all three at 234 lines (16380 <= 16384) and 235 (16450 > 16384).
 #[test]
 fn delta_exclusion_overflow_matches_ncbi_buffer_boundaries() {
     let dir = unique_dir("losat_mp_pipe_delta_overflow");
     copy_profiles(dir.path(), &["d_obsr49.smp", "c2.smp"]);
 
+    let (cout_kept, file_kept) = ncbi_kept_on_a_pipe(pipe_blksize());
+    let (cout_lines, file_lines) = (cout_kept / 70, file_kept / 70);
     let cases: &[(&str, &[&str], usize, usize)] = &[
-        ("def_58", &[], 58, 14),
-        ("def_59", &[], 59, 0),
-        ("dash_58", &["-logfile", "-"], 58, 14),
-        ("dash_59", &["-logfile", "-"], 59, 0),
-        ("dev_117", &["-logfile", "/dev/stdout"], 117, 14),
-        ("dev_118", &["-logfile", "/dev/stdout"], 118, 0),
+        ("def_kept", &[], cout_lines, 14),
+        ("def_over", &[], cout_lines + 1, 0),
+        ("dash_kept", &["-logfile", "-"], cout_lines, 14),
+        ("dash_over", &["-logfile", "-"], cout_lines + 1, 0),
+        ("dev_kept", &["-logfile", "/dev/stdout"], file_lines, 14),
+        ("dev_over", &["-logfile", "/dev/stdout"], file_lines + 1, 0),
     ];
     for &(label, extra, excluded_count, want_files) in cases {
         let list_name = format!("list_{label}.pn");
@@ -371,14 +400,18 @@ fn delta_exclusion_overflow_matches_ncbi_buffer_boundaries() {
         ];
         args.extend_from_slice(extra);
         let out = run_makeprofiledb(dir.path(), &args, closed_pipe());
-        assert_eq!(out.status.code(), Some(0), "{label}");
+        assert_eq!(out.status.code(), Some(6), "{label}");
         assert!(
-            out.stderr.is_empty(),
+            out.stderr == FAILED_WRITE,
             "{label}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         let files = db_files(dir.path(), &format!("{label}."));
-        assert_eq!(files.len(), want_files, "{label}: {files:?}");
+        assert_eq!(
+            files.len(),
+            want_files,
+            "{label} ({excluded_count} lines): {files:?}"
+        );
     }
 }
 
@@ -423,8 +456,8 @@ fn delta_overwrite_plus_exclusion_stops_at_delete_line() {
         ],
         closed_pipe(),
     );
-    assert_eq!(out.status.code(), Some(0));
-    assert!(out.stderr.is_empty());
+    assert_eq!(out.status.code(), Some(6));
+    assert!(out.stderr == FAILED_WRITE);
     assert!(
         db_files(dir.path(), "db_ov.").is_empty(),
         "{:?}",
@@ -495,9 +528,9 @@ fn delta_writer_closed_pipe_does_not_flush_regular_logfile() {
         ],
         closed_pipe(),
     );
-    assert_eq!(pipe.status.code(), Some(0));
+    assert_eq!(pipe.status.code(), Some(6));
     assert!(
-        pipe.stderr.is_empty(),
+        pipe.stderr == FAILED_WRITE,
         "{}",
         String::from_utf8_lossy(&pipe.stderr)
     );
@@ -541,9 +574,9 @@ fn delta_buffered_exclusion_before_error_on_closed_stdout_pipe() {
         ],
         closed_pipe(),
     );
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(6));
     assert!(
-        out.stderr.is_empty(),
+        out.stderr == FAILED_WRITE,
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -556,11 +589,9 @@ fn run_makeprofiledb_combined(dir: &Path, words: &[&str]) -> (Option<i32>, Vec<u
     let both = fs::File::create(&both_path).unwrap();
     let both_err = both.try_clone().unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_losat"));
-    cmd.current_dir(dir)
-        .arg("makeprofiledb")
-        .args(words)
-        .env("HOME", dir)
-        .env("TZ", "UTC")
+    cmd.current_dir(dir).arg("makeprofiledb").args(words);
+    empty_home(&mut cmd, dir);
+    cmd.env("TZ", "UTC")
         .env("BLAST_USAGE_REPORT", "false")
         .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null")
         .env_remove("BLASTDB")
@@ -668,8 +699,8 @@ fn delta_cerr_tie_stops_at_ncbi_point_on_closed_stdout_pipe() {
         &["-dbtype", "delta", "-in", "in/l_D25.lst", "-out", "db"],
         closed_pipe(),
     );
-    assert_eq!(d25_out.status.code(), Some(0));
-    assert_eq!(d25_out.stderr, badchar);
+    assert_eq!(d25_out.status.code(), Some(6));
+    assert_eq!(d25_out.stderr, [&badchar[..], FAILED_WRITE].concat());
     assert!(
         db_files(d25_dir.path(), "db.").is_empty(),
         "{:?}",
@@ -695,9 +726,9 @@ fn delta_cerr_tie_stops_at_ncbi_point_on_closed_stdout_pipe() {
         ],
         closed_pipe(),
     );
-    assert_eq!(d31_out.status.code(), Some(0));
+    assert_eq!(d31_out.status.code(), Some(6));
     assert!(
-        d31_out.stderr.is_empty(),
+        d31_out.stderr == FAILED_WRITE,
         "{}",
         String::from_utf8_lossy(&d31_out.stderr)
     );
@@ -1122,6 +1153,31 @@ const STOPS: &[Stop] = &[
     },
 ];
 
+/// The files of `STOPS` that NCBI's macOS build leaves otherwise than its Linux build
+/// (`mac_file_buffer::ncbi_file_on_this_host`). Every other file of `STOPS` is the same on both:
+/// complete, written at each profile (the RPS files), holding fewer than 4,097 bytes (nothing
+/// written on either), or `d_tie_bighdr`'s header of 8,416 bytes (8,192 written on both).
+/// `r_n4_aux`: NCBI ends in `AddSequence` of `c2`, at the `ib=` line of `d2_n4_more2`, whose
+/// sequence it had not written, so the volume's header and sequence files had the 600 profiles of
+/// `c1` (their offsets at OID 600 in a complete build's `.pin`: 388,072 and 13,801 bytes) and
+/// `.aux` its 8 lines and the 2 lines of each of the 601 profiles before `c2` (9,670 bytes; NCBI's
+/// Linux build wrote 386,778, 8,211 and 8,198 of them). On a file of 4,096-byte blocks: 385,024,
+/// 12,288 and 8,192 bytes, the first of NCBI's files, those of its Linux build up to their sizes
+/// and past them for `.psq` its first NUL and `c1`'s 23 bytes (22 letters and a NUL) each time.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:957-964,1436,1478-1479
+const MAC_FILES: &[MacFile] = &[
+    (
+        "r_n4_aux",
+        "db.00.phr",
+        388_072,
+        4096,
+        0x6859_c4f8_19a3_6fe7,
+    ),
+    ("r_n4_aux", "db.00.psq", 13_801, 4096, 0xe8fa_66f8_8625_4a11),
+    ("r_n4_aux", "db.aux", 9670, 4096, 0x8cbc_0940_d81e_2e41),
+];
+
 /// Each run that ends at a closed standard output leaves the files NCBI's process ended by
 /// SIGPIPE leaves, byte for byte: the RPS files hold the rows of the profiles added and every
 /// offset but the last one's, `.aux` and the volume's files what their buffers wrote, the
@@ -1157,8 +1213,8 @@ fn a_closed_pipe_leaves_ncbis_bytes_where_the_run_ends() {
         words.extend_from_slice(stop.words);
         let out = run_makeprofiledb(dir.path(), &words, closed_pipe());
         let case = format!("{} {:?}", stop.name, stop.words);
-        assert_eq!(out.status.code(), Some(0), "{case}");
-        let want_err: &[u8] = if stop.badchar { BADCHAR } else { b"" };
+        assert_eq!(out.status.code(), Some(6), "{case}");
+        let want_err = [if stop.badchar { BADCHAR } else { &b""[..] }, FAILED_WRITE].concat();
         assert_eq!(
             out.stderr,
             want_err,
@@ -1179,9 +1235,10 @@ fn a_closed_pipe_leaves_ncbis_bytes_where_the_run_ends() {
                 || name.ends_with(".ptf")
                 || (name.ends_with(".pin") && size > 0);
             if !by_name {
+                let path = dir.path().join(name);
                 assert_eq!(
                     (bytes.len() as u64, fnv1a64(&bytes)),
-                    (size, hash),
+                    ncbi_file_on_this_host(MAC_FILES, stop.name, name, &path, (size, hash)),
                     "{case}: {name}"
                 );
             }

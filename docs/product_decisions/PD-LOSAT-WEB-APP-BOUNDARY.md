@@ -1,5 +1,7 @@
 # Product Decision: LOSAT Web application boundary
 
+New entries go into `PD-LOSAT-WEB-APP-BOUNDARY.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-LOSAT-WEB-APP-BOUNDARY`
 - Version: 1.2
 - Date: 2026-09-29; amended 2026-11-04 and 2026-11-20

@@ -170,8 +170,14 @@ fn one_hit_walks<S: TbxScore>(
         }
         Pass::Resume(Again::Right(left, _)) => left,
         Pass::First => {
-            let (max_score, disp, again) =
-                extend_left_ungapped(sc, q_seq, qb, s_seq, q_left_off, s_left_off, score, x_drop);
+            debug_assert!(q_left_off <= q_seq.len() && s_left_off <= s_seq.len());
+            // SAFETY: the word's checked reads above give `q_off + word <= q_seq.len()` and
+            // `s_off + word <= s_seq.len()`; `q_left_off` is `q_off` or `q_off + i + 1` for an
+            // `i < word`, so `q_left_off <= q_off + word`, and `s_left_off - s_off` equals
+            // `q_left_off - q_off`.
+            let (max_score, disp, again) = unsafe {
+                extend_left_ungapped(sc, q_seq, qb, s_seq, q_left_off, s_left_off, score, x_drop)
+            };
             let left = WalkEnd {
                 max_score,
                 disp,
@@ -268,16 +274,25 @@ pub(crate) fn extend_hit_one_hit_outside<S: TbxScore>(
     let s_right_off = q_right_off as i32 + s_off - q_off as i32;
     // `extend_left_ungapped` walks from the letter before the offsets it is given.
     let (left_score, left_disp) = if s_left_off > 0 {
-        let (max_score, disp, _) = extend_left_ungapped(
-            sc,
-            q_seq,
-            qb,
-            chunk.chunk_onward(),
-            q_left_off,
-            s_left_off as usize,
-            score,
-            x_drop,
+        let onward = chunk.chunk_onward();
+        // Checked here, on this cold path: the word's checked reads above bound the offsets too.
+        assert!(
+            q_left_off <= q_seq.len() && s_left_off as usize <= onward.len(),
+            "left extension offset exceeds sequence slice"
         );
+        // SAFETY: checked just above.
+        let (max_score, disp, _) = unsafe {
+            extend_left_ungapped(
+                sc,
+                q_seq,
+                qb,
+                onward,
+                q_left_off,
+                s_left_off as usize,
+                score,
+                x_drop,
+            )
+        };
         (max_score, disp)
     } else {
         (score, 0)

@@ -2918,3 +2918,186 @@ fn psiblast_rounds_write_the_cli_s_pssm_and_the_archive_s_error() {
     let file = library_pssm(&rounds, &query, Target::Subject(&subject));
     assert_eq!(pssm(&streams), [("r.pssm".to_string(), file)], "-subject");
 }
+
+/// The result of `run` of the `-in_pssm` search `words` (query handle 0), whose words starting with
+/// `tests/` name files of `LOSAT/`, on the subject records of `subject` (`-subject`; subject handle
+/// 0 for `-db`), and the bytes emitted on each stream.
+fn pssm_run(
+    words: &[&str],
+    subject: Option<&[u8]>,
+) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
+    let dir = losat_dir();
+    let words: Vec<String> = words
+        .iter()
+        .map(|word| match word.starts_with("tests/") {
+            true => dir.join(word).to_string_lossy().into_owned(),
+            false => word.to_string(),
+        })
+        .collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let program = Program::parse(words[0]).unwrap();
+    let loaders = data_loaders(&words).unwrap();
+    let subject = subject.map_or(0, |bytes| {
+        crate::store::register(words[0], 1, loaders, false, bytes)
+            .unwrap()
+            .0
+    });
+    crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+    let result = crate::store::with_inputs(
+        program,
+        0,
+        subject,
+        &words,
+        Some(loaders),
+        |queries, end, subjects, ids| run_with_ids(&words, queries, end, subjects, ids),
+    );
+    if subject != 0 {
+        crate::store::release(subject).unwrap();
+    }
+    let mut streams = BTreeMap::new();
+    crate::emit::EMITTED.with(|emitted| {
+        for (stream, bytes) in emitted.borrow().iter() {
+            streams
+                .entry(*stream)
+                .or_insert_with(Vec::new)
+                .extend_from_slice(bytes);
+        }
+    });
+    (result.unwrap(), streams)
+}
+
+/// The report and the standard error of the library's run (`losat::api::run`) of the `-in_pssm`
+/// search of `program` with the PSSM file `pssm` (of `LOSAT/`) against `target`, in the format
+/// `outfmt` alone: the CLI's run of the argv with that `-outfmt` (a `-subject` named `s`).
+fn library_pssm_search(
+    program: losat::api::Program,
+    pssm: &std::path::Path,
+    target: Target,
+    outfmt: &str,
+) -> (Vec<u8>, Vec<u8>) {
+    use losat::api::{read_fasta, validate, Inputs, Role};
+    let search = validate(program, &[] as &[&str]).unwrap();
+    let subjects = match target {
+        Target::Subject(bytes) => read_fasta(program, Role::Subject, bytes).unwrap(),
+        Target::Database(_) => Vec::new(),
+    };
+    let inputs = match target {
+        Target::Subject(_) => Inputs::pssm(pssm, &subjects).named("q", "s"),
+        Target::Database(name) => Inputs::pssm_database(pssm, name),
+    };
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    losat::api::run(
+        &search,
+        inputs,
+        &mut [(outfmt, &mut report)],
+        &mut diagnostics,
+    )
+    .unwrap();
+    (report, diagnostics)
+}
+
+/// Asserts that the default run of the `-in_pssm` search `words` (`pssm_run`), whose archive LOSAT
+/// refuses for the argv, is the CLI's run of the argv, with its archive discarded and the error of
+/// the argv's own `-outfmt 11` on stream 3 (D-W1a-6), and returns that error. `library` gives the
+/// CLI's report and standard error of the argv for a format number (`library_pssm_search`).
+fn archive_refused_alone(
+    words: &[&str],
+    subject: Option<&[u8]>,
+    library: impl Fn(&str) -> (Vec<u8>, Vec<u8>),
+) -> String {
+    let (result, streams) = pssm_run(words, subject);
+    result.unwrap();
+    let own_11 = [words, &["-outfmt", "11"][..]].concat();
+    let (result, cli) = pssm_run(&own_11, subject);
+    let error = result.unwrap_err();
+    assert!(
+        !cli.contains_key(&4) && !cli.contains_key(&STREAM_ARCHIVE),
+        "{own_11:?}"
+    );
+    assert!(
+        !streams.contains_key(&STREAM_ARCHIVE),
+        "{words:?}: stream 13"
+    );
+    assert_eq!(
+        signals(&streams),
+        [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)],
+        "{words:?}"
+    );
+    for format in ["0", "6", "7"] {
+        let (report, _) = library(format);
+        assert!(!report.is_empty(), "{words:?}: outfmt {format}");
+        let stream: u32 = format.parse().unwrap();
+        assert!(
+            streams.get(&stream) == Some(&report),
+            "{words:?}: stream {format}\n{}",
+            text(streams.get(&stream).map_or(&[][..], Vec::as_slice))
+        );
+    }
+    let (_, stderr) = library("0");
+    assert_eq!(
+        text(&streams[&STREAM_DIAGNOSTICS]),
+        format!("{}Error: {error}\n", text(&stderr)),
+        "{words:?}: stream 3"
+    );
+    error
+}
+
+// Line WUX's WUX-3 W1a-6 (D-W1a-6): an archive that LOSAT refuses for the argv before the search
+// fails alone, as an archive whose report fails in its middle does (D-42-1): tblastn's `-in_pssm`
+// (`check_limits`, item PS15b of line PS: NCBI's tblastn crashes), whose default run is the CLI's
+// run of the argv (outfmt 0, 6 and 7; status 0), with the archive discarded and its error on
+// stream 3; the argv's own `-outfmt 11` still fails with the refusal, as the CLI does (v-abi
+// psiblast.test.ts, browser psiblast-ui.spec.ts: the run failed as a whole).
+#[test]
+fn tblastn_in_pssm_runs_without_its_refused_archive() {
+    let pssm = "tests/fixtures/pssm/q1b_gi.asn";
+    let subject = read("tests/fasta/psiblast/q1b_gi_nt.fna");
+    let words = ["tblastn", "-in_pssm", pssm, "-subject", "s"];
+    let path = losat_dir().join(pssm);
+    let error = archive_refused_alone(&words, Some(&subject), |outfmt| {
+        library_pssm_search(
+            losat::api::Program::Tblastn,
+            &path,
+            Target::Subject(&subject),
+            outfmt,
+        )
+    });
+    assert!(
+        error.contains("output format 11 with -in_pssm is not supported by LOSAT's TBLASTN"),
+        "{error}"
+    );
+}
+
+// psiblast's `-in_pssm` with `-db` and a PSSM of frequency ratios only without its rpsdbparams
+// (`check_in_pssm_options`; rows `db.ps15b.rej.ratio.noparams.*`: NCBI's archive stops at the
+// matrix name): the default run is the CLI's run of the argv, without its archive (D-W1a-6).
+#[test]
+fn psiblast_in_pssm_runs_without_its_refused_archive() {
+    use std::io::Read as _;
+    let folder = std::env::temp_dir().join(format!("wux3-w1a6-pssm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let pssm = folder.join("ratio_noparams.asn");
+    let mut bytes = Vec::new();
+    flate2::read::GzDecoder::new(&read("tests/fixtures/pssm/ps5_ratio30_noparams.asn.gz")[..])
+        .read_to_end(&mut bytes)
+        .unwrap();
+    std::fs::write(&pssm, bytes).unwrap();
+    let database = "tests/db_search/paja";
+    let pssm_word = pssm.to_str().unwrap();
+    let words = ["psiblast", "-in_pssm", pssm_word, "-db", database];
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let error = archive_refused_alone(&words, None, |outfmt| {
+        library_pssm_search(
+            losat::api::Program::Psiblast,
+            &pssm,
+            Target::Database(&absolute),
+            outfmt,
+        )
+    });
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(
+        error.contains("rpsdbparams in the archive of -outfmt 11"),
+        "{error}"
+    );
+}

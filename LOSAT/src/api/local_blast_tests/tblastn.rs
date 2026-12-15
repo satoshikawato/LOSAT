@@ -15,7 +15,8 @@ use super::support::{
 };
 use crate::algorithm::tblastn::TblastnArgs;
 use crate::api::local_blast::{
-    run_local_database_tblastn, run_local_tblastn, FormatOutput, OutputSink, ReportOutputs,
+    run_local_database_tblastn, run_local_tblastn, FormatOutput, FormatRefusal, OutputSink,
+    ReportOutputs,
 };
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -581,4 +582,87 @@ fn hit_records_keep_the_query_masks_in_lower_case() {
         ),
         "{report}"
     );
+}
+
+// PSI-TBLASTN's refusal of the archive (`tblastn::in_pssm::check_limits`, item PS15b of line PS)
+// is a refusal of that format's report: it fails the call where the archive's refusal does (the
+// command line's one format, the library's reports), and the archive alone where it fails alone
+// (LOSAT Web's archive of a run whose argv does not ask for it, line WUX W1a-6), with the other
+// formats written as their run without it writes them and no error archive.
+#[test]
+fn pssm_archive_refusal_fails_the_archive_alone() {
+    let pssm = repository("LOSAT/tests/fixtures/pssm/q1b_gi.asn");
+    let subjects = subjects(&repository("LOSAT/tests/fasta/psiblast/q1b_gi_nt.fna"));
+    let args = || {
+        let argv = [
+            "losat",
+            "tblastn",
+            "-in_pssm",
+            pssm.to_str().expect("UTF-8 path"),
+            "-subject",
+            "q1b_gi_nt.fna",
+        ];
+        match try_parse_from(argv).expect("tblastn argv").command {
+            Commands::Tblastn(args) => args,
+            _ => unreachable!("tblastn subcommand"),
+        }
+    };
+    let search = |outputs: &mut ReportOutputs<'_>| {
+        run_local_tblastn(
+            args(),
+            &[],
+            &crate::api::QueryEnd::Input,
+            &subjects,
+            outputs,
+        )
+    };
+    let without = run_formats(&["6"], false, search);
+    assert!(!without.outputs[0].is_empty());
+    let refusal = "output format 11 with -in_pssm is not supported by LOSAT's TBLASTN";
+    for alone in [true, false] {
+        let (mut six, mut archive, mut diagnostics) = (Vec::new(), Vec::new(), Vec::new());
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: vec![
+                FormatOutput {
+                    outfmt: b"6",
+                    sink: OutputSink::Writer(&mut six),
+                    refusal: FormatRefusal::FailsCall,
+                },
+                FormatOutput {
+                    outfmt: b"11",
+                    sink: OutputSink::Writer(&mut archive),
+                    refusal: if alone {
+                        FormatRefusal::FailsAlone
+                    } else {
+                        FormatRefusal::FailsCall
+                    },
+                },
+            ],
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        };
+        let result = search(&mut outputs);
+        if alone {
+            result.expect("the archive fails alone");
+            let error = outputs.formats[1]
+                .refusal
+                .take_refused()
+                .expect("the archive refused");
+            assert!(format!("{error:#}").contains(refusal), "{error:#}");
+            assert!(outputs.formats[0].refusal.take_refused().is_none());
+            drop(outputs);
+            assert_eq!(six, without.outputs[0]);
+            assert_eq!(diagnostics, without.diagnostics);
+            assert!(archive.is_empty(), "{} archive bytes", archive.len());
+        } else {
+            let error = result.expect_err("the archive fails the call");
+            assert!(format!("{error:#}").contains(refusal), "{error:#}");
+            drop(outputs);
+            assert!(six.is_empty() && archive.is_empty());
+        }
+    }
 }

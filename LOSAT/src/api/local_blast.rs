@@ -670,7 +670,7 @@ impl FormatOutput<'_> {
     }
 
     /// Whether this output is the BLAST archive (outfmt 11).
-    fn is_archive(&self) -> bool {
+    pub(crate) fn is_archive(&self) -> bool {
         self.report_format() == Some(crate::blastinput::app::ReportFormat::ArchiveFormat)
     }
 }
@@ -1214,9 +1214,13 @@ impl<'a> ReportOutputs<'a> {
             Ok(()) if no_query => None,
             Ok(()) => handle.has_messages().then(Vec::new),
         };
+        // An archive that failed alone (`FormatRefusal::refused`) gets no error archive: the
+        // call writes no more of it.
         if let (Some(lines), Some(format)) = (
             lines,
-            self.formats.iter_mut().find(|format| format.is_archive()),
+            self.formats
+                .iter_mut()
+                .find(|format| format.is_archive() && !format.refusal.refused()),
         ) {
             // `PrintErrorArchive` opens `-out` before the archive's encoding is read
             // (`ARCHIVE_FORMAT`, which can write nothing), and ignores a file it cannot open: the

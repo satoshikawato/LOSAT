@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { CUSTOM_OUTPUT, type ProgramId } from 'losat/domain';
 import type { RunView } from '../../src/application/coordinator';
 import { downloadFormats, formatChoices } from '../../src/application/format-choices';
+import { archiveOf, keptOutputOf } from '../../src/application/run-kept';
 import { customOutfmt, type ProgramOutfmts } from '../../src/domain/output-format';
 import DESCRIBE from '../../src/infra/fake/describe.json';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
@@ -87,8 +88,17 @@ describe('formatChoices', () => {
     expect(choicesOf(view({ outfmt: '11' }))[0]).toMatchObject({ key: 'own', value: '11' });
   });
 
+  // A default run (no own -outfmt 11) keeps its archive as stream 13 since WUX-3 W1, so its lost archive is told for it: the
+  // Outputs and "Download All" list every format, and those not kept (`keptOutputOf`: all but 0, 6 and 7) cannot be had
+  // (ResultsPanel disables them and says why once, `archiveLostParts`; OutputsView says why for the one chosen).
   it('offers the formats of a run whose archive is lost too (they say why they cannot be made)', () => {
-    expect(keys(choicesOf(view({ archiveLost: { reason: 'storage-full' } })))).toEqual(keys(choicesOf(view())));
+    for (const loss of [{ reason: 'storage-full' }, { reason: 'failed', error: 'diagnostics' }] as const) {
+      const lost = view({ archiveLost: loss });
+      expect(archiveOf(lost)).toEqual({ lost: loss });
+      expect(keys(choicesOf(lost))).toEqual(keys(choicesOf(view())));
+      expect(keys(downloadsOf(lost))).toEqual(ALL);
+      expect(downloadsOf(lost).filter((choice) => keptOutputOf(lost, choice.value) !== undefined).map((choice) => choice.key)).toEqual(['0', '6', '7']);
+    }
   });
 
   it("offers the outputs that a run kept while its program's describe is not read (nothing to make them by)", () => {

@@ -253,7 +253,7 @@ export interface MadeOutput {
   readonly command: readonly (readonly string[])[];
   /** The size of blast_formatter's standard output: the output, unless it went to files (`files`). */
   readonly stdoutSize: number;
-  /** The files that blast_formatter wrote (`-out results` of 13 and 14), in the order it wrote them. */
+  /** The files that blast_formatter wrote: for 13 and 14 (`-out results`), the one ZIP file of them that the engine gives, `results.zip`. */
   readonly files: readonly StoredToolFile[];
 }
 

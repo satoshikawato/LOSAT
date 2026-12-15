@@ -1808,6 +1808,87 @@ fn run_archive_of_a_first_batch_find_child() {
     }
 }
 
+/// Line RG-XT item X7-6c: one call that writes the `-subject` archive (outfmt 11) beside other
+/// formats checks a record found by a query's own id once for all of them
+/// (`FoundWriters::shows_shown`, which counts the archive as writing the find). Beside the
+/// pairwise report of BLASTP and BLASTN, which write such a find, and beside BLASTN's default
+/// tables, which read no letter of the found query (LOSAT Web's set of `-outfmt` 0, 6 and 7 with
+/// the run's `-outfmt 11`), each report is the command line's run of that format alone (rows
+/// `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.own_lcl.p2.f11`, `db.x76.blastn.own_lcl.p2.f0`,
+/// `db.x76.blastn.own_lcl.p2.f7`). Beside BLASTP's default table, which reads the found query's
+/// letters, the call keeps LOSAT's refusal of the reported record, as before the archive wrote
+/// such finds (a check for each format of a call is line RG-XT's item X7-2h).
+#[test]
+fn the_subject_archive_beside_other_formats_is_checked_once_for_the_call() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
+    for (program, query, subject, formats, written) in [
+        (
+            Program::Blastp,
+            "qpp_own_lcl_2.faa",
+            "kcp.fa",
+            &["0", "11"][..],
+            true,
+        ),
+        (
+            Program::Blastn,
+            "qnn_own_lcl_2.fna",
+            "kcn.fa",
+            &["0", "6", "7", "11"][..],
+            true,
+        ),
+        (
+            Program::Blastp,
+            "qpp_own_lcl_2.faa",
+            "kcp.fa",
+            &["6", "11"][..],
+            false,
+        ),
+    ] {
+        let case = Case {
+            program,
+            query: "",
+            subject: "",
+            options,
+            formats: &[],
+        };
+        let context = format!("{program} {formats:?}");
+        let (query_path, subject_path) = (fixture(query), fixture(subject));
+        let (query_bytes, subject_bytes) = (
+            std::fs::read(&query_path).unwrap(),
+            std::fs::read(&subject_path).unwrap(),
+        );
+        let search = validate(program, options).unwrap();
+        let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        let inputs = records
+            .inputs()
+            .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let outcome = run_collect(&search, inputs, formats);
+        if !written {
+            let error = outcome.map(|_| ()).unwrap_err();
+            let words = "a query and a subject record have the Seq-id lcl|kco1 under";
+            assert!(error.to_string().contains(words), "{context}: {error}");
+            continue;
+        }
+        let outcome = outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
+        assert_eq!(outcome.reports.len(), formats.len(), "{context}");
+        for (report, outfmt) in outcome.reports.iter().zip(formats) {
+            assert_eq!(report.outfmt, *outfmt, "{context}");
+            let (bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
+            assert!(
+                report.bytes == bytes,
+                "{context} -outfmt {outfmt}\n--- api\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&report.bytes),
+                String::from_utf8_lossy(&bytes)
+            );
+        }
+    }
+}
+
 /// The search of `program` with `options` on the FASTA bytes `query` and `subject`: its
 /// `-outfmt 6` report is the command line's, and each HSP's ids are the bytes of its row's first
 /// two columns (`Report::spans`) and those of `query_ids[q_idx]` and `subject_ids[s_idx]`. Returns

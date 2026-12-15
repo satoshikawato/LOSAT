@@ -724,6 +724,7 @@ fn found_writers_of(
                 17 => FoundWriter::Sam {
                     target_letters: false,
                 },
+                5 => FoundWriter::Xml,
                 _ => FoundWriter::Structured,
             })
             .collect(),

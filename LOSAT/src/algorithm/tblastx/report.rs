@@ -1749,7 +1749,8 @@ impl TblastxOutputFormat {
             Self::Tabular | Self::TabularWithComments => FoundWriter::Table(None),
             Self::CustomTabular(spec) => FoundWriter::Table(Some(spec)),
             Self::Seqalign(_) | Self::Archive => FoundWriter::Annots,
-            Self::Xml | Self::Xml2(_) => FoundWriter::Structured,
+            Self::Xml => FoundWriter::Xml,
+            Self::Xml2(_) => FoundWriter::Structured,
             // NCBI's BLASTN application writes SAM for a TBLASTX search strategy that it runs
             // (`tblastx::sam`; the TBLASTX application refuses outfmt 17,
             // `CFormattingArgs::ExtractAlgorithmOptions`). As in BLASTN's

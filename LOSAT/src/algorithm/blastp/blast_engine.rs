@@ -2433,9 +2433,8 @@ impl BlastpReport {
                     BlastpReport::Archive if args.phi.is_some() => FoundWriter::Pairwise,
                     BlastpReport::Archive if subject_set => FoundWriter::SubjectArchive,
                     BlastpReport::Seqalign(_) | BlastpReport::Archive => FoundWriter::Annots,
-                    BlastpReport::Text(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => {
-                        FoundWriter::Structured
-                    }
+                    BlastpReport::Xml => FoundWriter::Xml,
+                    BlastpReport::Text(_) | BlastpReport::Xml2(_) => FoundWriter::Structured,
                 })
                 .collect(),
             search_reads: if Self::psi_reads(args, round) {

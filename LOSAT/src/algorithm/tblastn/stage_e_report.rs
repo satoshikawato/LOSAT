@@ -288,6 +288,7 @@ pub(super) fn found_writers(
                 17 => FoundWriter::Sam {
                     target_letters: false,
                 },
+                5 => FoundWriter::Xml,
                 _ => FoundWriter::Structured,
             })
             .collect(),

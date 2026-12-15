@@ -518,6 +518,7 @@ fn run_inner(
         .map(|_| [super::report::FoundFormat::of(&options)]);
     let subject_records = subject_formats.as_ref().map(|formats| {
         SubjectRecords::new(&subjects, formats, options.program().refusal, args.show_gis)
+            .with_located(options.query_range.is_some())
     });
     if let Some(held) = reads_ahead {
         // A query that cannot be read a second time (a pipe, `<(...)`, `/dev/stdin` from a pipe,
@@ -816,14 +817,21 @@ fn run_inner(
     };
     let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(query_scopes_of));
     // The requests of the archives (outfmt 11), with every `-subject` record, made once for every
-    // batch.
-    let archive_requests = archive.as_ref().map(|_| {
-        archive::requests(match (&database, &pairwise_database) {
-            (Some(_), Some(_)) => None,
-            _ => Some(&subjects[..]),
-        })
-        .with_listing(records_parsed.archive_listing())
-    });
+    // batch at the first batch's archive, after the loop took that batch: with the first batch's
+    // found queries in their records' places (`SubjectRecords::found`, line RG-XT item X7-6c).
+    let archive_requests = std::cell::OnceCell::new();
+    let run_requests = || {
+        subject_records
+            .as_ref()
+            .map_or_else(Default::default, SubjectRecords::found)
+            .requests(
+                archive::requests(match (&database, &pairwise_database) {
+                    (Some(_), Some(_)) => None,
+                    _ => Some(&subjects[..]),
+                })
+                .with_listing(records_parsed.archive_listing()),
+            )
+    };
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-264
     // The search strategy's request of a reader batch (`-export_search_strategy`), which NCBI
     // writes once its query factory is made, before its search: the loop takes each batch here
@@ -925,11 +933,11 @@ fn run_inner(
             }
             _ => crate::algorithm::common::database::RpsBatchPosts::default(),
         };
-        if let (Some(handle), Some(archive_requests)) = (&archive, &archive_requests) {
+        if let Some(handle) = &archive {
             rps_posts.read.write(diagnostics, Some(handle))?;
             return ArchiveBatch {
                 handle,
-                archive_requests,
+                archive_requests: archive_requests.get_or_init(run_requests),
                 database: &database,
                 pairwise_database: &pairwise_database,
                 search_subjects,
@@ -2312,6 +2320,15 @@ pub(super) struct SubjectRecords<'a> {
     /// finds a record as a query with other contents (`IdScope::differs`).
     writers: std::cell::OnceCell<(crate::report::query_bioseq::FoundWriters<'static>, bool)>,
     program: &'static str,
+    /// The finds of the run's first batch whose found query's Bioseq the `-subject` archive writes
+    /// in the record's place (`SubjectFinds::archived`) and the input records that hold those
+    /// queries (by number ascending), kept where that batch's finds are resolved (line RG-XT item
+    /// X7-6c): every batch's archive lists them (`found`; NCBI probe P4 of the item), and a later
+    /// batch's resolve reads them, as the batch no longer holds them. Unset in a run without such
+    /// a find.
+    archived: std::cell::OnceCell<(Vec<(u32, usize)>, Vec<(usize, FastaRecord)>)>,
+    /// Whether the run's queries are cut to a `-query_loc` range (`with_located`).
+    located: bool,
 }
 
 impl<'a> SubjectRecords<'a> {
@@ -2330,7 +2347,29 @@ impl<'a> SubjectRecords<'a> {
             formats,
             writers: std::cell::OnceCell::new(),
             program,
+            archived: std::cell::OnceCell::new(),
+            located: false,
         }
+    }
+
+    /// The records of a run whose queries `-query_loc` cuts to a range where `located`: the
+    /// archive writes none of their finds (`resolve`).
+    pub(super) fn with_located(mut self, located: bool) -> Self {
+        self.located = located;
+        self
+    }
+
+    /// The found queries whose Bioseqs every batch's `-subject` archive writes in their records'
+    /// places (`RunRequests::with_found`): the first batch's, kept where its finds were resolved
+    /// (`resolve`); none in a run without such a find.
+    pub(super) fn found(&self) -> crate::report::archive::requests::FoundQueries<'_> {
+        use crate::report::archive::requests::{FoundQueries, FoundRecords};
+        self.archived
+            .get()
+            .map_or_else(FoundQueries::default, |(archived, records)| FoundQueries {
+                archived,
+                records: FoundRecords::Kept(records),
+            })
     }
 
     /// The run's reports of every format and whether together they show a find's Bioseq.
@@ -2346,7 +2385,9 @@ impl<'a> SubjectRecords<'a> {
     /// The finds of the records in the batch `queries` (the run's searched queries from
     /// `queries_before`; read as `ordered`, its input records from the run's `input_before`,
     /// `input::scope_records`), added to the scopes `scopes` and read into the ids `ids`
-    /// (`SubjectFinds::resolve`): LOSAT's refusal of a find, else the records found.
+    /// (`SubjectFinds::resolve`): LOSAT's refusal of a find, else the records found. The first
+    /// batch's finds that the archive writes keep their queries' records (`found`); in a run with a
+    /// `-query_loc` range such a find keeps LOSAT's refusal.
     pub(super) fn resolve(
         &self,
         ids: &crate::seqid::id_scope::IdScope,
@@ -2367,22 +2408,20 @@ impl<'a> SubjectRecords<'a> {
         });
         // The scope's numbers are the run's input records, those that `-query_loc` skips among
         // them (fix round F2 of #1991, item 11, as F1 numbered BLASTN's): the batch's from
-        // `input_before`. A record of an earlier batch, which the batch no longer holds, is none;
-        // a skipped record gives its Seq-ids, all that `SubjectFinds::resolve` reads of a record
-        // (its letters are not held).
+        // `input_before`. A record of an earlier batch, which the batch no longer holds, is the
+        // first batch's found query kept for the archive (`archived`), else none; a skipped record
+        // gives its Seq-ids, all that `SubjectFinds::resolve` reads of a record (its letters are
+        // not held).
+        let kept = self.archived.get().map(|(_, records)| &records[..]);
         let record = |item: usize| {
-            let &(believed, length, place) = ordered.get(item.checked_sub(input_before)?)?;
+            let Some(at) = item.checked_sub(input_before) else {
+                return query_record_ref(
+                    crate::report::archive::requests::FoundRecords::Kept(kept?).get(item)?,
+                );
+            };
+            let &(believed, length, place) = ordered.get(at)?;
             Some(match place {
-                super::input::ScopePlace::Kept(place) => {
-                    let record = queries.get(place)?;
-                    crate::report::query_bioseq::QueryRecordRef {
-                        believed: Some(record.believed()?),
-                        local_id: &record.internal_id,
-                        title: &record.title,
-                        length: record.sequence.len(),
-                        letters: &record.sequence,
-                    }
-                }
+                super::input::ScopePlace::Kept(place) => query_record_ref(queries.get(place)?)?,
                 super::input::ScopePlace::Skipped(skipped) => {
                     crate::report::query_bioseq::QueryRecordRef {
                         believed: Some(believed?),
@@ -2394,7 +2433,7 @@ impl<'a> SubjectRecords<'a> {
                 }
             })
         };
-        crate::blastinput::query_batch::SubjectFinds::resolve(
+        let (finds, refused) = match crate::blastinput::query_batch::SubjectFinds::resolve(
             ids,
             scopes.of_query(queries_before),
             scopes.read_items(),
@@ -2404,9 +2443,65 @@ impl<'a> SubjectRecords<'a> {
             &record,
             &self.writers().0,
             self.program,
-        )
-        .map_err(|refused| refused.error)
+        ) {
+            Ok(finds) => (finds, None),
+            Err(refused) => (refused.found, Some((refused.query, refused.error))),
+        };
+        // A find that the archive would write in a run with a `-query_loc` range (a record that
+        // the range skipped among them, whose letters the batch does not hold): refused, as
+        // before the archive wrote finds (lead decision P5 of line RG-XT item X7-6c: the located
+        // query's find is item qloc-ownid's), the earliest query's refusal as
+        // `SubjectFinds::resolve` orders them.
+        let located = finds
+            .archived()
+            .iter()
+            .filter(|_| self.located)
+            .filter_map(|&(subject, item)| Some((item, finds.named(subject)?)))
+            .min_by_key(|&(item, _)| item);
+        match (located, refused) {
+            (Some((item, named)), refused)
+                if refused
+                    .as_ref()
+                    .is_none_or(|&(query, _)| item < query.unwrap_or(0)) =>
+            {
+                return Err(crate::seqid::id_scope::subject_find_refusal(
+                    named,
+                    self.program,
+                ));
+            }
+            (_, Some((_, error))) => return Err(error),
+            _ => {}
+        }
+        if !finds.archived().is_empty() && self.archived.get().is_none() {
+            let mut records: Vec<(usize, FastaRecord)> = Vec::new();
+            for &(_, item) in finds.archived() {
+                let place = item
+                    .checked_sub(input_before)
+                    .and_then(|at| ordered.get(at)?.2.kept());
+                if let Some(record) = place.and_then(|at| queries.get(at)) {
+                    records.push((item, record.clone()));
+                }
+            }
+            records.sort_unstable_by_key(|&(item, _)| item);
+            records.dedup_by_key(|(item, _)| *item);
+            let _ = self.archived.set((finds.archived().to_vec(), records));
+        }
+        Ok(finds)
     }
+}
+
+/// A searched query record as `SubjectFinds::resolve` reads it: its Seq-ids (`None` for a record
+/// without them), local id, title and whole letters.
+fn query_record_ref(
+    record: &FastaRecord,
+) -> Option<crate::report::query_bioseq::QueryRecordRef<'_>> {
+    Some(crate::report::query_bioseq::QueryRecordRef {
+        believed: Some(record.believed()?),
+        local_id: &record.internal_id,
+        title: &record.title,
+        length: record.sequence.len(),
+        letters: &record.sequence,
+    })
 }
 
 /// The loop's resolve of each batch's finds of the `-subject` records (`SubjectRecords::resolve`,

@@ -180,6 +180,7 @@ fn search_records(
         .zip(program)
         .map(|(formats, program)| {
             super::native::SubjectRecords::new(&subjects, formats, program, args.show_gis)
+                .with_located(query_range.is_some())
         });
     let subject_finds = args.id_scope.as_deref().zip(subject_records.as_ref());
     let xml_scan = scan_xml_titles(
@@ -1131,14 +1132,20 @@ fn write_run(
                             subjects,
                         ),
                     };
+                // The `-subject` records that the scope finds as the call's first batch's queries
+                // hold those queries' Bioseqs (`SubjectRecords::found`, line RG-XT item X7-6c).
+                let found =
+                    subject_finds.map_or_else(Default::default, |(_, records)| records.found());
                 let archived = archive::write_blastx_archive(
                     &archive::ArchiveCall {
                         handle,
                         batch: archive::CallBatch {
                             options,
                             queries,
-                            requests: &archive::requests(subject_records)
-                                .with_listing(shown.archive_listing()),
+                            requests: &found.requests(
+                                archive::requests(subject_records)
+                                    .with_listing(shown.archive_listing()),
+                            ),
                             batches: results,
                         },
                         subjects: call_subjects,

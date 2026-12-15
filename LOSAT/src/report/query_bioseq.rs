@@ -1117,7 +1117,8 @@ impl FoundWriters<'_> {
     /// record's place (plumbing of X7-6c: `report::archive::RunRequests::with_found` of the
     /// program's archive). A pure function of the program, no option and no environment: step 1
     /// landed none, step 2 BLASTP's (blastp, psiblast, deltablast), step 3 BLASTN's and TBLASTX's,
-    /// and the last step deletes this function and its callers' gate (`finds_of`, `shows_shown`).
+    /// step 4a BLASTX's, and the last step deletes this function and its callers' gate
+    /// (`finds_of`, `shows_shown`).
     pub(crate) fn archive_writes_finds(program: crate::blastinput::app::Program) -> bool {
         #[cfg(test)]
         if ARCHIVE_GATE_IN_TESTS.with(std::cell::Cell::get) {
@@ -1127,6 +1128,7 @@ impl FoundWriters<'_> {
             crate::blastinput::app::Program::Blastp,
             crate::blastinput::app::Program::Blastn,
             crate::blastinput::app::Program::Tblastx,
+            crate::blastinput::app::Program::Blastx,
         ];
         LANDED.contains(&program)
     }

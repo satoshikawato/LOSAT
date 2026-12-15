@@ -3,6 +3,7 @@
 //! command line arms match NCBI BLAST+ 2.17.0: probes `log_warn`, `conf_ok`, `conf_bad`,
 //! `conf_missing` of line RG `E/SURVEY_E1.md`).
 
+use super::psiblast_xml2_tests::{database_run, losat_dir, read};
 use super::*;
 use crate::emit::{PLACE_NOWHERE, STREAM_ARCHIVE, STREAM_MESSAGES};
 use std::collections::BTreeMap;
@@ -2826,36 +2827,94 @@ fn the_archive_of_a_run_is_the_cli_s_outfmt_11_of_its_argv() {
     archive_is_the_cli_s(&one_round, &query, &subject);
 }
 
-// psiblast's rounds with `-subject` (line WUX's WUX-3 W1a, D-42-1): NCBI's archive of round 2, a
-// PSSM search, ends with its error (`ARCHIVE_ROUND_2_ERR` of `run::tests`), so the archive is
-// discarded and its error is the CLI's `-outfmt 11` error of the argv; the PSSM file of `-out_pssm`
-// is the one the CLI's run of the argv writes, whatever the archive does: the run's own search writes
-// it, as on dev (the archive's search writes no file of the run).
+/// The subjects of a psiblast run of the library (`library_pssm`): records, or the BLAST database
+/// of `-db`.
+enum Target<'a> {
+    Subject(&'a [u8]),
+    Database(&'a str),
+}
+
+/// The file of `-out_pssm` that the library's run of psiblast's `options` (outfmt 0, `-out_pssm`
+/// added) writes for `query` against `target`: the CLI's PSSM file of the argv, of a run without
+/// the archive (the adapter's runs before line WUX's WUX-3 W1a).
+fn library_pssm(options: &[&str], query: &[u8], target: Target) -> String {
+    use losat::api::{read_fasta, validate, Inputs, Program, Role};
+    let folder = std::env::temp_dir().join(format!("wux3-library-pssm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("r.pssm");
+    let argv = [options, &["-out_pssm", file.to_str().unwrap()][..]].concat();
+    let search = validate(Program::Psiblast, &argv).unwrap();
+    let queries = read_fasta(Program::Psiblast, Role::Query, query).unwrap();
+    let subjects = match target {
+        Target::Subject(bytes) => read_fasta(Program::Psiblast, Role::Subject, bytes).unwrap(),
+        Target::Database(_) => Vec::new(),
+    };
+    let inputs = match target {
+        Target::Subject(_) => Inputs::new(&queries, &subjects),
+        Target::Database(name) => Inputs::database(&queries, name),
+    };
+    let mut report = Vec::new();
+    losat::api::run(
+        &search,
+        inputs,
+        &mut [("0", &mut report)],
+        &mut std::io::sink(),
+    )
+    .unwrap();
+    let bytes = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(bytes.starts_with("PssmWithParameters ::= {"), "{bytes}");
+    bytes
+}
+
+// psiblast's rounds (line WUX's WUX-3 W1a, D-42-1): the run's own search writes the PSSM file of
+// `-out_pssm`, the one the CLI's run of the argv writes, whatever the archive does (the archive's
+// search writes no file of the run), as the adapter's runs without the archive did
+// (`library_pssm`). On `-db` (the database and query of rows `db.ps15b4.f.tk.it3.*`), NCBI's
+// archive of the rounds is written, the CLI's `-outfmt 11` of the argv (stream 13 == its stream 4),
+// and that run's PSSM file is the same. With `-subject`, NCBI's archive of round 2, a PSSM search,
+// ends with its error (`ARCHIVE_ROUND_2_ERR` of `run::tests`), so the archive is discarded and its
+// error is the CLI's `-outfmt 11` error of the argv; the CLI's run of `-outfmt 11` ends there with
+// the PSSM of the first round (NCBI's own end), so it is no reference of the run's PSSM file.
 #[test]
-#[ignore = "part 3c: -db reference"]
 fn psiblast_rounds_write_the_cli_s_pssm_and_the_archive_s_error() {
+    let rounds = ["-num_iterations", "3"];
+    let pssm = |streams: &BTreeMap<u32, Vec<u8>>| run_files(streams).unwrap_or_default();
+    let query = "tests/fasta/psiblast/tk.faa";
+    let database = "tests/db_search/paja";
+    let words = [
+        &["psiblast", "-db", database, "-query", "q"][..],
+        &rounds,
+        &["-out_pssm", "r.pssm"],
+    ]
+    .concat();
+    let (result, streams) = database_run(&words, query);
+    result.unwrap();
+    let own_11 = [&words[..], &["-outfmt", "11"]].concat();
+    let (result, cli) = database_run(&own_11, query);
+    result.unwrap();
+    assert_eq!(signals(&streams), []);
+    let archive = streams.get(&STREAM_ARCHIVE).cloned().unwrap_or_default();
+    assert!(archive.starts_with(b"Blast4-archive ::= {"));
+    assert!(cli.get(&4) == Some(&archive), "{}", text(&archive));
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let file = library_pssm(&rounds, &read(query), Target::Database(&absolute));
+    assert_eq!(pssm(&streams), [("r.pssm".to_string(), file)], "-db");
+    assert_eq!(pssm(&streams), pssm(&cli), "the PSSM file of -outfmt 11");
+
     let (query, subject) = (input("arch_bp_q.faa"), input("arch_bp_s.faa"));
     let words = [
-        "psiblast",
-        "-query",
-        "q",
-        "-subject",
-        "s",
-        "-num_iterations",
-        "3",
-        "-out_pssm",
-        "r.pssm",
-    ];
-    let ((streams, cli), result) = with_own_11(&words, &query, &subject);
+        &["psiblast", "-query", "q", "-subject", "s"][..],
+        &rounds,
+        &["-out_pssm", "r.pssm"],
+    ]
+    .concat();
+    let ((streams, _), result) = with_own_11(&words, &query, &subject);
     let error = result.unwrap_err();
     assert_eq!(signals(&streams), [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)]);
     let on_3 = text(&streams[&STREAM_DIAGNOSTICS]);
     assert!(on_3.ends_with(&error), "{on_3}\n{error}");
-    let pssm = |streams: &BTreeMap<u32, Vec<u8>>| run_files(streams).unwrap_or_default();
-    assert!(!pssm(&streams).is_empty());
-    assert_eq!(
-        pssm(&streams),
-        pssm(&cli),
-        "the PSSM file of the CLI's -outfmt 11"
-    );
+    let file = library_pssm(&rounds, &query, Target::Subject(&subject));
+    assert_eq!(pssm(&streams), [("r.pssm".to_string(), file)], "-subject");
 }

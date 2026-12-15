@@ -9,12 +9,12 @@ use super::*;
 use std::collections::BTreeMap;
 
 /// The repository's `LOSAT/` directory, where the paths of the rows start.
-fn losat_dir() -> std::path::PathBuf {
+pub(super) fn losat_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../LOSAT")
 }
 
 /// The file `path` of `LOSAT/`.
-fn read(path: &str) -> Vec<u8> {
+pub(super) fn read(path: &str) -> Vec<u8> {
     std::fs::read(losat_dir().join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
 }
 
@@ -65,7 +65,10 @@ fn subject_run(
 /// The result and streams of `run` of `words` (`-db`), whose paths starting with `tests/` name
 /// files of `LOSAT/` (the run's working directory, as the host's preopened `.` gives it), with the
 /// query file `query` of `LOSAT/` and no subject (line WQA D12a).
-fn database_run(words: &[&str], query: &str) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
+pub(super) fn database_run(
+    words: &[&str],
+    query: &str,
+) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
     let dir = losat_dir();
     let words: Vec<String> = words
         .iter()

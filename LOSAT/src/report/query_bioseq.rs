@@ -445,24 +445,11 @@ impl FoundShown {
         record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
     ) -> Result<Arc<FoundBioseq>, NotNoted> {
-        // A name-only text id (no accession) found by its own key goes through the same rule: its key
-        // holds no type and no release, which NCBI's exact handle (the same Seq-id choice and
-        // release) needs (review 1 A2 of line XT item X7-2b, B2; the exact rule itself is a later
-        // item, decision XT-115-5): `sp||NAMEY` is not noted for `gb||NAMEY` (where the refusal's
-        // lookup finds the pair, LOSAT keeps its refusal; since line RG-X item X7-1w it finds none,
-        // and row `db.x72.bp.name_only.f6.reject` writes NCBI's bytes).
-        let name_only = reported
-            .textseq()
-            .is_some_and(|text| text.accession.is_none() && text.name.is_some());
-        if (weak || name_only)
-            && !record(holder).is_some_and(|found| {
-                found
-                    .believed
-                    .iter()
-                    .flat_map(|believed| &believed.ids)
-                    .any(|id| crate::seqid::relation::weak_match_holds(reported, id))
-            })
-        {
+        if !holder_taken(
+            weak,
+            reported,
+            record(holder).and_then(|found| found.believed),
+        ) {
             return Err(NotNoted::NoHolder);
         }
         self.made
@@ -475,6 +462,34 @@ impl FoundShown {
             .clone()
             .ok_or(NotNoted::Refused)
     }
+}
+
+/// Whether NCBI's exact rule surely takes the query whose ids are `held` (`None`: LOSAT has no
+/// ids of it) for the reported Seq-align id `reported` found by the scope (`weak`: by a weak
+/// match): a find by the id itself is always taken, a weak find or a find by a name-only text id
+/// only where one of the query's ids passes `relation::weak_match_holds` (the weak keys are a
+/// superset of NCBI's weak match, checklist item 3). One rule for `FoundShown`'s holders and for
+/// `SubjectFinds::resolve`'s archive.
+pub(crate) fn holder_taken(
+    weak: bool,
+    reported: &crate::seqid::model::ParsedSeqId,
+    held: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+) -> bool {
+    // A name-only text id (no accession) found by its own key goes through the same rule: its key
+    // holds no type and no release, which NCBI's exact handle (the same Seq-id choice and
+    // release) needs (review 1 A2 of line XT item X7-2b, B2; the exact rule itself is a later
+    // item, decision XT-115-5): `sp||NAMEY` is not noted for `gb||NAMEY` (where the refusal's
+    // lookup finds the pair, LOSAT keeps its refusal; since line RG-X item X7-1w it finds none,
+    // and row `db.x72.bp.name_only.f6.reject` writes NCBI's bytes).
+    let name_only = reported
+        .textseq()
+        .is_some_and(|text| text.accession.is_none() && text.name.is_some());
+    !(weak || name_only)
+        || held.is_some_and(|held| {
+            held.ids
+                .iter()
+                .any(|id| crate::seqid::relation::weak_match_holds(reported, id))
+        })
 }
 
 /// The number of `FoundShown`'s holder of the first input record that a `-query_loc` range skips
@@ -802,8 +817,10 @@ pub(crate) enum FoundWriter<'s> {
     Annots,
     /// The archive (outfmt 11) of a `-subject` search, which writes every subject record's Bioseq,
     /// reported or not: NCBI writes there the found query's Bioseq in the subject's place (line
-    /// RG-XT item X7-6, probe p812), which LOSAT does not write, so such a find by the query's own
-    /// or weak id is refused (`query_batch::SubjectFinds::resolve`) and a display find is written.
+    /// RG-XT item X7-6, probe p812). A find by the query's own or weak id is written as that
+    /// query's Bioseq where the program's rule writes such finds (`FoundWriters::finds_of`, which
+    /// `query_batch::SubjectFinds::resolve` reads; `archive::RunRequests::with_found`, line RG-XT
+    /// item X7-6c); a display find changes nothing.
     SubjectArchive,
 }
 
@@ -945,7 +962,7 @@ impl FoundWriters<'_> {
                     spec.kind != crate::report::tabular::TabularKind::TaxReport
                         && found_fields(spec, self.program, num_ident).letters
                 }
-                // The `-subject` archive writes no find (`SubjectFinds::resolve` refuses it).
+                // The `-subject` archive reads no letter of a found query: it writes the Bioseq.
                 FoundWriter::SubjectArchive => false,
                 _ => false,
             })
@@ -1089,18 +1106,17 @@ impl FoundWriters<'_> {
 
     /// The writer's own arm of [`Self::shows_one`] where it does not write the found query's
     /// Bioseq ([`Self::writes_one`]): the tables that read no letter of it, the organism report,
-    /// the Seq-annots and, where [`Self::finds_of`] gives [`WrittenFinds::All`], the pairwise
-    /// report and the query-anchored formats.
+    /// the Seq-annots, the `-subject` archive and, where [`Self::finds_of`] gives
+    /// [`WrittenFinds::All`], the pairwise report and the query-anchored formats.
     fn shows_per_writer(&self, writer: &FoundWriter<'_>) -> bool {
         match *writer {
-            FoundWriter::Annots | FoundWriter::TaxReport => true,
+            // The `-subject` archive writes the finds `SubjectFinds::resolve` hands it (resolve
+            // refuses those that `finds_of` does not write; line RG-XT item X7-6c).
+            FoundWriter::Annots | FoundWriter::TaxReport | FoundWriter::SubjectArchive => true,
             FoundWriter::Table(spec) => tabular_shows(spec, self.program),
             FoundWriter::Pairwise | FoundWriter::Anchored => {
                 self.finds_of(writer) == WrittenFinds::All
             }
-            // The `-subject` archive writes no find (`SubjectFinds::resolve`): the one arm that
-            // line RG-XT item X7-6c changes together with `finds_of`.
-            FoundWriter::SubjectArchive => false,
             _ => false,
         }
     }
@@ -1115,7 +1131,8 @@ impl FoundWriters<'_> {
     /// reports (BLAST XML, XML2 and JSON) answer [`WrittenFinds::Refused`] here: they write the
     /// found query where the program's rows read it ([`Self::writes_one`], line RG item X7-2c),
     /// which [`Self::shows_one`] reads for them, each format of a call alone (line RG item
-    /// X7-2h).
+    /// X7-2h). The `-subject` archive (outfmt 11) writes the program's rule `finds` as the found
+    /// query's Bioseq in every program (`archive::RunRequests::with_found`, line RG-XT item X7-6c).
     pub(crate) fn finds_of(&self, writer: &FoundWriter<'_>) -> WrittenFinds {
         match writer {
             FoundWriter::Pairwise | FoundWriter::Anchored if pairwise_reads_found(self.program) => {
@@ -1124,8 +1141,7 @@ impl FoundWriters<'_> {
             FoundWriter::Pairwise
             | FoundWriter::Anchored
             | FoundWriter::Xml
-            | FoundWriter::Structured
-            | FoundWriter::SubjectArchive => WrittenFinds::Refused,
+            | FoundWriter::Structured => WrittenFinds::Refused,
             _ => self.finds,
         }
     }
@@ -1182,8 +1198,8 @@ impl FoundWriters<'_> {
     }
 
     /// The reports whose rows write the found query's Bioseq where the program's rows read it
-    /// (not `FoundWriter::SubjectArchive`, which writes no find, nor the pairwise report and the
-    /// query-anchored formats, whose own-id arm is [`Self::finds_of`]).
+    /// (not `FoundWriter::SubjectArchive`, which writes no generated-id find, nor the pairwise
+    /// report and the query-anchored formats, whose own-id arm is [`Self::finds_of`]).
     fn in_written_family(writer: &FoundWriter<'_>) -> bool {
         matches!(
             writer,

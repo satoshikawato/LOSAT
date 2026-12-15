@@ -1,6 +1,7 @@
 //! Whether two names are one file: the check that a `-logfile` file is not one of the run's
-//! input files ([`same_file_target`], [`LogTarget`]: `report::log_inputs`), and the canonical
-//! path of a directory ([`canonical_path`], `writedb::gi_mask`).
+//! input files ([`same_file_target`], [`LogTarget`]: `report::log_inputs`), the canonical
+//! path of a directory ([`canonical_path`], `writedb::gi_mask`), and the identity of a folder
+//! ([`folder_identity`], `seqdb::alias`: the files of makeprofiledb's removal).
 //!
 //! Unix compares the device and inode of existing files. Elsewhere (Windows, WASI) two names
 //! are the same file when they have the same canonical path ([`canonical_path`]:
@@ -45,6 +46,33 @@ pub(crate) fn canonical_path(path: &Path) -> Option<PathBuf> {
         Ok(canonical) => Some(canonical),
         Err(error) if error.kind() == ErrorKind::Unsupported => resolved_by_names(path),
         Err(_) => None,
+    }
+}
+
+/// What every name of one existing folder shares ([`folder_identity`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FolderIdentity(FolderKey);
+
+#[cfg(unix)]
+type FolderKey = (u64, u64);
+#[cfg(not(unix))]
+type FolderKey = PathBuf;
+
+/// The identity of the existing folder `folder`, through symbolic links: on Unix its device and
+/// inode numbers (`stat(2)`, which reads a relative name in a working directory of any length,
+/// also one that `realpath(3)` cannot read), elsewhere its canonical path ([`canonical_path`]);
+/// `None` where it cannot be read. A folder has one entry in its parent, so two names with the
+/// same identity name one folder.
+pub(crate) fn folder_identity(folder: &Path) -> Option<FolderIdentity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(folder).ok()?;
+        Some(FolderIdentity((meta.dev(), meta.ino())))
+    }
+    #[cfg(not(unix))]
+    {
+        canonical_path(folder).map(FolderIdentity)
     }
 }
 

@@ -3274,11 +3274,13 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
         finds: vec![1, 3],
         named: vec![local("s1"), local("s3")],
         queries: vec![0, 2],
+        archived: vec![(1, 0), (3, 2)],
     };
     assert_eq!(set.queries(), &[0, 2]);
+    assert_eq!(set.archived(), &[(1, 0), (3, 2)]);
     let one = set.of_one(3);
     assert_eq!(one.finds(), &[0]);
-    assert!(one.queries().is_empty());
+    assert!(one.queries().is_empty() && one.archived().is_empty());
     assert_eq!(one.named(0), Some(&local("s3")));
     assert_eq!(one.named(3), None);
     assert_eq!(set.of_one(1).named(0), Some(&local("s1")));

@@ -38,6 +38,8 @@ export const DATA_GATEWAY_METHODS = [
 ] as const satisfies readonly (keyof DataGateway)[];
 
 export const EXAMPLE_STORE_METHODS = ['readExample', 'saveExample', 'deleteExample'] as const satisfies readonly (keyof ExampleStore)[];
+/** The methods of the Example store that only read (saved-store.ts answers them before the session's check when they find nothing). */
+export const EXAMPLE_STORE_LOOKUPS = ['readExample'] as const satisfies readonly (typeof EXAMPLE_STORE_METHODS)[number][];
 
 export const COUNTS_STORE_METHODS = [
   'readCounts',
@@ -48,6 +50,8 @@ export const COUNTS_STORE_METHODS = [
   'closeCounts',
   'deleteCounts',
 ] as const satisfies readonly (keyof CountsStore)[];
+/** The methods of the counts store that only read (saved-store.ts answers them before the session's check when they find nothing). */
+export const COUNTS_STORE_LOOKUPS = ['readCounts', 'listCounts'] as const satisfies readonly (typeof COUNTS_STORE_METHODS)[number][];
 
 export const INFLATE_METHODS = ['inflateFile'] as const satisfies readonly (keyof WholeFileInflater)[];
 
@@ -96,7 +100,9 @@ void complete;
  * - `session`: the rest of the session's start: the storage that the runs, the tool runs, the session files and the
  *   storage status use (DataService.opened). It settles once, with the storage in OPFS or in memory.
  * - `examples`, `counts`: the saved Example sets (examples/ in OPFS) and the saved WindowMasker counts (windowmasker/),
- *   each opened after the session, or none where the session keeps its data in memory.
+ *   each opened once the session has reached the storage (its lock and tmp/), before the check of its own directory, or
+ *   none where the session keeps its data in memory (saved-store.ts: a look-up that finds a copy, and every change, still
+ *   wait for that check).
  *
  * Until line WUX's fix of 2026-12-06 every call waited for all of them: a pasted query, read from the File in memory,
  * stayed "Reading the records…" while the browser opened the site's storage (3-21 s in Firefox on a busy disk).

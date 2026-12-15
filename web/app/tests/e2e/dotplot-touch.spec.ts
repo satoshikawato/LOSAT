@@ -576,3 +576,23 @@ test('the dot plot numbers both axes of a view zoomed to under 100 letters, and 
     }
   }
 });
+
+// main.ts loads plots.css before styles.css, which wins their ties of equal specificity: the tool band keeps styles.css's
+// 8 px under it (.tool-band over .plot-tools) and the popup's heading the Hits view's (.hits-view h4 over .plot-popup h4),
+// also now that the Results tab's code loads after the page's first paint.
+test("the dot plot's tool band and its popup's heading keep the page's styles", async ({ page }) => {
+  await program(page, 'blastn');
+  await paste(page, 'query', `>q\n${LONG}\n`);
+  await paste(page, 'subject', `>s\n${LONG}\n`);
+  await runAndOpen(page);
+  await openDotPlot(page);
+  await expect(page.getByTestId('results-dotplot').locator('.plot-tools')).toHaveCSS('margin-bottom', '8px');
+  const canvas = page.getByTestId('dotplot-canvas');
+  const targets = JSON.parse((await canvas.getAttribute('data-targets'))!) as { x: number; y: number }[];
+  await canvas.click({ position: { x: targets[0]!.x, y: targets[0]!.y } });
+  const heading = page.getByTestId('dotplot-popup').locator('h4');
+  await expect(heading).toHaveCSS('margin-top', '10px');
+  const ratio = () => heading.evaluate((element) => parseFloat(getComputedStyle(element).fontSize) / parseFloat(getComputedStyle(element.parentElement!).fontSize));
+  // 0.95 em (styles.css), not plots.css's 1 em; Firefox rounds the size a little.
+  await expect.poll(ratio).toBeCloseTo(0.95, 2);
+});

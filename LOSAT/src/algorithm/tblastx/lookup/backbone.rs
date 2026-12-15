@@ -7,8 +7,8 @@ use super::super::translation::QueryFrame;
 #[cfg(test)]
 use super::encode_kmer_3;
 use super::{
-    compute_backbone_size, compute_mask, ilog2, pv_set, QueryContext, TableWords,
-    LOOKUP_ALPHABET_SIZE, LOOKUP_WORD_LENGTH, PV_ARRAY_BTS,
+    compute_backbone_size, compute_mask, ilog2, pv_set, x_pv_ncbi_words, x_pv_words, QueryContext,
+    TableWords, LOOKUP_ALPHABET_SIZE, LOOKUP_WORD_LENGTH, PV_ARRAY_BTS,
 };
 use crate::config::ScoringMatrix;
 use crate::stats::karlin_calc::{
@@ -729,6 +729,15 @@ pub struct BlastAaLookupTable<C: XCell = BackboneCell> {
 }
 
 impl<C: XCell> BlastAaLookupTable<C> {
+    // No NCBI counterpart: NCBI's presence vector has these entries only.
+    /// The presence-vector entries of the backbone's cells (`x_pv_ncbi_words` of its length), for
+    /// the readers of the whole vector on a table whose backbone is not compacted: every set bit
+    /// lies in them, and the entries `x_pv_words` adds past them stay clear.
+    #[inline]
+    pub(crate) fn x_backbone_pv(&self) -> &[u32] {
+        &self.pv[..x_pv_ncbi_words(self.backbone.len()).min(self.pv.len())]
+    }
+
     #[inline]
     pub fn get_context_idx(&self, concat_off: i32) -> usize {
         let bases = &self.frame_bases;
@@ -2478,9 +2487,9 @@ fn build_lookup_from_prepared(
 
     // Phase 2: Finalize
     let mut backbone: Vec<BackboneCell> = vec![BackboneCell::default(); backbone_size];
-    // NCBI allocates pv as: (backbone_size >> PV_ARRAY_BTS) + 1.
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:327-329
-    let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:327-329 (NCBI's
+    // entries, and those of the masked words past them: `x_pv_words`)
+    let pv_size = x_pv_words(backbone_size, mask);
     let mut pv: Vec<u32> = vec![0u32; pv_size];
 
     // Pre-finalize diagnostics: analyze high-frequency k-mers (guarded)
@@ -2577,13 +2586,15 @@ fn build_lookup_from_prepared(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:337-360
+    // The bits go through NCBI's entries (`x_pv_ncbi_words`).
+    let bits = &mut pv[..x_pv_ncbi_words(backbone_size)];
     for idx in 0..backbone_size {
         let Some(chain) = thin_backbone[idx].as_deref() else {
             continue;
         };
         let entries = lookup_chain_entries(chain);
         let count = entries.len();
-        pv_set(&mut pv, idx);
+        pv_set(bits, idx);
         backbone[idx].num_used = count as i32;
 
         if count <= AA_HITS_PER_CELL {

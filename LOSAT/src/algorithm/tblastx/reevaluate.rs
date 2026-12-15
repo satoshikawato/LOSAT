@@ -88,11 +88,14 @@ unsafe fn gather_scores8_reevaluate_avx2(
     let q8 = _mm_loadl_epi64(q_ptr as *const __m128i);
     let s8 = _mm_loadl_epi64(s_ptr as *const __m128i);
 
-    // Expand to 8x u32 lanes.
-    let q32 = _mm256_cvtepu8_epi32(q8);
-    let s32 = _mm256_cvtepu8_epi32(s8);
+    // Expand to 8x u32 lanes and clamp bytes >= 32 to 31 (whose table row/col equals
+    // `blosum62_score(31, ..)`, matching `blosum62_score` on all bytes >= BLASTAA_SIZE) so
+    // `_mm256_i32gather_epi32` never indexes past the 32x32 table.
+    let cap31 = _mm256_set1_epi32(31);
+    let q32 = _mm256_min_epu32(_mm256_cvtepu8_epi32(q8), cap31);
+    let s32 = _mm256_min_epu32(_mm256_cvtepu8_epi32(s8), cap31);
 
-    // Index into 32x32 score table: (q<<5)|s.
+    // Index into 32x32 score table: (q<<5)|s, bounded to 0..1024.
     let idx = _mm256_or_si256(_mm256_slli_epi32(q32, 5), s32);
 
     // Gather 8 i32 scores.
@@ -101,6 +104,42 @@ unsafe fn gather_scores8_reevaluate_avx2(
     let mut out = [0i32; 8];
     _mm256_storeu_si256(out.as_mut_ptr() as *mut __m256i, v);
     out
+}
+
+/// Gather 16 BLOSUM62 scores using AVX2: `gather_scores8_reevaluate_avx2` at the pointers and
+/// 8 letters on, with one clamp per 16 bytes of each sequence instead of one per 8.
+///
+/// The index `(q<<5)|s` of each clamped pair is `s + 32 * q`: one `_mm_maddubs_epi16` of the
+/// interleaved bytes `(s, q)` with the bytes `(1, 32)` (at most 1023, so no saturation) in place
+/// of the shift and `or`, which keeps the instructions per 16 letters at those before the clamp.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn gather_scores16_reevaluate_avx2(
+    q_ptr: *const u8,
+    s_ptr: *const u8,
+    table: *const i32,
+) -> ([i32; 8], [i32; 8]) {
+    use std::arch::x86_64::*;
+
+    // Load 16 bytes from each sequence and clamp bytes >= 32 to 31, as
+    // `gather_scores8_reevaluate_avx2` does, so the gathers never index past the 32x32 table.
+    let cap31 = _mm_set1_epi8(31);
+    let q16 = _mm_min_epu8(_mm_loadu_si128(q_ptr as *const __m128i), cap31);
+    let s16 = _mm_min_epu8(_mm_loadu_si128(s_ptr as *const __m128i), cap31);
+
+    // Per 16-bit lane the bytes (1, 32): `s * 1 + q * 32` of each pair `(s, q)`.
+    let weights = _mm_set1_epi16(0x2001);
+    let idx0 = _mm256_cvtepu16_epi32(_mm_maddubs_epi16(_mm_unpacklo_epi8(s16, q16), weights));
+    let idx1 = _mm256_cvtepu16_epi32(_mm_maddubs_epi16(_mm_unpackhi_epi8(s16, q16), weights));
+
+    let v0 = _mm256_i32gather_epi32(table, idx0, 4);
+    let v1 = _mm256_i32gather_epi32(table, idx1, 4);
+
+    let mut out0 = [0i32; 8];
+    let mut out1 = [0i32; 8];
+    _mm256_storeu_si256(out0.as_mut_ptr() as *mut __m256i, v0);
+    _mm256_storeu_si256(out1.as_mut_ptr() as *mut __m256i, v1);
+    (out0, out1)
 }
 
 // ---------------------------------------------------------------------------
@@ -149,6 +188,9 @@ pub(crate) fn reevaluate_ungapped_hit_ncbi_translated(
     #[cfg(target_arch = "x86_64")]
     {
         if hsp_len >= 16 && is_x86_feature_detected!("avx2") {
+            // SAFETY: `is_x86_feature_detected!("avx2")` confirmed AVX2 support at runtime,
+            // and the non-wrapping check above guarantees `q_off_raw + hsp_len <= query_raw.len()`
+            // and `s_off_raw + hsp_len <= subject_raw.len()`.
             unsafe {
                 return reevaluate_ungapped_hit_ncbi_translated_avx2(
                     query_raw,
@@ -173,6 +215,8 @@ pub(crate) fn reevaluate_ungapped_hit_ncbi_translated(
             // the exact scalar NCBI state machine (blast_hits.c:692-725)
             // available for native-vs-Wasm parity isolation while leaving
             // production SIMD builds unchanged.
+            // SAFETY: compiled with `target_feature = "simd128"`, and `q_off_raw + hsp_len`
+            // and `s_off_raw + hsp_len` were checked against `query_raw.len()` and `subject_raw.len()`.
             unsafe {
                 return reevaluate_ungapped_hit_ncbi_translated_wasm_simd128(
                     query_raw,
@@ -262,11 +306,17 @@ fn reevaluate_ungapped_hit_ncbi_translated_scalar<S: TbxScore>(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:692-705
     //
-    // Safety: bounds were checked above, so q_ptr/s_ptr are valid for hsp_len bytes.
+    // The callers keep `q_off_raw + hsp_len <= query_raw.len()` and
+    // `s_off_raw + hsp_len <= subject_raw.len()`: `reevaluate_ungapped_hit_ncbi_translated` and
+    // `..._with` return `None` before this call otherwise (a check that cannot wrap).
+    // SAFETY: `q_off_raw <= query_raw.len()` by the callers' bound.
     let q_ptr = unsafe { query_raw.as_ptr().add(q_off_raw) };
+    // SAFETY: `s_off_raw <= subject_raw.len()` by the callers' bound.
     let s_ptr = unsafe { subject_raw.as_ptr().add(s_off_raw) };
     for idx in 0..hsp_len {
+        // SAFETY: `idx < hsp_len` and `q_off_raw + hsp_len <= query_raw.len()`.
         let q = unsafe { *q_ptr.add(idx) };
+        // SAFETY: `idx < hsp_len` and `s_off_raw + hsp_len <= subject_raw.len()`.
         let s = unsafe { *s_ptr.add(idx) };
         // Look up the substitution score for the current query residue (masked to a byte) and subject residue.
         sum += sc.score(q, s);
@@ -355,9 +405,12 @@ unsafe fn reevaluate_ungapped_hit_ncbi_translated_wasm_simd128(
 
     macro_rules! step_lane {
         ($lane:expr, $qv:ident, $sv:ident, $pos:ident) => {{
-            let q = i8x16_extract_lane::<$lane>($qv) as u8;
-            let s = i8x16_extract_lane::<$lane>($sv) as u8;
-            sum += table[(q as usize) * 32 + (s as usize)];
+            // The clamp is the `u8x16_min(.., 31)` of the loads below; on its lanes `& 31`
+            // changes no value and only lets the compiler drop the bounds check of `table`.
+            // `& 31` alone would be wrong: it maps code 32 to 0, the gap row.
+            let q = ((i8x16_extract_lane::<$lane>($qv) as u8) & 31) as usize;
+            let s = ((i8x16_extract_lane::<$lane>($sv) as u8) & 31) as usize;
+            sum += table[q * 32 + s];
 
             if sum < 0 {
                 sum = 0;
@@ -377,13 +430,14 @@ unsafe fn reevaluate_ungapped_hit_ncbi_translated_wasm_simd128(
     }
 
     let mut idx = 0usize;
+    let cap31 = u8x16_splat(31);
     #[expect(
         unused_assignments,
         reason = "the lane macro steps pos after every lane, the last one too; the next block starts again from its own offset"
     )]
     while idx + 16 <= hsp_len {
-        let qv = v128_load(q_ptr.add(idx) as *const v128);
-        let sv = v128_load(s_ptr.add(idx) as *const v128);
+        let qv = u8x16_min(v128_load(q_ptr.add(idx) as *const v128), cap31);
+        let sv = u8x16_min(v128_load(s_ptr.add(idx) as *const v128), cap31);
         let mut pos = idx;
         step_lane!(0, qv, sv, pos);
         step_lane!(1, qv, sv, pos);
@@ -405,9 +459,9 @@ unsafe fn reevaluate_ungapped_hit_ncbi_translated_wasm_simd128(
     }
 
     while idx < hsp_len {
-        let q = *q_ptr.add(idx);
-        let s = *s_ptr.add(idx);
-        sum += table[(q as usize) * 32 + (s as usize)];
+        let q = (*q_ptr.add(idx)).min(31) as usize;
+        let s = (*s_ptr.add(idx)).min(31) as usize;
+        sum += table[q * 32 + s];
         if sum < 0 {
             sum = 0;
             current_start = idx + 1;
@@ -468,8 +522,7 @@ unsafe fn reevaluate_ungapped_hit_ncbi_translated_avx2(
         let q_ptr = query_raw.as_ptr().add(q_off_raw + idx);
         let s_ptr = subject_raw.as_ptr().add(s_off_raw + idx);
 
-        let scores0 = gather_scores8_reevaluate_avx2(q_ptr, s_ptr, table);
-        let scores1 = gather_scores8_reevaluate_avx2(q_ptr.add(8), s_ptr.add(8), table);
+        let (scores0, scores1) = gather_scores16_reevaluate_avx2(q_ptr, s_ptr, table);
 
         // Apply scores0[0..7] in order (strictly per-residue state machine)
         for k in 0..8usize {
@@ -619,6 +672,9 @@ pub(crate) fn get_num_identities_and_positives_ungapped(
     // Count identical residue pairs across the alignment of length `align_length`.
     //
     // SIMD optimization: use AVX2/SSE2 to compare 32/16 bytes at a time
+    // SAFETY: the non-wrapping check above guarantees `q_off + align_length <= query_nomask.len()`
+    // and `s_off + align_length <= subject.len()`, and AVX2/SSE2 availability is checked before
+    // entering the respective target-feature routine.
     let num_ident = unsafe {
         let q_ptr = query_nomask.as_ptr().add(q_off);
         let s_ptr = subject.as_ptr().add(s_off);

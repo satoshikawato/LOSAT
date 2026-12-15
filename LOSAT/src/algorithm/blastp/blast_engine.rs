@@ -10622,6 +10622,32 @@ pub(super) struct BatchOthers {
     pub(super) prefetch_fails: bool,
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+/// The queries whose Bioseqs the call's `-subject` archive writes in the places of the records
+/// that NCBI's scope finds as them (line RG-XT item X7-6c, `SubjectFinds::archived` of the run's
+/// finds, `ResolvedBlastpArgs::subject_finds`): their numbers are the run's input records', which
+/// `resolve_subject_finds` judged, held by a round's call in the run's records
+/// (`BlastpReports::scope_records`, psiblast's rounds of one query) and by every other call in its
+/// input records from `BlastpRanges::x_ordinal_base` on (the call of a run's first batch holds its
+/// found queries: a find past the first batch is refused). None without a find.
+fn archive_found<'a>(
+    args: &'a ResolvedBlastpArgs,
+    reports: &BlastpReports<'a>,
+    ranges: &BlastpRanges<'a>,
+) -> super::archive::FoundQueries<'a> {
+    let Some(finds) = args.subject_finds.as_deref() else {
+        return super::archive::FoundQueries::default();
+    };
+    let (records, first) = match reports.scope_records {
+        Some(scope) => (scope.records, 0),
+        None => (ranges.input_records, ranges.x_ordinal_base),
+    };
+    super::archive::FoundQueries {
+        archived: finds.archived(),
+        records: super::archive::FoundRecords::From(records, first),
+    }
+}
+
 // No NCBI counterpart: NCBI's archive writer looks the records up in its scope at each archive;
 // LOSAT lists them once for the run (`db_subject::archive_listed`).
 /// What a run keeps of its `-subject` records across its calls (`BlastpReports::record_hits`):
@@ -11440,7 +11466,7 @@ fn empty_aa_lookup(word_size: usize) -> BlastpRuntimeLookup {
     BlastpRuntimeLookup::Aa(crate::algorithm::tblastx::lookup::BlastAaLookupTable {
         backbone: Vec::new().into(),
         overflow: Vec::new().into(),
-        pv: Vec::new(),
+        pv: vec![0; crate::algorithm::tblastx::lookup::x_pv_words(0, 0)],
         frame_bases: Vec::new(),
         num_contexts: 0,
         query_length: 0,
@@ -14216,6 +14242,7 @@ fn report_call(
         query_placements: &ranges.query_input.placements,
         subject_records: database.is_none().then_some(subject_records),
         subject_listing,
+        found: archive_found(&args, reports, ranges),
         masks: &[],
         lcase_masking: args.lcase_masking,
         unsearched: &query_batch_skipped,

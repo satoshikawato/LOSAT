@@ -56,6 +56,11 @@ export interface CountsState {
   readonly note?: { readonly taxid: number; readonly text: string };
   /** Why the last Delete of a taxonomy ID's copy was refused (a run reads it, or another writer holds it); it stays. */
   readonly refusal?: { readonly taxid: number; readonly text: string };
+  /**
+   * The taxonomy IDs whose copy this tab's Delete is removing, from the press until the store has answered: the copy in
+   * `saved` is the one before the Delete, so the line neither opens nor offers it meanwhile (review r3 L2 of #2023).
+   */
+  readonly deleting: Readonly<Record<string, true>>;
   /** Complete saved copies available in this browser, ordered by taxonomy ID. */
   readonly list: readonly SavedCountsEntry[];
 }
@@ -121,11 +126,11 @@ type ActiveWrite =
   | { readonly kind: 'download'; readonly op: AbortController; readonly done: Promise<void> };
 
 export class CountsLoader {
-  readonly state = new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, list: [] });
+  readonly state = new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [] });
   private running: AbortController | undefined;
   private readonly pending = new Set<Promise<unknown>>();
   /** Deletions in progress; a download or save of the same taxonomy ID waits for its deletion. */
-  private readonly deleting = new Map<number, Promise<void>>();
+  private readonly deleting = new Map<number, Promise<unknown>>();
   /** Active writes in this tab, keyed by taxonomy ID: 'save' from writeMade begin to end, 'download' from load start to end. */
   private readonly writing = new Map<number, ActiveWrite>();
   /** The files that this tab holds and the browser does not keep. */
@@ -260,10 +265,25 @@ export class CountsLoader {
     if (this.state.get().load?.taxid === taxid) this.cancel();
     const deletion = this.deleteCopy(taxid);
     this.deleting.set(taxid, deletion);
+    // The press marks the ID and takes away what the line said of an earlier Delete of it (why it was refused, or that it
+    // failed) in one change, so that "Deleting the saved counts…" never stands beside it; this Delete tells its own.
+    const { refusal, note } = this.state.get();
+    this.update({
+      deleting: this.deletingWith(taxid, true),
+      ...(refusal?.taxid === taxid ? { refusal: undefined } : {}),
+      ...(note?.taxid === taxid ? { note: undefined } : {}),
+    });
+    let told: Pick<CountsState, 'refusal' | 'note'> = {};
     try {
-      await deletion;
+      told = await deletion;
     } finally {
-      if (this.deleting.get(taxid) === deletion) this.deleting.delete(taxid);
+      // A Delete pressed again waits for this one: the ID stays marked until the last has ended, which alone tells why it
+      // was refused, in the change that ends the mark, so that "Deleting the saved counts…" never stands beside it. An
+      // earlier Delete's word goes unsaid: the later one tells its own (review r4 nit 1 of #2023).
+      if (this.deleting.get(taxid) === deletion) {
+        this.deleting.delete(taxid);
+        this.update({ ...told, deleting: this.deletingWith(taxid, false) });
+      }
     }
   }
 
@@ -394,29 +414,30 @@ export class CountsLoader {
     }
   }
 
-  private async deleteCopy(taxid: number): Promise<void> {
+  /** Removes the copy; returns why it stays, if the store refused (delete tells it). */
+  private async deleteCopy(taxid: number): Promise<Pick<CountsState, 'refusal' | 'note'>> {
     await this.deleting.get(taxid);
     // The file goes from the draft first, so that no search is queued with a file about to go.
     this.nextTaxidRead(taxid);
     this.deps.draft.setCounts(taxid, undefined);
     this.holdInTab(taxid, false);
-    if (this.state.get().refusal?.taxid === taxid) this.update({ refusal: undefined });
     try {
       await this.deps.store.deleteCounts(taxid);
     } catch (error) {
       // Refused in place (a queued or running run reads the copy, or another writer holds it): the copy stays.
       const refusal = inUseOrBusy(error, taxid, this.writerOf(taxid));
-      if (refusal !== undefined) this.update({ refusal: { taxid, text: refusal } });
-      else this.update({ note: { taxid, text: `The saved counts could not be removed: ${failureText(error).message}` } });
       // Not reread: it waits for the deletions of the ID, and this is one of them.
       await this.readBack(taxid);
       await this.reloadList();
-      return;
+      return refusal !== undefined
+        ? { refusal: { taxid, text: refusal } }
+        : { note: { taxid, text: `The saved counts could not be removed: ${failureText(error).message}` } };
     }
     this.deps.changes?.announce(taxid);
     this.setSaved(taxid, null);
     if (this.state.get().note?.taxid === taxid) this.update({ note: undefined });
     await this.reloadList();
+    return {};
   }
 
   /** Another tab saved, replaced or deleted the counts for `taxid`: drop any stale handle and read again. */
@@ -596,6 +617,14 @@ export class CountsLoader {
     if (active === 'save') return 'this-save';
     if (active === 'download') return 'this-download';
     return 'other-tab';
+  }
+
+  /** The IDs that this tab's Deletes remove, with `taxid` marked or not. */
+  private deletingWith(taxid: number, on: boolean): CountsState['deleting'] {
+    const deleting = { ...this.state.get().deleting };
+    if (on) deleting[taxid] = true;
+    else delete deleting[taxid];
+    return deleting;
   }
 
   private setSaving(taxid: number, run: number | undefined): void {

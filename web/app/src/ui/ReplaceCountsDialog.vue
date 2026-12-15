@@ -91,7 +91,7 @@ function onCancel(event: Event): void {
       <button type="button" class="primary-action" data-testid="replace-counts-confirm" @click="emit('confirm')">
         Replace
       </button>
-      <button type="button" data-testid="replace-counts-cancel" @click="emit('cancel')">
+      <button type="button" autofocus data-testid="replace-counts-cancel" @click="emit('cancel')">
         Cancel
       </button>
     </div>

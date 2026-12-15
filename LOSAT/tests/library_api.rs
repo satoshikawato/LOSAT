@@ -1678,27 +1678,42 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
 /// bytes of its call alone, which are the command line's (SAM but for its `@PG` command line).
 /// TBLASTX's pairwise report refuses both finds alone, as its command line does (LOSAT's TBLASTX
 /// does not show the found query there, NCBI BLAST+ does), so TBLASTX's `[0, 6, 7]` fails with the
-/// pairwise report's own error, the command line's.
+/// pairwise report's own error, the command line's. Step 5: TBLASTN's protein queries of the same
+/// ids against `kcn` write the Seq-annots, the organism report and a table of ids alone (`[8, 18]`,
+/// `[18, 6 qaccver saccver sseqid]`), and its pairwise report, BLAST XML and default tables refuse
+/// the finds alone, so `[0, 8]` fails with the pairwise report's error.
 #[test]
 fn blastn_and_tblastx_calls_of_several_formats_decide_a_find_as_each_format_alone() {
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
-    let cases: [(Program, &[&[&str]], &[&[&str]]); 2] = [
+    let nucleotide = [
+        "db_search/kb12c/qnn_own_lcl_2.fna",
+        "db_search/kb12c/qnn_weak_pir_2.fna",
+    ];
+    let cases: [(Program, [&str; 2], &[&[&str]], &[&[&str]]); 3] = [
         (
             Program::Blastn,
+            nucleotide,
             &[&["0", "6", "7", "17"], &["6", "7", "18"]],
             &[],
         ),
         (
             Program::Tblastx,
+            nucleotide,
             &[&["5", "6"], &["6", "7", "18"]],
             &[&["0", "6", "7"]],
         ),
+        (
+            Program::Tblastn,
+            [
+                "db_search/kb12c/qpp_own_lcl_2.faa",
+                "db_search/kb12c/qpp_weak_pir_2.faa",
+            ],
+            &[&["8", "18"], &["18", "6 qaccver saccver sseqid"]],
+            &[&["0", "8"]],
+        ),
     ];
-    for (program, written, refused) in cases {
-        for query in [
-            "db_search/kb12c/qnn_own_lcl_2.fna",
-            "db_search/kb12c/qnn_weak_pir_2.fna",
-        ] {
+    for (program, queries, written, refused) in cases {
+        for query in queries {
             let case = DatabaseCase {
                 program,
                 query,

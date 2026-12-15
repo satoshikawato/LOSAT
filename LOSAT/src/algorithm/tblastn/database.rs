@@ -1603,8 +1603,9 @@ impl RunPrefetch {
     }
 }
 
-/// A TBLASTN run's formats `all` with their prefetch `prefetch` (`RunPrefetch`), made where each
-/// batch's check (`tblastn_app::FoundCheck`) and the reports (`ReportReading`) read them.
+/// A TBLASTN run's formats `all` with their prefetch `prefetch` (`RunPrefetch`), made where the
+/// reports (`ReportReading`) read them; each batch's check (`tblastn_app::FoundCheck`) reads the
+/// prefetch and gets the formats apart (their refusals, line RG item X7-2h).
 #[derive(Clone, Copy)]
 pub(super) struct RunFormats<'a, 'f> {
     pub(super) all: &'a [crate::api::local_blast::FormatOutput<'f>],

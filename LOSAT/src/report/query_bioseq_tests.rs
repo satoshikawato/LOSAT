@@ -5345,7 +5345,7 @@ fn the_subject_archive_predicates_follow_the_gate_and_the_programs_finds() {
     }
     // BLASTP's archive (blastp, psiblast, deltablast) landed in step 2, BLASTN's and TBLASTX's in
     // step 3, BLASTX's in step 4a: their own rule decides without the tests' gate, and the archive
-    // alone shows the finds where the rule writes them all.
+    // alone shows the finds where the rule writes own finds (`All`, `WithoutRows`).
     for program in [
         Program::Blastp,
         Program::Blastn,
@@ -5358,7 +5358,7 @@ fn the_subject_archive_predicates_follow_the_gate_and_the_programs_finds() {
             assert_eq!(alone.finds_of(&FoundWriter::SubjectArchive), finds);
             assert_eq!(
                 alone.shows_shown(),
-                finds == WrittenFinds::All,
+                matches!(finds, WrittenFinds::All | WrittenFinds::WithoutRows),
                 "{program:?} {finds:?}"
             );
         }

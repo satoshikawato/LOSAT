@@ -123,3 +123,7 @@ pub fn archive_end(refused: Option<anyhow::Error>, written: u64) -> ArchiveEnd {
         Some(error) => ArchiveEnd::Failed(error),
     }
 }
+
+#[cfg(test)]
+#[path = "archive_rerun_tests.rs"]
+mod tests;

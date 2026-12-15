@@ -824,6 +824,94 @@ impl ReportedPrefetch {
     pub(super) fn hit_loads(&self) -> &crate::report::db_subject::HitLoads {
         &self.walks[crate::report::db_subject::FormatAnswers::FIRST]
     }
+
+    /// The throw answer whose records are `shown_records` and `scoped_records` (the first
+    /// answer with records, `check_call_reports`; the first answer where none has any): the
+    /// answer of the call's first record set (`record_sets`), whose walk that set's recount of
+    /// the holders' letters reads (`HitLoads::scope_reports`).
+    pub(super) fn first_set_answer(&self) -> usize {
+        self.answer_records
+            .iter()
+            .position(Option::is_some)
+            .unwrap_or(crate::report::db_subject::FormatAnswers::FIRST)
+    }
+
+    /// The record sets of the call's throw answers (line RG item X7-2h, lead answer L14, design
+    /// 2.2 (d)): the answers of which some format `stays` (is written) and whose records
+    /// (`records_of`) are equal, and whose walks give each scope of the scoped records the same
+    /// reports (`HitLoads::scope_reports`, which their recount reads), share one set. By
+    /// answer, its set (0: that of `first_set_answer`; also for an answer none of whose formats
+    /// stays, which writes nothing), and by set, the answer whose records and walk the set
+    /// reads. A call of one throw answer has one set.
+    pub(super) fn record_sets(&self, stays: impl Fn(usize) -> bool) -> (Vec<usize>, Vec<usize>) {
+        let same = |reader: usize, answer: usize| {
+            same_record_set(
+                (self.records_of(reader), &|scope: u32| {
+                    self.walks[reader].scope_reports(scope)
+                }),
+                (self.records_of(answer), &|scope: u32| {
+                    self.walks[answer].scope_reports(scope)
+                }),
+            )
+        };
+        record_sets_of(
+            (self.answers.answers().len(), self.first_set_answer()),
+            stays,
+            same,
+        )
+    }
+}
+
+/// The records that the reports of a throw answer's formats write (`ReportedPrefetch::records_of`):
+/// for subjects, and for the pairs of a query of some query batches and a subject.
+type RecordsOf<'r> = (
+    &'r [(usize, crate::report::shown_bioseq::ShownBioseq)],
+    &'r [(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
+);
+
+/// Whether two throw answers share one record set (`ReportedPrefetch::record_sets`): their
+/// records are equal, and their walks' reports of each scope of the scoped records
+/// (`HitLoads::scope_reports`, which the recount of the holders' letters reads) are too.
+fn same_record_set(
+    (records, reports): (RecordsOf<'_>, &dyn Fn(u32) -> Range<usize>),
+    (other, other_reports): (RecordsOf<'_>, &dyn Fn(u32) -> Range<usize>),
+) -> bool {
+    records == other
+        && records
+            .1
+            .iter()
+            .flat_map(|(_, scopes, _)| scopes)
+            .all(|&scope| reports(scope) == other_reports(scope))
+}
+
+/// The record sets of `answers` throw answers whose first set reads answer `first`
+/// (`ReportedPrefetch::record_sets`): by answer, its set (0 for an answer none of whose formats
+/// `stays`), and by set, the first answer of the set (`same` as each answer of it). One answer
+/// gives one set.
+fn record_sets_of(
+    (answers, first): (usize, usize),
+    stays: impl Fn(usize) -> bool,
+    same: impl Fn(usize, usize) -> bool,
+) -> (Vec<usize>, Vec<usize>) {
+    let mut readers = vec![first];
+    if answers == 1 {
+        return (vec![0], readers);
+    }
+    let of_answer = (0..answers)
+        .map(|answer| {
+            if !stays(answer) {
+                return 0;
+            }
+            match readers.iter().position(|&reader| same(reader, answer)) {
+                Some(set) => set,
+                None => {
+                    readers.push(answer);
+                    readers.len() - 1
+                }
+            }
+        })
+        .collect();
+    (of_answer, readers)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -5434,3 +5522,7 @@ pub(super) fn report_labels(
         context,
     }
 }
+
+#[cfg(test)]
+#[path = "report_prep_tests.rs"]
+mod tests;

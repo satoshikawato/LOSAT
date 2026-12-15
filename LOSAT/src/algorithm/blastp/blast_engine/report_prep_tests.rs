@@ -1,0 +1,115 @@
+use super::*;
+use crate::report::shown_bioseq::ShownBioseq;
+
+/// Two holders' records of `tests/db_search/ids/prot_v4` (oids 0 and 1), as the checks keep them
+/// for a subject (`database::ShownRecords`).
+fn two_holders() -> (ShownBioseq, ShownBioseq) {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/prot_v4");
+    let db =
+        crate::seqdb::SeqDb::open(base.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap();
+    let shown = |oid| ShownBioseq {
+        record: Arc::new(
+            crate::report::db_subject::ParsedSubject::new(db.defline_set(oid).unwrap()).unwrap(),
+        ),
+        source: crate::seqdb::DbSequence::of_unrestricted(oid),
+    };
+    let (a, b) = (shown(0), shown(1));
+    assert_ne!(a, b);
+    (a, b)
+}
+
+// Line RG item X7-2h, lead answer L14 (design 2.2 (d), 2.4): the throw answers of a call share a
+// record set where their formats' records are equal and their walks give each scope of the scoped
+// records the same reports, which the recount of the holders' letters reads; an answer none of
+// whose formats is written takes the first set; a call of one answer has one set, its first
+// answer's (today's single walk).
+#[test]
+fn throw_answers_share_a_record_set_where_their_records_and_scope_reports_agree() {
+    let (a, b) = two_holders();
+    let none: Vec<(usize, Vec<u32>, ShownBioseq)> = Vec::new();
+    let call_a = vec![(3, a.clone())];
+    let call_b = vec![(3, b)];
+    let scoped_a = vec![(3, vec![2], a)];
+    let reports = |scope: u32| scope as usize..scope as usize + 1;
+    let fewer = |scope: u32| match scope {
+        2 => 2..2,
+        _ => scope as usize..scope as usize + 1,
+    };
+    let sets = |answers: &[(RecordsOf<'_>, &dyn Fn(u32) -> Range<usize>)],
+                first: usize,
+                stays: &dyn Fn(usize) -> bool| {
+        record_sets_of((answers.len(), first), stays, |reader, answer| {
+            same_record_set(answers[reader], answers[answer])
+        })
+    };
+    let all = |_: usize| true;
+
+    // xh [6,15]: outfmt 6 (WritesHit) loads the rest of a query's subjects after a throw and
+    // writes holder `a` for subject 3 in every scope; outfmt 15 (EndsReport) skips them and
+    // writes it in scope 2 only: two sets, each read by its own answer.
+    let xh = [
+        (
+            (call_a.as_slice(), none.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((&[][..], scoped_a.as_slice()), &reports),
+    ];
+    assert_eq!(sets(&xh, 0, &all), (vec![0, 1], vec![0, 1]));
+    // Another holder's record for the same subject: two sets.
+    let other = [
+        (
+            (call_a.as_slice(), none.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((call_b.as_slice(), none.as_slice()), &reports),
+    ];
+    assert_eq!(sets(&other, 0, &all), (vec![0, 1], vec![0, 1]));
+    // Equal records and equal reports of their scopes: one set.
+    let equal = [
+        (
+            (&[][..], scoped_a.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((&[][..], scoped_a.as_slice()), &reports),
+    ];
+    assert_eq!(sets(&equal, 0, &all), (vec![0, 0], vec![0]));
+    // Equal records whose scope 2 the walks report apart: two sets (the recounts differ).
+    let apart = [
+        (
+            (&[][..], scoped_a.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((&[][..], scoped_a.as_slice()), &fewer),
+    ];
+    assert_eq!(sets(&apart, 0, &all), (vec![0, 1], vec![0, 1]));
+    // Equal call records only: the walks' reports of scopes that no record names do not split.
+    let unscoped = [
+        (
+            (call_a.as_slice(), none.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((call_a.as_slice(), none.as_slice()), &fewer),
+    ];
+    assert_eq!(sets(&unscoped, 0, &all), (vec![0, 0], vec![0]));
+    // An answer none of whose formats is written (answer 1) writes nothing: set 0; the answers
+    // after it number the sets on.
+    let refused = [
+        (
+            (call_a.as_slice(), none.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((&[][..], &[][..]), &reports),
+        ((&[][..], scoped_a.as_slice()), &reports),
+    ];
+    assert_eq!(
+        sets(&refused, 0, &|answer| answer != 1),
+        (vec![0, 0, 1], vec![0, 2])
+    );
+    // No format of answer 0 is written: the first set is the first written answer's.
+    assert_eq!(sets(&xh, 1, &|answer| answer != 0), (vec![0, 0], vec![1]));
+    // One answer: one set, read by it, whatever its records.
+    assert_eq!(
+        record_sets_of((1, 0), all, |_, _| false),
+        (vec![0], vec![0])
+    );
+}

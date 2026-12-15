@@ -2409,6 +2409,24 @@ impl HeldTitles {
         &self.parsed
     }
 
+    /// These titles with the subjects' places `parsed` (`ListedTitles::parsed`) of another record
+    /// set of the call (`blast_engine::SetWrites`, line RG item X7-2h, lead answer L14): the
+    /// titles that the formats of that set's throw answers read.
+    pub(super) fn with_parsed(&self, parsed: Vec<Option<Arc<ParsedSubject>>>) -> Self {
+        Self {
+            shown: self.shown.clone(),
+            replaced_title_bytes: self.replaced_title_bytes.clone(),
+            sources: self.sources.clone(),
+            parsed,
+            program: self.program,
+            utf8: self.utf8.clone(),
+            seen: self.seen.clone(),
+            seen_first: self.seen_first,
+            ordinal_taxonomy: self.ordinal_taxonomy.clone(),
+            prefetch_warning: self.prefetch_warning,
+        }
+    }
+
     /// The titles of the subjects `listed` of `database`, which they were read of.
     pub(super) fn listed<'a>(
         self,
@@ -2537,6 +2555,7 @@ pub(super) struct OrdinalShown {
 }
 
 /// The titles (and letters) of the listed subjects as the reports read them, by rank.
+#[derive(Clone)]
 pub(super) enum ListedShown {
     /// The stored titles (empty for a subject in no final hit list) and the stored letters.
     Records(Vec<FastaRecord>),

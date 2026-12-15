@@ -1323,9 +1323,7 @@ impl<'s> FoundWriters<'s> {
     /// (`span_of`): beside outfmt 5, whose scope is the run's, it does not find an earlier
     /// batch's query (`check`).
     fn keeps_batch_scope(&self) -> bool {
-        (0..self.writers.len()).any(|format| {
-            self.span_of(format, false) == crate::blastinput::query_batch::QueryScopeSpan::Batch
-        })
+        (0..self.writers.len()).any(|format| self.keeps_one_batch(format))
     }
 
     /// The reports of `self` that keep the scope of one batch ([`Self::keeps_batch_scope`]'s),
@@ -1333,9 +1331,13 @@ impl<'s> FoundWriters<'s> {
     /// from the sequence itself (`check`, line RG item X7-2h, lead answer L18): a copy made on the
     /// cold path only ([`Self::view`]).
     fn batch_view(&self) -> FoundWriters<'s> {
-        self.view(|format| {
-            self.span_of(format, false) == crate::blastinput::query_batch::QueryScopeSpan::Batch
-        })
+        self.view(|format| self.keeps_one_batch(format))
+    }
+
+    /// Whether the report at `format` of a database search keeps the scope of one batch
+    /// (`span_of`).
+    fn keeps_one_batch(&self, format: usize) -> bool {
+        self.span_of(format, false) == crate::blastinput::query_batch::QueryScopeSpan::Batch
     }
 
     /// The call's reports `keep` names by their position in the call's format list (the writers
@@ -2183,8 +2185,9 @@ pub(crate) fn check(
                 );
                 return Err(named.generated_refusal(subject, program, "takes that query for it"));
             };
-            // How the found query's record compares with the sequence over the HSPs: asked once,
-            // where a report reads it.
+            // Whether the found query spells the id so, and how its record compares with the
+            // sequence over the HSPs (asked once, where a report reads it).
+            let spelled = || generated.spells(subject);
             let compared = std::cell::OnceCell::new();
             let found = || {
                 *compared.get_or_init(|| {
@@ -2201,7 +2204,7 @@ pub(crate) fn check(
                 run,
                 || generated.earlier_batch(subject),
                 |batch| {
-                    let shows = (run.taxdb, generated.spells(subject), hsps.minus);
+                    let shows = (run.taxdb, spelled(), hsps.minus);
                     batch
                         .generated_effect(subject, hsps.num_ident, shows, &found)
                         .is_some()
@@ -2236,7 +2239,7 @@ pub(crate) fn check(
             let effect = writers.generated_effect(
                 subject,
                 hsps.num_ident,
-                (run.taxdb, generated.spells(subject), hsps.minus),
+                (run.taxdb, spelled(), hsps.minus),
                 &found,
             );
             let search_effect = writers.search_reads.effect();
@@ -2281,7 +2284,7 @@ pub(crate) fn check(
                 named,
                 run,
                 || of_earlier(display),
-                FoundWriters::describes_found,
+                |batch| batch.describes_found(),
             );
             if let (true, Named::Database(oid)) = (earlier, named) {
                 return crate::algorithm::common::database::refuse_display_id_of_a_query(

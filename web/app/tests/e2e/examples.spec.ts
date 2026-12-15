@@ -14,6 +14,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { exampleById, exampleQuery } from '../../src/domain/examples';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { bandBelow, deletes, holdDeletes } from './support/delete-gate';
 import { reload } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
 import { openSearch, program, settled } from './support/search';
@@ -54,6 +55,26 @@ async function stubHosts(page: Page, body?: Buffer): Promise<string[]> {
   return away;
 }
 
+/**
+ * Records every text that the element `id` has (globalThis.__notes), read back by notesSeen: from now on in the page
+ * (page.evaluate), or after each page load (recordNotes).
+ */
+function noteRecorder(id: string): void {
+  const seen: string[] = [];
+  (globalThis as unknown as { __notes: string[] }).__notes = seen;
+  new MutationObserver(() => {
+    const text = document.querySelector(`[data-testid="${id}"]`)?.textContent ?? undefined;
+    if (text !== undefined && seen[seen.length - 1] !== text) seen.push(text);
+  }).observe(document, { subtree: true, childList: true, characterData: true });
+}
+
+/** Records every text that the element `testId` has after each page load, read back by notesSeen. */
+async function recordNotes(page: Page, testId: string): Promise<void> {
+  await page.addInitScript(noteRecorder, testId);
+}
+
+const notesSeen = (page: Page): Promise<string[]> => page.evaluate(() => (globalThis as unknown as { __notes: string[] }).__notes);
+
 test('an Example downloads its set only when asked; the saved copy loads again without a request; Delete removes it', async ({
   page,
 }) => {
@@ -67,12 +88,18 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   await page.getByTestId('query-input').fill('>old\nACGT\n');
   expect(away).toEqual([]);
 
+  // Pressed with nothing saved, the set is looked up again before it downloads: the line says that it looks for a saved
+  // copy, never that it opens one (dev said "Opening the saved copy…"; round 3 of #2023).
+  await page.evaluate(noteRecorder, 'example-refseq-16s-bacteria-note');
   await page.getByTestId('example-refseq-16s-bacteria').click();
   await expect(page.getByTestId('query-input')).toHaveValue(exampleQuery(SIXTEEN_S, 'blastn'));
   await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna');
   await settled(page, 'subject');
   await expect(page.getByTestId('subject-source-0-summary')).toHaveText('2 records · 40 nt');
   expect(away).toEqual([SIXTEEN_S.url]);
+  const pressed = await notesSeen(page);
+  expect(pressed, JSON.stringify(pressed)).toContain('Looking for a saved copy…');
+  expect(pressed, JSON.stringify(pressed)).not.toContain('Opening the saved copy…');
   if (backend !== 'opfs') {
     // Nothing lasts without OPFS: the sentence stays, and the next load downloads again.
     await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
@@ -80,17 +107,80 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   }
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
 
+  // After a page load the line looks the saved copy up: until the storage answers, it says that it looks for a saved copy
+  // (true whether one is found or not; review r2 N1 of #2023), and it never reads as if nothing were saved ("Downloads
+  // 8.0 MB …" without Delete; review r1 M1 of #2023, 2026-12-14).
+  // A found copy waits for the session's check of the storage, which the storage status follows (saved-store.ts).
+  await recordNotes(page, 'example-refseq-16s-bacteria-note');
   await reload(page);
+  await page.getByTestId('storage-status').getAttribute('data-backend');
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
+  // The texts as they are: the size and its unit are joined by a no-break space, which toHaveText reads as a space.
+  expect(await notesSeen(page)).toEqual(['Looking for a saved copy…', 'Saved in this browser (2026-10-27, 111\u00a0bytes)']);
+  // Pressed with the copy known to be saved, the line says that it opens it.
   await page.getByTestId('example-refseq-16s-bacteria').click();
   await settled(page, 'subject');
   await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna');
   expect(away).toEqual([SIXTEEN_S.url]);
+  expect((await notesSeen(page)).slice(2)).toContain('Opening the saved copy…');
 
   await page.getByTestId('example-refseq-16s-bacteria-delete').click();
   await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
   await expect(page.getByTestId('subject-source-0')).toHaveCount(0);
   await expect(page.getByTestId('example-refseq-16s-bacteria-delete')).toHaveCount(0);
+});
+
+// Review r3 L2 of #2023: a set pressed while its Delete ran said "Opening the saved copy…" of the copy being removed (dev
+// too), with Save and Delete still offered. While a Delete runs the row says so and offers neither. At 390 px the saved
+// set's row wraps: it keeps its height while the Delete runs, so that the rows below do not rise at the Delete and fall
+// back at its answer; that height holds only at the width it was taken at (review r4 L2: a page turned during a Delete
+// kept a blank band under the row). The set's button cannot be pressed meanwhile: pressed, it showed "Deleting the saved
+// copy…" with a Cancel that stopped the press, not the Delete (review r4 L1).
+test('while its Delete runs, a set cannot be pressed and never says that it opens the copy being removed', async ({ page }) => {
+  await holdDeletes(page);
+  const away = await stubHosts(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openSearch(page);
+  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'nothing is saved without OPFS');
+  const id = SIXTEEN_S.id;
+  const note = page.getByTestId(`example-${id}-note`);
+  const row = page.getByTestId(`example-${id}-row`);
+  const set = page.getByTestId(`example-${id}`);
+  await set.click();
+  await settled(page, 'subject');
+  await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
+  const answer = (await row.boundingBox())!.height;
+
+  await deletes(page, 'hold', id);
+  await page.evaluate(noteRecorder, `example-${id}-note`);
+  await page.getByTestId(`example-${id}-delete`).click();
+  await expect(note).toHaveText('Deleting the saved copy…');
+  await expect(page.getByTestId(`example-${id}-save`)).toHaveCount(0);
+  await expect(page.getByTestId(`example-${id}-delete`)).toHaveCount(0);
+  const deleting = (await row.boundingBox())!.height;
+  console.log(`the row at 390 px: ${answer} px with the saved copy, ${deleting} px while its Delete runs`);
+  expect(Math.abs(deleting - answer)).toBeLessThan(1);
+
+  // Turned to 1280 px, the row is one row high with no blank band under it; back at 390 px it keeps the answer's height.
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await expect.poll(() => bandBelow(row), { message: 'the blank band under the row at 1280 px' }).toBeLessThan(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => Math.abs((await row.boundingBox())!.height - answer)).toBeLessThan(1);
+
+  // Pressed, with the mouse or the keyboard, the set does nothing: no load, no Cancel.
+  await expect(set).toHaveAttribute('aria-disabled', 'true');
+  await set.click({ force: true });
+  await set.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId(`example-${id}-cancel`)).toHaveCount(0);
+  await expect(note).toHaveText('Deleting the saved copy…');
+  await deletes(page, 'release', id);
+  await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
+  await expect(set).not.toHaveAttribute('aria-disabled');
+  const seen = await notesSeen(page);
+  expect(seen, JSON.stringify(seen)).not.toContain('Opening the saved copy…');
+  expect(seen, JSON.stringify(seen)).not.toContain('Looking for a saved copy…');
+  expect(away).toEqual([SIXTEEN_S.url]);
 });
 
 test('a failed download names the site and the status and leaves the boxes as they were', async ({ page }) => {

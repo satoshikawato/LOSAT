@@ -2567,7 +2567,7 @@ impl ListedTitles<'_> {
                     crate::report::query_bioseq::check(
                         &mut self.seen,
                         subject,
-                        || self.oids.oid(ordinal),
+                        crate::report::query_bioseq::Named::Database(&|| self.oids.oid(ordinal)),
                         (scopes.first() + query, ordinal),
                         &crate::report::query_bioseq::ReportedHsps {
                             num_ident: 1,
@@ -3414,7 +3414,7 @@ impl ListedTitles<'_> {
                     let checked = crate::report::query_bioseq::check(
                         seen,
                         subject,
-                        || self.oids.oid(ordinal),
+                        crate::report::query_bioseq::Named::Database(&|| self.oids.oid(ordinal)),
                         (query, ordinal),
                         &crate::report::query_bioseq::ReportedHsps {
                             num_ident: num_ident(

@@ -1214,17 +1214,20 @@ fn later_part_posts<W: Write>(
     place_heading_posts(html, made, writer, place)
 }
 
-/// HTML heading lines of a `-subject` record without parsed Seq-ids, or the Seq-id text of NCBI's
-/// `alignment skipped` line when the heading's title or HTML link throws.
+/// HTML heading lines of a `-subject` record without parsed Seq-ids or of a record shown by its
+/// title (`titled_record`, whose own id the heading's link and anchor take), or the Seq-id text of
+/// NCBI's `alignment skipped` line when the heading's title or HTML link throws.
 fn record_html_lines(
     heading: &Result<Cow<'_, [u8]>, super::defline::UnknownEncoding>,
     html: HtmlHeading<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     s_idx: u32,
 ) -> io::Result<Result<Vec<u8>, Vec<u8>>> {
+    let shown =
+        titled_record(parsed, s_idx).map(crate::report::db_subject::ParsedSubject::alignment_id);
     let mut lines = Vec::new();
-    if let Err(error) = html.unparsed_start(&mut lines) {
-        return HtmlHeading::skips(error, || html.unparsed_skipped_id()).map(Err);
+    if let Err(error) = html.unparsed_start(shown, &mut lines) {
+        return HtmlHeading::skips(error, || html.unparsed_skipped_id(shown)).map(Err);
     }
     Ok(match heading {
         Ok(heading) => {
@@ -1415,7 +1418,8 @@ impl SubjectHeading<'_> {
 /// `parsed` (by subject index): the definition lines of one with them (`DatabaseHeading::loaded`
 /// with `gapped`, `Skipped` where its load throws: `thrown`, `QuerySections::thrown`), else a
 /// database sequence's stored title (`database`, the sources `sources`) or a `-subject` record's
-/// title.
+/// title; a record shown as one (`titled_record`: a found query's, under `-subject` or `-db`) by
+/// its own title.
 fn group_heading<'g>(
     group: &'g super::x_pairwise_par::QueryGroup<'_>,
     parsed: &'g [Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -1433,10 +1437,16 @@ fn group_heading<'g>(
             group.own_hsps(s_idx),
             thrown,
         )),
-        None if database => {
-            SubjectHeading::Database(DatabaseHeading::Title(title, stored_source(sources, s_idx)))
-        }
-        None => SubjectHeading::Record(RecordTitle::of(title, parsed, s_idx)),
+        None => match titled_record(parsed, s_idx) {
+            Some(record) => {
+                SubjectHeading::Record(RecordTitle::of(record.first_title(), parsed, s_idx))
+            }
+            None if database => SubjectHeading::Database(DatabaseHeading::Title(
+                title,
+                stored_source(sources, s_idx),
+            )),
+            None => SubjectHeading::Record(RecordTitle::of(title, parsed, s_idx)),
+        },
     }
 }
 
@@ -1953,8 +1963,8 @@ impl<'a> DatabaseHeading<'a> {
             DatabaseHeading::Title(title, source) => (title, source),
         };
         let mut lines = Vec::new();
-        if let Err(error) = html.unparsed_start(&mut lines) {
-            return HtmlHeading::skips(error, || html.unparsed_skipped_id()).map(Err);
+        if let Err(error) = html.unparsed_start(None, &mut lines) {
+            return HtmlHeading::skips(error, || html.unparsed_skipped_id(None)).map(Err);
         }
         Ok(match stored_heading_title(title, source, protein) {
             Ok(title) => {
@@ -4989,9 +4999,10 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                     .get(&s_idx)
                     .map_or(&[][..], Vec::as_slice);
                 subject_description_label(
-                    RecordTitle::of(title, parsed, s_idx),
+                    title,
                     stored_source(self.subject_sources, s_idx),
-                    parsed_subject(parsed, s_idx),
+                    parsed,
+                    s_idx,
                     true,
                     // In the scope of this query's batch (line DBID hlb).
                     self.loads.describes_thrown_in(q_idx, s_idx as usize),
@@ -5815,6 +5826,50 @@ fn parsed_subject(
         .filter(|subject| !subject.shown_as_record())
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+/// The record in the place of the subject `s_idx` among `parsed` that the reports show as a record
+/// read without `-parse_deflines` (`ParsedSubject::shown_as_record`, which `parsed_subject` leaves
+/// out): a `-subject` record's own, or a found query's (`FoundRecords`, under `-subject` or `-db`),
+/// whose Bioseq NCBI shows by its title (`GetSeqIdList` puts the title's first word in the place
+/// of its `lcl|Subject_` id). Its heading and description line take that record's title, never
+/// the subject's own or stored one (line RG item X7-6, review RR-a3 N1 and N4).
+fn titled_record(
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    s_idx: u32,
+) -> Option<&crate::report::db_subject::ParsedSubject> {
+    parsed
+        .get(s_idx as usize)
+        .and_then(Option::as_deref)
+        .filter(|record| record.shown_as_record())
+}
+
+/// The description-table label of the subject `s_idx` whose record `parsed` holds (by subject
+/// index; a found query's in its subject's place, `FoundRecords`), `title` and `source` the
+/// `-subject` record's title or the database sequence's stored title and source:
+/// `database_description_label` of that record, or of a record shown as one (`titled_record`) by
+/// its own title and source (a Bioseq of a BLAST archive's request by the titles of the whole
+/// Bioseq, `RecordTitle::of`, `record_description_label`). `thrown`: the report reads the subject
+/// where its load throws.
+pub(crate) fn subject_description_label(
+    title: &[u8],
+    source: &super::defline::SourceTaxname,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    s_idx: u32,
+    protein: bool,
+    thrown: bool,
+) -> DescriptionLabel {
+    let (title, source) = titled_record(parsed, s_idx).map_or((title, source), |record| {
+        (record.first_title(), record.source())
+    });
+    record_description_label(
+        RecordTitle::of(title, parsed, s_idx),
+        source,
+        parsed_subject(parsed, s_idx),
+        protein,
+        thrown,
+    )
+}
+
 /// The id of NCBI's line in place of each alignment of the subject `s_idx` whose alignment NCBI
 /// cannot write (`write_subject_alignments_part`, `UnreadableQuery`): `GetSeqIdString` of the
 /// Seq-align id. A subject with parsed ids has its parsed id (`ParsedSubject::skipped_id`,
@@ -6073,12 +6128,12 @@ pub fn database_description_label(
         title,
         bioseq: None,
     };
-    subject_description_label(record, source, parsed, protein, thrown)
+    record_description_label(record, source, parsed, protein, thrown)
 }
 
 /// `database_description_label` of a subject whose title is `record`'s (a Bioseq of a BLAST
 /// archive's request has the titles of the whole Bioseq, `RecordTitle::of`).
-fn subject_description_label(
+fn record_description_label(
     record: RecordTitle<'_>,
     source: &super::defline::SourceTaxname,
     parsed: Option<&crate::report::db_subject::ParsedSubject>,
@@ -6152,9 +6207,10 @@ fn write_blastn_description_table<W: Write>(
             // too: its description is the Seq-align id and `Unknown`.
             let title = subject_titles.get(&s_idx).map_or(&[][..], Vec::as_slice);
             subject_description_label(
-                RecordTitle::of(title, parsed, s_idx),
+                title,
                 stored_source(sources, s_idx),
-                parsed_subject(parsed, s_idx),
+                parsed,
+                s_idx,
                 protein,
                 loads.describes_thrown(s_idx as usize),
             )

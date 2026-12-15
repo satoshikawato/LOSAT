@@ -1,0 +1,101 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/x76/qb1_own_s.fna).
+           1 sequences; 78 total letters
+
+
+
+Query= q1 other
+
+Length=78
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+subj                                                                  68.4    2e-18  1
+
+
+> subj
+Length=78
+
+ Score = 68.4 bits (143),  Expect = 2e-18
+ Identities = 26/26 (100%), Positives = 26/26 (100%), Gaps = 0/26 (0%)
+ Frame = +1/+1
+
+Query  1   MAKRLEDFGHPSTWYQAECRKLGIP*  78
+           MAKRLEDFGHPSTWYQAECRKLGIP*
+Sbjct  1   MAKRLEDFGHPSTWYQAECRKLGIP*  78
+
+
+ Score = 66.1 bits (138),  Expect = 1e-17
+ Identities = 25/25 (100%), Positives = 25/25 (100%), Gaps = 0/25 (0%)
+ Frame = +2/+2
+
+Query  2   WLNVWKILVIRAPGIKLNVVNWVFR  76
+           WLNVWKILVIRAPGIKLNVVNWVFR
+Sbjct  2   WLNVWKILVIRAPGIKLNVVNWVFR  76
+
+
+ Score = 64.8 bits (135),  Expect = 3e-17
+ Identities = 25/25 (100%), Positives = 25/25 (100%), Gaps = 0/25 (0%)
+ Frame = -3/-3
+
+Query  76  TEYPVYDIQLDTRCSDDQNLPDV*P  2
+           TEYPVYDIQLDTRCSDDQNLPDV*P
+Sbjct  76  TEYPVYDIQLDTRCSDDQNLPDV*P  2
+
+
+ Score = 64.3 bits (134),  Expect = 4e-17
+ Identities = 26/26 (100%), Positives = 26/26 (100%), Gaps = 0/26 (0%)
+ Frame = -1/-1
+
+Query  78  LRNTQFTTFSLIPGARMTKIFQTFSH  1
+           LRNTQFTTFSLIPGARMTKIFQTFSH
+Sbjct  78  LRNTQFTTFSLIPGARMTKIFQTFSH  1
+
+
+ Score = 57.4 bits (119),  Expect = 4e-15
+ Identities = 25/25 (100%), Positives = 25/25 (100%), Gaps = 0/25 (0%)
+ Frame = -2/-2
+
+Query  77  YGIPSLRHSA*YQVLG*PKSSRRLA  3
+           YGIPSLRHSA*YQVLG*PKSSRRLA
+Sbjct  77  YGIPSLRHSA*YQVLG*PKSSRRLA  3
+
+
+ Score = 23.1 bits (44),  Expect = 9e-05
+ Identities = 8/8 (100%), Positives = 8/8 (100%), Gaps = 0/8 (0%)
+ Frame = +3/+3
+
+Query  3   G*TSGRFW  26
+           G*TSGRFW
+Sbjct  3   G*TSGRFW  26
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 400
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/x76/qb1_own_s.fna).
+    Posted date:  Unknown
+  Number of letters in database: 78
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

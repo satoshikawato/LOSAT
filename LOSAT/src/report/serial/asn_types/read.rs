@@ -2955,11 +2955,13 @@ fn posted(
             position,
             byte,
             string,
+            fixed,
         } => posts.post(Post::BadChar(ReplacedChar {
             trace: stack(),
             byte,
             position,
-            string: string.into(),
+            string: string.clone(),
+            fixed,
         })),
         StringPost::Utf8Tag => {
             if utf8_once.first() {

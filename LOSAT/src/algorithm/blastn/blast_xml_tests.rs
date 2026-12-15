@@ -111,6 +111,7 @@ fn call<W: StructuredXml>(
             records: &subjects,
             length: &length,
             protein: false,
+            found: Default::default(),
         },
         taxdb_notes: Default::default(),
         letters: SubjectLetters::new(&subjects, None),

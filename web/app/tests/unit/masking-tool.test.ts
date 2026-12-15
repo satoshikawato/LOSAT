@@ -53,6 +53,10 @@ import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FAKE_MARKER, FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { told } from '../../src/ui/announcer';
+import { maskingFormModel } from '../../src/ui/form-model';
+import MaskingPanel from '../../src/ui/MaskingPanel.vue';
+import { renderHtml } from './support/ssr';
 import CONVERT2BLASTMASK_XMLHELP_DOC from '../../src/infra/fake/convert2blastmask-xmlhelp.json';
 import DUSTMASKER_XMLHELP_DOC from '../../src/infra/fake/dustmasker-xmlhelp.json';
 import SEGMASKER_XMLHELP_DOC from '../../src/infra/fake/segmasker-xmlhelp.json';
@@ -60,6 +64,7 @@ import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.
 import BLAST_FORMATTER_XMLHELP_DOC from '../../src/infra/fake/blast_formatter-xmlhelp.json';
 import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.json';
 import { NodeInflater } from './support/node-inflater';
+import { shownField } from './support/ssr';
 import { until } from './support/wait';
 
 const DUST = parseToolDescription(DUSTMASKER_XMLHELP_DOC.xml);
@@ -1130,6 +1135,29 @@ describe('MaskingDraft', () => {
     expect(maskDataName({ ...queued[0]!, number: 1 }, { key: 'stdout', name: 'stdout' })).toBeUndefined();
   });
 
+  it('keeps an option box that the user empties empty, the default as its placeholder, until a value is typed (B-1)', async () => {
+    const { draft } = setup();
+    draft.ensureLoaded();
+    await described(draft, 'dustmasker');
+    const shown = () => shownField(maskingFormModel(draft, draft.state.get()), '-window', 'ms-param-window');
+    expect(await shown()).toEqual({ value: '64', placeholder: '64', changed: false });
+    // Backspace twice: the box stays empty (it showed 64 again, and typing 32 gave 6432), and the argv keeps the default.
+    draft.setField('-window', '6');
+    draft.setField('-window', '');
+    expect(await shown()).toEqual({ value: '', placeholder: '64', changed: false });
+    expect(draft.previewArgv()).not.toContain('-window');
+    draft.setField('-window', '3');
+    draft.setField('-window', '32');
+    expect(await shown()).toEqual({ value: '32', placeholder: '64', changed: true });
+    expect(draft.previewArgv().join(' ')).toContain('-window 32');
+    // Restore default options shows the default again.
+    draft.resetOptions();
+    expect(await shown()).toEqual({ value: '64', placeholder: '64', changed: false });
+    // An emptied -infmt reads the input as FASTA, its default.
+    draft.setField('-infmt', '');
+    expect(draft.usesFastaBox()).toBe(true);
+  });
+
   it('holds its inflated session files apart from another draft that shares the holder tracker', async () => {
     const data = makeData();
     const dropped: string[] = [];
@@ -1157,6 +1185,21 @@ describe('MaskingDraft', () => {
     expect(dropped).toEqual([firstToken]);
     second.removeFastaFile(second.state.get().fastaFiles[0]!.key);
     expect(dropped).toEqual([firstToken, secondToken]);
+  });
+
+  it('says a message set before the Masking panel is in the page once the panel is (its code loads after the first paint)', async () => {
+    const { draft } = setup();
+    draft.ensureLoaded();
+    await described(draft, 'dustmasker');
+    // A run that cannot start without an input leaves its message in the draft, as a handover can.
+    expect((await draft.submit()).ok).toBe(false);
+    const message = draft.state.get().message;
+    expect(message?.kind).toBe('error');
+    told.alert.value = { key: told.alert.value.key, text: '' };
+    // Vue's server renderer runs a watcher only when it is immediate: the panel's first render must say the message.
+    await renderHtml(MaskingPanel, { draft });
+    await Promise.resolve();
+    expect(told.alert.value.text).toBe(message!.text);
   });
 });
 

@@ -199,6 +199,7 @@ impl RpstblastnArgs {
             show_gis: self.show_gis,
             html: self.html,
             parse_deflines: self.parse_deflines,
+            id_scope: None,
             searchsp: self.searchsp,
             // `-xdrop_ungap` reaches NCBI's options check in BLASTX's resolve ("x_dropoff must be
             // greater than zero"); the search's X-drops are the RPS engine's, at the database's

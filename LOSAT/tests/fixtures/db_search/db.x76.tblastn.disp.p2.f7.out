@@ -1,0 +1,8 @@
+# TBLASTN 2.17.0+
+# Query: kcd8 q disp pos2
+# Database: User specified sequence set (Input: tests/db_search/x76/kcn.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+kcd8	kcb7	100.000	200	0	0	1	200	1	600	1.41e-156	426
+kcd8	kcd8	100.000	120	0	0	201	320	1	360	1.12e-91	259
+# BLAST processed 1 queries

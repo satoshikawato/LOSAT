@@ -4,9 +4,10 @@
 // Reads `web/app/public/_headers` as the single source of truth for expected response headers and checks:
 //   1. `GET /` returns 200 with every `/*` security/isolation header and `<div id="app">`.
 //   2. Optional `--expect-noindex` confirms `X-Robots-Tag` contains `noindex` (preview URLs).
-//   3. Conditional `If-None-Match` requests on `/`, the main `/assets/*.js` bundle, and `/engine/*.wasm`
-//      return `304 Not Modified` while still carrying COOP, COEP, CORP, and CSP (WebKit/Safari blocks
-//      restarting the Engine worker when a 304 omits COEP/CORP).
+//   3. The main `/assets/*.js` bundle returns 200 with every header `_headers` gives it (immutable
+//      `Cache-Control` included), and conditional `If-None-Match` requests on `/`, that bundle, and
+//      `/engine/*.wasm` return `304 Not Modified` while still carrying COOP, COEP, CORP, and CSP
+//      (WebKit/Safari blocks restarting the Engine worker when a 304 omits COEP/CORP).
 //   4. Both `/engine/losat-web-{serial,threads}-*.wasm` modules return 200 with `application/wasm`,
 //      immutable `Cache-Control`, and all `/*` headers.
 //   5. Required public metadata and license files return 200, and an unknown path returns 404.

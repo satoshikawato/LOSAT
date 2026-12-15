@@ -180,7 +180,6 @@ fn search_records(
         .zip(program)
         .map(|(formats, program)| {
             super::native::SubjectRecords::new(&subjects, formats, program, args.show_gis)
-                .with_located(query_range.is_some())
         });
     let subject_finds = args.id_scope.as_deref().zip(subject_records.as_ref());
     let xml_scan = scan_xml_titles(
@@ -430,12 +429,15 @@ fn scan_xml_titles(
     }
     let holds_back =
         crate::report::blast_xml2::reports_held(subject_set, false) && !structured.contains(&5);
+    // A found record that `-query_loc` skips, whose Bioseq the archive among the formats writes,
+    // is read again as the loop's resolve reads it (`read_records_again`).
+    let earlier = subject_finds.map(|_| read_records_again(query_records, lowercase, 0));
     super::blast_xml::scan_queries(
         &resolved[0],
         holds_back,
         xml_matrix.is_none(),
         query_scopes,
-        subject_finds,
+        (subject_finds, earlier.as_ref()),
         &mut |deliver| {
             reader_batches(
                 query_records,
@@ -453,6 +455,32 @@ fn scan_xml_titles(
         },
     )
     .map_err(report_error)
+}
+
+/// The call's reading again of its query records in memory (`query_records`, the input records,
+/// those that `-query_loc` skips among them, in the case of `lowercase`), as the command line's
+/// reader rereads the query file (`batch_views::reread_query_records`): a query whose ids repeat
+/// those of an earlier record that the batches no longer hold reads that record whole, and the
+/// `-subject` archive a found record that `-query_loc` skipped (`SubjectRecords::resolve`);
+/// `around`: the letters on each side of a `-query_loc` interval that the reader keeps.
+fn read_records_again(
+    query_records: &[fasta_reader::FastaRecord],
+    lowercase: bool,
+    around: usize,
+) -> crate::blastinput::earlier_records::EarlierRecords<'_, HeldRecord> {
+    crate::blastinput::earlier_records::EarlierRecords::read_again(Box::new(
+        move |inputs: &[usize]| -> Result<Vec<(usize, HeldRecord)>> {
+            inputs
+                .iter()
+                .filter_map(|&input| {
+                    query_records.get(input).map(|record| {
+                        from_shared_ref(record, lowercase)
+                            .map(|record| (input, HeldRecord::of(&record, around > 0)))
+                    })
+                })
+                .collect()
+        },
+    ))
 }
 
 /// The subjects as the reports of a query batch show them: `shown`, or a database's sequences of
@@ -502,7 +530,7 @@ fn reader_batches(
         keep_whole,
         around,
         keep_skipped,
-        // The records in memory are read again whole (`earlier` below).
+        // The records in memory are read again whole (`read_records_again`).
         hold_skipped: false,
         batch_size,
         count,
@@ -833,21 +861,6 @@ fn write_run(
             || database
                 .as_ref()
                 .is_some_and(|run| run.database.prefetch_can_stop()));
-    // A query whose ids repeat those of an earlier record that the batches no longer hold reads
-    // that record, whole, of the records in memory (the input records, those that `-query_loc`
-    // skips among them: `keep_skipped`), as the command line's reader rereads the query file
-    // (`batch_views::reread_query_records`).
-    let earlier = |inputs: &[usize]| -> Result<Vec<(usize, HeldRecord)>> {
-        inputs
-            .iter()
-            .filter_map(|&input| {
-                query_records.get(input).map(|record| {
-                    from_shared_ref(record, lowercase)
-                        .map(|record| (input, HeldRecord::of(&record, around > 0)))
-                })
-            })
-            .collect()
-    };
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-264 (cited at
     // `native::run_inner`'s `batch_take`)
     // The loop's takes of a reader batch, as the command line's (`native::BatchTake`): the batch
@@ -863,10 +876,7 @@ fn write_run(
         search_error,
         database.is_none().then_some(subjects),
     )
-    .with_earlier_records(
-        crate::blastinput::earlier_records::EarlierRecords::read_again(Box::new(earlier)),
-        around,
-    )
+    .with_earlier_records(read_records_again(query_records, lowercase, around), around)
     .with_subject_finds(
         subject_finds.map(|(ids, _)| ids),
         subject_finds.map(|(_, records)| records),
@@ -997,11 +1007,13 @@ fn write_run(
         // (`native::check_subject_finds`, with the search's options). The archive's finds are
         // those that `SubjectRecords::resolve` decided, which the command line's archive does not
         // check again (`native::ArchiveBatch`): a batch whose formats still written are the
-        // archive alone checks none (line RG-XT item X7-6c, lead decision 5).
-        let checks_finds = resolved
+        // archive alone checks none (line RG-XT item X7-6c, lead decision 5), but under
+        // `-query_loc`, whose reported finds stay refused (item qloc-ownid), as TBLASTN's.
+        let archive_alone = resolved
             .iter()
             .zip(refusals.iter())
-            .any(|(options, refusal)| !refusal.refused() && options.outfmt != 11);
+            .all(|(options, refusal)| refusal.refused() || options.outfmt == 11);
+        let checks_finds = !archive_alone || query_range.is_some();
         let found = match shown {
             ShownSubjects::Fasta { parsed, .. } if database.is_none() && checks_finds => {
                 super::native::check_subject_finds(

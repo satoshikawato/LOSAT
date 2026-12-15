@@ -1672,21 +1672,29 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
 }
 
 /// Line RG-XT item X7-2h step 4: BLASTN's and TBLASTX's calls of several formats decide a
-/// database record found as a query (by its own id, `lcl|kco2`, or weakly, `pir||KCW91002`) format
+/// database record found as a query (by its own id, `lcl|kco1`, or weakly, `pir||KCPIR7`) format
 /// by format (`query_bioseq::per_format`), as the call of each format alone does: each format of
-/// BLASTN's `[0, 6, 7, 17]` and `[6, 7, 18]` and TBLASTX's `[0, 6, 7]` and `[5, 6]` writes the
+/// BLASTN's `[0, 6, 7, 17]` and `[6, 7, 18]` and TBLASTX's `[5, 6]` and `[6, 7, 18]` writes the
 /// bytes of its call alone, which are the command line's (SAM but for its `@PG` command line).
+/// TBLASTX's pairwise report refuses both finds alone, as its command line does (LOSAT's TBLASTX
+/// does not show the found query there, NCBI BLAST+ does), so TBLASTX's `[0, 6, 7]` fails with the
+/// pairwise report's own error, the command line's.
 #[test]
 fn blastn_and_tblastx_calls_of_several_formats_decide_a_find_as_each_format_alone() {
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
-    let cases: [(Program, &[&[&str]]); 2] = [
+    let cases: [(Program, &[&[&str]], &[&[&str]]); 2] = [
         (
             Program::Blastn,
             &[&["0", "6", "7", "17"], &["6", "7", "18"]],
+            &[],
         ),
-        (Program::Tblastx, &[&["0", "6", "7"], &["5", "6"]]),
+        (
+            Program::Tblastx,
+            &[&["5", "6"], &["6", "7", "18"]],
+            &[&["0", "6", "7"]],
+        ),
     ];
-    for (program, sets) in cases {
+    for (program, written, refused) in cases {
         for query in [
             "db_search/kb12c/qnn_own_lcl_2.fna",
             "db_search/kb12c/qnn_weak_pir_2.fna",
@@ -1705,7 +1713,7 @@ fn blastn_and_tblastx_calls_of_several_formats_decide_a_find_as_each_format_alon
                 run_collect(&search, inputs, formats)
                     .unwrap_or_else(|error| panic!("{context} {formats:?}: {error}"))
             };
-            for &formats in sets {
+            for &formats in written {
                 let outcome = collect(formats);
                 assert_eq!(
                     outcome.reports.len(),
@@ -1724,6 +1732,40 @@ fn blastn_and_tblastx_calls_of_several_formats_decide_a_find_as_each_format_alon
                         assert!(alone == case.cli(outfmt), "{context} -outfmt {outfmt}: cli");
                     }
                 }
+            }
+            if refused.is_empty() {
+                continue;
+            }
+            let alone = run_collect(&search, inputs, &["0"])
+                .expect_err("the pairwise report alone: written");
+            let output = command(env!("CARGO_BIN_EXE_losat"))
+                .args([
+                    program.name(),
+                    "-query",
+                    query_name.as_str(),
+                    "-db",
+                    db.as_str(),
+                ])
+                .args(options)
+                .args(["-outfmt", "0"])
+                .output()
+                .expect("run the command line");
+            assert!(
+                !output.status.success()
+                    && output
+                        .stderr
+                        .ends_with(&[b"Error: ", alone.message(), b"\n"].concat()),
+                "{context} -outfmt 0\n--- api\n{alone}\n--- cli\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            for &formats in refused {
+                let error = run_collect(&search, inputs, formats)
+                    .expect_err("a call with the pairwise report: written");
+                assert_eq!(
+                    error.to_string(),
+                    alone.to_string(),
+                    "{context} {formats:?}"
+                );
             }
         }
     }

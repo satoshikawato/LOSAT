@@ -815,9 +815,9 @@ pub(crate) enum FoundWriter<'s> {
     /// The archive (outfmt 11) of a `-subject` search, which writes every subject record's Bioseq,
     /// reported or not: NCBI writes there the found query's Bioseq in the subject's place (line
     /// RG-XT item X7-6, probe p812). A find by the query's own or weak id is written as that
-    /// query's Bioseq where `FoundWriters::archive_writes_finds` says the program's archive does
-    /// (`archive::RunRequests::with_found`), else refused (`query_batch::SubjectFinds::resolve`);
-    /// a display find changes nothing.
+    /// query's Bioseq where the program's rule writes such finds (`FoundWriters::finds_of`, which
+    /// `query_batch::SubjectFinds::resolve` reads; `archive::RunRequests::with_found`, line RG-XT
+    /// item X7-6c); a display find changes nothing.
     SubjectArchive,
 }
 
@@ -1050,14 +1050,6 @@ pub(crate) const SUBJECT_ARCHIVE_EFFECT: &str =
 pub(crate) const LOAD_EFFECT: &str =
     "loads nothing of it, where LOSAT's load writes the taxonomy database's messages";
 
-// Opens `FoundWriters::archive_writes_finds` for the test's thread (unit tests of the rules that
-// apply where a program's archive writes finds, before a program's plumbing lands).
-#[cfg(test)]
-thread_local! {
-    pub(crate) static ARCHIVE_GATE_IN_TESTS: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
-
 impl FoundWriters<'_> {
     /// Whether every report shows NCBI's bytes for a sequence that the scope finds by its own
     /// Seq-align id under `-parse_deflines` (KB-12, `FoundShown::note`): a table that reads no
@@ -1079,11 +1071,10 @@ impl FoundWriters<'_> {
                 || self.writers.iter().all(|writer| match *writer {
                     FoundWriter::Annots | FoundWriter::TaxReport => true,
                     FoundWriter::Table(spec) => tabular_shows(spec, self.program),
-                    FoundWriter::Pairwise | FoundWriter::Anchored => {
+                    // The `-subject` archive writes the finds `SubjectFinds::resolve` hands it.
+                    FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::SubjectArchive => {
                         self.finds_of(writer) == WrittenFinds::All
                     }
-                    // The `-subject` archive writes the finds `SubjectFinds::resolve` hands it.
-                    FoundWriter::SubjectArchive => Self::archive_writes_finds(self.program),
                     _ => false,
                 }))
     }
@@ -1097,7 +1088,9 @@ impl FoundWriters<'_> {
     /// [`PAIRWISE_EFFECT`] and [`QUERY_ANCHORED_EFFECT`] ([`Self::writes_found`]). The structured
     /// reports (BLAST XML, XML2 and JSON) answer [`WrittenFinds::Refused`] here: they write the
     /// found query only where every report of the call does ([`Self::writes_found`], line RG item
-    /// X7-2c), so beside a pairwise or query-anchored report they keep LOSAT's refusal.
+    /// X7-2c), so beside a pairwise or query-anchored report they keep LOSAT's refusal. The
+    /// `-subject` archive (outfmt 11) writes the program's rule `finds` as the found query's Bioseq
+    /// in every program (`archive::RunRequests::with_found`, line RG-XT item X7-6c).
     pub(crate) fn finds_of(&self, writer: &FoundWriter<'_>) -> WrittenFinds {
         match writer {
             FoundWriter::Pairwise | FoundWriter::Anchored if pairwise_reads_found(self.program) => {
@@ -1106,31 +1099,8 @@ impl FoundWriters<'_> {
             FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::Structured => {
                 WrittenFinds::Refused
             }
-            FoundWriter::SubjectArchive if !Self::archive_writes_finds(self.program) => {
-                WrittenFinds::Refused
-            }
             _ => self.finds,
         }
-    }
-
-    /// Whether the program's `-subject` archive writes the found query's Bioseq in a found
-    /// record's place (plumbing of X7-6c: `report::archive::RunRequests::with_found` of the
-    /// program's archive). A pure function of the program, no option and no environment: step 1
-    /// landed none, step 2 BLASTP's (blastp, psiblast, deltablast), step 3 BLASTN's and TBLASTX's,
-    /// step 4a BLASTX's, and the last step deletes this function and its callers' gate
-    /// (`finds_of`, `shows_shown`).
-    pub(crate) fn archive_writes_finds(program: crate::blastinput::app::Program) -> bool {
-        #[cfg(test)]
-        if ARCHIVE_GATE_IN_TESTS.with(std::cell::Cell::get) {
-            return true;
-        }
-        const LANDED: &[crate::blastinput::app::Program] = &[
-            crate::blastinput::app::Program::Blastp,
-            crate::blastinput::app::Program::Blastn,
-            crate::blastinput::app::Program::Tblastx,
-            crate::blastinput::app::Program::Blastx,
-        ];
-        LANDED.contains(&program)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
@@ -1171,7 +1141,7 @@ impl FoundWriters<'_> {
         matches!(self.finds, WrittenFinds::All | WrittenFinds::GeneratedOnly)
             && rows_read_found(self.program)
             && self.writers.iter().all(|writer| {
-                // Not `FoundWriter::SubjectArchive`, which writes no find.
+                // Not `FoundWriter::SubjectArchive`, which writes no generated-id find.
                 matches!(
                     writer,
                     FoundWriter::Annots

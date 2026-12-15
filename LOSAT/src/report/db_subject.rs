@@ -7221,6 +7221,26 @@ impl ParsedSubject {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
+    /// The Seq-ids of a query record's Bioseq where this is one (`of_record`): the key by which
+    /// a report's query-anchored section tells apart the query Bioseqs that NCBI's scope finds in
+    /// its subjects' places (`report::pairwise::found_record` copies one query's record for each
+    /// such subject, with that subject's skipped id), as `CAlnMix` tells them by their Bioseq
+    /// handles. Two queries of one scope never share all their Seq-ids where a subject is found
+    /// as either: a Seq-align id that several of them hold finds none of them
+    /// (`query_bioseq::NotNoted::NoHolder`). `None` for a database sequence's record (also a
+    /// holder's and one that only writes a query's title, `set_described_as`).
+    pub(crate) fn record_bioseq_ids(&self) -> Option<&[ParsedSeqId]> {
+        if !self.record {
+            return None;
+        }
+        self.set
+            .deflines
+            .first()
+            .map(|line| line.ids.as_slice())
+            .filter(|ids| !ids.is_empty())
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
     // NCBI BLAST+ 2.17.0 writes `gi|123|myword` for the record `gi|123|lcl|Subject_1 myword ...`,

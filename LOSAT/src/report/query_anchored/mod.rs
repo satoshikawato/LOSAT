@@ -303,6 +303,16 @@ impl Hsps {
         self.query_bioseq = Some(subject);
     }
 
+    /// Each HSP's subject key (`push_dense_seg`) and the subject marked as the query's own Bioseq
+    /// (`query_bioseq`), for the tests of the callers' keys.
+    #[cfg(test)]
+    pub(crate) fn subject_keys(&self) -> (Vec<u32>, Option<u32>) {
+        (
+            self.hsps.iter().map(|meta| meta.subject).collect(),
+            self.query_bioseq,
+        )
+    }
+
     /// Marks the query's Bioseq as not a protein (`other_queries`, which `Hsps::hsp` reads before
     /// a found query's, `found_query`): a PSSM query of the molecule `other`
     /// (`pairwise::UnreadableQuery`), whose Dense-seg rows are those of a protein query.
@@ -382,6 +392,17 @@ impl Hsps {
     pub(crate) fn set_subject_proteins(&mut self, found: &[bool]) {
         self.subject_proteins.clear();
         self.subject_proteins.extend_from_slice(found);
+    }
+
+    /// Whether a subject's Bioseq that NCBI's scope finds is of the other molecule than the
+    /// program's subjects (`subject_proteins`: a query found in a TBLASTN, BLASTX or RPSTBLASTN
+    /// subject's place), with whether it is a protein: its rows' width is its molecule's in the
+    /// merge, not its Dense-seg rows' (`aln_mix::merge`, `merge_stop`).
+    fn found_other_subject(&self) -> Option<bool> {
+        self.subject_proteins
+            .iter()
+            .copied()
+            .find(|&protein| protein != self.subject_protein)
     }
 
     /// Whether NCBI's scope finds subject `subject`'s Bioseq a protein (`subject_proteins`).
@@ -1264,16 +1285,18 @@ fn merge_groups(hsps: &Hsps) -> Result<(Vec<(usize, Denseg)>, usize), aln_mix::M
 
 /// The error of the merge of `hsps` (`write_decorated_section`): LOSAT's refusal
 /// (`UnreadableMergeRefusal`) where a query row of the other molecule than the subjects' or the
-/// section's rows' (`Hsps::set_other_query_row`) makes NCBI's merge fail without a checkable
-/// result (`MergeFailure`), else `unasked_merge_stop`.
+/// section's rows' (`Hsps::set_other_query_row`), or a subject's Bioseq of the other molecule than
+/// its rows' (`Hsps::found_other_subject`), makes NCBI's merge fail without a checkable result
+/// (`MergeFailure`), else `unasked_merge_stop`.
 fn merge_error(hsps: &Hsps, error: aln_mix::MixError) -> io::Error {
-    let other = hsps.other_queries.first().map(|&(_, protein)| protein);
-    match (MergeFailure::of(&error), other) {
-        (Some(failure), Some(protein)) => UnreadableMergeRefusal {
-            of: MergeOf::QueryRow { protein },
-            failure,
-        }
-        .error(),
+    let of = match hsps.other_queries.first() {
+        Some(&(_, protein)) => Some(MergeOf::QueryRow { protein }),
+        None => hsps
+            .found_other_subject()
+            .map(|protein| MergeOf::FoundSubject { protein }),
+    };
+    match (MergeFailure::of(&error), of) {
+        (Some(failure), Some(of)) => UnreadableMergeRefusal { of, failure }.error(),
         _ => unasked_merge_stop(error),
     }
 }
@@ -1306,14 +1329,11 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
             internal("a section whose merge NCBI BLAST+ frees a segment in")
         }
         // `merge_stop` maps it to `MergeStop::Aborts` (NCBI's SIGSEGV) or, in a section with a
-        // query row of the other molecule, to the writer's refusal (`merge_error`), and
+        // query row or a subject's Bioseq of the other molecule (`Hsps::found_other_subject`),
+        // to the writer's refusal (`merge_error`, which the writer gives them too), and
         // `write_unreadable_section` and `refuse_other_row_merge` refuse it, so this arm is
-        // reached only by input that none of them asks: a translated row's segments have their
-        // HSP's frame, or an untranslated section of an edited archive whose subjects' found
-        // molecules (`Hsps::set_subject_proteins`) mix with its query rows' while no query row
-        // is marked (`other_queries` empty), which the writer meets after the section's earlier
-        // bytes, where NCBI crashes (SIGSEGV; refused there, a non-zero exit, so that no
-        // section's path pays a check for an input that no search writes).
+        // reached only by input that none of them asks: every row is of its Dense-seg's
+        // molecule there, and a translated row's segments have their HSP's frame.
         aln_mix::MixError::NcbiNullSecondRow => {
             internal("a section whose merge NCBI BLAST+ writes through a null row in")
         }
@@ -1539,6 +1559,11 @@ enum MergeOf {
     /// An archive's query row of the other molecule than the subjects' or the section's rows', a
     /// protein if `protein` (`Hsps::set_other_query_row`, `write_section`).
     QueryRow { protein: bool },
+    /// A Bioseq that NCBI's scope finds in the place of a subject, of the other molecule than the
+    /// program's subjects, a protein if `protein` (`Hsps::found_other_subject`: TBLASTN's protein
+    /// query, BLASTX's or RPSTBLASTN's nucleotide query; blast_formatter's database or query
+    /// Bioseq).
+    FoundSubject { protein: bool },
 }
 
 impl UnreadableMergeRefusal {
@@ -1579,6 +1604,20 @@ impl std::fmt::Display for UnreadableMergeRefusal {
                  query's alignments (it mixes the nucleotide sequence's rows with protein rows \
                  there, and {end})"
             ),
+            MergeOf::FoundSubject { protein: true } => write!(
+                f,
+                "-outfmt 1 to 4 with a subject whose Seq-id names a protein query or database \
+                 sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the \
+                 query's alignments (it reads that subject's rows as protein rows there, and \
+                 {end})"
+            ),
+            MergeOf::FoundSubject { protein: false } => write!(
+                f,
+                "-outfmt 1 to 4 with a subject whose Seq-id names a nucleotide query or database \
+                 sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the \
+                 query's alignments (it reads that subject's rows as nucleotide rows there, and \
+                 {end})"
+            ),
         }
     }
 }
@@ -1608,10 +1647,14 @@ pub(crate) enum MergeStop {
 /// blast_format.cpp:387-395, plus each full buffer; more on a terminal), so no prefix of it is
 /// NCBI's and LOSAT writes none of the call's. Only a section with the query's own Bioseq can get
 /// there (an ordinary subject's row takes its first match, `x_SecondRowFits`), so the others are
-/// not merged here. A merge that throws first (`MergeStop::Throws`: TBLASTX's, and BLASTX's with
-/// a database sequence whose Seq-id names the query's record) is not an abort: the application
-/// catches NCBI's exception and exits, its stream flushed, and `write_section` writes what NCBI
-/// writes before it and fails with it.
+/// not merged here, but for a section with a subject's Bioseq of the other molecule than its
+/// Dense-seg rows (`Hsps::found_other_subject`), whose widths the merge mixes as for a PSSM query
+/// of the molecule other (`aln_mix` module doc): where NCBI's merge of it fails without a
+/// checkable result (`MergeFailure`), LOSAT's refusal (`merge_error`, the writer's text). A merge
+/// that throws first (`MergeStop::Throws`: TBLASTX's, and BLASTX's with a database sequence whose
+/// Seq-id names the query's record) is not an abort: the application catches NCBI's exception and
+/// exits, its stream flushed, and `write_section` writes what NCBI writes before it and fails
+/// with it.
 pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
     // (A query row of a subject's Bioseq, `Hsp::query`, puts that Bioseq on both rows too.)
     let shared = hsps.query_bioseq.is_some()
@@ -1619,17 +1662,22 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
             .query_rows
             .iter()
             .any(|query| matches!(query, SeqKey::Subject(_)));
-    if !shared || hsps.is_empty() {
+    let found_other = hsps.found_other_subject().is_some();
+    if !(shared || found_other) || hsps.is_empty() {
         return Ok(None);
     }
     for indices in hsps.groups().iter().filter(|indices| !indices.is_empty()) {
         match aln_mix::merge(hsps, indices) {
             Ok(_) => {}
             // A section with query rows of the other molecule than the subjects' or the section's
-            // rows' (blast_formatter's `Hsps::set_other_query_row`; a search marks none): the
+            // rows' (blast_formatter's `Hsps::set_other_query_row`; a search marks none), or with a
+            // subject's Bioseq of the other molecule (`found_other`) and not the query's own: the
             // writer's refusal of its merge (`merge_error`), one text for this check and the
             // writer (also for its null row below).
-            Err(error) if !hsps.other_queries.is_empty() && MergeFailure::of(&error).is_some() => {
+            Err(error)
+                if (!hsps.other_queries.is_empty() || (found_other && !shared))
+                    && MergeFailure::of(&error).is_some() =>
+            {
                 return Err(merge_error(hsps, error))
             }
             // Else a match of the query's own Bioseq's row alone that comes to a row the merge left
@@ -1639,15 +1687,24 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
                 return Ok(Some(MergeStop::Aborts))
             }
             Err(aln_mix::MixError::NcbiThrows(_)) => return Ok(Some(MergeStop::Throws)),
+            // A section with the query's own Bioseq and a subject's Bioseq of the other molecule
+            // (`found_other`): the writer's refusal of its merge, one text for this check and the
+            // writer.
+            Err(
+                error @ (aln_mix::MixError::NcbiFreesSegment
+                | aln_mix::MixError::NcbiReadsPastEnd
+                | aln_mix::MixError::NcbiWrapsLength),
+            ) if found_other => return Err(merge_error(hsps, error)),
             Err(aln_mix::MixError::NcbiFreesSegment) => {
                 return Err(internal(
                     "a match of length 0 in a section with the query's own Bioseq",
                 ))
             }
-            // Past the arm above, the section's rows are of the programs' molecules, whose merge
-            // never fails so (a translated row's segments have their HSP's frame; a PSSM query of
-            // the other molecule, `write_unreadable_section`, is never a subject's Bioseq): input
-            // that a search does not make.
+            // Past the arms above, every row is of its Dense-seg's molecule (no query row of the
+            // other molecule, no subject's Bioseq of the other molecule), whose merge never fails
+            // so (a translated row's segments have their HSP's frame; a PSSM query of the other
+            // molecule, `write_unreadable_section`, is never a subject's Bioseq): input that a
+            // search does not make.
             Err(
                 error @ (aln_mix::MixError::NcbiReadsPastEnd | aln_mix::MixError::NcbiWrapsLength),
             ) => return Err(unasked_merge_stop(error)),

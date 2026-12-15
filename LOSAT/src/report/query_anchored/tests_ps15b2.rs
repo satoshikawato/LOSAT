@@ -379,6 +379,59 @@ fn the_abort_check_of_a_failed_other_row_merge_gives_the_writers_refusal() {
     assert_eq!(early.to_string(), writer.to_string());
 }
 
+/// Line RG-KB item X7-3 PR-D review D6b (iii): a subject whose Bioseq NCBI's scope finds of the
+/// other molecule than the program's subjects (`Hsps::found_other_subject`: a nucleotide query in
+/// a BLASTX or RPSTBLASTN subject's place, a protein one in a TBLASTN subject's) mixes the merge's
+/// widths as a query row of the other molecule does (alnmerger.cpp:138-145). Here a protein found
+/// for the subject of a section of nucleotide rows, the widths of
+/// `a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused` (the query's rows 3, the
+/// subject's 1) with its HSP: NCBI crashes. The check before the report's first byte
+/// (`merge_stop`) merges that section, though no subject is the query's own Bioseq, and gives the
+/// writer's refusal; before, it skipped the section (`Ok(None)`) and the writer stopped with an
+/// internal error after the report's earlier bytes.
+#[test]
+fn a_failed_merge_of_a_subject_found_of_the_other_molecule_is_refused_before_the_report() {
+    let mut hsps = Hsps::of_nucleotides();
+    push_btop(&mut hsps, 0, 1, 1, "10A-10");
+    hsps.set_subject_proteins(&[true]);
+    let early = merge_stop(&hsps).unwrap_err();
+    let refusal = early
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<UnreadableMergeRefusal>())
+        .unwrap_or_else(|| panic!("{early}"));
+    assert_eq!(refusal.failure, MergeFailure::Crash);
+    assert_eq!(
+        early.to_string(),
+        "-outfmt 1 to 4 with a subject whose Seq-id names a protein query or database sequence \
+         is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's alignments \
+         (it reads that subject's rows as protein rows there, and crashes)"
+    );
+    let mut out = Vec::new();
+    let view = View {
+        identity: false,
+        anchored: true,
+        html: false,
+    };
+    let writer = write_section(&mut out, view, 60, &hsps, &Unread).unwrap_err();
+    assert!(out.is_empty());
+    assert_eq!(early.to_string(), writer.to_string());
+    // A subject found of the program's molecule: no merge here (the writer's section).
+    let mut own = Hsps::of_nucleotides();
+    push_btop(&mut own, 0, 1, 1, "10A-10");
+    own.set_subject_proteins(&[false]);
+    assert!(matches!(merge_stop(&own), Ok(None)));
+    // A BLASTX section whose second subject is found a nucleotide query: its words.
+    let mut blastx = Hsps::of_translated_query();
+    blastx.set_subject_proteins(&[true, false]);
+    assert_eq!(
+        merge_error(&blastx, aln_mix::MixError::NcbiWrapsLength).to_string(),
+        "-outfmt 1 to 4 with a subject whose Seq-id names a nucleotide query or database \
+         sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's \
+         alignments (it reads that subject's rows as nucleotide rows there, and computes a \
+         segment length below zero)"
+    );
+}
+
 #[test]
 fn widths_follow_the_found_query_molecule() {
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258

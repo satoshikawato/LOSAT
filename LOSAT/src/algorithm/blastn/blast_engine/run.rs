@@ -9225,7 +9225,7 @@ fn check_batch_found_queries(
         query_scopes,
         &generated,
         later,
-        input.end,
+        input.clone(),
     )
     .with_records(&found_record, false);
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
@@ -9875,7 +9875,15 @@ fn run_in_pool(
     // (`x_query_drop::Rule`), and `-parse_deflines` reads no query as a stream.
     let subject_records = matches!(source, SubjectSource::Prepared(_));
     let xml = output_formats.contains(&BlastnOutputFormat::Xml);
-    let mut query_scopes = blastn_query_scopes(&args, &queries, subject_records, xml);
+    // Beside outfmt 5, the other formats of a database search keep one batch's scope
+    // (`QueryScopes::with_batch_starts`).
+    let both_spans = !subject_records
+        && xml
+        && output_formats
+            .iter()
+            .any(|format| *format != BlastnOutputFormat::Xml);
+    let mut query_scopes = blastn_query_scopes(&args, &queries, subject_records, xml)
+        .map(|scopes| scopes.with_batch_starts(both_spans));
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
     let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();

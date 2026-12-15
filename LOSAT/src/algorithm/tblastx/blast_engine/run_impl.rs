@@ -3829,7 +3829,10 @@ fn check_found_queries(
         (&[FastaRecord], usize),
         bool,
     ),
-    (generated, prefetch_end): (&dyn Fn() -> crate::seqid::relation::QueryIndex, usize),
+    (generated, batch): (
+        &dyn Fn() -> crate::seqid::relation::QueryIndex,
+        std::ops::Range<usize>,
+    ),
     ordered: &[super::TblastxHsp],
     prefetch_format: crate::algorithm::common::database::PrefetchFormat,
 ) -> Result<Option<anyhow::Error>> {
@@ -3907,9 +3910,8 @@ fn check_found_queries(
             input_records.get(scope_first + item)?,
         ))
     };
-    let queries =
-        crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, prefetch_end)
-            .with_records(&found_record, false);
+    let queries = crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, batch)
+        .with_records(&found_record, false);
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
@@ -4494,7 +4496,16 @@ fn run_batch_loop(
         subject_records,
         xml,
         reports.xml_matrix_failure(outputs),
-    );
+    )
+    .map(|scopes| {
+        // Beside outfmt 5, the other formats of a database search keep one batch's scope.
+        scopes.with_batch_starts(
+            !subject_records
+                && crate::blastinput::query_batch::outfmts_have_both_spans(
+                    outputs.formats.iter().map(|format| format.outfmt),
+                ),
+        )
+    });
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
     // A structured format (outfmt 5, 8, 9, 12) writes none of a query's own warnings
     // (`ReportFormat::writes_query_warnings`; outfmt 5 puts them in the Iteration's message,
@@ -5027,7 +5038,7 @@ fn run_batch_loop(
                             input_start..input_end
                         })
                     },
-                    input_end,
+                    input_start..input_end,
                 ),
                 ordered,
                 prefetch_format,

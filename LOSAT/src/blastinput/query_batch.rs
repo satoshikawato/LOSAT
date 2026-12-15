@@ -180,6 +180,23 @@ pub(crate) fn outfmts_have_xml<O: AsRef<[u8]>>(outfmts: impl IntoIterator<Item =
     })
 }
 
+/// Whether the `-outfmt` values `outfmts` of one call of a database search have both spans
+/// (`QueryScopes::with_batch_starts`): outfmt 5, whose scope is the run's, beside another format,
+/// whose scope is one batch's (`QueryScopeSpan::of`, `report::query_bioseq::FoundWriters::span_of`).
+pub(crate) fn outfmts_have_both_spans<O: AsRef<[u8]>>(
+    outfmts: impl IntoIterator<Item = O>,
+) -> bool {
+    let (mut xml, mut other) = (false, false);
+    for outfmt in outfmts {
+        if outfmts_have_xml([outfmt]) {
+            xml = true;
+        } else {
+            other = true;
+        }
+    }
+    xml && other
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163 (cited at
 // `seq_range::next_ranged_batch_end`)
 /// NCBI's reader's count of the query records into its batches under `-parse_deflines`
@@ -947,11 +964,11 @@ impl<'a> BatchQueries<'a> {
         scopes: Option<&'a QueryScopes>,
         make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
         later: Option<std::ops::Range<usize>>,
-        prefetch_end: usize,
+        batch: std::ops::Range<usize>,
     ) -> Self {
         match scopes {
             Some(scopes) => BatchQueries::Shown(scopes),
-            None => BatchQueries::Generated(GeneratedQueries::new(make, later, prefetch_end)),
+            None => BatchQueries::Generated(GeneratedQueries::new(make, later, batch)),
         }
     }
 
@@ -1000,10 +1017,12 @@ impl<'a> BatchQueries<'a> {
 /// not have the later records, the numbers `N` of their generated ids `Query_N` (to `usize::MAX`
 /// where the caller does not know how many follow): such a sequence is a later batch's query,
 /// which NCBI's kept scope then searches as that sequence (probe `b1.bp.q2x.f5` of line RG item
-/// X7-1, 2026-11-27); LOSAT refuses it as a query of the scope. `prefetch_end`: the number `N` of
-/// the last generated id `Query_N` that NCBI's scope holds at the batch's prefetch, that of the
-/// batch's last input record (`usize::MAX` where the scope is a PSSM's query, whose id has no
-/// number of the run): a later batch's query is not in it yet ([`GeneratedQueries::held_at_prefetch`]).
+/// X7-1, 2026-11-27); LOSAT refuses it as a query of the scope. `batch`: the batch's input records
+/// of the run, whose end is the number `N` of the last generated id `Query_N` that NCBI's scope
+/// holds at the batch's prefetch (a later batch's query is not in it yet,
+/// [`GeneratedQueries::held_at_prefetch`]) and whose start is that of the last batch before it
+/// ([`GeneratedQueries::earlier_batch`]); `0..usize::MAX` where the scope is a PSSM's query, whose
+/// id has no number of the run.
 pub(crate) struct GeneratedQueries<'a> {
     make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
     /// Boxed where it is made (at most once per batch, beside the allocations of its maps), so
@@ -1013,7 +1032,7 @@ pub(crate) struct GeneratedQueries<'a> {
     /// The records of `make`'s scope by its numbers, and whether they are proteins, where the
     /// caller writes a found query's Bioseq (`with_records`, line RG item X7-2b).
     records: Option<FoundRecords<'a>>,
-    prefetch_end: usize,
+    batch: std::ops::Range<usize>,
 }
 
 /// `GeneratedQueries::with_records`: the record of each number of the batch's scope.
@@ -1026,14 +1045,14 @@ impl<'a> GeneratedQueries<'a> {
     pub(crate) fn new(
         make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
         later: Option<std::ops::Range<usize>>,
-        prefetch_end: usize,
+        batch: std::ops::Range<usize>,
     ) -> Self {
         Self {
             make,
             scope: std::cell::OnceCell::new(),
             later,
             records: None,
-            prefetch_end,
+            batch,
         }
     }
 
@@ -1109,7 +1128,18 @@ impl<'a> GeneratedQueries<'a> {
         subject
             .reported_keys()
             .generated
-            .is_none_or(|number| number <= self.prefetch_end)
+            .is_none_or(|number| number <= self.batch.end)
+    }
+
+    /// Whether the query that the scope finds for `subject` (`found`) is of a batch before this
+    /// one (its generated id's number `N` is at most the batch's first, `batch`): in outfmt 5,
+    /// whose scope NCBI keeps for the run; a format whose scope holds one batch does not find it
+    /// (`report::query_bioseq::check`, line RG item X7-2h, lead answer L17).
+    pub(crate) fn earlier_batch(&self, subject: &crate::report::db_subject::ParsedSubject) -> bool {
+        subject
+            .reported_keys()
+            .generated
+            .is_some_and(|number| number <= self.batch.start)
     }
 
     /// Whether the query that the scope finds for `subject` (`found`) has the Seq-align id's local
@@ -1383,6 +1413,10 @@ pub(crate) struct QueryScopes {
     /// and the keys of its records' ids alone, the scope of one batch that NCBI's formatter of
     /// those formats keeps (`of_query_batch`).
     batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
+    /// With `QueryScopeSpan::Run` in a database search whose call also writes formats of the
+    /// batch's span beside outfmt 5 (`with_batch_starts`): each batch's first searched query and
+    /// the number of its first record in the scope (`earlier_batch`).
+    batch_starts: Option<Vec<(usize, usize)>>,
     /// The ids of every query of the run, for the reported database sequences where they come
     /// before the batches add theirs (`with_whole_run`).
     whole_run: Option<crate::seqid::relation::QueryIndex>,
@@ -2512,6 +2546,7 @@ impl QueryScopes {
             adding: QueryScope::default(),
             starts: Vec::new(),
             batch_keys: None,
+            batch_starts: None,
             whole_run: None,
             read_ahead: false,
             views_applied: false,
@@ -2611,6 +2646,18 @@ impl QueryScopes {
     pub(crate) fn with_batch_keys(mut self, dropped_xml2: bool) -> Self {
         if dropped_xml2 && self.span == QueryScopeSpan::Run {
             self.batch_keys = Some(Vec::new());
+        }
+        self
+    }
+
+    /// With `both_spans` (a database search whose call writes outfmt 5, whose scope NCBI keeps for
+    /// the run, beside a format whose scope holds one batch, `report::query_bioseq::FoundWriters::
+    /// span_of`) and the run's span: each batch keeps its first searched query and the number of
+    /// its first record in the scope, for the formats of one batch, which do not find an earlier
+    /// batch's query (`earlier_batch`; line RG item X7-2h, lead answer L17). Other calls keep none.
+    pub(crate) fn with_batch_starts(mut self, both_spans: bool) -> Self {
+        if both_spans && self.span == QueryScopeSpan::Run {
+            self.batch_starts = Some(Vec::new());
         }
         self
     }
@@ -3009,6 +3056,9 @@ impl QueryScopes {
         match self.span {
             QueryScopeSpan::Run => {
                 scope.index.settle();
+                if let Some(batch_starts) = self.batch_starts.as_mut() {
+                    batch_starts.push((first_searched, before));
+                }
                 if let Some(batch_keys) = self.batch_keys.as_mut() {
                     let batch = crate::seqid::relation::QueryIndex::of_shown(
                         batch_records
@@ -3133,6 +3183,18 @@ impl QueryScopes {
             Some((_, keys)) => crate::seqid::relation::QueryFinds::Keys(keys),
             None => self.of_query(query),
         }
+    }
+
+    /// Whether the query `item` that the scope of the searched query `query` finds (`of_query`,
+    /// `Found::Query`) is of a batch before `query`'s, where the batches keep their starts
+    /// (`with_batch_starts`; `false` else): a format whose scope holds one batch does not find it.
+    pub(crate) fn earlier_batch(&self, query: usize, item: usize) -> bool {
+        self.batch_starts.as_ref().is_some_and(|batches| {
+            let after = batches.partition_point(|&(start, _)| start <= query);
+            after
+                .checked_sub(1)
+                .is_some_and(|batch| item < batches[batch].1)
+        })
     }
 
     /// The searched queries of the scope of the searched query `query` (`of_query`): those of its

@@ -223,13 +223,14 @@ impl<'a> BatchScopes<'a> {
         }
     }
 
-    /// The number `N` of the last generated id `Query_N` that NCBI's scope holds at the prefetch
-    /// of the batch of the searched queries `span` (`query_batch::GeneratedQueries::new`): that of
-    /// the batch's last input record (`batch_records`), any with the PSSM's query of `-in_pssm`.
-    pub(super) fn prefetch_end(self, span: &Range<usize>) -> usize {
+    /// The input records of the batch of the searched queries `span`, as the numbers `N` of their
+    /// generated ids `Query_N` count them (`query_batch::GeneratedQueries::new`: the last that
+    /// NCBI's scope holds at the batch's prefetch, and the last of the batches before it):
+    /// `batch_records`, any with the PSSM's query of `-in_pssm`.
+    pub(super) fn generated_batch(self, span: &Range<usize>) -> Range<usize> {
         match self.in_pssm() {
-            Some(_) => usize::MAX,
-            None => self.batch_records(span).1.end,
+            Some(_) => 0..usize::MAX,
+            None => self.batch_records(span).1,
         }
     }
 
@@ -460,7 +461,7 @@ pub(super) fn note_generated_ids(
             crate::blastinput::query_batch::GeneratedQueries::new(
                 &scope,
                 None,
-                scopes.prefetch_end(&batch.searched),
+                scopes.generated_batch(&batch.searched),
             )
             .with_records(&record, true),
         );
@@ -3143,7 +3144,7 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             crate::blastinput::query_batch::GeneratedQueries::new(
                 &scope,
                 None,
-                batch_scopes.prefetch_end(&batch.searched),
+                batch_scopes.generated_batch(&batch.searched),
             )
             .with_records(&record, true),
         );

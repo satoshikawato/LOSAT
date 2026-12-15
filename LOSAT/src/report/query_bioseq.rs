@@ -783,7 +783,10 @@ pub(crate) enum FoundWriter<'s> {
     Pairwise,
     /// The query-anchored formats (outfmt 1 to 4): the found query's title and letters.
     Anchored,
-    /// BLAST XML, XML2 and JSON (outfmt 5, 13 to 16): the found query's title and letters.
+    /// BLAST XML (outfmt 5): the found query's title and letters; its scope is the run's
+    /// (`FoundWriters::span_of`). Else as `Structured`.
+    Xml,
+    /// BLAST XML2 and JSON (outfmt 13 to 16): the found query's title and letters.
     Structured,
     /// A table (outfmt 6, 7, 10 and 20) or the organism report (outfmt 18, a `TabularSpec` of
     /// `TabularKind::TaxReport`) of these fields (`None`: the program's default fields of outfmt
@@ -962,7 +965,10 @@ impl FoundWriters<'_> {
         use crate::report::tabular::TabularField::*;
         let counts = self.program != crate::blastinput::app::Program::Blastn;
         self.writers.iter().any(|writer| match *writer {
-            FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::Structured => true,
+            FoundWriter::Pairwise
+            | FoundWriter::Anchored
+            | FoundWriter::Xml
+            | FoundWriter::Structured => true,
             FoundWriter::Table(None) => counts,
             FoundWriter::Table(Some(spec)) => {
                 spec.kind != crate::report::tabular::TabularKind::TaxReport
@@ -990,6 +996,14 @@ pub(crate) const QUERY_ANCHORED_EFFECT: &str =
 pub(crate) const XML_EFFECT: &str = "takes that query for it in BLAST XML, XML2 and JSON (outfmt \
      5, 13 to 16), and with outfmt 5, whose scope it keeps for the run, searches a later batch's \
      query with that id as the database sequence";
+
+/// What NCBI does with a sequence that the run's scope of outfmt 5 finds by the generated id of
+/// an earlier batch's query, in a report of one call beside outfmt 5 whose own command line keeps
+/// the scope of one batch (`FoundWriters::span_of`): LOSAT's call does not write that report's
+/// bytes yet (line RG item X7-2h, lead answer L17), so it refuses the find there.
+pub(crate) const EARLIER_BATCH_EFFECT: &str = "keeps the scope of outfmt 5 for the run, where it \
+     is the id of an earlier batch's query, but shows the sequence itself in the other formats, \
+     whose scope holds one batch";
 
 /// What NCBI does with it in the tables and the organism report where they differ
 /// (`tabular_differs_for_generated_id`).
@@ -1107,6 +1121,7 @@ impl FoundWriters<'_> {
             }
             FoundWriter::Pairwise
             | FoundWriter::Anchored
+            | FoundWriter::Xml
             | FoundWriter::Structured
             | FoundWriter::SubjectArchive => WrittenFinds::Refused,
             _ => self.finds,
@@ -1174,6 +1189,7 @@ impl FoundWriters<'_> {
                 | FoundWriter::TaxReport
                 | FoundWriter::Sam { .. }
                 | FoundWriter::Table(_)
+                | FoundWriter::Xml
                 | FoundWriter::Structured
         )
     }
@@ -1258,7 +1274,7 @@ impl FoundWriters<'_> {
             .find_map(|writer| match *writer {
                 FoundWriter::Pairwise => Some(PAIRWISE_EFFECT),
                 FoundWriter::Anchored => Some(QUERY_ANCHORED_EFFECT),
-                FoundWriter::Structured => Some(XML_EFFECT),
+                FoundWriter::Xml | FoundWriter::Structured => Some(XML_EFFECT),
                 FoundWriter::Table(spec) => tabular_differs_for_generated_id(
                     spec,
                     self.program,
@@ -1280,6 +1296,31 @@ impl FoundWriters<'_> {
 }
 
 impl<'s> FoundWriters<'s> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+    /// The span of the scope that NCBI's formatter of the report at `format` (its position in
+    /// the call's format list) keeps, as that format's command line alone: the run's with
+    /// `-subject` (`subject`) and in BLAST XML (outfmt 5), else one batch's
+    /// (`query_batch::QueryScopeSpan::of`; line RG item X7-2h, lead answers L15 and L17).
+    pub(crate) fn span_of(
+        &self,
+        format: usize,
+        subject: bool,
+    ) -> crate::blastinput::query_batch::QueryScopeSpan {
+        crate::blastinput::query_batch::QueryScopeSpan::of(
+            subject,
+            matches!(self.writers.get(format), Some(FoundWriter::Xml)),
+        )
+    }
+
+    /// Whether a report of `self` in a database search keeps the scope of one batch
+    /// (`span_of`): beside outfmt 5, whose scope is the run's, it does not find an earlier
+    /// batch's query (`check`).
+    fn keeps_batch_scope(&self) -> bool {
+        (0..self.writers.len()).any(|format| {
+            self.span_of(format, false) == crate::blastinput::query_batch::QueryScopeSpan::Batch
+        })
+    }
+
     /// The call's reports `keep` names by their position in the call's format list (the writers
     /// are built 1:1 from it in every program), for the walks of [`per_format`]: a copy of the
     /// small writer list, made on the cold path only.
@@ -2118,6 +2159,12 @@ pub(crate) fn check(
             if !note_generated_find(seen, subject, (query, ordinal), generated) {
                 return Ok(());
             }
+            // Beside outfmt 5, a report whose scope holds one batch does not find an earlier
+            // batch's query (line RG item X7-2h, lead answer L17: refused until the call writes
+            // each format's own finds).
+            if earlier_batch(named, run, || generated.earlier_batch(subject)) {
+                return Err(named.generated_refusal(subject, program, EARLIER_BATCH_EFFECT));
+            }
             let Some(writers) = run.writers else {
                 debug_assert!(
                     false,
@@ -2178,6 +2225,15 @@ pub(crate) fn check(
     };
     let keys = subject.reported_keys();
     let finds = scopes.of_query(query);
+    // Beside outfmt 5, a report whose scope holds one batch does not find an earlier batch's
+    // query (line RG item X7-2h, lead answer L17: refused until the call writes each format's
+    // own finds).
+    let earlier = |found: crate::seqid::relation::Found| {
+        earlier_batch(named, run, || match found {
+            crate::seqid::relation::Found::Query { item, .. } => scopes.earlier_batch(query, item),
+            _ => false,
+        })
+    };
     // One lookup of the scope per reported sequence: the note and the refusal read the same find
     // (`common::database::refuse_id_of_a_query`).
     let Some(found) = finds.found(keys) else {
@@ -2186,9 +2242,19 @@ pub(crate) fn check(
         // tables refuse (`common::database::refuse_display_id_of_a_query`). Only where the scope
         // finds a query by that id (`QueryFinds::display_found`, the refusal's own lookup): a
         // sequence whose display id no query has is noted by neither.
-        if finds.display_found(keys).is_some()
-            && run.writers.is_some_and(FoundWriters::describes_found)
-        {
+        let display = finds
+            .display_found(keys)
+            .filter(|_| run.writers.is_some_and(FoundWriters::describes_found));
+        if let Some(display) = display {
+            if let (true, Named::Database(oid)) = (earlier(display), named) {
+                return crate::algorithm::common::database::refuse_display_id_of_a_query(
+                    subject,
+                    oid(),
+                    finds,
+                    false,
+                    program,
+                );
+            }
             let noted = seen.note_described(
                 (query, ordinal),
                 (subject, keys),
@@ -2207,6 +2273,7 @@ pub(crate) fn check(
         return Ok(());
     };
     if run.shows
+        && !earlier(found)
         && !matches!(found, crate::seqid::relation::Found::Several { .. })
         && (!run.loads_found || subject.scope_utf8_read().is_none())
         && seen
@@ -2232,6 +2299,21 @@ pub(crate) fn check(
         ),
         Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
     }
+}
+
+/// Whether `check` refuses a find of an earlier batch's query (`of_earlier`, asked only then)
+/// for a database sequence (`named`) in the reports `run.writers`: where one of them keeps the
+/// scope of one batch (`FoundWriters::span_of`), which does not hold that query, while the
+/// call's scope is the run's for its outfmt 5 (line RG item X7-2h, lead answer L17). A
+/// `-subject` record's scope is the run's in every format.
+fn earlier_batch(
+    named: Named<'_>,
+    run: &SeenRun<'_, '_>,
+    of_earlier: impl FnOnce() -> bool,
+) -> bool {
+    matches!(named, Named::Database(_))
+        && run.writers.is_some_and(FoundWriters::keeps_batch_scope)
+        && of_earlier()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513

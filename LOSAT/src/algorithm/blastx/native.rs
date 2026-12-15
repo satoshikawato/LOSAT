@@ -1901,7 +1901,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             query_scopes.map(|scopes| scopes.run()),
             prefetch_queries.scope(),
             (options.outfmt == 5).then(|| 1..run_queries.map_or(usize::MAX, |queries| queries + 1)),
-            queries_before + queries.len(),
+            queries_before..queries_before + queries.len(),
         );
         // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
         let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,

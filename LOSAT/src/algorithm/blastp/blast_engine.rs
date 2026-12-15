@@ -7477,6 +7477,12 @@ fn blastp_query_scopes(
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
+            .with_batch_starts(
+                database.is_some()
+                    && crate::blastinput::query_batch::outfmts_have_both_spans(
+                        outputs.formats.iter().map(|format| format.outfmt),
+                    ),
+            )
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
             // scope alone (`held_report_maker`), also where BLAST XML gives the call the run's
             // scope: the batches keep their keys only in such a call (a psiblast library call).

@@ -1949,7 +1949,7 @@ impl FoundCheck<'_> {
             &generated,
             None,
             // The PSSM's query has no number of the run.
-            self.pssm.map_or(batch_input.end, |_| usize::MAX),
+            self.pssm.map_or(batch_input.clone(), |_| 0..usize::MAX),
         );
         // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
         let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -2123,6 +2123,12 @@ fn tblastn_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(resolved.query_range)
+            .with_batch_starts(
+                has_database
+                    && crate::blastinput::query_batch::outfmts_have_both_spans(
+                        outputs.formats.iter().map(|format| format.outfmt),
+                    ),
+            )
             .with_xml_matrix_failure(super::stage_e_report::xml_matrix_failure(
                 &outputs.formats,
                 &resolved.matrix_name,

@@ -423,6 +423,12 @@ fn scan_xml_titles(
             .with_query_range(query_range)
             .with_strand(strand)
             .with_xml_matrix_failure(xml_matrix)
+            // Beside outfmt 5, the other formats of a database search keep one batch's scope.
+            .with_batch_starts(
+                !subject_set
+                    && structured.contains(&5)
+                    && resolved.iter().any(|options| options.outfmt != 5),
+            )
     });
     let count = crate::blastinput::query_batch::BatchCount::of(query_scopes.as_ref());
     // A matrix name that NCBI's BLAST XML report data does not know fails the report data before
@@ -780,6 +786,10 @@ fn write_run(
             .after_calls(after_calls)
             .with_query_range(query_range)
             .with_strand(strand)
+            // Beside outfmt 5, the other formats of a database search keep one batch's scope.
+            .with_batch_starts(
+                database.is_some() && xml && choices.iter().any(|choice| choice.number != 5),
+            )
         })
     }));
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254

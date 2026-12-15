@@ -5,8 +5,9 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_observer_ranges, assert_tabular_ranges, field, read_records, reader_records,
-    run_formats, run_formats_with, temp_path, Run, TempFasta,
+    assert_formats_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
+    assert_tabular_ranges, field, read_records, reader_records, run_formats, run_formats_with,
+    temp_path, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1321,143 +1322,6 @@ fn deltablasts_round_1_archive_of_subjects_is_checked() {
     );
 }
 
-/// A library call of BLASTP's engine with the command line `argv` (blastp's or psiblast's, with
-/// `-subject` or `-db`; paths under `tests/` are the crate's) that writes the formats `formats`
-/// (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`), each to its
-/// own writer: the call's result, each format's bytes and the error of each format that failed
-/// alone. The records are read as the library's call reads them (`api::input::read_search_inputs`,
-/// whose ids under `-parse_deflines` the search keeps: `api::input::set_id_scope`).
-fn search_refusing(
-    argv: &[&str],
-    formats: &[(&str, bool)],
-) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>) {
-    use crate::api::local_blast::{run_local_database_blastp, FormatRefusal};
-    use crate::blastinput::ncbi_environment::ApplicationSettings;
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let argv: Vec<String> = argv
-        .iter()
-        .map(|word| match word.starts_with("tests/") {
-            true => manifest.join(word).display().to_string(),
-            false => (*word).to_owned(),
-        })
-        .collect();
-    let file = |option: &str| match argv.iter().position(|word| word == option) {
-        Some(at) => std::fs::read(&argv[at + 1]).expect(option),
-        None => Vec::new(),
-    };
-    let mut command = try_parse_from(&argv).expect("argv").command;
-    let program = match command {
-        Commands::Blastp(_) => crate::api::Program::Blastp,
-        _ => crate::api::Program::Psiblast,
-    };
-    let crate::api::InputRecords {
-        query,
-        query_end,
-        subject,
-        id_scope,
-    } = crate::api::input::read_search_inputs(
-        program,
-        &command,
-        None,
-        true,
-        &file("-query"),
-        &file("-subject"),
-    )
-    .expect("records");
-    crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
-    let args = match command {
-        Commands::Blastp(args) => args,
-        Commands::Psiblast(args) => args.into_blastp_args().expect("psiblast args"),
-        _ => unreachable!("blastp's or psiblast's arguments"),
-    };
-    let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
-    let mut diagnostics = Vec::new();
-    let mut outputs = ReportOutputs {
-        other_outfmts: &[],
-        html_posts: None,
-        formats: formats
-            .iter()
-            .zip(sinks.iter_mut())
-            .map(|(&(outfmt, fails_alone), sink)| FormatOutput {
-                outfmt: outfmt.as_bytes(),
-                refusal: if fails_alone {
-                    FormatRefusal::FailsAlone
-                } else {
-                    FormatRefusal::FailsCall
-                },
-                sink: OutputSink::Writer(sink),
-            })
-            .collect(),
-        diagnostics: &mut diagnostics,
-        later_warnings: None,
-        hits: None,
-        observer: None,
-    };
-    let result = match argv.iter().any(|word| word == "-subject") {
-        true => run_local_blastp(args, &query, &query_end, &subject, "", "", &mut outputs),
-        false => run_local_database_blastp(
-            args,
-            &query,
-            &query_end,
-            ApplicationSettings::default(),
-            &mut outputs,
-        ),
-    };
-    let refused: Vec<Option<String>> = outputs
-        .formats
-        .iter_mut()
-        .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
-        .collect();
-    drop(outputs);
-    (result.map_err(|error| error.to_string()), sinks, refused)
-}
-
-/// Each format of `formats` (outfmt, whether its command line alone refuses) of the command line
-/// `argv` is judged in one library call as its command line alone (line RG item X7-2h, lead
-/// answers L8 and Q1): the formats marked refuse alone and the others write; the call where the
-/// marked formats fail alone (`FailsAlone`, the Web's) holds their alone errors and writes the
-/// others' alone bytes; the call where every format fails the call (`FailsCall`, the library's)
-/// fails with the first marked format's alone error.
-fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
-    let alone: Vec<Result<Vec<u8>, String>> = formats
-        .iter()
-        .map(|&(outfmt, _)| {
-            let (result, mut sinks, _) = search_refusing(argv, &[(outfmt, false)]);
-            result.map(|()| sinks.remove(0))
-        })
-        .collect();
-    for (&(outfmt, refuses), alone) in formats.iter().zip(&alone) {
-        assert_eq!(
-            alone.as_ref().err().is_some(),
-            refuses,
-            "outfmt {outfmt} alone: {:?}",
-            alone.as_ref().err()
-        );
-    }
-    let alone_errors: Vec<Option<String>> = alone
-        .iter()
-        .map(|alone| alone.as_ref().err().cloned())
-        .collect();
-    let (result, sinks, refused) = search_refusing(argv, formats);
-    assert_eq!(result, Ok(()), "the call");
-    assert_eq!(refused, alone_errors, "the formats that failed alone");
-    for ((&(outfmt, _), sink), alone) in formats.iter().zip(&sinks).zip(&alone) {
-        if let Ok(bytes) = alone {
-            assert!(
-                sink == bytes,
-                "outfmt {outfmt} as the call of outfmt {outfmt} alone"
-            );
-        }
-    }
-    let fails_call: Vec<(&str, bool)> =
-        formats.iter().map(|&(outfmt, _)| (outfmt, false)).collect();
-    assert_eq!(
-        search_refusing(argv, &fails_call).0.err(),
-        alone_errors.into_iter().flatten().next(),
-        "the call that fails with the first refused format's alone error"
-    );
-}
-
 // The merge of NCBI BLAST+'s query-anchored section of an `-ungapped` search that shows an HSP of
 // length 0 (`empty_alignments::refuse_merge_frees`; NCBI BLAST+ 2.17.0 crashed on outfmt 1 and
 // wrote outfmt 6 and 0 alone) is a refusal of the query-anchored formats' writers: the other
@@ -1534,5 +1398,30 @@ fn a_query_anchored_format_that_refuses_a_querys_own_section_alone_leaves_the_ot
             &database,
             &[&[("6", false), ("2", true), ("0", false)], organism_report].concat(),
         );
+    }
+}
+
+// A query of a later query batch that finds a database sequence whose id is the generated id of
+// an earlier batch's query (`lcl|Query_1`, without `-parse_deflines`): NCBI BLAST+ 2.17.0 keeps
+// the run's scope for outfmt 5 and one batch's for the other formats, so outfmt 5 shows that
+// query for it and the others the sequence. Until each format writes with its own scope, the
+// other formats refuse the find beside outfmt 5 and each format alone writes (line RG item X7-2h
+// step 6a, lead answer L17).
+#[test]
+fn a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_refuses_the_other_format() {
+    let fasta = with_padded_first_record("tests/db_search/x7r/two_rev.fa", b'X', 10_000);
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastp",
+        "-query",
+        &query,
+        "-db",
+        "tests/db_search/x7r/pb1",
+        "-evalue",
+        "0.1",
+    ];
+    for formats in [["5", "6"], ["0", "5"]] {
+        assert_refused_beside_outfmt_5(&argv, &formats, "keeps the scope of outfmt 5 for the run");
     }
 }

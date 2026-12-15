@@ -842,7 +842,7 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
             letters: b"ACGTA",
         })
     };
-    let batch = GeneratedQueries::new(&make, None, 2).with_records(&records, false);
+    let batch = GeneratedQueries::new(&make, None, 0..2).with_records(&records, false);
     let mut generated = FoundShown::default();
     assert!(note_generated_find(
         &mut generated,
@@ -1733,13 +1733,13 @@ fn a_generated_number_is_a_local_query_id_in_any_case() {
 fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
     use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
     let make = || index_of_generated_ids(["Query_1", "Query_2"]);
-    let batch = GeneratedQueries::new(&make, None, 2);
+    let batch = GeneratedQueries::new(&make, None, 0..2);
     assert!(batch.found(&subject("lcl|Query_2")).is_some());
     assert!(batch.found(&subject("lcl|query_1")).is_some());
     assert!(batch.found(&subject("lcl|Query_3")).is_none());
     assert!(batch.found(&subject("gi|5|ref|NP_1.1|")).is_none());
     // Outfmt 5 with records not read yet: their numbers (`b1.bp.q2x.f5`).
-    let kept = GeneratedQueries::new(&make, Some(3..5), 2);
+    let kept = GeneratedQueries::new(&make, Some(3..5), 0..2);
     assert!(kept.found(&subject("lcl|Query_4")).is_some());
     assert!(kept.found(&subject("lcl|Query_5")).is_none());
     // The found query's own spelling (review 2 of X7-1, B1): the reports show `Query_1` for a
@@ -1763,7 +1763,7 @@ fn a_later_batchs_query_is_found_but_not_noted_for_the_prefetch() {
     // The run's records (outfmt 5, every record read before the search): the batch is the second
     // record, `Query_2`.
     let whole = || index_of_generated_ids(["Query_1", "Query_2", "Query_3"]);
-    let batch = GeneratedQueries::new(&whole, None, 2);
+    let batch = GeneratedQueries::new(&whole, None, 0..2);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(
         &mut seen,
@@ -1785,7 +1785,7 @@ fn a_later_batchs_query_is_found_but_not_noted_for_the_prefetch() {
     assert!(seen.finds_in(1..2, 5) && seen.finds_in(1..2, 6) && !seen.finds_in(1..2, 7));
     // A stream of records (the batch's record and the numbers of the others, `later`).
     let own = || index_of_generated_ids(["Query_2"]);
-    let stream = GeneratedQueries::new(&own, Some(1..4), 2);
+    let stream = GeneratedQueries::new(&own, Some(1..4), 0..2);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(
         &mut seen,
@@ -1802,7 +1802,7 @@ fn a_later_batchs_query_is_found_but_not_noted_for_the_prefetch() {
     assert!(seen.finds_in(1..2, 5) && !seen.finds_in(1..2, 7));
     // A PSSM's query: its local id has no number, a `Query_N` one is the PSSM's own.
     let pssm = || index_of_generated_ids(["myprot", "Query_9"]);
-    let kept = GeneratedQueries::new(&pssm, None, usize::MAX);
+    let kept = GeneratedQueries::new(&pssm, None, 0..usize::MAX);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(
         &mut seen,
@@ -1846,7 +1846,7 @@ fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
     // The run's records of outfmt 5 (every record read before the search): the batch is the
     // second record, `Query_2`; `Query_3` is a later batch's.
     let whole = || index_of_generated_ids(["Query_1", "Query_2", "Query_3"]);
-    let generated = GeneratedQueries::new(&whole, None, 2);
+    let generated = GeneratedQueries::new(&whole, None, 0..2);
     // The subject (ordinal id 1) whose Seq-align id is `reported`, as the query of report 0 (the
     // call's query 0) sees it: noted or not.
     let note = |reported: &str, holders: &[(BelievedIds, &'static [u8], usize)]| {
@@ -1935,7 +1935,7 @@ fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
 fn a_generated_id_find_is_noted_for_the_holders() {
     use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
     let make = || index_of_generated_ids(["Query_2"]);
-    let batch = GeneratedQueries::new(&make, None, 2);
+    let batch = GeneratedQueries::new(&make, None, 0..2);
     let mut seen = FoundShown::default();
     assert!(seen.is_empty());
     assert!(!note_generated_find(
@@ -2332,7 +2332,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
             letters: b"mkLvA",
         })
     };
-    let batch = GeneratedQueries::new(&make, None, 2).with_records(&records, true);
+    let batch = GeneratedQueries::new(&make, None, 0..2).with_records(&records, true);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(
         &mut seen,
@@ -2373,7 +2373,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     // by them: a generated id's Bioseq is `of_generated`'s alone (X7-2b P4-2).
     assert!(FoundBioseq::of_query(records(0).unwrap(), true).is_none());
     // Without the records (another program's caller) the find is noted without a Bioseq.
-    let bare = GeneratedQueries::new(&make, None, 2);
+    let bare = GeneratedQueries::new(&make, None, 0..2);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(
         &mut seen,
@@ -2386,7 +2386,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     // (`held_at_prefetch` is false), so `note_generated_find` notes nothing (`found_record` gives no
     // record for `Found::Later`); `check` keeps the
     // comparison of `FoundWriters::generated_effect`.
-    let later = GeneratedQueries::new(&make, Some(3..5), 2).with_records(&records, true);
+    let later = GeneratedQueries::new(&make, Some(3..5), 0..2).with_records(&records, true);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(
         &mut seen,
@@ -2398,7 +2398,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     // Several queries alike (`Found::Several`) have no record here (`GeneratedQueries::found_record`):
     // noted without a Bioseq, `check` keeps the comparison of `FoundWriters::generated_effect`.
     let make_alike = || index_of_generated_ids(["Query_1", "query_1"]);
-    let alike = GeneratedQueries::new(&make_alike, None, 2).with_records(&records, true);
+    let alike = GeneratedQueries::new(&make_alike, None, 0..2).with_records(&records, true);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(
         &mut seen,
@@ -2429,9 +2429,10 @@ fn the_check_of_a_generated_find() {
             letters: b"MKLVA",
         })
     };
-    let with_records =
-        BatchQueries::Generated(GeneratedQueries::new(&make, None, 1).with_records(&record, true));
-    let bare = BatchQueries::Generated(GeneratedQueries::new(&make, None, 1));
+    let with_records = BatchQueries::Generated(
+        GeneratedQueries::new(&make, None, 0..1).with_records(&record, true),
+    );
+    let bare = BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1));
     let found = subject("lcl|Query_1");
     let ranges = || vec![0..5];
     let hsps = ReportedHsps {
@@ -2824,7 +2825,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
             Named::Database(&oid),
             (0, 1),
             &hsps,
-            &BatchQueries::Generated(GeneratedQueries::new(&make, None, 1)),
+            &BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1)),
             &run(loads_found),
             "BLASTP",
         )
@@ -5795,7 +5796,7 @@ mod each_format_alone {
                         Named::Database(&oid),
                         (0, 1),
                         &hsps,
-                        &BatchQueries::Generated(GeneratedQueries::new(&make, None, 1)),
+                        &BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1)),
                         &run,
                         "BLASTP",
                     )

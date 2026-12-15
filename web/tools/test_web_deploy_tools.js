@@ -41,7 +41,7 @@ function makeValidDist(baseDir, requiredFiles) {
     } else if (rel === 'index.html') {
       writeFileSync(
         join(distDir, rel),
-        '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-abc.js"></script></body></html>\n',
+        '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-B2QqZQDy.js"></script></body></html>\n',
       );
     } else {
       writeFileSync(join(distDir, rel), `placeholder:${rel}\n`);
@@ -52,7 +52,7 @@ function makeValidDist(baseDir, requiredFiles) {
   writeFileSync(join(distDir, 'engine', SERIAL_WASM), wasmHeader);
   writeFileSync(join(distDir, 'engine', THREADS_WASM), wasmHeader);
   writeFileSync(
-    join(distDir, 'assets', 'index-abc.js'),
+    join(distDir, 'assets', 'index-B2QqZQDy.js'),
     `export const ENGINE_ASSETS = { serial: { url: "/engine/${SERIAL_WASM}" }, threads: { url: "/engine/${THREADS_WASM}" } };\n`,
   );
   return distDir;
@@ -148,18 +148,27 @@ test('checkWebDist enforces single-file size limit and warns at >= 85%', async (
   const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
   withTempDir((dir) => {
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    // The limits follow the test module's size, which stays four times the largest other file of
+    // the test dist (`_headers`, which grows with its comments), so only the module reaches them.
+    const wasmBytes = 4 * readFileSync(SOURCE_HEADERS).length;
     writeFileSync(
       join(distDir, 'engine', THREADS_WASM),
-      Buffer.concat([Buffer.from([0x00, 0x61, 0x73, 0x6d]), Buffer.alloc(900)]),
+      Buffer.concat([Buffer.from([0x00, 0x61, 0x73, 0x6d]), Buffer.alloc(wasmBytes - 4)]),
     );
 
-    const warned = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: 1000 });
+    // The module at 90 % of the limit: warned, not failed.
+    const warned = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: Math.ceil(wasmBytes / 0.9) });
     assert.equal(warned.ok, true, warned.errors.join('\n'));
-    assert.ok(warned.warnings.some((w) => w.includes(THREADS_WASM)));
+    assert.equal(warned.warnings.length, 1, warned.warnings.join('\n'));
+    assert.ok(warned.warnings[0].startsWith(`engine/${THREADS_WASM} is `), warned.warnings[0]);
 
-    const failed = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: 500 });
+    // One byte over the limit: failed.
+    const failed = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: wasmBytes - 1 });
     assert.equal(failed.ok, false);
-    assert.ok(failed.errors.some((e) => e.includes('exceeding limit')));
+    assert.deepEqual(
+      failed.errors.filter((e) => e.includes('exceeding limit')).map((e) => e.split(' ')[0]),
+      [`engine/${THREADS_WASM}`],
+    );
   });
 });
 
@@ -169,7 +178,7 @@ test('checkWebDist catches _headers drift and leaked build-machine paths in JS a
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
     writeFileSync(join(distDir, '_headers'), '/*\n  X-Content-Type-Options: nosniff\n');
     writeFileSync(
-      join(distDir, 'assets', 'index-abc.js'),
+      join(distDir, 'assets', 'index-B2QqZQDy.js'),
       `const leaked = "/home/runner/work/LOSAT/LOSAT/src/main.rs"; const a = "/engine/${SERIAL_WASM}"; const b = "/engine/${THREADS_WASM}";\n`,
     );
     writeFileSync(
@@ -182,7 +191,7 @@ test('checkWebDist catches _headers drift and leaked build-machine paths in JS a
     });
     assert.equal(result.ok, false);
     assert.ok(result.errors.some((e) => e.includes('dist/_headers differs')));
-    assert.ok(result.errors.some((e) => e.includes('build-machine path leaked into assets/index-abc.js')));
+    assert.ok(result.errors.some((e) => e.includes('build-machine path leaked into assets/index-B2QqZQDy.js')));
     assert.ok(result.errors.some((e) => e.includes(`build-machine path leaked into engine/${THREADS_WASM}`)));
   });
 });
@@ -193,7 +202,7 @@ test('checkWebDist allows RefSeq URL paths while rejecting leaked host paths', a
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
     const refseqSentence = 'NCBI places no restrictions on the use of RefSeq (ncbi.nlm.nih.gov/home/about/policies).';
     writeFileSync(
-      join(distDir, 'assets', 'index-abc.js'),
+      join(distDir, 'assets', 'index-B2QqZQDy.js'),
       `export const note = ${JSON.stringify(refseqSentence)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_WASM}", threads: "/engine/${THREADS_WASM}" };\n`,
     );
     const clean = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
@@ -207,13 +216,13 @@ test('checkWebDist allows RefSeq URL paths while rejecting leaked host paths', a
       'C:\\Users\\alice\\repo\\',
     ]) {
       writeFileSync(
-        join(distDir, 'assets', 'index-abc.js'),
+        join(distDir, 'assets', 'index-B2QqZQDy.js'),
         `export const leaked = ${JSON.stringify(leakedPath)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_WASM}", threads: "/engine/${THREADS_WASM}" };\n`,
       );
       const leaked = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
       assert.equal(leaked.ok, false, `expected leak detection for ${leakedPath}`);
       assert.ok(
-        leaked.errors.some((e) => e.includes('host path pattern leaked into assets/index-abc.js')),
+        leaked.errors.some((e) => e.includes('host path pattern leaked into assets/index-B2QqZQDy.js')),
         `missing leak error for ${leakedPath}: ${leaked.errors.join('\n')}`,
       );
     }
@@ -232,6 +241,85 @@ test('checkWebDist reuses app/build/headers.ts and rejects duplicate _headers pa
     const result = checkWebDist(distDir);
     assert.equal(result.ok, false);
     assert.ok(result.errors.some((e) => e.includes('duplicate _headers path rule')));
+  });
+});
+
+test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whose name has no digest', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  const immutable = '  Cache-Control: public, max-age=31536000, immutable';
+  const source = readFileSync(SOURCE_HEADERS, 'utf8');
+
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    mkdirSync(join(distDir, 'fonts', 'inter'), { recursive: true });
+    writeFileSync(join(distDir, 'fonts', 'inter', 'inter-latin-400-normal.woff2'), 'wOF2');
+    const ok = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
+    assert.equal(ok.ok, true, ok.errors.join('\n'));
+
+    // Without the /assets/* rule a return visit asks again for every bundle.
+    const withoutAssets = source.replace(/^\/assets\/\*\n {2}Cache-Control: [^\n]*\n/m, '');
+    assert.notEqual(withoutAssets, source);
+    writeFileSync(join(distDir, '_headers'), withoutAssets);
+    const missing = checkWebDist(distDir);
+    assert.equal(missing.ok, false);
+    assert.ok(missing.errors.some((e) => e.includes('immutable Cache-Control rule on /assets/*')));
+
+    // A file of public/ keeps its name when it changes: a browser that was told it is immutable
+    // would keep the old one.
+    writeFileSync(join(distDir, '_headers'), `${source}/fonts/*\n${immutable}\n`);
+    const fonts = checkWebDist(distDir);
+    assert.equal(fonts.ok, false);
+    assert.deepEqual(
+      fonts.errors.filter((e) => e.includes('carries no digest')),
+      ['dist/_headers marks fonts/inter/inter-latin-400-normal.woff2 immutable, but its name carries no digest of its content'],
+    );
+
+    // So does a file that public/assets/ would put among Vite's.
+    writeFileSync(join(distDir, '_headers'), source);
+    writeFileSync(join(distDir, 'assets', 'logo.png'), 'png');
+    const unhashed = checkWebDist(distDir);
+    assert.equal(unhashed.ok, false);
+    assert.ok(unhashed.errors.some((e) => e.includes('marks assets/logo.png immutable')));
+    rmSync(join(distDir, 'assets', 'logo.png'));
+
+    writeFileSync(join(distDir, '_headers'), source.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
+    const everything = checkWebDist(distDir);
+    assert.equal(everything.ok, false);
+    assert.ok(everything.errors.includes('dist/_headers must not mark / immutable'));
+    assert.ok(everything.errors.some((e) => e.includes('marks index.html immutable')));
+    assert.ok(!everything.errors.some((e) => e.includes(`marks engine/${SERIAL_WASM}`) || e.includes('marks assets/index-')));
+  });
+});
+
+test('checkWebDist judges a file of public/ by where it comes from, even when its name looks like a digest', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  const immutable = '  Cache-Control: public, max-age=31536000, immutable';
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    // A public/ folder of its own: the build copies each of its files to dist/ under the same name.
+    const publicDir = join(dir, 'public');
+    const headersText = `${readFileSync(SOURCE_HEADERS, 'utf8')}/fonts/*\n${immutable}\n`;
+    for (const rel of ['fonts/inter/inter-variable.woff2', 'assets/logo-portrait.png']) {
+      for (const root of [publicDir, distDir]) {
+        mkdirSync(join(root, rel, '..'), { recursive: true });
+        writeFileSync(join(root, rel), 'bytes');
+      }
+    }
+    writeFileSync(join(publicDir, '_headers'), headersText);
+    writeFileSync(join(distDir, '_headers'), headersText);
+
+    // `-variable` and `-portrait` have eight letters, as many as Vite's digests.
+    const result = checkWebDist(distDir, { headersPath: join(publicDir, '_headers') });
+    assert.equal(result.ok, false);
+    assert.deepEqual(
+      result.errors.filter((e) => e.includes('carries no digest')),
+      [
+        'dist/_headers marks assets/logo-portrait.png immutable, but its name carries no digest of its content',
+        'dist/_headers marks fonts/inter/inter-variable.woff2 immutable, but its name carries no digest of its content',
+      ],
+    );
+    // What Vite wrote next to them is not public/'s, and its name carries its digest.
+    assert.ok(!result.errors.some((e) => e.includes('marks assets/index-')));
   });
 });
 
@@ -297,13 +385,13 @@ async function withMockSite(options, fn) {
     [
       '/',
       {
-        body: '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-abc.js"></script></body></html>',
+        body: '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-B2QqZQDy.js"></script></body></html>',
         contentType: 'text/html; charset=utf-8',
         etag: '"root-v1"',
       },
     ],
     [
-      '/assets/index-abc.js',
+      '/assets/index-B2QqZQDy.js',
       {
         body: `export const assets = ["/engine/${SERIAL_WASM}", "/engine/${THREADS_WASM}"];`,
         contentType: 'application/javascript; charset=utf-8',
@@ -338,6 +426,7 @@ async function withMockSite(options, fn) {
     const headers = { ...pathHeaders(reqPath, rules), 'Content-Type': entry.contentType, ETag: entry.etag };
     if (options.sendNoindex) headers['X-Robots-Tag'] = 'noindex';
     if (options.dropWasmImmutable && reqPath.startsWith('/engine/')) delete headers['Cache-Control'];
+    if (options.dropAssetsImmutable && reqPath.startsWith('/assets/')) delete headers['Cache-Control'];
 
     if (req.headers['if-none-match'] === entry.etag) {
       const h304 = { ...headers };
@@ -381,7 +470,8 @@ test('checkDeployedSite passes against a compliant server (including 304 and noi
 
 test('checkDeployedSite catches missing COEP on 304, missing noindex, missing immutable, and non-404 fallback', async () => {
   const { checkDeployedSite } = await deployToolPromise;
-  await withMockSite({ sendNoindex: false, dropCoepOn304: true, dropWasmImmutable: true, missingStatus: 200 }, async (url) => {
+  const mock = { sendNoindex: false, dropCoepOn304: true, dropWasmImmutable: true, dropAssetsImmutable: true, missingStatus: 200 };
+  await withMockSite(mock, async (url) => {
     const result = await checkDeployedSite(url, {
       headersPath: SOURCE_HEADERS,
       expectNoindex: true,
@@ -391,7 +481,9 @@ test('checkDeployedSite catches missing COEP on 304, missing noindex, missing im
     assert.equal(result.ok, false);
     assert.ok(result.errors.some((e) => e.includes('(304)') && e.includes('Cross-Origin-Embedder-Policy')));
     assert.ok(result.errors.some((e) => e.includes('X-Robots-Tag')));
-    assert.ok(result.errors.some((e) => e.includes('Cache-Control')));
+    for (const path of ['/assets/index-B2QqZQDy.js', `/engine/${SERIAL_WASM}`, `/engine/${THREADS_WASM}`]) {
+      assert.ok(result.errors.includes(`${path}: missing header Cache-Control`), `${path}: ${result.errors.join('\n')}`);
+    }
     assert.ok(result.errors.some((e) => e.includes('expected HTTP 404')));
   });
 });

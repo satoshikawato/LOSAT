@@ -53,7 +53,10 @@ import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FAKE_MARKER, FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { told } from '../../src/ui/announcer';
 import { maskingFormModel } from '../../src/ui/form-model';
+import MaskingPanel from '../../src/ui/MaskingPanel.vue';
+import { renderHtml } from './support/ssr';
 import CONVERT2BLASTMASK_XMLHELP_DOC from '../../src/infra/fake/convert2blastmask-xmlhelp.json';
 import DUSTMASKER_XMLHELP_DOC from '../../src/infra/fake/dustmasker-xmlhelp.json';
 import SEGMASKER_XMLHELP_DOC from '../../src/infra/fake/segmasker-xmlhelp.json';
@@ -1182,6 +1185,21 @@ describe('MaskingDraft', () => {
     expect(dropped).toEqual([firstToken]);
     second.removeFastaFile(second.state.get().fastaFiles[0]!.key);
     expect(dropped).toEqual([firstToken, secondToken]);
+  });
+
+  it('says a message set before the Masking panel is in the page once the panel is (its code loads after the first paint)', async () => {
+    const { draft } = setup();
+    draft.ensureLoaded();
+    await described(draft, 'dustmasker');
+    // A run that cannot start without an input leaves its message in the draft, as a handover can.
+    expect((await draft.submit()).ok).toBe(false);
+    const message = draft.state.get().message;
+    expect(message?.kind).toBe('error');
+    told.alert.value = { key: told.alert.value.key, text: '' };
+    // Vue's server renderer runs a watcher only when it is immediate: the panel's first render must say the message.
+    await renderHtml(MaskingPanel, { draft });
+    await Promise.resolve();
+    expect(told.alert.value.text).toBe(message!.text);
   });
 });
 

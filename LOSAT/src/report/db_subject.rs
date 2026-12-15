@@ -9649,18 +9649,6 @@ impl FormatAnswers {
         }
     }
 
-    /// The answers `self` where they are the call's one answer `union`, else `union` alone: a
-    /// program that answers its call with the union of its formats' answers
-    /// ([`FormatThrow::of_formats`], [`FormatThrow::of_search`]) keeps that one answer where its
-    /// formats answer apart.
-    pub fn or_union(self, union: FormatThrow) -> Self {
-        if self.answers == [union] {
-            self
-        } else {
-            Self::one(union)
-        }
-    }
-
     /// The distinct answers, in the order of their first format (index = answer).
     pub fn answers(&self) -> &[FormatThrow] {
         &self.answers

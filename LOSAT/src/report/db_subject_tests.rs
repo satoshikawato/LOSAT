@@ -11659,20 +11659,6 @@ fn a_calls_answers_are_its_formats_own_in_the_order_of_their_first_format() {
         FormatAnswers::of_formats(std::iter::empty()),
         FormatAnswers::one(FormatThrow::Unread)
     );
-    // The union that a program keeps where its formats answer apart (`or_union`).
-    let union = FormatThrow::of_formats([table, json]);
-    assert_eq!(
-        FormatAnswers::of_formats([table, json]).or_union(union),
-        FormatAnswers::one(union)
-    );
-    assert_eq!(
-        FormatAnswers::of_formats([table, answer("7")]).or_union(table),
-        FormatAnswers::one(table)
-    );
-    assert_eq!(
-        FormatAnswers::of_formats([table]).or_union(FormatThrow::Unread),
-        FormatAnswers::one(FormatThrow::Unread)
-    );
 }
 
 // Line RG item X7-2h, lead answer L14: an answer's record set is put in the places before its

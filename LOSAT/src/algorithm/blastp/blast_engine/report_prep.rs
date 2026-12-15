@@ -1045,8 +1045,6 @@ pub(super) fn prefetch_reported_subjects(
     // and the opens of its rows are modelled there, its PSSM's reads stay at its place.
     let held_reads =
         held && database.is_some() && read_outfmts.first().is_some_and(|outfmt| xml2(outfmt));
-    let answers = call_answers(args, outputs, &read_outfmts, iterative);
-    let after_throw = answers.first();
     // The call's one walk also loads what NCBI loads besides the reports: psiblast's prefetch of
     // its traceback hit lists beyond `-max_target_seqs` (review 1 of line DBID holdrec, H1), its
     // PSSM's reads after each query's report (H2, H3) and the prefetch of a batch that stops.
@@ -1072,6 +1070,16 @@ pub(super) fn prefetch_reported_subjects(
     let held_in = held_carry
         .map(|carries| carries.take_held_hits(held_of))
         .unwrap_or_default();
+    // Each format's own answer (`call_answers`). Without a subject of parsed Seq-ids, the call's or
+    // a carried `Hit`'s, no lookup throws: every format's run alone reads as one that reads
+    // nothing, one answer (VERIFY (b) of step b1: the walks of `Writes` and `Unread` load alike
+    // there).
+    let throws_none = listed_titles
+        .as_ref()
+        .is_some_and(|titles| titles.parsed.is_empty())
+        && held_in.hits.iter().all(|hit| hit.subject.is_none());
+    let answers = call_answers(args, outputs, &read_outfmts, (iterative, throws_none));
+    let after_throw = answers.first();
     let mut call_reads = crate::report::db_subject::CallReads {
         prefetched: psiblast_prefetched
             .as_ref()
@@ -1908,71 +1916,75 @@ pub(super) fn prefetch_reported_subjects(
 }
 
 /// The call's answers where a subject's lookup throws where its batch's prefetch is off
-/// (`db_subject::FormatAnswers`), for `prefetch_reported_subjects`: each format's own, of the
-/// call's formats as their writers read the subjects (`read_outfmts`, `ReportPrep::read_outfmts`),
-/// where they are the call's one answer; else the one answer of the call's formats and of its
-/// other searches' formats (`ReportOutputs::other_outfmts`), refused where the held XML2 and JSON
-/// documents of an iterative program (`iterative`) mix with other formats and a throw ends the run.
+/// (`db_subject::FormatAnswers`, line RG item X7-2h, lead answer L14), for
+/// `prefetch_reported_subjects`: each format's own, the answer of its run alone, of the call's
+/// formats as their writers read the subjects (`read_outfmts`, `ReportPrep::read_outfmts`), so
+/// that each format walks, checks and writes its subjects as its command line alone; one answer
+/// that reads nothing where no lookup throws (`throws_none`). A search of a call of several
+/// searches (`ReportOutputs::other_outfmts`, `api::run::search_groups`) keeps the call's refusal
+/// over the formats of all of them as its one answer: where the call's formats end apart after
+/// a throw (`FormatThrow::of_search`), or where the held XML2 and JSON documents of an iterative
+/// program (`iterative`) mix with other formats and a throw ends the run.
 fn call_answers(
     args: &ResolvedBlastpArgs,
     outputs: &ReportOutputs<'_>,
     read_outfmts: &[std::borrow::Cow<'_, [u8]>],
-    iterative: bool,
+    (iterative, throws_none): (bool, bool),
 ) -> crate::report::db_subject::FormatAnswers {
-    let xml2 = |outfmt: &[u8]| crate::report::db_subject::FormatThrow::is_xml2(outfmt);
-    // A call of the library whose formats or searches mix those documents with others: a held
-    // report that throws ends NCBI's run at the next query's arrival (`CallReads::held`), the
-    // other formats' runs that end there end at the throw, so the runs stop apart, which the
-    // formats' answer (`FormatThrow::and`, `RunThrow::stops_apart`) does not see.
-    let (any_xml2, all_xml2) = read_outfmts
-        .iter()
-        .map(|outfmt| xml2(outfmt))
-        .chain(
-            outputs
-                .other_outfmts
-                .iter()
-                .map(|outfmt| xml2(outfmt.as_bytes())),
-        )
-        .fold((false, true), |(any, all), is| (any || is, all && is));
-    let mixes_held = iterative && any_xml2 && !all_xml2;
-    // What the XML2 and JSON reports of the batches before a stop (all of them where none stops)
-    // do at each subject's `Hit` (`ListedTitles::hit_loads`, the one answer: a `Hit` whose lookup
-    // throws where a batch's prefetch is off, and the subjects that no report loads), which the
-    // refusals, the stop's record of the loads before it, the names and the taxonomy reads take
-    // (review 1 of line DBID pfoff-1, H1 and M1). psiblast holds each query's report of these
-    // formats until the next query's first result (`CallReads::held`): a held report that ends
-    // the run ends it there, after that query's prefetch (`HitLoads::prefetches`), and the writer
-    // never makes the arriving report (`Xml2Document::report`).
+    use crate::report::db_subject::{FormatAnswers, FormatThrow};
+    if throws_none {
+        return FormatAnswers::one(FormatThrow::Unread);
+    }
     // With `-html` where the run has its links (as the writer's `PairwiseConfig::html`). Each
     // format as its writer reads the subjects (`read_outfmts`: PHI-BLAST's archive as outfmt 0).
-    let own: Vec<crate::report::db_subject::FormatThrow> = read_outfmts
+    let of_outfmt = |outfmt: &[u8]| {
+        FormatThrow::of_outfmt(
+            outfmt,
+            crate::blastinput::app::Program::Blastp,
+            args.app.request_kind(),
+            args.html.is_some(),
+        )
+    };
+    let own: Vec<FormatThrow> = read_outfmts
         .iter()
-        .map(|outfmt| {
-            crate::report::db_subject::FormatThrow::of_outfmt(
-                outfmt,
-                crate::blastinput::app::Program::Blastp,
-                args.app.request_kind(),
-                args.html.is_some(),
-            )
-        })
+        .map(|outfmt| of_outfmt(outfmt))
         .collect();
-    let after_throw = crate::report::db_subject::FormatThrow::of_formats(own.iter().copied())
-        // The call's refusal, over the formats of its other searches too.
-        .of_search(
+    if !outputs.other_outfmts.is_empty() {
+        let xml2 = |outfmt: &[u8]| FormatThrow::is_xml2(outfmt);
+        // A held report that throws ends NCBI's run at the next query's arrival
+        // (`CallReads::held`), the other formats' runs that end there end at the throw, so the
+        // runs stop apart, which the formats' answer (`FormatThrow::and`, `RunThrow::stops_apart`)
+        // does not see.
+        let (any_xml2, all_xml2) = read_outfmts
+            .iter()
+            .map(|outfmt| xml2(outfmt))
+            .chain(
+                outputs
+                    .other_outfmts
+                    .iter()
+                    .map(|outfmt| xml2(outfmt.as_bytes())),
+            )
+            .fold((false, true), |(any, all), is| (any || is, all && is));
+        let mixes_held = iterative && any_xml2 && !all_xml2;
+        let call = FormatThrow::of_formats(own.iter().copied()).of_search(
             outputs.other_outfmts,
             crate::blastinput::app::Program::Blastp,
             args.app.request_kind(),
             args.html.is_some(),
         );
-    let union = match after_throw.run() {
-        Some(run) if mixes_held && run.after == crate::report::db_subject::AfterThrow::EndsRun => {
-            crate::report::db_subject::FormatThrow::Refused(
-                crate::report::db_subject::ThrowRefusal::Mixed,
-            )
+        match call {
+            FormatThrow::Refused(_) => return FormatAnswers::one(call),
+            FormatThrow::Writes(run)
+                if mixes_held && run.after == crate::report::db_subject::AfterThrow::EndsRun =>
+            {
+                return FormatAnswers::one(FormatThrow::Refused(
+                    crate::report::db_subject::ThrowRefusal::Mixed,
+                ));
+            }
+            FormatThrow::Writes(_) | FormatThrow::Unread => {}
         }
-        _ => after_throw,
-    };
-    crate::report::db_subject::FormatAnswers::of_formats(own).or_union(union)
+    }
+    FormatAnswers::of_formats(own)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360

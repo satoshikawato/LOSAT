@@ -5160,13 +5160,8 @@ impl ListedTitles<'_> {
                 &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
             })
         };
-        // Without a subject of parsed Seq-ids no lookup throws.
-        let run = if self.parsed.is_empty() && call.held_in.iter().all(|hit| hit.subject.is_none())
-        {
-            crate::report::db_subject::FormatThrow::Unread
-        } else {
-            run
-        };
+        // `run` reads nothing where no lookup throws (without a subject of parsed Seq-ids:
+        // `report_prep::call_answers`).
         let pairwise = run.run().is_some_and(|run| run.after.is_pairwise());
         let before =
             database.map_or_else(crate::report::db_subject::LoadsBefore::none, |database| {

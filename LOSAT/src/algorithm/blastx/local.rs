@@ -908,6 +908,12 @@ fn write_run(
     let mut run_found: Vec<FoundSubject> = Vec::new();
     let mut first_hsp = 0;
     let asks = ReportedAsks::of_all(resolved, other_outfmts);
+    // Each format as line RG item X7 sorts its report: the checks of the batches' finds judge each
+    // as its command line alone (`native::reported_batch`, `native::check_subject_finds`).
+    let found_formats: Vec<_> = resolved
+        .iter()
+        .map(super::report::FoundFormat::of)
+        .collect();
     // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`).
     let batch_scopes =
         super::native::BatchScopes::new(xml, database.as_ref().map(|run| run.database));
@@ -974,7 +980,7 @@ fn write_run(
                 run.database,
                 search_subjects,
                 titles,
-                search_options,
+                (search_options, &found_formats, &mut *refusals),
                 asks,
                 results,
                 (queries, queries_before, Some(query_records.len())),
@@ -992,7 +998,7 @@ fn write_run(
         }
         batch_scopes.reported(queries);
         // `-subject`: the reported pairs whose record the scope finds as a query, which the
-        // reports of every format of the call write, else LOSAT's refusal
+        // reports of every format of the call write, else LOSAT's refusal, each format as alone
         // (`native::check_subject_finds`, with the search's options).
         let found = match shown {
             ShownSubjects::Fasta { parsed, .. } if database.is_none() => {
@@ -1005,7 +1011,7 @@ fn write_run(
                         .borrow()
                         .as_ref()
                         .map(|scopes| scopes.numbered_from(queries_before)),
-                    search_options,
+                    (search_options, &mut *refusals),
                 )?
             }
             _ => Default::default(),

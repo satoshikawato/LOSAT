@@ -1753,7 +1753,7 @@ impl SubjectFound {
         batch_results: &[super::stage_d_results::KappaResultHitList],
         (scopes, outputs, query_range): (
             &Option<crate::blastinput::query_batch::QueryScopes>,
-            &mut [crate::api::local_blast::FormatOutput<'_>],
+            &mut ReportOutputs<'_>,
             &Option<crate::blastinput::seq_range::SequenceRange>,
         ),
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
@@ -1772,8 +1772,9 @@ impl SubjectFound {
                 queries.get(query).filter(|_| query < range.end)?,
             ))
         };
-        let formats =
-            super::stage_e_report::found_formats(outputs.iter().map(|format| format.outfmt));
+        let formats = super::stage_e_report::found_formats(
+            outputs.formats.iter().map(|format| format.outfmt),
+        );
         let writers = super::stage_e_report::subject_found_writers(&formats);
         let known = range.start..match scopes.span_of(range.start).end {
             usize::MAX => usize::MAX,
@@ -1827,7 +1828,7 @@ impl SubjectFound {
             }
             Ok(())
         };
-        per_format(&writers, outputs, walk)
+        per_format(&writers, &mut outputs.formats[..], walk)
     }
 }
 
@@ -1886,20 +1887,23 @@ struct FoundCheck<'a> {
 impl FoundCheck<'_> {
     /// LOSAT's refusal of a sequence that the batch reports with the id of a query of its scope (a
     /// `-parse_deflines` id, or a generated one): the reports would show that query in its place.
-    /// `batch`: its searched queries and its input records. A `-parse_deflines` id's refusal is
-    /// the error; a generated id's comes back held (`BatchQueries::held`), to be given once the
-    /// stop of the prefetches is known. Each format of the run's `formats` is judged as its
-    /// command line alone (`query_bioseq::per_format`, line RG item X7-2h): it fails the call (held
-    /// as the union's refusal was) or the format alone.
+    /// `batch`: its searched queries, its input records and the run's formats. A
+    /// `-parse_deflines` id's refusal is the error; a generated id's comes back held
+    /// (`BatchQueries::held`), to be given once the stop of the prefetches is known. Each of the
+    /// formats is judged as its command line alone (`query_bioseq::per_format`, line RG item
+    /// X7-2h): it fails the call (held as the union's refusal was) or the format alone.
     fn check(
         &self,
-        batch: (std::ops::Range<usize>, std::ops::Range<usize>),
-        formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+        batch: (
+            std::ops::Range<usize>,
+            std::ops::Range<usize>,
+            &mut [crate::api::local_blast::FormatOutput<'_>],
+        ),
         queries: &[FastaRecord],
         batch_results: &[super::stage_d_results::KappaResultHitList],
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     ) -> Result<Option<anyhow::Error>> {
-        let (range, batch_input) = batch;
+        let (range, batch_input, formats) = batch;
         let database = self.database;
         // Without `-parse_deflines` (or a PSSM query shown with its ids), only for a batch that
         // reports a sequence with parsed Seq-ids.
@@ -3051,14 +3055,10 @@ fn search(
                     input_records,
                     titles: &titles,
                 };
-                let batch = (range.clone(), batch_input.clone());
-                if let Some(refusal) = found.check(
-                    batch,
-                    &mut outputs.formats[..],
-                    queries,
-                    &batch_results,
-                    &mut query_bioseqs,
-                )? {
+                let batch = (range.clone(), batch_input.clone(), &mut outputs.formats[..]);
+                if let Some(refusal) =
+                    found.check(batch, queries, &batch_results, &mut query_bioseqs)?
+                {
                     found_refusal.get_or_insert((range.clone(), refusal));
                 }
             } else if let Some(found) = subject_found.as_ref() {
@@ -3067,11 +3067,7 @@ fn search(
                     range.clone(),
                     queries,
                     &batch_results,
-                    (
-                        &batches.query_scopes,
-                        &mut outputs.formats[..],
-                        &resolved.query_range,
-                    ),
+                    (&batches.query_scopes, &mut *outputs, &resolved.query_range),
                     &mut query_bioseqs,
                 ) {
                     failed = Some((range, error));

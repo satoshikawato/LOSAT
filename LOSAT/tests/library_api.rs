@@ -1679,26 +1679,34 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
 /// TBLASTX's pairwise report refuses both finds alone, as its command line does (LOSAT's TBLASTX
 /// does not show the found query there, NCBI BLAST+ does), so TBLASTX's `[0, 6, 7]` fails with the
 /// pairwise report's own error, the command line's. Step 5: TBLASTN's protein queries of the same
-/// ids against `kcn` write the Seq-annots, the organism report and a table of ids alone (`[8, 18]`,
-/// `[18, 6 qaccver saccver sseqid]`), and its pairwise report, BLAST XML and default tables refuse
-/// the finds alone, so `[0, 8]` fails with the pairwise report's error.
+/// ids against `kcn`, and BLASTX's nucleotide queries against `kcp`, write the Seq-annots, the
+/// organism report and a table of ids alone (`[8, 18]`, `[18, 6 qaccver saccver sseqid]`), and
+/// their pairwise report, BLAST XML and default tables refuse the finds alone, so a call with one
+/// of them fails with the error of its first format that fails alone (`FailsCall`), also where
+/// that format comes after one that writes the find (`[8, 0]`, `[8, 5]`: BLASTX's call judged
+/// the find by its first format's report alone and wrote the BLAST XML of `[8, 5]` that its
+/// command line refuses).
 #[test]
-fn blastn_and_tblastx_calls_of_several_formats_decide_a_find_as_each_format_alone() {
+fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
     let nucleotide = [
         "db_search/kb12c/qnn_own_lcl_2.fna",
         "db_search/kb12c/qnn_weak_pir_2.fna",
     ];
-    let cases: [(Program, [&str; 2], &[&[&str]], &[&[&str]]); 3] = [
+    let protein_written: &[&[&str]] = &[&["8", "18"], &["18", "6 qaccver saccver sseqid"]];
+    let protein_refused: &[&[&str]] = &[&["0", "8"], &["8", "0"], &["8", "5"], &["18", "7"]];
+    let cases: [(Program, [&str; 2], &str, &[&[&str]], &[&[&str]]); 4] = [
         (
             Program::Blastn,
             nucleotide,
+            "db_search/kb12c/kcn",
             &[&["0", "6", "7", "17"], &["6", "7", "18"]],
             &[],
         ),
         (
             Program::Tblastx,
             nucleotide,
+            "db_search/kb12c/kcn",
             &[&["5", "6"], &["6", "7", "18"]],
             &[&["0", "6", "7"]],
         ),
@@ -1708,16 +1716,24 @@ fn blastn_and_tblastx_calls_of_several_formats_decide_a_find_as_each_format_alon
                 "db_search/kb12c/qpp_own_lcl_2.faa",
                 "db_search/kb12c/qpp_weak_pir_2.faa",
             ],
-            &[&["8", "18"], &["18", "6 qaccver saccver sseqid"]],
-            &[&["0", "8"]],
+            "db_search/kb12c/kcn",
+            protein_written,
+            protein_refused,
+        ),
+        (
+            Program::Blastx,
+            nucleotide,
+            "db_search/kb12c/kcp",
+            protein_written,
+            protein_refused,
         ),
     ];
-    for (program, queries, written, refused) in cases {
+    for (program, queries, db, written, refused) in cases {
         for query in queries {
             let case = DatabaseCase {
                 program,
                 query,
-                db: "db_search/kb12c/kcn",
+                db,
                 options,
             };
             let context = format!("{program} {query} -db {}", case.db);
@@ -1775,10 +1791,15 @@ fn blastn_and_tblastx_calls_of_several_formats_decide_a_find_as_each_format_alon
             );
             for &formats in refused {
                 let error = run_collect(&search, inputs, formats)
-                    .expect_err("a call with the pairwise report: written");
+                    .expect_err("a call with a format that refuses alone: written");
+                // The error of the call's first format that fails alone, its command line's.
+                let first = formats
+                    .iter()
+                    .find_map(|&outfmt| run_collect(&search, inputs, &[outfmt]).err())
+                    .expect("a format of the call fails alone");
                 assert_eq!(
                     error.to_string(),
-                    alone.to_string(),
+                    first.to_string(),
                     "{context} {formats:?}"
                 );
             }

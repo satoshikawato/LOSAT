@@ -767,6 +767,83 @@ fn x_wide_blocks(
 /// their own before the pools; ws node 0, 2026-12-07, n = 1).
 static X_WIDE_LISTS: XPool<u32> = XPool::new(x_pool_idle_bytes);
 
+// ---- C3X prototype (ad-RG-X-78, diagnostic build only, not the product) ----
+// `C3X` letters: 'R' = a dropped full table's mapped backbone kept for the next build's (one idle);
+// 'O' = its overflow too (one idle, grown/shrunk in place by mremap); 'F' = the build's frees (the
+// idle lists after step 2, the counts and cells after 3c) done by a spawned task of the pool, not
+// by the build's caller; 'K' = the lists/cells/counts kept between builds (no free after step 2,
+// counts from the lists pool, cells from `C3X_CELLS`); 'H' = counts take an idle lists buffer
+// before step 2's free (memory passed along inside a build).
+pub(crate) fn c3x_has(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| std::env::var("C3X").unwrap_or_default())
+        .contains(c)
+}
+static C3X_CELLS: XPool<u16> = XPool::new(x_pool_idle_bytes);
+fn c3x_one_backbone() -> usize {
+    16 << 20
+}
+fn c3x_one_overflow() -> usize {
+    128 << 20
+}
+static C3X_BACKBONES: XPool<BackboneCell> = XPool::new(c3x_one_backbone);
+static C3X_OVERFLOWS: XPool<i32> = XPool::new(c3x_one_overflow);
+fn c3x_free<G: Send + 'static>(g: G) {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if c3x_has('F') {
+        rayon::spawn(move || drop(g));
+        return;
+    }
+    drop(g);
+}
+fn c3x_mapped_block<T>(len: usize, mapped: bool) -> bool {
+    mapped && len.saturating_mul(std::mem::size_of::<T>()) >= X_GROUP_MAPPED_FROM
+}
+/// C3X: a dropped table's mapped backbone ('R') and overflow ('O') kept for the next build.
+pub(crate) fn c3x_give_back(table: &mut BlastAaLookupTable) {
+    if std::thread::panicking() {
+        return;
+    }
+    let floor_bb =
+        crate::utils::x_mapped::X_MAPPED_BYTES.div_ceil(std::mem::size_of::<BackboneCell>());
+    if c3x_has('R') && table.backbone.capacity() >= floor_bb {
+        C3X_BACKBONES.give(&mut table.backbone);
+    }
+    let floor_ov = crate::utils::x_mapped::X_MAPPED_BYTES.div_ceil(4);
+    if c3x_has('O') && table.overflow.capacity() >= floor_ov {
+        C3X_OVERFLOWS.give(&mut table.overflow);
+    }
+}
+fn c3x_backbone(len: usize, mapped: bool) -> Vec<BackboneCell> {
+    let cap = x_group_capacity::<BackboneCell>(len, mapped);
+    if c3x_has('R') && c3x_mapped_block::<BackboneCell>(len, mapped) {
+        if let Some(v) = C3X_BACKBONES.take(len) {
+            return v;
+        }
+    }
+    Vec::with_capacity(cap)
+}
+fn c3x_overflow(len: usize, mapped: bool) -> Vec<i32> {
+    let cap = x_group_capacity::<i32>(len, mapped);
+    if c3x_has('O') && c3x_mapped_block::<i32>(len, mapped) {
+        if let Some(mut v) = C3X_OVERFLOWS.c3x_take_largest() {
+            // grown or shrunk in place (glibc: mremap of the mapped chunk), never below the
+            // unthresholded capacity
+            if v.capacity() < cap {
+                v.reserve_exact(cap);
+            } else if v.capacity() > cap {
+                v.shrink_to(cap);
+            }
+            return v;
+        }
+    }
+    Vec::with_capacity(cap)
+}
+// ---- end C3X ----
+
 /// No NCBI counterpart (placement only): where a build's lists take their buffers
 /// (`LOSAT_X_WIDEPOOL`; without it each is a `Vec` of its own): the pool of `targets`
 /// (`X_WIDE_LISTS` in a search; the unit tests give their own), and the room a new `targets`
@@ -914,7 +991,14 @@ fn x_wide_list_part(
     let mut cells: Vec<u16> = match buffers {
         Some(_) => {
             let len = targets.len();
-            let mut cells = Vec::with_capacity(x_floored_capacity(len, std::mem::size_of::<u16>()));
+            let pooled = if c3x_has('K') {
+                C3X_CELLS.take(len)
+            } else {
+                None
+            };
+            let mut cells = pooled.unwrap_or_else(|| {
+                Vec::with_capacity(x_floored_capacity(len, std::mem::size_of::<u16>()))
+            });
             cells.resize(len, 0);
             cells
         }
@@ -1184,9 +1268,21 @@ impl XPairLutQuery {
                 )
             },
         );
+        // C3X: the counts' buffer first ('K' kept, 'H' handed over from step 2's idle lists).
+        let counted_len = groups * backbone_size;
+        let mut counts_lent = false;
+        let pooled_counts = match buffers {
+            Some(b) if c3x_has('K') || c3x_has('H') => b.targets.take(counted_len),
+            _ => None,
+        };
         // The lists are made: the pool frees the buffers its ranges gave back (`X_WIDE_LISTS`).
         if let Some(b) = buffers {
-            b.targets.x_clear_idle();
+            if c3x_has('K') {
+            } else if c3x_has('F') {
+                c3x_free(b.targets.c3x_take_idle());
+            } else {
+                b.targets.x_clear_idle();
+            }
         }
         let mut lists = XWideLists {
             bounds,
@@ -1202,13 +1298,16 @@ impl XPairLutQuery {
 
         // 3 (a). Each stripe's counts: its cells' in each table (`groups` blocks of
         // `stripe_len(j)`), the stripes' blocks in stripe order; and each table's totals in it.
-        let counted_len = groups * backbone_size;
         // The build's own (with the pool, at `x_floored_capacity`, `XWideBuffers`).
-        let mut counts: Vec<u32> = match buffers {
-            Some(_) => {
+        let mut counts: Vec<u32> = match (buffers, pooled_counts) {
+            (_, Some(v)) => {
+                counts_lent = true;
+                v
+            }
+            (Some(_), None) => {
                 Vec::with_capacity(x_floored_capacity(counted_len, std::mem::size_of::<u32>()))
             }
-            None => Vec::with_capacity(counted_len),
+            (None, None) => Vec::with_capacity(counted_len),
         };
         let mut blocks: Vec<(usize, &mut [std::mem::MaybeUninit<u32>])> =
             Vec::with_capacity(stripes.count);
@@ -1284,11 +1383,8 @@ impl XPairLutQuery {
                     && crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
                 let backbone_len = if compact { used } else { backbone_size };
                 XWideTable {
-                    backbone: Vec::with_capacity(x_group_capacity::<BackboneCell>(
-                        backbone_len,
-                        mapped,
-                    )),
-                    overflow: Vec::with_capacity(x_group_capacity::<i32>(overflow_size, mapped)),
+                    backbone: c3x_backbone(backbone_len, mapped),
+                    overflow: c3x_overflow(overflow_size, mapped),
                     pv: vec![0u32; pv_size],
                     backbone_len,
                     overflow_size,
@@ -1463,10 +1559,22 @@ impl XPairLutQuery {
         );
         // The counts and the lists' cells are done: with the pool, freed here, before the tables
         // are finished (without it, at the build's end, as before the switch).
-        if buffers.is_some() {
-            drop(counts);
-            for part in &mut lists.parts {
-                part.cells = Vec::new();
+        if let Some(b) = buffers {
+            if c3x_has('K') {
+                b.targets.give(&mut counts);
+                for part in &mut lists.parts {
+                    C3X_CELLS.give(&mut part.cells);
+                }
+            } else {
+                if counts_lent {
+                    b.targets.x_disown(&counts);
+                }
+                let cells: Vec<Vec<u16>> = lists
+                    .parts
+                    .iter_mut()
+                    .map(|part| std::mem::take(&mut part.cells))
+                    .collect();
+                c3x_free((counts, cells));
             }
         }
 

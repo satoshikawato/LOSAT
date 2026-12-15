@@ -62,7 +62,7 @@ function makeHarness() {
     data,
     describe: (p) => wrappedEngine.describe(p),
     runs: coordinator.state,
-    verification: { ncbi: '2.17.0', sources: [], programs: {} },
+    verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),
   });
   return { draft, coordinator, results, seenRequests };
 }

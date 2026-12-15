@@ -697,7 +697,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       data,
       describe: (program) => engine.describe(program),
       runs: coordinator.state,
-      verification: { ncbi: '2.17.0', sources: [], programs: {} },
+      verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),
     });
     return { draft, coordinator, results, runCalls, engine };
   }

@@ -7,6 +7,7 @@
 // and of downloaded Example sets (the package's src/infra/reactor/inflater.ts) runs on an instance of its own
 // for each file, dropped at its end. This module is the worker's composition root.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
+import { createFakeDataParts } from 'virtual:losat-fake-data';
 import {
   instantiateSerial,
   loadReactor,
@@ -26,7 +27,6 @@ import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
 import { beginDataSession, type SessionLocks } from '../data/session';
-import { FakeInputChecker, FakeScanner } from '../fake/fake-fasta';
 import type { RpcEndpoint } from './rpc';
 import { serveDataWorker } from './serve';
 import { sessionParts } from './session-parts';
@@ -42,11 +42,13 @@ let control: EngineControl & ToolControl;
 if (ENGINE_ASSETS === null) {
   // A build without the engine (build/reactors.ts): the development build's fakes. Without the
   // engine's decoders every source is read as it is, whatever its name, and a downloaded Example
-  // set that is compressed cannot be read.
-  scanner = new FakeScanner();
+  // set that is compressed cannot be read. createFakeDataParts is null exactly when ENGINE_ASSETS is not
+  // (build/reactors.ts).
+  const fake = createFakeDataParts!();
+  scanner = fake.scanner;
   inflater = { open: async () => undefined };
   whole = { inflateFile: () => Promise.reject(new Error('this build has no engine')) };
-  checker = new FakeInputChecker();
+  checker = fake.checker;
   control = {
     describe: () => Promise.reject(new Error('this build has no engine')),
     describeTool: () => Promise.reject(new Error('this build has no engine')),

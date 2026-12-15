@@ -2385,8 +2385,9 @@ impl<'a> SubjectRecords<'a> {
     /// X7-2h, lead answer L9; `refusals`, 1:1 with the run's formats): a find that a format's
     /// writer refuses alone fails the call (`FailsCall`: the error of that format's command line
     /// alone) or that format alone (`FailsAlone`), and the formats that stay write the finds. A
-    /// refusal that no writer makes (a find of a later batch, the remap's mapper) is every
-    /// format's alike.
+    /// refusal that no writer makes (a find of a later batch, the remap's mapper) is the run's: it
+    /// fails the call, under `FailsAlone` too, before the batch's search
+    /// (`query_bioseq::per_format_or_run_wide`, lead answer L12).
     pub(super) fn resolve<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
         &self,
         ids: &crate::seqid::id_scope::IdScope,
@@ -2451,7 +2452,7 @@ impl<'a> SubjectRecords<'a> {
             )
             .map_err(|refused| refused.error)
         };
-        crate::report::query_bioseq::per_format(self.writers(), refusals, walk)
+        crate::report::query_bioseq::per_format_or_run_wide(self.writers(), refusals, walk)
     }
 }
 

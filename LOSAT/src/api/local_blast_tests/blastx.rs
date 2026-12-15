@@ -897,28 +897,34 @@ fn hit_record_rows_show_the_lowercase_masks() {
 // the loop takes the batch, the table (outfmt 6) where the batch reports it, and which the
 // organism report (outfmt 18) writes; the query lcl|kcd8 finds gi|91008|lcl|kcd8 by its display
 // id, which the query-anchored report (outfmt 2) refuses and the table writes; the query lcl|kco1
-// finds lcl|kco1 by its own id, which the remap's mapper of BLASTX takes for one sequence: every
-// format refuses it alone, and the call writes none.
+// finds lcl|kco1 by its own id, which the remap's mapper of BLASTX takes for one sequence (NCBI's
+// `eBadAlignment` in every format): a refusal that no writer makes is the run's (lead answer L12),
+// so the call fails with the error of each format alone, under `FailsAlone` too, and no format
+// writes or fails alone.
 #[test]
 fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
     let subject = "tests/db_search/x76/kcp.fa";
     let extra = ["-evalue", "1e-10", "-parse_deflines"];
-    // The query, and each format with whether it writes the find alone.
-    let cases: [(&str, &[(&str, bool)]); 3] = [
+    // The query, whether its refusal is the run's, and each format with whether it writes the
+    // find alone.
+    let cases: [(&str, bool, &[(&str, bool)]); 3] = [
         (
             "tests/db_search/x76/qpn_weak_pir_1.fna",
+            false,
             &[("0", false), ("6", false), ("18", true), ("11", false)],
         ),
         (
             "tests/db_search/x76/qpn_disp_1.fna",
+            false,
             &[("2", false), ("6", true)],
         ),
         (
             "tests/db_search/x76/qpn_own_lcl_1.fna",
+            true,
             &[("6", false), ("18", false)],
         ),
     ];
-    for (query, cells) in cases {
+    for (query, run_wide, cells) in cases {
         let inputs = Inputs::new(query, subject);
         // The records with the ids of their reading, which the finds need (`read_inputs`).
         let read = read_inputs(&inputs, &extra);
@@ -946,6 +952,18 @@ fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
             .collect();
         let formats = formats.as_slice();
         let (result, sinks, _, refused) = try_run_as(&inputs, records, formats, &extra, true);
+        if run_wide {
+            // Every format refuses it alone, as the first does.
+            assert!(alone.iter().all(|each| each == &alone[0]), "{query}");
+            assert_eq!(
+                result.map_err(|error| error.to_string()).err(),
+                alone[0].clone().err(),
+                "{query} {formats:?}: the call"
+            );
+            assert!(refused.iter().all(Option::is_none), "{query} {formats:?}");
+            assert!(sinks.iter().all(Vec::is_empty), "{query} {formats:?}");
+            continue;
+        }
         assert!(result.is_ok(), "{query} {formats:?}: the call: {result:?}");
         for (((outfmt, alone), sink), refused) in
             formats.iter().zip(&alone).zip(&sinks).zip(&refused)

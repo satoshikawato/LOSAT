@@ -5512,6 +5512,60 @@ mod each_format_alone {
         assert_eq!(*calls.borrow(), [FormatWalk::Live]);
     }
 
+    // Lead answer L12: BLASTX's and TBLASTN's `-subject` finds. A refusal that no writer makes
+    // (the walk of no writer fails: the remap's mapper, a find of a later batch) fails the call,
+    // under `FailsAlone` too, with the first live format's error alone, and no format fails alone
+    // by it; one that a format's writers make is `per_format`'s; no refusal: one walk.
+    #[test]
+    fn a_refusal_of_no_writer_fails_the_call_under_fails_alone_too() {
+        let writers = call(vec![FoundWriter::Pairwise, FoundWriter::Annots]);
+        let run_wide =
+            |writers: &FoundWriters<'_>| writers.writers.len() < 2 || has_pairwise(writers);
+        for refusal in [FormatRefusal::FailsCall, FormatRefusal::FailsAlone] {
+            let mut refusals = [refusal, FormatRefusal::FailsAlone];
+            let calls = std::cell::RefCell::new(Vec::new());
+            let error = per_format_or_run_wide(&writers, &mut refusals[..], walk(run_wide, &calls))
+                .unwrap_err();
+            assert_eq!(error.to_string(), "refuses [Pairwise]");
+            assert!(refusals.iter().all(|refusal| !refusal.refused()));
+            assert_eq!(
+                *calls.borrow(),
+                [FormatWalk::Live, FormatWalk::Live, FormatWalk::Alone(0)]
+            );
+        }
+        // With one live format (the other failed alone before), and with none, the walk's error.
+        let mut refusals = [
+            FormatRefusal::FailsAlone,
+            FormatRefusal::Refused(anyhow::anyhow!("before")),
+        ];
+        let calls = std::cell::RefCell::new(Vec::new());
+        let error = per_format_or_run_wide(&writers, &mut refusals[..], walk(|_| true, &calls))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "refuses [Pairwise]");
+        assert!(!refusals[0].refused());
+        assert_eq!(*calls.borrow(), [FormatWalk::Live, FormatWalk::Live]);
+        refusals[0] = FormatRefusal::Refused(anyhow::anyhow!("before"));
+        let calls = std::cell::RefCell::new(Vec::new());
+        let error = per_format_or_run_wide(&writers, &mut refusals[..], walk(|_| true, &calls))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "refuses []");
+        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
+        // A refusal of the pairwise report's writer: the other format stays.
+        let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
+        let calls = std::cell::RefCell::new(Vec::new());
+        let stays = per_format_or_run_wide(&writers, &mut refusals[..], walk(has_pairwise, &calls))
+            .unwrap();
+        assert_eq!(stays, 1);
+        assert!(refusals[0].refused() && !refusals[1].refused());
+        // No refusal: the one walk.
+        let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
+        let calls = std::cell::RefCell::new(Vec::new());
+        let walked =
+            per_format_or_run_wide(&writers, &mut refusals[..], walk(|_| false, &calls)).unwrap();
+        assert_eq!(walked, 2);
+        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
+    }
+
     // A walk that is not monotone (the union fails where every format alone passes) is an error
     // of the call, the union's: a refusal, never other bytes.
     #[test]

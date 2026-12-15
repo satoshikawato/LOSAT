@@ -582,3 +582,93 @@ fn hit_records_keep_the_query_masks_in_lower_case() {
         "{report}"
     );
 }
+
+// Line RG-XT item X7-2h step 5 (lead answer L12): the query lcl|kco1 finds the `-subject` record
+// lcl|kco1 by its own id, which the remap's mapper of TBLASTN takes for one sequence
+// (`query_batch::SubjectFinds::resolve`, rule 1; NCBI BLAST+ 2.17.0 exits 255 with its
+// `eBadAlignment` in every format). Every format refuses it alone, and the refusal is the run's:
+// a call whose formats fail alone (`FormatRefusal::FailsAlone`, LOSAT Web's setting) fails with the
+// error of each format alone at its first batch (`QueryBatches::resolve_run_finds`), as a call
+// whose formats fail the call, and no format writes or fails alone.
+#[test]
+fn a_subject_find_that_no_writer_makes_fails_the_call_under_fails_alone_too() {
+    use crate::api::local_blast::FormatRefusal;
+    let (query, subject) = (
+        "tests/db_search/x76/qpp_own_lcl_1.faa",
+        "tests/db_search/x76/kcn.fa",
+    );
+    let extra = ["-evalue", "1e-10", "-parse_deflines"];
+    let path = |name: &str| Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+    // The records with the ids of their reading, which the finds need.
+    let read = crate::api::input::read_search_inputs(
+        crate::api::Program::Tblastn,
+        &Commands::Tblastn(tblastn_args(query, subject, &extra)),
+        Some(crate::api::input::RecordFiles::default()),
+        true,
+        &std::fs::read(path(query)).expect("query"),
+        &std::fs::read(path(subject)).expect("subject"),
+    )
+    .map_err(|error| error.to_string())
+    .expect("inputs");
+    // The call of `formats`: its error, its sinks and which formats failed alone.
+    let call = |formats: &[&str], fails_alone: bool| {
+        let mut sinks = vec![Vec::new(); formats.len()];
+        let mut diagnostics = Vec::new();
+        let (result, refused) = {
+            let mut outputs = ReportOutputs {
+                other_outfmts: &[],
+                html_posts: None,
+                formats: formats
+                    .iter()
+                    .zip(sinks.iter_mut())
+                    .map(|(outfmt, sink)| FormatOutput {
+                        outfmt: outfmt.as_bytes(),
+                        refusal: if fails_alone {
+                            FormatRefusal::FailsAlone
+                        } else {
+                            FormatRefusal::FailsCall
+                        },
+                        sink: OutputSink::Writer(sink),
+                    })
+                    .collect(),
+                diagnostics: &mut diagnostics,
+                later_warnings: None,
+                hits: None,
+                observer: None,
+            };
+            let mut args = tblastn_args(query, subject, &extra);
+            args.id_scope = read.id_scope.clone();
+            let result = run_local_tblastn(
+                args,
+                &read.query,
+                &crate::api::QueryEnd::Input,
+                &read.subject,
+                &mut outputs,
+            );
+            let refused: Vec<bool> = outputs
+                .formats
+                .iter()
+                .map(|format| format.refusal.refused())
+                .collect();
+            (result.map_err(|error| error.to_string()), refused)
+        };
+        (result, sinks, refused)
+    };
+    let formats = ["6", "18"];
+    let alone: Vec<String> = formats
+        .iter()
+        .map(|outfmt| {
+            call(&[*outfmt], false)
+                .0
+                .expect_err("each format refuses the find alone")
+        })
+        .collect();
+    assert_eq!(alone[0], alone[1]);
+    assert!(alone[0].contains("lcl|kco1"), "{}", alone[0]);
+    for fails_alone in [false, true] {
+        let (result, sinks, refused) = call(&formats, fails_alone);
+        assert_eq!(result.err().as_deref(), Some(alone[0].as_str()));
+        assert!(sinks.iter().all(Vec::is_empty));
+        assert!(refused.iter().all(|refused| !refused));
+    }
+}

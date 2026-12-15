@@ -3545,8 +3545,11 @@ impl QueryBatches {
     /// line RG item X7-2h; `refusals`, 1:1 with `writers.writers`): a refusal that the reports'
     /// writers make (`SubjectFinds::resolve`'s rules 2 and 3) is of a query of the first batch, so
     /// it stops the format's run alone before any row: it fails the call or that format alone, and
-    /// the run goes on with the formats that stay. A stop at a later batch (a find not in the
-    /// first batch, no writer's) is every format's alike and stops the run there, as before.
+    /// the run goes on with the formats that stay. A refusal of the first batch that no writer
+    /// makes (rule 1, the remap's mapper) is the run's: it fails the call at its first batch,
+    /// under `FailsAlone` too (`query_bioseq::per_format_or_run_wide`, lead answer L12). A stop at
+    /// a later batch (a find not in the first batch, no writer's) is every format's alike and
+    /// stops the run there, as before.
     #[cold]
     #[inline(never)]
     pub(crate) fn resolve_run_finds<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
@@ -3600,11 +3603,13 @@ impl QueryBatches {
                 },
             }
         };
-        let (finds, stop) = match crate::report::query_bioseq::per_format(writers, refusals, walk) {
-            Ok(resolved) => resolved,
-            // A format that fails the call: the run stops at its first batch, as its own run.
-            Err(error) => (SubjectFinds::default(), Some((first.1, error))),
-        };
+        let (finds, stop) =
+            match crate::report::query_bioseq::per_format_or_run_wide(writers, refusals, walk) {
+                Ok(resolved) => resolved,
+                // A format that fails the call, or the run's refusal: the run stops at its first
+                // batch, as the format's own run.
+                Err(error) => (SubjectFinds::default(), Some((first.1, error))),
+            };
         if let Some((query, error)) = stop {
             self.stop_at_refused_find(query, error);
         }

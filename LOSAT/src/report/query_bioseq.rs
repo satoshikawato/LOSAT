@@ -1459,7 +1459,9 @@ pub(crate) enum FormatWalk {
 /// 4. `walk` of the formats that stay is returned, its notes being the ones their reports read;
 ///    where none stays (every format failed alone, here or before this walk), nothing is walked
 ///    and `T::default()` is returned: the call writes no report, so a refusal that no format's
-///    writers change (one that each format alone met) does not fail it either. A union that fails
+///    writers change (one that each format alone met) does not fail it either (a database
+///    sequence's check of a later batch; BLASTX's and TBLASTN's `-subject` finds, whose refusal
+///    of no writer is the run's, go through [`per_format_or_run_wide`]). A union that fails
 ///    where every live format alone passes is an error of the call (a refusal, never other
 ///    bytes).
 ///
@@ -1527,6 +1529,43 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
         Some(error) if !any_failed && !live.is_empty() => Err(error),
         _ if !stays.contains(&true) => Ok(T::default()),
         _ => walk(&writers.view(|format| stays[format]), FormatWalk::Passing),
+    }
+}
+
+/// [`per_format`] of the `-subject` finds that BLASTX resolves where its loop takes a batch and
+/// TBLASTN at its first batch (`query_batch::SubjectFinds::resolve`), whose refusal may be no
+/// writer's (line RG item X7-2h, lead answer L12): a record that the remap's mapper takes for its
+/// found query (NCBI's `eBadAlignment`, which stops every format) or that a later batch's query
+/// finds is refused where no format is written. Such a refusal (the walk of no writer fails) is
+/// the run's: it fails the call before the batch's search, under `FailsAlone` too, with the error
+/// that `FailsCall` gives (the first live format's alone, step 3 of [`per_format`]; with one live
+/// format or none, the walk's), and no format fails alone by it. A walk of more writers refuses
+/// what a walk of fewer refuses, so every format refuses it alone. Else [`per_format`]; the walk
+/// that finds no refusal is the one walk of the ordinary path.
+pub(crate) fn per_format_or_run_wide<T: Default, R: FormatRefusals + ?Sized>(
+    writers: &FoundWriters<'_>,
+    refusals: &mut R,
+    mut walk: impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let refused = (0..refusals.len()).any(|format| refusals.refused(format));
+    let view = refused.then(|| writers.view(|format| !refusals.refused(format)));
+    let live = view.as_ref().unwrap_or(writers);
+    let error = match walk(live, FormatWalk::Live) {
+        Err(error) => error,
+        done => return done,
+    };
+    if !live.writers.is_empty() && walk(&live.view(|_| false), FormatWalk::Live).is_ok() {
+        // A refusal that a format's writers make: each format as alone.
+        return per_format(writers, refusals, walk);
+    }
+    let mut live = (0..refusals.len()).filter(|&format| !refusals.refused(format));
+    match (live.next(), live.next()) {
+        (Some(first), Some(_)) => walk(
+            &writers.view(|format| format == first),
+            FormatWalk::Alone(first),
+        )
+        .and(Err(error)),
+        _ => Err(error),
     }
 }
 

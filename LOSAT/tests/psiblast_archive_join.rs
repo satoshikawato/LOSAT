@@ -313,34 +313,37 @@ fn rounds_call(dir: &Path, case: &Rounds) {
         Some(database) => Inputs::database(&records, database).named(case.query, "ignored"),
         None => Inputs::new(&records, &subjects).named(case.query, case.subject.unwrap()),
     };
-    if case.fails {
-        let mut writers: Vec<Vec<u8>> = case.formats.iter().map(|_| Vec::new()).collect();
-        let mut diagnostics = Vec::new();
-        let result = {
-            let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = case
-                .formats
-                .iter()
-                .copied()
-                .zip(writers.iter_mut())
-                .map(|(outfmt, writer)| (outfmt, writer as &mut (dyn std::io::Write + Send)))
-                .collect();
-            run(&search, inputs, &mut reports, &mut diagnostics)
-        };
-        let error = result.expect_err("the archive's round 2 fails");
-        write("error", error.to_string().as_bytes());
-        for (index, bytes) in writers.iter().enumerate() {
-            write(&format!("report{index}"), bytes);
-        }
-        write("diagnostics", &diagnostics);
-    } else {
+    // `run` with `Vec` writers keeps the bytes of a call that fails.
+    let mut writers: Vec<Vec<u8>> = case.formats.iter().map(|_| Vec::new()).collect();
+    let mut diagnostics = Vec::new();
+    let result = {
+        let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = case
+            .formats
+            .iter()
+            .copied()
+            .zip(writers.iter_mut())
+            .map(|(outfmt, writer)| (outfmt, writer as &mut (dyn std::io::Write + Send)))
+            .collect();
+        run(&search, inputs, &mut reports, &mut diagnostics)
+    };
+    match (&result, case.fails) {
+        (Err(error), true) => write("error", error.to_string().as_bytes()),
+        (Ok(()), false) => write("error", b""),
+        _ => panic!("{}: {result:?}", case.name),
+    }
+    for (index, bytes) in writers.iter().enumerate() {
+        write(&format!("report{index}"), bytes);
+    }
+    write("diagnostics", &diagnostics);
+    if !case.fails {
+        // `run_collect` gathers the same call with its own rerun, and the records of the search.
         let outcome = run_collect(&search, inputs, case.formats)
             .unwrap_or_else(|error| panic!("{}: {error}", case.name));
         assert_eq!(outcome.reports.len(), case.formats.len());
         for (index, report) in outcome.reports.iter().enumerate() {
-            write(&format!("report{index}"), &report.bytes);
+            write(&format!("collect-report{index}"), &report.bytes);
         }
-        write("diagnostics", &outcome.diagnostics);
-        write("error", b"");
+        write("collect-diagnostics", &outcome.diagnostics);
         let rest = format!(
             "{:?}\n{:?}\n{:?}\n",
             outcome.hsps, outcome.rounds, outcome.query_stats
@@ -545,6 +548,22 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
             for part in ["diagnostics", "error"] {
                 let name = format!("{}-{part}", case.name);
                 assert_eq!(joined.text(&name), own.text(&name), "{context}: {part}");
+            }
+            if !case.fails {
+                for (index, outfmt) in case.formats.iter().enumerate() {
+                    let name = format!("{}-collect-report{index}", case.name);
+                    assert!(
+                        joined.file(&name) == own.file(&name),
+                        "{context}: -outfmt {outfmt} collected"
+                    );
+                    // `run` and `run_collect` write the same bytes.
+                    assert!(
+                        joined.file(&name) == joined.file(&format!("{}-report{index}", case.name)),
+                        "{context}: -outfmt {outfmt} run and collected"
+                    );
+                }
+                let name = format!("{}-collect-diagnostics", case.name);
+                assert_eq!(joined.text(&name), own.text(&name), "{context}: collected");
             }
             if case.fails {
                 // The archive's own error, after the other formats' bytes (in today's order).

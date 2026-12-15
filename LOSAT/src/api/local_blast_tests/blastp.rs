@@ -1320,3 +1320,207 @@ fn deltablasts_round_1_archive_of_subjects_is_checked() {
         "{error}"
     );
 }
+
+/// A library call of BLASTP's engine with the command line `argv` (blastp's or psiblast's, with
+/// `-subject` or `-db`; paths under `tests/` are the crate's) that writes the formats `formats`
+/// (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`), each to its
+/// own writer: the call's result, each format's bytes and the error of each format that failed
+/// alone. The records are read as the command line reads them (`-parse_deflines`).
+fn search_refusing(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>) {
+    use crate::api::local_blast::{run_local_database_blastp, FormatRefusal};
+    use crate::blastinput::ncbi_environment::ApplicationSettings;
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let argv: Vec<String> = argv
+        .iter()
+        .map(|word| match word.starts_with("tests/") {
+            true => manifest.join(word).display().to_string(),
+            false => (*word).to_owned(),
+        })
+        .collect();
+    let value = |option: &str| {
+        let at = argv.iter().position(|word| word == option)?;
+        Some(PathBuf::from(&argv[at + 1]))
+    };
+    let parse_deflines = argv.iter().any(|word| word == "-parse_deflines");
+    let read = |path: &Path, config: ReaderConfig| {
+        reader_records(path, config.with_parse_deflines(parse_deflines))
+    };
+    let args = match try_parse_from(&argv).expect("argv").command {
+        Commands::Blastp(args) => args,
+        Commands::Psiblast(args) => args.into_blastp_args().expect("psiblast args"),
+        _ => unreachable!("blastp's or psiblast's arguments"),
+    };
+    let query = read(
+        &value("-query").expect("-query"),
+        ReaderConfig::query("BLASTP", true, true),
+    );
+    let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+    let mut diagnostics = Vec::new();
+    let mut outputs = ReportOutputs {
+        other_outfmts: &[],
+        html_posts: None,
+        formats: formats
+            .iter()
+            .zip(sinks.iter_mut())
+            .map(|(&(outfmt, fails_alone), sink)| FormatOutput {
+                outfmt: outfmt.as_bytes(),
+                refusal: if fails_alone {
+                    FormatRefusal::FailsAlone
+                } else {
+                    FormatRefusal::FailsCall
+                },
+                sink: OutputSink::Writer(sink),
+            })
+            .collect(),
+        diagnostics: &mut diagnostics,
+        later_warnings: None,
+        hits: None,
+        observer: None,
+    };
+    let result = match value("-subject") {
+        Some(subject) => run_local_blastp(
+            args,
+            &query,
+            &crate::api::QueryEnd::Input,
+            &read(&subject, ReaderConfig::subject("BLASTP", true, true)),
+            "",
+            "",
+            &mut outputs,
+        ),
+        None => run_local_database_blastp(
+            args,
+            &query,
+            &crate::api::QueryEnd::Input,
+            ApplicationSettings::default(),
+            &mut outputs,
+        ),
+    };
+    let refused: Vec<Option<String>> = outputs
+        .formats
+        .iter_mut()
+        .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
+        .collect();
+    drop(outputs);
+    (result.map_err(|error| error.to_string()), sinks, refused)
+}
+
+/// Each format of `formats` (outfmt, whether its command line alone refuses) of the command line
+/// `argv` is judged in one library call as its command line alone (line RG item X7-2h, lead
+/// answers L8 and Q1): the formats marked refuse alone and the others write; the call where the
+/// marked formats fail alone (`FailsAlone`, the Web's) holds their alone errors and writes the
+/// others' alone bytes; the call where every format fails the call (`FailsCall`, the library's)
+/// fails with the first marked format's alone error.
+fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
+    let alone: Vec<Result<Vec<u8>, String>> = formats
+        .iter()
+        .map(|&(outfmt, _)| {
+            let (result, mut sinks, _) = search_refusing(argv, &[(outfmt, false)]);
+            result.map(|()| sinks.remove(0))
+        })
+        .collect();
+    for (&(outfmt, refuses), alone) in formats.iter().zip(&alone) {
+        assert_eq!(
+            alone.as_ref().err().is_some(),
+            refuses,
+            "outfmt {outfmt} alone: {:?}",
+            alone.as_ref().err()
+        );
+    }
+    let alone_errors: Vec<Option<String>> = alone
+        .iter()
+        .map(|alone| alone.as_ref().err().cloned())
+        .collect();
+    let (result, sinks, refused) = search_refusing(argv, formats);
+    assert_eq!(result, Ok(()), "the call");
+    assert_eq!(refused, alone_errors, "the formats that failed alone");
+    for ((&(outfmt, _), sink), alone) in formats.iter().zip(&sinks).zip(&alone) {
+        if let Ok(bytes) = alone {
+            assert!(
+                sink == bytes,
+                "outfmt {outfmt} as the call of outfmt {outfmt} alone"
+            );
+        }
+    }
+    let fails_call: Vec<(&str, bool)> =
+        formats.iter().map(|&(outfmt, _)| (outfmt, false)).collect();
+    assert_eq!(
+        search_refusing(argv, &fails_call).0.err(),
+        alone_errors.into_iter().flatten().next(),
+        "the call that fails with the first refused format's alone error"
+    );
+}
+
+// The merge of NCBI BLAST+'s query-anchored section of an `-ungapped` search that shows an HSP of
+// length 0 (`empty_alignments::refuse_merge_frees`; NCBI BLAST+ 2.17.0 crashed on outfmt 1 and
+// wrote outfmt 6 and 0 alone) is a refusal of the query-anchored formats' writers: the other
+// formats of the call write as their command lines alone (line RG item X7-2h step 5b, lead answer
+// L8; until then the call failed in every format).
+#[test]
+fn a_query_anchored_format_that_refuses_a_merge_alone_leaves_the_others_as_alone() {
+    let argv = [
+        "losat",
+        "blastp",
+        "-query",
+        "tests/fasta/outfmt0/len0_l0015_q.faa",
+        "-subject",
+        "tests/fasta/outfmt0/len0_l0015_s.faa",
+        "-window_size",
+        "0",
+        "-word_size",
+        "7",
+        "-threshold",
+        "9",
+        "-matrix",
+        "PAM30",
+        "-evalue",
+        "1e5",
+        "-seg",
+        "yes",
+        "-ungapped",
+        "-comp_based_stats",
+        "0",
+    ];
+    assert_formats_as_alone(&argv, &[("1", true), ("6", false), ("0", false)]);
+}
+
+// A query whose own record is a reported subject under `-parse_deflines` (a `-subject` record, or
+// a database sequence that the query's scope finds as the query), whose query-anchored section
+// NCBI BLAST+ 2.17.0 aborts on (`pairwise::blastp_section_aborts`; it aborted on outfmt 1 to 4
+// and wrote outfmt 6, 0 and 18 alone), is a refusal of the query-anchored formats' writers: the
+// other formats of the call write as their command lines alone, in blastp and psiblast (line RG
+// item X7-2h step 5b, lead answer L8; until then the call failed in every format).
+#[test]
+fn a_query_anchored_format_that_refuses_a_querys_own_section_alone_leaves_the_others_as_alone() {
+    for program in ["blastp", "psiblast"] {
+        let query = [
+            "losat",
+            program,
+            "-query",
+            "tests/db_search/of1/selfseg3.fa",
+        ];
+        let options = ["-parse_deflines", "-seg", "yes"];
+        let subject = [
+            &query[..],
+            &["-subject", "tests/db_search/of1/selfseg3.fa"],
+            &options,
+        ]
+        .concat();
+        assert_formats_as_alone(
+            &subject,
+            &[("6", false), ("1", true), ("0", false), ("3", true)],
+        );
+        let database = [
+            &query[..],
+            &["-db", "tests/db_search/of1/selfseg3"],
+            &options,
+        ]
+        .concat();
+        assert_formats_as_alone(
+            &database,
+            &[("6", false), ("2", true), ("0", false), ("18", false)],
+        );
+    }
+}

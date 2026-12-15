@@ -2985,6 +2985,173 @@ fn a_later_batch_finds_an_earlier_batchs_query_in_the_runs_span() {
     assert!(seen.of(0, 5).is_none());
 }
 
+/// The writers `writers` of a BLASTP call that writes every find (`FoundWriters`).
+fn blastp_writers(writers: Vec<FoundWriter<'static>>) -> FoundWriters<'static> {
+    FoundWriters {
+        program: crate::blastinput::app::Program::Blastp,
+        writers,
+        search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
+    }
+}
+
+// Line RG item X7-2h (lead answers L15 and L17): the scope that NCBI's formatter of each report
+// keeps, as that format's command line alone, is the run's in BLAST XML (outfmt 5) and with
+// `-subject`, else one batch's (outfmt 13 to 16 too); a call keeps a batch's scope where one of
+// its reports does.
+#[test]
+fn outfmt_5_keeps_the_runs_scope_and_every_other_format_one_batchs() {
+    use crate::blastinput::query_batch::QueryScopeSpan;
+    let xml = blastp_writers(vec![FoundWriter::Xml]);
+    assert_eq!(xml.span_of(0, false), QueryScopeSpan::Run);
+    assert_eq!(xml.span_of(0, true), QueryScopeSpan::Run);
+    assert!(!xml.keeps_batch_scope());
+    assert!(!blastp_writers(vec![FoundWriter::Xml, FoundWriter::Xml]).keeps_batch_scope());
+    for other in [
+        FoundWriter::Pairwise,
+        FoundWriter::Anchored,
+        FoundWriter::Structured,
+        FoundWriter::Table(None),
+        FoundWriter::TaxReport,
+        FoundWriter::Sam {
+            target_letters: true,
+        },
+        FoundWriter::Annots,
+        FoundWriter::SubjectArchive,
+    ] {
+        let alone = blastp_writers(vec![other]);
+        assert_eq!(alone.span_of(0, false), QueryScopeSpan::Batch, "{other:?}");
+        assert_eq!(alone.span_of(0, true), QueryScopeSpan::Run, "{other:?}");
+        assert!(alone.keeps_batch_scope(), "{other:?}");
+        for (xml_at, both) in [
+            (0, blastp_writers(vec![FoundWriter::Xml, other])),
+            (1, blastp_writers(vec![other, FoundWriter::Xml])),
+        ] {
+            assert_eq!(
+                both.span_of(xml_at, false),
+                QueryScopeSpan::Run,
+                "{other:?}"
+            );
+            assert_eq!(
+                both.span_of(1 - xml_at, false),
+                QueryScopeSpan::Batch,
+                "{other:?}"
+            );
+            assert!(both.keeps_batch_scope(), "{other:?}");
+        }
+    }
+}
+
+// Line RG item X7-2h (lead answer L17): beside outfmt 5, whose scope NCBI keeps for the run, a
+// report whose scope holds one batch does not find an earlier batch's query, so `check` refuses
+// a database sequence that the run's scope finds as one, by its own id or weakly
+// (`QueryScopes::earlier_batch`) or by a generated id (`GeneratedQueries::earlier_batch`), until
+// the call writes each format's own finds. Outfmt 5 alone, a call without writers and a find of
+// the batch's own query are not refused so; a find of several queries keeps its own refusal.
+#[test]
+fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
+    use crate::blastinput::query_batch::{
+        index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
+    };
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    // The first batch: queries 0 to 2 (records 0 to 2); the second: query 3 (record 3).
+    let first =
+        read(b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n");
+    let second = read(b">gb|AAQ00004.1| four\nMKV\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    scopes.add_batch(&first, &[false; 3], 0).unwrap();
+    scopes.add_batch(&second, &[false], 3).unwrap();
+    let queries = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
+        (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
+        (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
+        (believed("gb|AAQ00004.1|"), &b"four"[..], 3),
+    ];
+    let record = records(&queries);
+    let both = blastp_writers(vec![FoundWriter::Xml, FoundWriter::Table(None)]);
+    let xml = blastp_writers(vec![FoundWriter::Xml]);
+    let run = |writers| SeenRun {
+        shows: true,
+        known: 0..usize::MAX,
+        record: &record,
+        skipped: &no_skipped,
+        protein: true,
+        writers,
+        taxdb: false,
+        loads_found: false,
+        load_texts: false,
+        found: NOT_COMPARED,
+    };
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(5);
+    let make = || index_of_generated_ids(["Query_1", "Query_2", "Query_3", "Query_4"]);
+    let checked = |id: &str, query: usize, writers, generated: bool| {
+        let queries = if generated {
+            BatchQueries::Generated(GeneratedQueries::new(&make, None, 3..4))
+        } else {
+            BatchQueries::Shown(&scopes)
+        };
+        check(
+            &mut FoundShown::default(),
+            &db_record(&[(id, "subject", None)]),
+            Named::Database(&oid),
+            (query, 1),
+            &hsps,
+            &queries,
+            &run(writers),
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string())
+    };
+    // The first batch's query by its own id and weakly, from the second batch's query.
+    let own = checked("gb|AAQ00001.1|", 3, Some(&both), false).unwrap_err();
+    assert!(own.contains("in the query batch that reports it"), "{own}");
+    let weak = checked("gb|AAQ00001|", 3, Some(&both), false).unwrap_err();
+    assert!(weak.contains("can match weakly"), "{weak}");
+    for id in ["gb|AAQ00001.1|", "gb|AAQ00001|"] {
+        assert_eq!(checked(id, 3, Some(&xml), false), Ok(()), "{id}");
+        assert_eq!(checked(id, 3, None, false), Ok(()), "{id}");
+        // From the first batch's own query.
+        assert_eq!(checked(id, 0, Some(&both), false), Ok(()), "{id}");
+    }
+    // The second batch's own query.
+    assert_eq!(checked("gb|AAQ00004.1|", 3, Some(&both), false), Ok(()));
+    // Several queries of the first batch: the refusal of several finds, beside outfmt 5 or not.
+    let several = checked("gb|AAQ00002|", 3, Some(&both), false).unwrap_err();
+    assert!(several.contains("can match weakly"), "{several}");
+    assert_eq!(checked("gb|AAQ00002|", 3, Some(&xml), false), Err(several));
+    // A generated id of the first batch's query (`Query_1` to `Query_3`, at most the batch's
+    // first record `3`), not of the batch's own (`Query_4`).
+    for id in ["lcl|Query_1", "lcl|Query_3"] {
+        let refusal = checked(id, 3, Some(&both), true).unwrap_err();
+        assert!(refusal.contains(EARLIER_BATCH_EFFECT), "{id}: {refusal}");
+        // Outfmt 5 alone: what its report does with the find (`generated_effect`).
+        let alone = checked(id, 3, Some(&xml), true);
+        assert!(
+            !alone
+                .as_ref()
+                .is_err_and(|refusal| refusal.contains(EARLIER_BATCH_EFFECT)),
+            "{id}: {alone:?}"
+        );
+    }
+    let own_batch = checked("lcl|Query_4", 3, Some(&both), true);
+    assert!(
+        !own_batch
+            .as_ref()
+            .is_err_and(|refusal| refusal.contains(EARLIER_BATCH_EFFECT)),
+        "{own_batch:?}"
+    );
+}
+
 #[test]
 fn reads_aligned_rows_names_the_reports_that_read_the_aligned_strings() {
     use crate::blastinput::app::Program;

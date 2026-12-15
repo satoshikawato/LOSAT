@@ -2290,6 +2290,112 @@ fn a_scope_without_batch_keys_answers_as_of_query() {
     assert!(by_batch.of_query_batch(2).found(&local_keys("c")).is_some());
 }
 
+// Line RG item X7-2h (lead answer L17): a call of a database search has both spans where outfmt 5,
+// whose scope NCBI keeps for the run, is beside a format whose scope holds one batch (outfmt 13 to
+// 16 among them, whose maker asks its batch's scope).
+#[test]
+fn a_call_has_both_spans_where_outfmt_5_is_beside_another_format() {
+    use super::outfmts_have_both_spans;
+    for outfmts in [
+        &["5", "6"][..],
+        &["0", "5"],
+        &["5", "16"],
+        &["13", "5", "5"],
+        &["7 qseqid sseqid", "5"],
+    ] {
+        assert!(outfmts_have_both_spans(outfmts), "{outfmts:?}");
+    }
+    for outfmts in [&["5"][..], &["5", "5"], &["6", "13"], &["0"], &[]] {
+        assert!(!outfmts_have_both_spans(outfmts), "{outfmts:?}");
+    }
+}
+
+// Line RG item X7-2h (lead answer L17): with both spans, a run's scope keeps each batch's first
+// searched query and first record (`with_batch_starts`), and `earlier_batch` says whether a
+// record that the scope finds (its number in the scope, which counts the records that a
+// `-query_loc` range skips) is of a batch before the searched query's. A run's scope without
+// the starts and a scope of one batch keep none.
+#[test]
+fn a_runs_scope_with_batch_starts_knows_an_earlier_batchs_record() {
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::seqid::relation::Found;
+    // Records a, b | c | d, e; the searched queries 0 to 4.
+    let batches: [&[u8]; 3] = [
+        b">a x\nAC\n>b x\nAC\n",
+        b">c x\nAC\n",
+        b">d x\nAC\n>e x\nAC\n",
+    ];
+    let scopes_of = |span, both_spans: bool, skip_first: bool| {
+        let mut scopes = QueryScopes::new(span, "BLASTP").with_batch_starts(both_spans);
+        let mut first = 0;
+        for (batch, fasta) in batches.iter().enumerate() {
+            let records = parsed_records(fasta);
+            let mut skipped = vec![false; records.len()];
+            skipped[0] = skip_first && batch == 0;
+            let searched = skipped.iter().filter(|&&skipped| !skipped).count();
+            scopes.add_batch(&records, &skipped, first).unwrap();
+            first += searched;
+        }
+        scopes
+    };
+    let run = scopes_of(QueryScopeSpan::Run, true, false);
+    for (query, item, earlier) in [
+        (0, 0, false),
+        (0, 1, false),
+        (1, 0, false),
+        (2, 0, true),
+        (2, 1, true),
+        (2, 2, false),
+        (3, 2, true),
+        (4, 2, true),
+        (3, 3, false),
+        (3, 4, false),
+        (4, 3, false),
+    ] {
+        assert_eq!(run.earlier_batch(query, item), earlier, "{query} {item}");
+    }
+    // The run's scope finds an earlier batch's record by its own id and weakly.
+    assert_eq!(
+        run.of_query(3).found(&local_keys("a")),
+        Some(Found::Query {
+            item: 0,
+            weak: false
+        })
+    );
+    // The first record skipped (`-query_loc`): b is query 0, c query 1; the records keep their
+    // numbers in the scope.
+    let skipping = scopes_of(QueryScopeSpan::Run, true, true);
+    for (query, item, earlier) in [
+        (0, 0, false),
+        (0, 1, false),
+        (1, 0, true),
+        (1, 1, true),
+        (1, 2, false),
+        (2, 2, true),
+        (2, 3, false),
+    ] {
+        assert_eq!(
+            skipping.earlier_batch(query, item),
+            earlier,
+            "skipped {query} {item}"
+        );
+    }
+    for (name, scopes) in [
+        ("run", scopes_of(QueryScopeSpan::Run, false, false)),
+        ("batch", scopes_of(QueryScopeSpan::Batch, true, false)),
+        (
+            "batch alone",
+            scopes_of(QueryScopeSpan::Batch, false, false),
+        ),
+    ] {
+        for query in 0..5 {
+            for item in 0..5 {
+                assert!(!scopes.earlier_batch(query, item), "{name} {query} {item}");
+            }
+        }
+    }
+}
+
 // The last query of a batch and the first query of the next map to their own batches
 // (`partition_point` of the batches' first searched queries), in the middle of three batches and
 // at the ends.

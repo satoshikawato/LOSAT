@@ -278,8 +278,8 @@ fn inline_local_believed_and_fallback_round_trip() {
 
 /// Line RG-XT item X7-6c: a held record that the scope found as a `-subject` record gives the
 /// archive the found query's Bioseq (`HeldRecord::found_query`): under the local id asked, its
-/// title, defline and believed Seq-ids and its whole letters, of a record read whole and of one
-/// cut with its whole letters kept.
+/// title, defline and believed Seq-ids and its whole letters (in the record's case), of a record
+/// read whole and of one cut with its whole letters kept.
 #[test]
 fn a_found_query_is_the_whole_held_record() {
     use crate::blastinput::fasta_reader::believed::BelievedIds;
@@ -298,8 +298,10 @@ fn a_found_query_is_the_whole_held_record() {
         let found = HeldRecord::of(held, false).found_query("Query_7");
         assert_eq!(found.internal_id, "Query_7");
         assert_eq!(found.title, whole.title);
-        assert_eq!(found.sequence, whole.sequence);
+        // The whole letters in the record's case (the archive packs them case-blind).
+        assert_eq!(found.sequence, whole_letters(&whole).into_owned());
         assert_eq!(found.sequence, whole_letters(held).into_owned());
+        assert!(found.sequence.eq_ignore_ascii_case(&whole.sequence));
         let (source, want) = (
             found.source.as_deref().unwrap(),
             whole.source.as_deref().unwrap(),

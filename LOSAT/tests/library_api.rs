@@ -1869,7 +1869,9 @@ fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
             continue;
         };
         outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
+        // NCBI's bytes as LOSAT writes them (its own name in the archive, `wording`).
         let frozen = std::fs::read(fixture(&format!("fixtures/db_search/{row}.out"))).unwrap();
+        let frozen = losat::wording::losat_output_bytes(&frozen).into_owned();
         assert!(
             archive == frozen,
             "{context}: library\n{}",

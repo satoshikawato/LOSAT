@@ -994,9 +994,16 @@ fn write_run(
         batch_scopes.reported(queries);
         // `-subject`: the reported pairs whose record the scope finds as a query, which the
         // reports of every format of the call write, else LOSAT's refusal
-        // (`native::check_subject_finds`, with the search's options).
+        // (`native::check_subject_finds`, with the search's options). The archive's finds are
+        // those that `SubjectRecords::resolve` decided, which the command line's archive does not
+        // check again (`native::ArchiveBatch`): a batch whose formats still written are the
+        // archive alone checks none (line RG-XT item X7-6c, lead decision 5).
+        let checks_finds = resolved
+            .iter()
+            .zip(refusals.iter())
+            .any(|(options, refusal)| !refusal.refused() && options.outfmt != 11);
         let found = match shown {
-            ShownSubjects::Fasta { parsed, .. } if database.is_none() => {
+            ShownSubjects::Fasta { parsed, .. } if database.is_none() && checks_finds => {
                 super::native::check_subject_finds(
                     &batch_finds,
                     (&parsed.subjects, subject_finds.map(|(_, records)| records)),

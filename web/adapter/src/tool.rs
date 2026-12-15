@@ -78,8 +78,9 @@ fn tool<'a>(words: &'a [&'a str]) -> Result<(ToolKind, &'a [&'a str]), String> {
 pub fn run(words: &[&str]) -> Result<(), String> {
     let (kind, arguments) = tool(words)?;
     let mut out = StreamWriter::new(STREAM_PRINTED);
-    let files = || RunFiles::receiver(Arc::new(ToolFiles::for_tool(kind, arguments)));
-    let status = match kind {
+    let tool_files = Arc::new(ToolFiles::for_tool(kind, arguments));
+    let files = || RunFiles::receiver(tool_files.clone());
+    let mut status = match kind {
         ToolKind::WindowMasker => losat::web_adapter::run_windowmasker(
             arguments,
             &files(),
@@ -125,6 +126,17 @@ pub fn run(words: &[&str]) -> Result<(), String> {
             &mut Diagnostics,
         ),
     };
+    // The ZIP archive of outfmt 13 or 14 ends after the run's other files (`ToolFiles::end`). An
+    // archive that cannot end (`zip::ZipStream::add`: a master file of 4 GiB, which a browser's
+    // memory cannot hold, or a name of 64 KiB) is an output that the run could not write: its
+    // error on stream 3, and where the run ended with 0 the status of the CLI's run whose output
+    // fails (`BLAST failed to write output`, 6).
+    if let Err(error) = tool_files.end() {
+        let _ = writeln!(Diagnostics, "{error}");
+        if status == 0 {
+            status = 6;
+        }
+    }
     out.finish();
     emit(
         STREAM_RESPONSE,
@@ -210,6 +222,44 @@ struct ToolFiles {
     /// The host's folder where makeblastdb makes its files outside the run's directory
     /// (`FileReceiver::outside_directory`: `-out ../db`, `-out /tmp/db`; line NP WW4i).
     outside: Option<Outside>,
+    /// The ZIP archive of a blast_formatter run of outfmt 13 or 14 to `-out` (`ToolArchive`).
+    archive: Option<ToolArchive>,
+}
+
+/// The files of a blast_formatter run of outfmt 13 or 14 to `-out FILE`
+/// (`losat::web_adapter::blast_formatter_xinclude`; line WUX's W5-b, 2026-12-15): ONE file on
+/// stream 12, `FILE.zip`, a ZIP archive of the side files as the run hands each over
+/// (`FileReceiver::receive`, `FILE_1.json` ...) and then of the file of `-out`, which the run writes
+/// to memory (`MasterFile`, as a search holds its master file) and which goes in after the run
+/// under `run::master_name` (`FILE.json`): the files of a search's own 13 or 14 (`run::search`,
+/// `run::close_archive`) for `-out results`. The archive begins on stream 12 with the run's
+/// first side file (or at its end, for one that wrote only to its `-out` file) and ends after the
+/// run (`ToolFiles::end`); a run that wrote neither, as one that refuses its archive before its
+/// first report, gives no file of it. The file of `-logfile` stays a file of its own, and is the
+/// `-out` file's where the two names are one (`-out x -logfile x`), as on the command line.
+struct ToolArchive {
+    /// `-out` as the argv gives it, which the run opens (`FileReceiver::open`).
+    out: String,
+    /// 13 or 14.
+    number: u32,
+    state: Arc<std::sync::Mutex<ArchiveState>>,
+}
+
+/// What a `ToolArchive` holds while the run writes.
+#[derive(Default)]
+struct ArchiveState {
+    /// The archive on stream 12, from the run's first side file.
+    zip: Option<crate::zip::ZipStream<FileFrames>>,
+    /// The file of `-out` as the run wrote it (`MasterFile`).
+    master: Vec<u8>,
+}
+
+impl ToolArchive {
+    fn state(&self) -> std::sync::MutexGuard<'_, ArchiveState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// The folder that the host gives a tool run for the files that it makes through the file system
@@ -265,24 +315,73 @@ impl ToolFiles {
             ToolKind::Makeblastdb => (Vec::new(), Vec::new()),
         };
         let writes = kind == ToolKind::Makeblastdb;
+        let archive = match kind {
+            ToolKind::BlastFormatter => losat::web_adapter::blast_formatter_xinclude(arguments)
+                .map(|(number, out)| ToolArchive {
+                    out,
+                    number,
+                    state: Arc::default(),
+                }),
+            _ => None,
+        };
         Self {
             next: AtomicU32::new(0),
             read,
             out_read,
             writes,
             outside: writes.then(Outside::new).flatten(),
+            archive,
         }
+    }
+
+    /// Ends the ZIP archive of outfmt 13 or 14 (`ToolArchive`), after the run: its `-out` file
+    /// under `run::master_name`, then the central directory, and the file's end on stream 12;
+    /// begins it first where the run wrote its `-out` file and no side file. Nothing for a run
+    /// that wrote neither, or of another format.
+    fn end(&self) -> io::Result<()> {
+        let Some(archive) = &self.archive else {
+            return Ok(());
+        };
+        let mut state = archive.state();
+        let master = std::mem::take(&mut state.master);
+        let zip = match state.zip.take() {
+            Some(zip) => zip,
+            None if !master.is_empty() => crate::zip::ZipStream::new(self.archive_file(archive)),
+            None => return Ok(()),
+        };
+        crate::run::close_archive(zip, &archive.out, archive.number, &master).map(drop)
+    }
+
+    /// The file of the archive on stream 12: `-out` and `.zip`.
+    fn archive_file(&self, archive: &ToolArchive) -> FileFrames {
+        self.opened(format!("{}.zip", archive.out).as_bytes())
     }
 }
 
 impl FileReceiver for ToolFiles {
-    /// A file given whole (no file of windowmasker's): its frames at once.
+    /// A file given whole (no file of windowmasker's): its frames at once; a side file of outfmt 13
+    /// or 14 to `-out`, the next file of its ZIP archive (`ToolArchive`), which begins with the
+    /// first.
     fn receive(&self, name: &[u8], bytes: &[u8]) -> io::Result<()> {
-        self.opened(name).write_at(0, bytes)
+        let Some(archive) = &self.archive else {
+            return self.opened(name).write_at(0, bytes);
+        };
+        archive
+            .state()
+            .zip
+            .get_or_insert_with(|| crate::zip::ZipStream::new(self.archive_file(archive)))
+            .add(name, bytes)
     }
 
+    /// The file `name` as the run writes it; the file of `-out` of outfmt 13 or 14 in memory, for
+    /// its ZIP archive (`MasterFile`).
     fn open(&self, name: &[u8]) -> Option<Box<dyn FileStream>> {
-        Some(Box::new(self.opened(name)))
+        match &self.archive {
+            Some(archive) if name == archive.out.as_bytes() => {
+                Some(Box::new(MasterFile(archive.state.clone())))
+            }
+            _ => Some(Box::new(self.opened(name))),
+        }
     }
 
     fn read_files(&self) -> &[Vec<u8>] {
@@ -378,6 +477,51 @@ impl FileStream for FileFrames {
     fn set_len(&mut self, length: u64) -> io::Result<()> {
         self.send();
         frame(self.number, FRAME_TRUNCATE, &[&length.to_le_bytes()]);
+        Ok(())
+    }
+}
+
+/// The bytes written after those that came before: a file that one writer writes from its start
+/// (the ZIP archive of `ToolArchive`).
+impl Write for FileFrames {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.write_at(self.offset + self.pending.len() as u64, bytes)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The file of `-out` of a blast_formatter run of outfmt 13 or 14 (`ToolArchive`): its writes
+/// and changes of length applied in memory, as the system applies them to the file.
+struct MasterFile(Arc<std::sync::Mutex<ArchiveState>>);
+
+impl FileStream for MasterFile {
+    fn write_at(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let at = usize::try_from(offset).map_err(io::Error::other)?;
+        let end = at
+            .checked_add(bytes.len())
+            .ok_or_else(|| io::Error::other("a file larger than the memory"))?;
+        if state.master.len() < end {
+            state.master.resize(end, 0);
+        }
+        state.master[at..end].copy_from_slice(bytes);
+        Ok(())
+    }
+
+    fn set_len(&mut self, length: u64) -> io::Result<()> {
+        let length = usize::try_from(length).map_err(io::Error::other)?;
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .master
+            .resize(length, 0);
         Ok(())
     }
 }

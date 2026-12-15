@@ -212,7 +212,7 @@ fn psiblast_writes_ncbis_xml2_and_json_of_a_database_search() {
             assert!(!expected.is_empty(), "{row}: side files");
             let master =
                 text(&frozen(&format!("{row}.out"))).replace(&format!("{row}.out_"), "results_");
-            expected.push((master_name(number), master.into_bytes()));
+            expected.push((master_name(SIDE_FILE_BASE, number), master.into_bytes()));
             let files = crate::zip::read(&stream);
             assert_eq!(files.len(), expected.len(), "{row}: entries");
             for ((name, bytes), (want_name, want)) in files.iter().zip(&expected) {

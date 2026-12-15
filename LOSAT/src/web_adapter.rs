@@ -100,6 +100,23 @@ pub fn blast_formatter_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>
     crate::blast_formatter::read_files(words)
 }
 
+/// The outfmt (13 or 14) and the `-out` file of a `blast_formatter` run with `words` that writes
+/// outfmt 13 or 14 to a file (`blast_formatter::xinclude_output`); `None` for another run.
+pub fn blast_formatter_xinclude(words: &[&str]) -> Option<(u32, String)> {
+    let (number, out) = crate::blast_formatter::xinclude_output(words)?;
+    Some((u32::try_from(number).ok()?, out.into_string().ok()?))
+}
+
+/// The base of the side files of outfmt `number` (13: `.json`, else `.xml`) of a run whose `-out`
+/// is `out`, with its directory: the side files are `<base>_<n>.json` or `<base>_<n>.xml`
+/// (`report::blast_xml2::base_name`, NCBI's `s_GetBaseName`). LOSAT Web names the master file of
+/// its ZIP archive of 13 or 14 after it (web/adapter `run::master_name`).
+pub fn side_file_base(out: &str, number: u32) -> String {
+    let base =
+        crate::report::blast_xml2::files::base_name(std::path::Path::new(out), number != 13, true);
+    String::from_utf8_lossy(&base).into_owned()
+}
+
 pub use crate::report::log_inputs::SearchDatabases;
 
 /// File names that `seqdb` checks or opens for the databases `databases` of a search of `program`

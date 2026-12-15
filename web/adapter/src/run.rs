@@ -1765,10 +1765,32 @@ impl Failed {
 /// `report::blast_xml2::files`).
 pub const SIDE_FILE_BASE: &str = "results";
 
-/// The name of the master file in the archive of outfmt 13 or 14.
-pub fn master_name(number: u32) -> String {
+/// The name of the master file in the ZIP archive of outfmt `number` (13 or 14) whose side files
+/// follow the `-out` `out`: the side files' base (`<base>_<n>.json`, with its directory,
+/// `losat::web_adapter::side_file_base`) and the format's extension. `results.json` and
+/// `results.xml` for a search (`SIDE_FILE_BASE`) and for a blast_formatter tool run's
+/// `-out results` (`tool::ToolFiles`), `x.json` for its `-out x.json`.
+pub fn master_name(out: &str, number: u32) -> String {
     let extension = if number == 13 { "json" } else { "xml" };
-    format!("{SIDE_FILE_BASE}.{extension}")
+    format!(
+        "{}.{extension}",
+        losat::web_adapter::side_file_base(out, number)
+    )
+}
+
+/// The end of the ZIP archive of outfmt `number` (13 or 14) that holds the side files of `-out`
+/// `out`: the master file `master` under `master_name`, after the side files, then the central
+/// directory (`zip::ZipStream::finish`); the writer back. The one end of the archive of a search's
+/// own 13 or 14 (`search`) and of a blast_formatter tool run's (`tool::ToolFiles`, line WUX's
+/// W5-b, 2026-12-15), so that the two are the same files.
+pub(crate) fn close_archive<W: std::io::Write>(
+    mut zip: crate::zip::ZipStream<W>,
+    out: &str,
+    number: u32,
+    master: &[u8],
+) -> std::io::Result<W> {
+    zip.add(master_name(out, number).as_bytes(), master)?;
+    zip.finish()
 }
 
 /// The output of outfmt 13 or 14 (stream 4): a ZIP archive (`zip::ZipStream`) of the side files,
@@ -1990,57 +2012,23 @@ fn search(
     };
     let (outcome, refusals) = outcome;
     // The archives: the master file after the side files and the central directory, on the
-    // format's stream again. A run that failed leaves the side files written (the host discards
-    // them).
+    // format's stream again (`close_archive`). A run that failed keeps the side files written
+    // before the error and the master file as the run holds it (the CLI leaves its `-out` file
+    // empty when it fails before the master file is written), with the archive's central
+    // directory: the host discards them (line WQA's sweep, D15).
     for ((format, writer), archive) in formats.iter().zip(writers.iter_mut()).zip(&mut archives) {
         let Some((master, files)) = archive.take() else {
             continue;
         };
-        let zip = files.take();
-        *writer = if outcome.is_ok() {
-            let mut zip = zip;
-            match zip
-                .add(master_name(format.number).as_bytes(), &master)
-                .and_then(|()| zip.finish())
-            {
-                Ok(stream) => stream,
-                Err(error) => {
-                    return Err(Failed {
-                        cli_stderr: format!("{error}\n").into_bytes(),
-                        message: format!("the archive of outfmt {}: {error}", format.number),
-                        native: None,
-                        fault: true,
-                        kept: Vec::new(),
-                    })
-                }
-            }
-        } else {
-            // The side files written before the error and the master file as the run holds it (the CLI
-            // leaves its `-out` file empty when it fails before the master file is written), with the
-            // archive's central directory: a run that failed keeps them (line WQA's sweep, D15).
-            let mut zip = zip;
-            if let Err(error) = zip.add(master_name(format.number).as_bytes(), &master) {
-                return Err(Failed {
-                    cli_stderr: format!("{error}\n").into_bytes(),
-                    message: format!("the archive of outfmt {}: {error}", format.number),
-                    native: None,
-                    fault: true,
-                    kept: Vec::new(),
-                });
-            }
-            match zip.finish() {
-                Ok(stream) => stream,
-                Err(error) => {
-                    return Err(Failed {
-                        cli_stderr: format!("{error}\n").into_bytes(),
-                        message: format!("the archive of outfmt {}: {error}", format.number),
-                        native: None,
-                        fault: true,
-                        kept: Vec::new(),
-                    })
-                }
-            }
-        };
+        *writer = close_archive(files.take(), SIDE_FILE_BASE, format.number, &master).map_err(
+            |error| Failed {
+                cli_stderr: format!("{error}\n").into_bytes(),
+                message: format!("the archive of outfmt {}: {error}", format.number),
+                native: None,
+                fault: true,
+                kept: Vec::new(),
+            },
+        )?;
     }
     if let Err(error) = outcome {
         // The writers of the argv's own outputs keep what they hold: the CLI's run of the argv leaves it
@@ -5837,7 +5825,10 @@ mod tests {
                 "tests/fixtures/outfmt0/{id}.out"
             ))))
             .replace(&format!("{id}.out_"), "results_");
-            expected.push((master_name(number).into_bytes(), master.into_bytes()));
+            expected.push((
+                master_name(SIDE_FILE_BASE, number).into_bytes(),
+                master.into_bytes(),
+            ));
             let archive = with.get(&STREAM_CUSTOM).cloned().unwrap_or_default();
             let files = crate::zip::read(&archive);
             assert_eq!(files.len(), expected.len(), "{id}: entries");

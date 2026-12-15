@@ -183,8 +183,8 @@ mod besthit;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:500-603 (the query buffer
 // of a batch) and c++/src/algo/blast/core/blast_stat.c:2754-2784 (the ungapped Karlin block of
 // each context).
-// EXPERIMENT (LOSAT_X_QPREPPAR): both steps of `search_query_batch` as ordered parallel maps on
-// the batch's search pool (a child module, so that it reads the private serial function and the
+// EXPERIMENT (LOSAT_X_QPREPPAR): both steps of `search_query_batch` as ordered maps on the
+// batch's search pool, or on the caller without one (a child module, so that it reads the private serial function and the
 // sentinel of this file).
 #[path = "x_query_prep_par.rs"]
 mod x_query_prep_par;
@@ -12136,9 +12136,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         gap_open: config.gap_open,
         gap_extend: config.gap_extend,
     };
-    // EXPERIMENT (LOSAT_X_QPREPPAR): with the switch on and a search pool of two or more threads
-    // the contexts' blocks are computed by the pool, in context order; the blocks are the same
-    // (`x_query_prep_par.rs`).
+    // EXPERIMENT (LOSAT_X_QPREPPAR): with the switch on the contexts' blocks are an ordered map,
+    // run by the search pool when there is one (else on the caller), in context order; the blocks
+    // are the same (`x_query_prep_par.rs`).
     let context_ungapped =
         x_query_prep_par::ungapped_blocks(&encoded_queries_blastna, &scoring_spec, parallel_pool);
     let (approx_table_entries, max_q_off) =

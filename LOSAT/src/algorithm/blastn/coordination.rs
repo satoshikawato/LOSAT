@@ -737,8 +737,8 @@ pub(crate) fn apply_dust_masking<L: QueryLetters + ?Sized>(
         // `DustMasker::new(..).mask_sequence(..)` is that, once per query. EXPERIMENT
         // (LOSAT_X_QPREPPAR): the queries are masked on the search pool, in query order
         // (`x_query_dust_par.rs`: the mask of a query is a function of its letters and the three
-        // parameters only, so the results are the serial ones); without the switch, or without a
-        // pool of two or more threads, the same map runs serially.
+        // parameters only, so the results are the serial ones); without a pool (one thread) the
+        // same map runs on the caller, query by query, and with the switch off the serial map.
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:171-180
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:91-119
         // The vector is that of the query's Seq-loc with its strand: with `-strand minus` DUST

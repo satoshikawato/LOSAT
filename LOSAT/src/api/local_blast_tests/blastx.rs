@@ -54,9 +54,30 @@ fn try_run(
     formats: &[&str],
     extra: &[&str],
 ) -> (anyhow::Result<()>, Vec<Vec<u8>>, Vec<u8>) {
+    let (result, sinks, diagnostics, _) =
+        try_run_as(inputs, (queries, subjects), formats, extra, false);
+    (result, sinks, diagnostics)
+}
+
+/// `try_run` where every format fails the call or, with `fails_alone`, fails alone
+/// (`FormatRefusal::FailsAlone`, LOSAT Web's setting): also the error of each format that failed
+/// alone.
+fn try_run_as(
+    inputs: &Inputs,
+    (queries, subjects): (&[FastaRecord], &[FastaRecord]),
+    formats: &[&str],
+    extra: &[&str],
+    fails_alone: bool,
+) -> (
+    anyhow::Result<()>,
+    Vec<Vec<u8>>,
+    Vec<u8>,
+    Vec<Option<String>>,
+) {
+    use crate::api::local_blast::FormatRefusal;
     let mut sinks = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
-    let result = {
+    let (result, refused) = {
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
             html_posts: None,
@@ -65,7 +86,11 @@ fn try_run(
                 .zip(sinks.iter_mut())
                 .map(|(outfmt, sink)| FormatOutput {
                     outfmt: outfmt.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                    refusal: if fails_alone {
+                        FormatRefusal::FailsAlone
+                    } else {
+                        FormatRefusal::FailsCall
+                    },
                     sink: OutputSink::Writer(sink),
                 })
                 .collect(),
@@ -74,15 +99,21 @@ fn try_run(
             hits: None,
             observer: None,
         };
-        run_local_blastx(
+        let result = run_local_blastx(
             blastx_args(&inputs.query, &inputs.subject, extra),
             queries,
             &crate::api::QueryEnd::Input,
             subjects,
             &mut outputs,
-        )
+        );
+        let refused: Vec<Option<String>> = outputs
+            .formats
+            .iter_mut()
+            .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
+            .collect();
+        (result, refused)
     };
-    (result, sinks, diagnostics)
+    (result, sinks, diagnostics, refused)
 }
 
 /// The input paths of a run, as given to the CLI (relative to the crate's directory or
@@ -829,5 +860,87 @@ fn hit_record_rows_show_the_lowercase_masks() {
             Some(&text(&subject_row[residues])[..]),
             "subject {s_idx}"
         );
+    }
+}
+
+// Line RG-XT item X7-2h step 5 (lead answer L9): BLASTX judges a `-subject` record that the scope
+// finds as a query (line RG-XT item X7-6) format by format, where the loop takes the batch
+// (`native::SubjectRecords::resolve`) and where the batch reports it
+// (`native::check_subject_finds`). Where the formats fail alone (`FormatRefusal::FailsAlone`, LOSAT
+// Web's setting), each format that writes the find alone writes its bytes alone, and each that
+// refuses it alone holds the error of its call alone. The query pir||KCPIR7 finds the record
+// pir|KCPIR7| weakly, which the pairwise report (outfmt 0) and the archive (outfmt 11) refuse where
+// the loop takes the batch, the table (outfmt 6) where the batch reports it, and which the
+// organism report (outfmt 18) writes; the query lcl|kcd8 finds gi|91008|lcl|kcd8 by its display
+// id, which the query-anchored report (outfmt 2) refuses and the table writes; the query lcl|kco1
+// finds lcl|kco1 by its own id, which the remap's mapper of BLASTX takes for one sequence: every
+// format refuses it alone, and the call writes none.
+#[test]
+fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
+    let subject = "tests/db_search/x76/kcp.fa";
+    let extra = ["-evalue", "1e-10", "-parse_deflines"];
+    // The query, and each format with whether it writes the find alone.
+    let cases: [(&str, &[(&str, bool)]); 3] = [
+        (
+            "tests/db_search/x76/qpn_weak_pir_1.fna",
+            &[("0", false), ("6", false), ("18", true), ("11", false)],
+        ),
+        (
+            "tests/db_search/x76/qpn_disp_1.fna",
+            &[("2", false), ("6", true)],
+        ),
+        (
+            "tests/db_search/x76/qpn_own_lcl_1.fna",
+            &[("6", false), ("18", false)],
+        ),
+    ];
+    for (query, cells) in cases {
+        let inputs = Inputs::new(query, subject);
+        let records = (
+            queries(&Inputs::path(query)),
+            subjects(&Inputs::path(subject)),
+        );
+        let records = (records.0.as_slice(), records.1.as_slice());
+        let formats: Vec<&str> = cells.iter().map(|&(outfmt, _)| outfmt).collect();
+        // Each format's call alone: its error, else its bytes.
+        let alone: Vec<Result<Vec<u8>, String>> = cells
+            .iter()
+            .map(|&(outfmt, writes)| {
+                let (result, mut sinks, _, _) =
+                    try_run_as(&inputs, records, &[outfmt], &extra, false);
+                assert_eq!(
+                    result.is_ok(),
+                    writes,
+                    "{query}: outfmt {outfmt} alone: {result:?}"
+                );
+                result
+                    .map(|()| sinks.remove(0))
+                    .map_err(|error| error.to_string())
+            })
+            .collect();
+        let formats = formats.as_slice();
+        let (result, sinks, _, refused) = try_run_as(&inputs, records, formats, &extra, true);
+        assert!(result.is_ok(), "{query} {formats:?}: the call: {result:?}");
+        for (((outfmt, alone), sink), refused) in
+            formats.iter().zip(&alone).zip(&sinks).zip(&refused)
+        {
+            match alone {
+                Ok(bytes) => {
+                    assert_eq!(
+                        refused, &None,
+                        "{query} {formats:?}: outfmt {outfmt} writes alone"
+                    );
+                    assert!(
+                        sink == bytes,
+                        "{query} {formats:?}: outfmt {outfmt} as alone"
+                    );
+                }
+                Err(error) => assert_eq!(
+                    refused.as_deref(),
+                    Some(error.as_str()),
+                    "{query} {formats:?}: outfmt {outfmt} refuses alone"
+                ),
+            }
+        }
     }
 }

@@ -200,6 +200,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             &seq_ranges,
             masked,
             select_mb_scan_kind(word_length, 1, masked),
+            (),
             |kmer_start, s_range, kmer| {
                 for &q_off_1 in x.hits(kmer) {
                     if q_off_1 == 0 {

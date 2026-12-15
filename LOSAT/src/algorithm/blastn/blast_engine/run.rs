@@ -120,6 +120,13 @@ mod x_pair_seed;
 #[path = "x_few_subj.rs"]
 mod x_few_subj;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+// EXPERIMENT (LOSAT_X_BNUNITS): the walk of a chunk's scan ranges in segments, with a hook that may
+// stop it before a segment and start a later walk there (`ScanHook`; every caller passes `()`, the
+// reference walk).
+#[path = "x_bnunits.rs"]
+mod x_bnunits;
+
 // EXPERIMENT (LOSAT_X_BNSTREAM): the subjects of a subject set searched by the pool threads in
 // OID order with a bounded window of results that the owner hands over in OID order.
 #[cfg(all(
@@ -2655,7 +2662,12 @@ fn scan_subject_kmers_with_offsets<G>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1674
-fn scan_subject_kmers_with_ranges<F>(
+/// Scans a subject's ranges for the words of a lookup table of width `lut_word_length`; calls
+/// `on_kmer(s_off, s_range, kmer)` for every word in NCBI's order, `s_range` the end of the word's
+/// scan range plus `lut_word_length`. EXPERIMENT (LOSAT_X_BNUNITS): the ranges are walked with
+/// `hook` (`x_bnunits::x_scan_segments`; `()`: NCBI's walk, one call of the range's kernel per
+/// range).
+fn scan_subject_kmers_with_ranges<F, H: x_bnunits::ScanHook>(
     packed: &[u8],
     subject_len: usize,
     word_length: usize,
@@ -2664,12 +2676,14 @@ fn scan_subject_kmers_with_ranges<F>(
     seq_ranges: &[(i32, i32)],
     subject_masked: bool,
     mb_scan_kind: Option<MbScanSubjectKind>,
+    mut hook: H,
     mut on_kmer: F,
-) where
+) -> H::Out
+where
     F: FnMut(usize, usize, u64),
 {
     if seq_ranges.is_empty() {
-        return;
+        return H::out(None);
     }
 
     let scan_range = first_scan_range(
@@ -2680,15 +2694,18 @@ fn scan_subject_kmers_with_ranges<F>(
         subject_masked,
     );
 
+    let hook = &mut hook;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1635-1676
-    match mb_scan_kind {
-        Some(MbScanSubjectKind::Any) => scan_subject_kmers_with_offsets(
+    let stop = match mb_scan_kind {
+        Some(MbScanSubjectKind::Any) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_any(
                     packed,
                     subject_len,
@@ -2704,13 +2721,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan9_1) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan9_1) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_9_1(
                     packed,
                     subject_len,
@@ -2724,13 +2743,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan9_2) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan9_2) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_9_2(
                     packed,
                     subject_len,
@@ -2744,13 +2765,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan10_1) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan10_1) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_10_1(
                     packed,
                     subject_len,
@@ -2764,13 +2787,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan10_2) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan10_2) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_10_2(
                     packed,
                     subject_len,
@@ -2784,13 +2809,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan10_3) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan10_3) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_10_3(
                     packed,
                     subject_len,
@@ -2804,13 +2831,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan11_1Mod4) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan11_1Mod4) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_11_1mod4(
                     packed,
                     subject_len,
@@ -2824,13 +2853,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan11_2Mod4) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan11_2Mod4) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_11_2mod4(
                     packed,
                     subject_len,
@@ -2844,13 +2875,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan11_3Mod4) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan11_3Mod4) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_11_3mod4(
                     packed,
                     subject_len,
@@ -2864,13 +2897,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        None => scan_subject_kmers_with_offsets(
+        None => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range(
                     packed,
                     subject_len,
@@ -2886,27 +2921,32 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-    }
+    };
+    H::out(stop)
 }
 
 /// Scans a subject for the discontiguous words of a discontiguous megablast table, with
 /// the template length as both the word length and the lookup word length; calls
-/// `on_word(s_off, s_range, index, index2)` for every word in NCBI's order.
+/// `on_word(s_off, s_range, index, index2)` for every word in NCBI's order. EXPERIMENT
+/// (LOSAT_X_BNUNITS): the ranges are walked with `hook` (`x_bnunits::x_scan_segments`, step 1;
+/// `()`: NCBI's walk).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1624-1634
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1684
-fn scan_subject_disc_words_with_ranges<F>(
+fn scan_subject_disc_words_with_ranges<F, H: x_bnunits::ScanHook>(
     packed: &[u8],
     subject_len: usize,
     disc: &DiscTemplates,
     seq_ranges: &[(i32, i32)],
     subject_masked: bool,
+    mut hook: H,
     mut on_word: F,
-) where
+) -> H::Out
+where
     F: FnMut(usize, usize, u64, Option<u64>),
 {
     if seq_ranges.is_empty() {
-        return;
+        return H::out(None);
     }
     let template_length = disc.template_length;
     let scan_range = first_scan_range(
@@ -2917,13 +2957,15 @@ fn scan_subject_disc_words_with_ranges<F>(
         subject_masked,
     );
     let kind = choose_disc_scan_subject(disc.template_type, disc.two_templates);
-    scan_subject_kmers_with_offsets(
+    let stop = x_bnunits::x_scan_segments(
         seq_ranges,
         template_length,
         template_length,
         scan_range,
-        |start, end| {
-            let s_range = end.saturating_add(template_length);
+        1,
+        &mut hook,
+        |start, end, range_end| {
+            let s_range = range_end.saturating_add(template_length);
             disc_word_scan_subject(
                 kind,
                 packed,
@@ -2937,6 +2979,7 @@ fn scan_subject_disc_words_with_ranges<F>(
             );
         },
     );
+    H::out(stop)
 }
 
 /// Structure to hold ungapped hit data for batch processing

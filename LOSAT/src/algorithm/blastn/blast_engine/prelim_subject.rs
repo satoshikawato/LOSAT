@@ -754,6 +754,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     dbg_gapped_attempted: &mut dbg_gapped_attempted,
                 },
                 (),
+                (),
             );
         }
         if scan.two_stage_lookup_ref.is_none() {
@@ -839,6 +840,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     dbg_ungapped_low: &mut dbg_ungapped_low,
                     dbg_gapped_attempted: &mut dbg_gapped_attempted,
                 },
+                (),
             );
         } // end of if/else for two-stage vs original lookup
     } // end of strand loop

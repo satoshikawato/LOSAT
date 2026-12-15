@@ -1320,7 +1320,7 @@ fn section_db_walk<'p>(
     next.filter(|(call, _, _)| call.query == section.query)
         .map(|(_, _, done)| {
             (
-                done.prefetched.hit_loads.made(),
+                done.prefetched.hit_loads().made(),
                 done.prefetched.made_records.as_slice(),
             )
         })

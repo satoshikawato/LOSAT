@@ -180,11 +180,12 @@ impl BlastpDatabase {
     /// epilog (no report, no prefetch): only the later calls' subjects of its batch's one prefetch
     /// that it takes (`CallReads::batch_pass`) and the `Hit`s of the held report that the calls
     /// before handed on (`CallReads::held_in`) load, at the call's first arrival or at the epilog,
-    /// after the loads of the calls before on this database; with the walk's order of those loads
-    /// for the call's record (`HitLoads::of_noted`, `BlastpDatabase::note_call_loads`).
+    /// after the loads of the calls before on this database in the run record of the throw answer
+    /// `answer` (`db_subject::FormatAnswers`), whose walk it is; with the walk's order of those
+    /// loads for the call's record (`HitLoads::of_noted`, `BlastpDatabase::note_call_loads`).
     pub(super) fn held_loads(
         &self,
-        (batch_base, prefetch): (usize, Option<&shared::BatchPrefetch>),
+        (batch_base, prefetch, answer): (usize, Option<&shared::BatchPrefetch>, usize),
         reports: usize,
         (run, call): (
             crate::report::db_subject::FormatThrow,
@@ -198,10 +199,8 @@ impl BlastpDatabase {
             )
         };
         HitLoads::of_noted(
-            self.taxdb.loads_before(
-                crate::report::db_subject::FormatAnswers::FIRST,
-                prefetch.and_then(|_| read(0).batch),
-            ),
+            self.taxdb
+                .loads_before(answer, prefetch.and_then(|_| read(0).batch)),
             run,
             (0..reports).map(|query| {
                 (
@@ -271,10 +270,11 @@ impl BlastpDatabase {
     /// note of the call's batch `batch`, with the call's walk's loads that NCBI's places answered
     /// with another sequence (`held`, `HitLoads::held_loads`) and the walk's order of all of them
     /// (`order`, `HitLoads::of_noted`): it tells which sequence registered an id last, also where
-    /// a sequence that the held report loads holds another's id.
+    /// a sequence that the held report loads holds another's id. In the run record of the throw
+    /// answer `answer` (`db_subject::FormatAnswers`), whose walk the note is.
     pub(super) fn note_call_loads<'s, I: IntoIterator<Item = shared::PrefetchSubject<'s>>>(
         &self,
-        batch: usize,
+        (answer, batch): (usize, usize),
         (own, arrived): (impl FnOnce() -> I, &'s [crate::report::db_subject::HeldHit]),
         (held, order): (
             &[&crate::report::db_subject::HeldLoad],
@@ -282,7 +282,7 @@ impl BlastpDatabase {
         ),
     ) {
         self.taxdb.note_loaded_with(
-            crate::report::db_subject::FormatAnswers::FIRST,
+            answer,
             batch,
             || {
                 let mut noted = rustc_hash::FxHashSet::default();
@@ -5134,7 +5134,8 @@ impl ListedTitles<'_> {
     /// A pairwise run (outfmt 0 to 4) reads of query `query` what its writer reads,
     /// `pairwise_reads(query)` (by rank), asked where its batch reads one by one. The reports come
     /// after the loads of the run's record on `database` (psiblast's rounds before, and the calls
-    /// before whose loads it does not hold, `shared::TaxdbRun::loads_before`), each query's report
+    /// before whose loads it does not hold, `shared::TaxdbRun::loads_before`, the record of the
+    /// throw answer `answer`, `db_subject::FormatAnswers`, whose walk it is), each query's report
     /// in the scope of its batch, numbered from `batch_base` (`BatchPrefetch::report_read`). The
     /// call's one walk (`HitLoads::of_noted`, with its `m_Ids` for psiblast's record of the round)
     /// also loads `call`: the further subjects of each
@@ -5145,7 +5146,7 @@ impl ListedTitles<'_> {
     /// names are read from `database` (`shared::holder_lines`).
     pub(super) fn hit_loads(
         &self,
-        (database, batch_base): (Option<&BlastpDatabase>, usize),
+        (database, batch_base, answer): (Option<&BlastpDatabase>, usize, usize),
         hit_lists: &[Option<BlastpHitList>],
         prefetch: &shared::BatchPrefetch,
         (run, call): (
@@ -5169,10 +5170,9 @@ impl ListedTitles<'_> {
         let pairwise = run.run().is_some_and(|run| run.after.is_pairwise());
         let before =
             database.map_or_else(crate::report::db_subject::LoadsBefore::none, |database| {
-                database.taxdb.loads_before(
-                    crate::report::db_subject::FormatAnswers::FIRST,
-                    prefetch.report_read(0, batch_base).batch,
-                )
+                database
+                    .taxdb
+                    .loads_before(answer, prefetch.report_read(0, batch_base).batch)
             });
         HitLoads::of_noted(
             before,

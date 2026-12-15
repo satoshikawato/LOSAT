@@ -13650,7 +13650,7 @@ fn prefetch_call<'a>(
     };
     // And the holders' records that the reports of some query batches only write, by the pair of
     // a query of those batches and the subject (line DBID hlb, `ReportedPrefetch::scoped_records`).
-    let scope_reports = |scope: u32| prefetched.hit_loads.scope_reports(scope);
+    let scope_reports = |scope: u32| prefetched.hit_loads().scope_reports(scope);
     let held = report_prep::HeldLetters::recounted(
         (
             &prefetched.shown_records,
@@ -14277,7 +14277,7 @@ fn report_call(
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).
     let xml_only_xml2 = !format_plans.contains(&BlastpReport::Xml);
     // What the reports of the loop over the formats read of the call (`report_write`).
-    let report_view = report_write::ReportView {
+    let mut report_view = report_write::ReportView {
         args: &args,
         reports,
         ranges,
@@ -14315,7 +14315,7 @@ fn report_call(
         subject_accessions: &subject_accessions,
         subject_stitles: &subject_stitles,
         hit_lists: &hit_lists,
-        hit_loads: &prefetched.hit_loads,
+        hit_loads: prefetched.hit_loads(),
         made_records: &prefetched.made_records,
         held_reads: prefetched.held_reads,
         engine_counts: &engine_counts,
@@ -14352,6 +14352,9 @@ fn report_call(
         if format.refusal.refused() {
             continue;
         }
+        // Each format reads the walk of its own throw answer (`report_prep::ReportedPrefetch::
+        // hit_loads_of`, line RG item X7-2h, lead answer L14).
+        report_view.hit_loads = prefetched.hit_loads_of(format_index);
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,492-496
         // deltablast's round 1 writes one archive for the whole query batch in
         // `psi_round::search_delta_batch`, not one per query or subject call
@@ -14493,7 +14496,11 @@ fn report_call(
     // saved (`psiblast_pssms`), as the rounds write each query's file at once
     // (`psi_round::write_round_pssm`); any other error ends the run before the last query's save.
     let ended_by_load = output_result.as_ref().is_err_and(|error| {
-        prefetched.hit_loads.run_ended() && error.is::<crate::cli::NativeError>()
+        prefetched
+            .walks
+            .iter()
+            .any(crate::report::db_subject::HitLoads::run_ended)
+            && error.is::<crate::cli::NativeError>()
     });
     if output_result.is_ok() || ended_by_load {
         pssm_posts_after.write(&mut *outputs.diagnostics, args.archive.as_ref())?;

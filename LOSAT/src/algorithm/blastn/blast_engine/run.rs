@@ -8867,15 +8867,23 @@ fn next_loop_batch<'a>(
     })
 }
 
-/// Under `-parse_deflines`, the scopes of the run's query batches (`QueryScopes`), with what
-/// NCBI's set-up of a refused batch reads (`-query_loc`, `-strand minus`, the filtering of the
-/// letters: `ScopeRefusal`).
+/// Under `-parse_deflines`, the scopes of the run's query batches (`QueryScopes`) of a call that
+/// writes the formats `formats`, with what NCBI's set-up of a refused batch reads (`-query_loc`,
+/// `-strand minus`, the filtering of the letters: `ScopeRefusal`).
 fn blastn_query_scopes(
     args: &BlastnArgs,
     queries: &x_query_stream::Queries<'_>,
     subject_records: bool,
-    xml: bool,
+    formats: &[BlastnOutputFormat],
 ) -> Option<crate::blastinput::query_batch::QueryScopes> {
+    let xml = formats.contains(&BlastnOutputFormat::Xml);
+    // Beside outfmt 5, the other formats of a database search keep one batch's scope
+    // (`QueryScopes::with_batch_starts`).
+    let both_spans = !subject_records
+        && xml
+        && formats
+            .iter()
+            .any(|format| *format != BlastnOutputFormat::Xml);
     let query_range = parse_optional_range(args.query_loc.as_deref(), RangeRole::Query)
         .ok()
         .flatten();
@@ -8899,6 +8907,7 @@ fn blastn_query_scopes(
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
+            .with_batch_starts(both_spans)
     })
 }
 
@@ -9875,15 +9884,7 @@ fn run_in_pool(
     // (`x_query_drop::Rule`), and `-parse_deflines` reads no query as a stream.
     let subject_records = matches!(source, SubjectSource::Prepared(_));
     let xml = output_formats.contains(&BlastnOutputFormat::Xml);
-    // Beside outfmt 5, the other formats of a database search keep one batch's scope
-    // (`QueryScopes::with_batch_starts`).
-    let both_spans = !subject_records
-        && xml
-        && output_formats
-            .iter()
-            .any(|format| *format != BlastnOutputFormat::Xml);
-    let mut query_scopes = blastn_query_scopes(&args, &queries, subject_records, xml)
-        .map(|scopes| scopes.with_batch_starts(both_spans));
+    let mut query_scopes = blastn_query_scopes(&args, &queries, subject_records, &output_formats);
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
     let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();

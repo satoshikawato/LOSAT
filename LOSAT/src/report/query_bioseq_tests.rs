@@ -5944,6 +5944,14 @@ mod each_format_alone {
         move |writers, which| walk(writers, which).map(|walked| vec![walked])
     }
 
+    /// A walk of [`per_format`] as one of [`per_answer`] (which also gives the answer and the
+    /// formats walked).
+    fn answered<R>(
+        mut walk: impl FnMut(&FoundWriters<'_>, FormatWalk) -> R,
+    ) -> impl FnMut(&FoundWriters<'_>, FormatWalk, (usize, &dyn Fn(usize) -> bool)) -> R {
+        move |writers, which, _| walk(writers, which)
+    }
+
     // One answer (a call of one format, or of formats that answer alike): `per_format` of the
     // call, the same walks in the same order, with the same result.
     #[test]
@@ -5970,7 +5978,12 @@ mod each_format_alone {
                         let mut refusals: Vec<_> = (0..3).map(|_| refusal()).collect();
                         let calls = std::cell::RefCell::new(Vec::new());
                         let walked = if by_answer {
-                            per_answer(&writers, &one, &mut refusals[..], listed(fails, &calls))
+                            per_answer(
+                                &writers,
+                                &one,
+                                &mut refusals[..],
+                                answered(listed(fails, &calls)),
+                            )
                         } else {
                             per_format(&writers, &mut refusals[..], listed(fails, &calls))
                         };
@@ -5992,7 +6005,7 @@ mod each_format_alone {
             &writers,
             &answers(&[2, 2, 2]),
             &mut refusals[..],
-            listed(none, &calls),
+            answered(listed(none, &calls)),
         );
         assert_eq!(walked.unwrap(), [3]);
         assert_eq!(*calls.borrow(), [FormatWalk::Live]);
@@ -6020,7 +6033,7 @@ mod each_format_alone {
             &writers,
             &answers(&[0, 1, 2]),
             &mut refusals[..],
-            listed(fails, &calls),
+            answered(listed(fails, &calls)),
         )
         .unwrap_err();
         assert_eq!(error.to_string(), "refuses [Pairwise]");
@@ -6037,7 +6050,7 @@ mod each_format_alone {
             &writers,
             &answers(&[1, 2, 1]),
             &mut refusals[..],
-            listed(fails, &calls),
+            answered(listed(fails, &calls)),
         )
         .unwrap_err();
         assert_eq!(error.to_string(), "refuses [Structured]");
@@ -6049,7 +6062,7 @@ mod each_format_alone {
             &writers,
             &answers(&[1, 2]),
             &mut refusals[..],
-            |writers, _| -> anyhow::Result<Vec<()>> {
+            |writers, _, _| -> anyhow::Result<Vec<()>> {
                 match writers.writers.first() {
                     Some(FoundWriter::Annots) => {
                         Err(AfterRoundReport(anyhow::anyhow!("after")).into())
@@ -6078,7 +6091,7 @@ mod each_format_alone {
             &writers,
             &answers(&[0, 1, 2]),
             &mut refusals[..],
-            listed(has_pairwise, &calls),
+            answered(listed(has_pairwise, &calls)),
         );
         assert_eq!(walked.unwrap(), [1, 1]);
         let refused: Vec<bool> = refusals.iter().map(FormatRefusal::refused).collect();
@@ -6093,9 +6106,68 @@ mod each_format_alone {
                 FormatRefusal::Refused(anyhow::anyhow!("1")),
                 FormatRefusal::Refused(anyhow::anyhow!("2")),
             ][..],
-            listed(|_| false, &calls),
+            answered(listed(|_| false, &calls)),
         );
         assert_eq!(walked.unwrap(), [0]);
         assert_eq!(*calls.borrow(), [FormatWalk::Live]);
+    }
+
+    // Each walk of `per_answer` is given its answer and the call's formats that it stands for
+    // (`per_format_of`): the answer's live formats, one alone, those that stay; a check that
+    // reads more of a format than its writer (blastp's checks of each answer's reports) reads
+    // those formats.
+    #[test]
+    fn each_walk_is_given_its_answer_and_its_formats() {
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Pairwise,
+            FoundWriter::Structured,
+        ]);
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsAlone).collect();
+        let mut seen: Vec<(usize, FormatWalk, Vec<usize>)> = Vec::new();
+        let walked = per_answer(
+            &writers,
+            &answers(&[1, 2, 1]),
+            &mut refusals[..],
+            |writers, which, (answer, kept)| -> anyhow::Result<Vec<usize>> {
+                seen.push((
+                    answer,
+                    which,
+                    (0..3).filter(|&format| kept(format)).collect(),
+                ));
+                if (writers.writers.iter()).any(|writer| matches!(writer, FoundWriter::Structured))
+                {
+                    return Err(anyhow::anyhow!("structured"));
+                }
+                Ok(vec![answer])
+            },
+        );
+        assert_eq!(walked.unwrap(), [0, 1]);
+        assert_eq!(
+            seen,
+            [
+                (0, FormatWalk::Live, vec![0, 2]),
+                (0, FormatWalk::Alone(0), vec![0]),
+                (0, FormatWalk::Alone(2), vec![2]),
+                (0, FormatWalk::Passing, vec![0]),
+                (1, FormatWalk::Live, vec![1]),
+            ]
+        );
+        let refused: Vec<bool> = (0..3).map(|format| refusals[format].refused()).collect();
+        assert_eq!(refused, [false, false, true]);
+        // One answer: the walks of the call, as answer `FormatAnswers::FIRST`.
+        let mut seen: Vec<(usize, Vec<usize>)> = Vec::new();
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsCall).collect();
+        let walked = per_answer(
+            &writers,
+            &answers(&[1, 1, 1]),
+            &mut refusals[..],
+            |_, _, (answer, kept)| -> anyhow::Result<Vec<usize>> {
+                seen.push((answer, (0..3).filter(|&format| kept(format)).collect()));
+                Ok(vec![answer])
+            },
+        );
+        assert_eq!(walked.unwrap(), [0]);
+        assert_eq!(seen, [(0, vec![0, 1, 2])]);
     }
 }

@@ -13530,10 +13530,15 @@ fn prefetch_call<'a>(
     let phi_result_warnings = phi_messages
         .as_deref()
         .map(|messages| report_prep::phi_result_warnings(&prep, messages));
+    // The formats that the refusals of the call fail alone (line RG item X7-2h): those of a
+    // throw answer's subjects (`report_prep::prefetch_reported_subjects`) and those below, which
+    // fail alone once the prep leaves the call's outputs (below).
+    let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
     let mut prefetched = report_prep::prefetch_reported_subjects(
         &prep,
         &mut query_warning_lines,
         &mut psiblast_pssms,
+        &mut refusals,
     )
     .map_err(|error| {
         crate::blastinput::app::ErrorAfterBatchReports::after_reads(error, reads.utf8())
@@ -13550,42 +13555,33 @@ fn prefetch_call<'a>(
     // sequence that a dropped query's report cannot show, `refuse_dropped_hits`) is refused at its
     // reports, after NCBI's prefetch of it: its prefetch's posts go with the failure
     // (`ErrorAfterBatchReports::prefetch_posts`, line RG item X7-1r).
-    // The formats that these refusals fail alone (line RG item X7-2h), which fail alone once the
-    // prep leaves the call's outputs (below).
-    let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
-    report_prep::refuse_unreportable(
-        &prep,
-        &rows_of,
-        (&prefetched.shown_records, &prefetched.scoped_records),
-        &prefetched.answers,
-        &mut refusals,
-    )
-    .and_then(|()| {
-        refuse_dropped_loads(
-            &args,
-            database,
-            listed_titles.as_ref(),
-            &prefetched.dropped_loads,
-            reports.scope_records.is_none(),
-        )
-    })
-    .and_then(|()| match &listed_titles {
-        Some(titles) if dropped => refuse_dropped_hits(
-            titles,
-            database,
-            &hit_lists,
-            &args,
-            query_records,
-            ranges.searched_base,
-        ),
-        _ => Ok(()),
-    })
-    .map_err(|error| {
-        // The batch's title posts before its prefetch's, as written before its report.
-        let mut posts = std::mem::take(&mut prefetched.title_posts);
-        posts.append(&mut prefetched.posts);
-        crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
-    })?;
+    report_prep::refuse_unreportable(&prep, &rows_of, &prefetched, &mut refusals)
+        .and_then(|()| {
+            refuse_dropped_loads(
+                &args,
+                database,
+                listed_titles.as_ref(),
+                &prefetched.dropped_loads,
+                reports.scope_records.is_none(),
+            )
+        })
+        .and_then(|()| match &listed_titles {
+            Some(titles) if dropped => refuse_dropped_hits(
+                titles,
+                database,
+                &hit_lists,
+                &args,
+                query_records,
+                ranges.searched_base,
+            ),
+            _ => Ok(()),
+        })
+        .map_err(|error| {
+            // The batch's title posts before its prefetch's, as written before its report.
+            let mut posts = std::mem::take(&mut prefetched.title_posts);
+            posts.append(&mut prefetched.posts);
+            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
+        })?;
     let refused_alone = refusals.into_alone();
     crate::report::query_bioseq::apply_alone(&mut outputs.formats, refused_alone)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491

@@ -2266,7 +2266,7 @@ fn rename_to_ranks(
 
 /// The records of holders and domain sequences that the reports write in place of subjects' own
 /// (`ListedTitles::check_parsed_reports`), by rank (ascending).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct ShownRecords {
     /// The records that every query batch's reports write (every record of a call whose reports
     /// are of one query batch), which `show_holders` puts in the subjects' places.

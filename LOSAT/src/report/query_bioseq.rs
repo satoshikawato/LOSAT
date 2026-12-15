@@ -1473,15 +1473,27 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
     refusals: &mut R,
     mut walk: impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
+    per_format_of(writers, refusals, |writers, at, _| walk(writers, at))
+}
+
+/// [`per_format`] whose `walk` is also given which of the call's formats (by position) the
+/// writers it walks stand for: a check that reads more of a format than its [`FoundWriter`]
+/// (`blastp::report_prep`'s checks of each throw answer's reports, [`per_answer`]).
+pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
+    writers: &FoundWriters<'_>,
+    refusals: &mut R,
+    mut walk: impl FnMut(&FoundWriters<'_>, FormatWalk, &dyn Fn(usize) -> bool) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     let formats = writers.writers.len();
     debug_assert_eq!(formats, refusals.len());
     let union = if (0..formats).any(|format| refusals.refused(format)) {
         walk(
             &writers.view(|format| !refusals.refused(format)),
             FormatWalk::Live,
+            &|format| !refusals.refused(format),
         )
     } else {
-        walk(writers, FormatWalk::Live)
+        walk(writers, FormatWalk::Live, &|_| true)
     };
     let union = match union {
         Err(error) if !error.is::<AfterRoundReport>() => error,
@@ -1501,6 +1513,7 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
             walk(
                 &writers.view(|other| other == format),
                 FormatWalk::Alone(format),
+                &|other| other == format,
             )
             .map(|_| ())
         };
@@ -1528,7 +1541,11 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
         // format failed alone before (no live format), the walk of no writer is none.
         Some(error) if !any_failed && !live.is_empty() => Err(error),
         _ if !stays.contains(&true) => Ok(T::default()),
-        _ => walk(&writers.view(|format| stays[format]), FormatWalk::Passing),
+        _ => walk(
+            &writers.view(|format| stays[format]),
+            FormatWalk::Passing,
+            &|format| stays[format],
+        ),
     }
 }
 
@@ -1573,19 +1590,30 @@ impl<R: FormatRefusals + ?Sized> FormatRefusals for AnswerRefusals<'_, '_, R> {
 /// the error is that of the format of lowest position in the call's format list (a refusal before
 /// the round's reports before one after them, as [`per_format`] orders them), each format's error
 /// being its command line's alone; an answer whose first live format comes after the format of
-/// that error is not walked. The answers' results are joined in their order.
+/// that error is not walked. The answers' results are joined in their order. `walk` is given the
+/// answer it walks and which of the call's formats the writers stand for ([`per_format_of`]).
 pub(crate) fn per_answer<T, R>(
     writers: &FoundWriters<'_>,
     answers: &crate::report::db_subject::FormatAnswers,
     refusals: &mut R,
-    mut walk: impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<T>,
+    mut walk: impl FnMut(
+        &FoundWriters<'_>,
+        FormatWalk,
+        (usize, &dyn Fn(usize) -> bool),
+    ) -> anyhow::Result<T>,
 ) -> anyhow::Result<T>
 where
     T: Default + IntoIterator + Extend<<T as IntoIterator>::Item>,
     R: FormatRefusals + ?Sized,
 {
     if answers.answers().len() == 1 || (0..refusals.len()).all(|format| refusals.refused(format)) {
-        return per_format(writers, refusals, walk);
+        return per_format_of(writers, refusals, |writers, at, kept| {
+            walk(
+                writers,
+                at,
+                (crate::report::db_subject::FormatAnswers::FIRST, kept),
+            )
+        });
     }
     let mut joined = T::default();
     // The call's error so far: whether it comes after the round's reports, the position of its
@@ -1607,7 +1635,9 @@ where
         {
             continue;
         }
-        match per_format(writers, &mut refused, &mut walk) {
+        match per_format_of(writers, &mut refused, |writers, at, kept| {
+            walk(writers, at, (answer, kept))
+        }) {
             Ok(done) => joined.extend(done),
             Err(error) => {
                 let key = (

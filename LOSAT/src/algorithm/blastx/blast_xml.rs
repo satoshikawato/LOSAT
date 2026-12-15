@@ -1238,6 +1238,10 @@ pub(super) fn prescan_queries(
         QueryScan::default()
     } else {
         let (mut stream, ids) = settings.stream_in_copy(file, Default::default());
+        // The command line's one format fails the run (`FormatRefusal::FailsCall`).
+        let mut run_formats = [crate::api::local_blast::FormatRefusal::FailsCall];
+        let mut run_refusals = &mut run_formats[..];
+        let scan_refusals: &mut dyn crate::report::query_bioseq::FormatRefusals = &mut run_refusals;
         let scan = scan_query_stream(
             &mut stream,
             options,
@@ -1247,7 +1251,9 @@ pub(super) fn prescan_queries(
             holds_back,
             checks_titles,
             query_scopes,
-            ids.as_deref().zip(subject_records),
+            ids.as_deref()
+                .zip(subject_records)
+                .map(move |(ids, records)| (ids, records, scan_refusals)),
         )?;
         file = stream.into_input();
         scan
@@ -1256,6 +1262,16 @@ pub(super) fn prescan_queries(
         .map_err(|_| inaccessible())?;
     Ok((scan, file))
 }
+
+/// `-subject` under `-parse_deflines`, for the read before the search (`scan_queries`): the read's
+/// copy of the search's ids, the run's records and the refusals of the run's formats as the read
+/// judges them (the command line's one format, which fails the run; a library call's formats,
+/// held apart from the call's, `query_bioseq::HeldRefusals`).
+pub(super) type SubjectScan<'a> = Option<(
+    &'a crate::seqid::id_scope::IdScope,
+    &'a super::native::SubjectRecords<'a>,
+    &'a mut dyn crate::report::query_bioseq::FormatRefusals,
+)>;
 
 /// The read of `prescan_queries` on its stream of the query file.
 #[allow(clippy::too_many_arguments)]
@@ -1268,10 +1284,7 @@ fn scan_query_stream<R: std::io::Read>(
     holds_back: bool,
     checks_titles: bool,
     query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
-    subject_finds: Option<(
-        &crate::seqid::id_scope::IdScope,
-        &super::native::SubjectRecords<'_>,
-    )>,
+    subject_finds: SubjectScan<'_>,
 ) -> Result<QueryScan> {
     scan_queries(
         options,
@@ -1316,18 +1329,17 @@ fn scan_query_stream<R: std::io::Read>(
 /// take (`ScopeRefusal::xml_takes`) does not end the read: the search's add of its batch decides
 /// (`native::add_batch_scope`). The batches are the reader's (`read`), as NCBI counts them
 /// (`query_batch::BatchCount`). With `-subject` (`subject_finds`: the read's copy of the search's
-/// ids and the run's records) the read ends at the batch whose find of a `-subject` record the
-/// search refuses (`native::SubjectRecords::resolve`, line RG-XT item X7-6), before that batch's
-/// other refusals, as the search gives them.
+/// ids, the run's records and its formats' refusals, `SubjectScan`) the read ends at the batch
+/// whose find of a `-subject` record the search refuses (`native::SubjectRecords::resolve`, line
+/// RG-XT item X7-6), before that batch's other refusals, as the search gives them: a find that
+/// fails the call, not one that only formats which fail alone refuse (the search goes on with the
+/// others).
 pub(super) fn scan_queries(
     options: &ResolvedOptions,
     holds_back: bool,
     checks_titles: bool,
     mut query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
-    subject_finds: Option<(
-        &crate::seqid::id_scope::IdScope,
-        &super::native::SubjectRecords<'_>,
-    )>,
+    mut subject_finds: SubjectScan<'_>,
     read: &mut dyn FnMut(&mut dyn FnMut(&[FastaRecord]) -> Result<()>) -> Result<()>,
 ) -> Result<QueryScan> {
     let mut scan = QueryScan::default();
@@ -1356,9 +1368,9 @@ pub(super) fn scan_queries(
                     .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
             );
-            if let Some((ids, subjects)) = subject_finds {
+            if let Some((ids, subjects, refusals)) = subject_finds.as_mut() {
                 if subjects
-                    .resolve(ids, scopes, (batch, &ordered), (written, inputs))
+                    .resolve(ids, scopes, (batch, &ordered), (written, inputs), refusals)
                     .is_err()
                 {
                     anyhow::bail!("LOSAT refuses this batch");

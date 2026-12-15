@@ -1310,6 +1310,21 @@ pub(crate) trait FormatRefusals {
     fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool>;
 }
 
+/// The refusals behind a reference: the call's refusals where a program's walks reach them
+/// through a cell shared by the loop's take of a batch and its report (BLASTX's
+/// `native::SubjectFinding`).
+impl<R: FormatRefusals + ?Sized> FormatRefusals for &mut R {
+    fn len(&self) -> usize {
+        (**self).len()
+    }
+    fn refused(&self, format: usize) -> bool {
+        (**self).refused(format)
+    }
+    fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
+        (**self).check(format, checked)
+    }
+}
+
 impl FormatRefusals for [crate::api::local_blast::FormatOutput<'_>] {
     fn len(&self) -> usize {
         <[_]>::len(self)
@@ -1442,10 +1457,11 @@ pub(crate) enum FormatWalk {
 ///    (`FailsCall`: the error of that format's command line alone) or the format only
 ///    (`FailsAlone`: dropped from now on).
 /// 4. `walk` of the formats that stay is returned, its notes being the ones their reports read;
-///    where none stays (every format failed alone), nothing is walked and `T::default()` is
-///    returned: the call writes no report, so a refusal that no format's writers change (one that
-///    each format alone met) does not fail it either. A union that fails where every format
-///    alone passes is an error of the call (a refusal, never other bytes).
+///    where none stays (every format failed alone, here or before this walk), nothing is walked
+///    and `T::default()` is returned: the call writes no report, so a refusal that no format's
+///    writers change (one that each format alone met) does not fail it either. A union that fails
+///    where every live format alone passes is an error of the call (a refusal, never other
+///    bytes).
 ///
 /// The walks only add finds to what the caller notes (the pairs of a query and a sequence), and a
 /// failed walk adds only what the formats that pass add too, so the walks of one call can share
@@ -1506,8 +1522,9 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
         return Err(error);
     }
     match union {
-        // Every format passes alone and the union does not: an error of the call.
-        Some(error) if !any_failed => Err(error),
+        // Every format passes alone and the union does not: an error of the call. Where every
+        // format failed alone before (no live format), the walk of no writer is none.
+        Some(error) if !any_failed && !live.is_empty() => Err(error),
         _ if !stays.contains(&true) => Ok(T::default()),
         _ => walk(&writers.view(|format| stays[format]), FormatWalk::Passing),
     }

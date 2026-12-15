@@ -840,6 +840,9 @@ fn run_inner(
         files,
         query_scopes.borrow().as_ref(),
     );
+    // The command line's one format fails the run (`FormatRefusal::FailsCall`).
+    let mut run_formats = [crate::api::local_blast::FormatRefusal::FailsCall];
+    let run_refusals = std::cell::RefCell::new(&mut run_formats[..]);
     let batch_take = BatchTake::new(
         &query_scopes,
         strategy.as_ref(),
@@ -851,7 +854,7 @@ fn run_inner(
     )
     .with_held(held.as_ref())
     .with_earlier_records(earlier, query_stream.around)
-    .with_subject_finds(id_scope.as_deref(), subject_records.as_ref());
+    .with_subject_finds(id_scope.as_deref(), subject_records.as_ref(), &run_refusals);
     // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`).
     let batch_scopes = BatchScopes::new(options.outfmt == 5, database.as_ref());
     let asks = ReportedAsks::of(&options);
@@ -2271,6 +2274,7 @@ pub(super) fn add_batch_scope(
             scopes,
             (queries, &ordered),
             (queries_before, input_before),
+            &mut *finding.refusals.borrow_mut(),
         )?;
         if !finds.finds().is_empty() {
             finding.batches.borrow_mut().push((queries_before, finds));
@@ -2376,13 +2380,20 @@ impl<'a> SubjectRecords<'a> {
     /// The finds of the records in the batch `queries` (the run's searched queries from
     /// `queries_before`; read as `ordered`, its input records from the run's `input_before`,
     /// `input::scope_records`), added to the scopes `scopes` and read into the ids `ids`
-    /// (`SubjectFinds::resolve`): LOSAT's refusal of a find, else the records found.
-    pub(super) fn resolve(
+    /// (`SubjectFinds::resolve`): LOSAT's refusal of a find, else the records found. Each format
+    /// of the run is judged as its command line alone (`query_bioseq::per_format`, line RG item
+    /// X7-2h, lead answer L9; `refusals`, 1:1 with the run's formats): a find that a format's
+    /// writer refuses alone fails the call (`FailsCall`: the error of that format's command line
+    /// alone) or that format alone (`FailsAlone`), and the formats that stay write the finds. A
+    /// refusal that no writer makes (a find of a later batch, the remap's mapper) is every
+    /// format's alike.
+    pub(super) fn resolve<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
         &self,
         ids: &crate::seqid::id_scope::IdScope,
         scopes: &crate::blastinput::query_batch::QueryScopes,
         (queries, ordered): (&[FastaRecord], &[ScopeRecord<'_>]),
         (queries_before, input_before): (usize, usize),
+        refusals: &mut R,
     ) -> Result<crate::blastinput::query_batch::SubjectFinds> {
         if !ids.differs() {
             return Ok(Default::default());
@@ -2424,27 +2435,34 @@ impl<'a> SubjectRecords<'a> {
                 }
             })
         };
-        crate::blastinput::query_batch::SubjectFinds::resolve(
-            ids,
-            scopes.of_query(queries_before),
-            scopes.read_items(),
-            parsed.iter().enumerate().filter_map(|(index, subject)| {
-                Some((u32::try_from(index).ok()?, subject.as_deref()?))
-            }),
-            &record,
-            self.writers(),
-            self.program,
-        )
-        .map_err(|refused| refused.error)
+        // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
+        let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
+                    _: crate::report::query_bioseq::FormatWalk| {
+            crate::blastinput::query_batch::SubjectFinds::resolve(
+                ids,
+                scopes.of_query(queries_before),
+                scopes.read_items(),
+                parsed.iter().enumerate().filter_map(|(index, subject)| {
+                    Some((u32::try_from(index).ok()?, subject.as_deref()?))
+                }),
+                &record,
+                writers,
+                self.program,
+            )
+            .map_err(|refused| refused.error)
+        };
+        crate::report::query_bioseq::per_format(self.writers(), refusals, walk)
     }
 }
 
 /// The loop's resolve of each batch's finds of the `-subject` records (`SubjectRecords::resolve`,
-/// in the search's ids `ids`), and the finds of the batches taken and not yet reported, by their
-/// first query (`BatchTake::subject_finds`; none in an ordinary run).
+/// in the search's ids `ids`, for the refusals `refusals` of the run's formats, which the batches'
+/// reports read too), and the finds of the batches taken and not yet reported, by their first
+/// query (`BatchTake::subject_finds`; none in an ordinary run).
 pub(super) struct SubjectFinding<'a> {
     ids: &'a crate::seqid::id_scope::IdScope,
     records: &'a SubjectRecords<'a>,
+    refusals: &'a std::cell::RefCell<dyn crate::report::query_bioseq::FormatRefusals + 'a>,
     batches: std::cell::RefCell<Vec<(usize, crate::blastinput::query_batch::SubjectFinds)>>,
 }
 
@@ -2540,15 +2558,18 @@ impl<'a> BatchTake<'a> {
     }
 
     /// The loop's resolve of the finds of the `-subject` records `records` in the search's ids
-    /// `ids`, where it takes each batch (`add_batch_scope`, line RG-XT item X7-6).
+    /// `ids`, where it takes each batch (`add_batch_scope`, line RG-XT item X7-6), each format
+    /// of the run as alone (`refusals`, `SubjectRecords::resolve`).
     pub(super) fn with_subject_finds(
         mut self,
         ids: Option<&'a crate::seqid::id_scope::IdScope>,
         records: Option<&'a SubjectRecords<'a>>,
+        refusals: &'a std::cell::RefCell<dyn crate::report::query_bioseq::FormatRefusals + 'a>,
     ) -> Self {
         self.subject_finds = ids.zip(records).map(|(ids, records)| SubjectFinding {
             ids,
             records,
+            refusals,
             batches: Default::default(),
         });
         self

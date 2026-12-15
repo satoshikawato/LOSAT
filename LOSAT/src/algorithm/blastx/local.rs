@@ -182,6 +182,11 @@ fn search_records(
             super::native::SubjectRecords::new(&subjects, formats, program, args.show_gis)
         });
     let subject_finds = args.id_scope.as_deref().zip(subject_records.as_ref());
+    // The read before the search judges the finds as the search's take does, each format as its
+    // command line alone, without changing the call's refusals (`query_bioseq::HeldRefusals`):
+    // it only decides where the read ends, and the take decides for the call.
+    let mut held = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
+    let scan_refusals: &mut dyn crate::report::query_bioseq::FormatRefusals = &mut held;
     let xml_scan = scan_xml_titles(
         &resolved,
         query_records,
@@ -195,7 +200,7 @@ fn search_records(
         args.parse_deflines,
         args.batch_scope.as_ref(),
         args.first_query_ordinal > 0,
-        subject_finds,
+        subject_finds.map(move |(ids, records)| (ids, records, scan_refusals)),
     )?;
     write_empty_subject_warnings(&subjects, args.app_name(), &mut **diagnostics)?;
     // NCBI's error of an XInclude format without a file name, where the command line gives it
@@ -392,7 +397,7 @@ fn scan_xml_titles(
     parse_deflines: bool,
     batch_scope: Option<&crate::blastinput::query_batch::BatchScope>,
     after_calls: bool,
-    subject_finds: SubjectFinding<'_>,
+    subject_finds: super::blast_xml::SubjectScan<'_>,
 ) -> Result<super::blast_xml::QueryScan> {
     let structured: Vec<u8> = resolved
         .iter()
@@ -852,7 +857,10 @@ fn write_run(
     // The loop's takes of a reader batch, as the command line's (`native::BatchTake`): the batch
     // joins the scopes of the queries (line WQA D10 round 5, 2026-11-20) and, with LOSAT Web's
     // `-export_search_strategy` (the library refuses the option, `api::search::file_options`), its
-    // request is written before the loop looks at the batch's search.
+    // request is written before the loop looks at the batch's search. Its resolve of the finds of
+    // the `-subject` records judges each format alone, as the reports do (`refusals`, shared by the
+    // take of a batch and its report, which the loop calls one after the other).
+    let refusals = std::cell::RefCell::new(refusals);
     let batch_take = super::native::BatchTake::new(
         &query_scopes,
         strategy,
@@ -869,6 +877,7 @@ fn write_run(
     .with_subject_finds(
         subject_finds.map(|(ids, _)| ids),
         subject_finds.map(|(_, records)| records),
+        &refusals,
     );
     // Each batch as the loop searches and reports it (`native::BatchTake::deliver_views`).
     let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
@@ -923,6 +932,8 @@ fn write_run(
                       queries_before: usize,
                       pool: Option<&crate::utils::threading::SearchPool<'_>>|
      -> Result<()> {
+        let mut held = refusals.borrow_mut();
+        let refusals = &mut **held;
         // The batch's set-up has written its `EffectiveSearchSpace` option, which the next batch's
         // search strategy request holds (`take` below).
         batch_take.note_searched(queries, results, queries_before)?;
@@ -1277,6 +1288,8 @@ fn write_run(
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
     // The first format that is still written writes the warnings of the epilogs.
+    let mut held = refusals.borrow_mut();
+    let refusals = &mut **held;
     let first = refusals.iter().position(|refusal| !refusal.refused());
     for (index, ((writer, options), refusal)) in writers
         .iter_mut()

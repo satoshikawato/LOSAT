@@ -5483,6 +5483,19 @@ mod each_format_alone {
             *calls.borrow(),
             [FormatWalk::Live, FormatWalk::Alone(0), FormatWalk::Alone(1)]
         );
+        // A later call (batch) of the same formats, which failed alone before: the walk of no
+        // writer, which fails, is no error of the call.
+        let calls = std::cell::RefCell::new(Vec::new());
+        let stays = per_format(
+            &writers,
+            &mut refusals[..],
+            |_: &FoundWriters<'_>, which| {
+                calls.borrow_mut().push(which);
+                Err::<usize, _>(anyhow::anyhow!("refuses"))
+            },
+        );
+        assert_eq!(stays.unwrap(), 0);
+        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
         // One format: its error is the union's, no second walk of it.
         let writers = call(vec![FoundWriter::Pairwise]);
         let mut refusals = [FormatRefusal::FailsAlone];

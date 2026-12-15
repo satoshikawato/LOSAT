@@ -1700,13 +1700,14 @@ fn run_batches_later_batch_finds_child() {
 /// The variable that runs [`run_archive_of_a_first_batch_find_child`] in its child process.
 const ARCHIVE_FIRST_FIND_CHILD: &str = "LOSAT_TEST_ARCHIVE_FIRST_FIND_CHILD";
 
-/// Line RG-XT item X7-6c (lead decision 5): under `BATCH_SIZE=1` the BLASTX archive (outfmt 11) of
-/// `-subject` records under `-parse_deflines` writes in the second batch the first batch's query
-/// `pir||KCPIR7`, found for the record `pir|KCPIR7|` (row `db.x76.blastx.batch_first.f11`, NCBI's
-/// bytes): a library call of the archive alone writes the command line's bytes, as its archive's
-/// finds are those that the loop's resolve decided, which the command line's archive does not check
-/// again (the library checked them with the other formats' check, which read the batch's own
-/// queries alone, and refused the second batch). The variable is set in a child process
+/// Line RG-XT item X7-6c (lead decision 5): under `BATCH_SIZE=1` the BLASTX and TBLASTN archives
+/// (outfmt 11) of `-subject` records under `-parse_deflines` write in the second batch the first
+/// batch's query `pir||KCPIR7`, found for the record `pir|KCPIR7|` (rows
+/// `db.x76.blastx.batch_first.f11` and `db.x76.tblastn.batch_first.f11`, NCBI's bytes): a library
+/// call of the archive alone writes the command line's bytes, as its archive's finds are those that
+/// the run's resolve decided, which no per-pair check judges again (that check reads the queries of
+/// the batch on, and refused the second batch: BLASTX's library alone, TBLASTN's library and
+/// command line, whose batches share one loop). The variable is set in a child process
 /// (`ARCHIVE_FIRST_FIND_CHILD`), not in this one, whose other tests run at once.
 #[test]
 fn run_writes_the_archive_of_a_first_batch_find_as_the_command_line() {
@@ -1751,53 +1752,60 @@ fn run_archive_of_a_first_batch_find_child() {
             .join(name)
     };
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
-    let search = validate(Program::Blastx, options).unwrap();
-    let (query_path, subject_path) = (fixture("qpn_batch_first.fna"), fixture("kcp.fa"));
-    let query_bytes = std::fs::read(&query_path).unwrap();
-    let subject_bytes = std::fs::read(&subject_path).unwrap();
-    let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
-    let inputs = records
-        .inputs()
-        .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
-    let (mut archive, mut diagnostics) = (Vec::new(), Vec::new());
-    run(
-        &search,
-        inputs,
-        &mut [("11", &mut archive)],
-        &mut diagnostics,
-    )
-    .unwrap_or_else(|error| panic!("{error}"));
-    let output = command(env!("CARGO_BIN_EXE_losat"))
-        .arg("blastx")
-        .arg("-query")
-        .arg(&query_path)
-        .arg("-subject")
-        .arg(&subject_path)
-        .args(options)
-        .args(["-outfmt", "11"])
-        .output()
-        .expect("run the command line");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    // Two archives, one per batch: the second is the one that the library refused.
+    // Two archives, one per batch: the second is the one that was refused.
     let starts = |bytes: &[u8]| {
         bytes
             .split(|&byte| byte == b'\n')
             .filter(|line| line.starts_with(b"Blast4-archive ::= {"))
             .count()
     };
-    assert_eq!(starts(&output.stdout), 2);
-    assert_eq!(
-        String::from_utf8_lossy(&archive),
-        String::from_utf8_lossy(&output.stdout)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&diagnostics),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    for (program, name, query, subject) in [
+        (Program::Blastx, "blastx", "qpn_batch_first.fna", "kcp.fa"),
+        (Program::Tblastn, "tblastn", "qnp_batch_first.faa", "kcn.fa"),
+    ] {
+        let search = validate(program, options).unwrap();
+        let (query_path, subject_path) = (fixture(query), fixture(subject));
+        let query_bytes = std::fs::read(&query_path).unwrap();
+        let subject_bytes = std::fs::read(&subject_path).unwrap();
+        let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        let inputs = records
+            .inputs()
+            .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let (mut archive, mut diagnostics) = (Vec::new(), Vec::new());
+        run(
+            &search,
+            inputs,
+            &mut [("11", &mut archive)],
+            &mut diagnostics,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let output = command(env!("CARGO_BIN_EXE_losat"))
+            .arg(name)
+            .arg("-query")
+            .arg(&query_path)
+            .arg("-subject")
+            .arg(&subject_path)
+            .args(options)
+            .args(["-outfmt", "11"])
+            .output()
+            .expect("run the command line");
+        assert!(
+            output.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(starts(&output.stdout), 2, "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&archive),
+            String::from_utf8_lossy(&output.stdout),
+            "{name}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&diagnostics),
+            String::from_utf8_lossy(&output.stderr),
+            "{name}"
+        );
+    }
 }
 
 /// The search of `program` with `options` on the FASTA bytes `query` and `subject`: its

@@ -1755,7 +1755,8 @@ impl SubjectFound {
     /// LOSAT's refusal of a found record that the batch of the searched queries `range` (of
     /// `queries`, the scopes `scopes`) reports in its results `batch_results`
     /// (`report::query_bioseq::check` with `Named::Record`), else the found query's Bioseq noted
-    /// in `query_bioseqs` for the run's reports of `outputs` (`-query_loc`: `query_range`). A
+    /// in `query_bioseqs` for the run's reports of `outputs` (`-query_loc`: `query_range`); none
+    /// where the archive alone is written (its finds are `resolve_subject_finds`'s). A
     /// refusal of a record that the scope finds as a query (line RG-XT item X7-6) is returned; the
     /// run (`search`) stops at the batch, as the read's refusal of the record did: after the
     /// reports of the batches before, with the batch's reader messages.
@@ -1776,6 +1777,17 @@ impl SubjectFound {
             return Ok(());
         };
         let ranged = query_range.is_some();
+        // The archive's finds are those that `resolve_subject_finds` decided, which this check does
+        // not judge again (it knows the queries from the batch's on, `SeenRun::known`): a run whose
+        // formats still written are the archive alone checks none, as BLASTX's (line RG-XT item
+        // X7-6c, lead decision 5), but under `-query_loc`, whose finds stay refused (item
+        // qloc-ownid).
+        let archive_alone = outputs.formats.iter().all(|format| {
+            format.refusal.refused() || super::stage_e_report::format_number(format.outfmt) == 11
+        });
+        if archive_alone && !ranged {
+            return Ok(());
+        }
         // The batch's searched queries (`range`), the scope's span.
         let record = |query: usize| {
             Some(QueryRecordRef::of(

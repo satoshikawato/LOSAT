@@ -230,7 +230,8 @@ fn a_cut_first_query_gives_the_required_interval() {
 }
 
 /// `with_found` keeps the found queries' Bioseqs of the records the scope finds (the query's own
-/// molecule, no interval), by subject index, and a run with no find holds none (no allocation).
+/// molecule, no interval, also for BLASTX's nucleotide query of a `-parse_deflines` id that is not
+/// local), by subject index, and a run with no find holds none (no allocation).
 #[test]
 fn the_found_queries_bioseqs_stand_by_subject_index() {
     let subjects = [
@@ -260,6 +261,41 @@ fn the_found_queries_bioseqs_stand_by_subject_index() {
             assert_eq!(request.subjects.len(), 2);
         });
     }
+    // BLASTX's policy (a nucleotide query, protein subjects) and a `-parse_deflines` query whose
+    // id is not local, whose own Bioseq has its searched interval as a Seq-loc: in the record's
+    // place the found query's Bioseq is nucleotide (the query's molecule, not the subjects') and
+    // has no Seq-loc.
+    let blastx = RequestPolicy {
+        query_protein: false,
+        subject_protein: true,
+        lcase: None,
+    };
+    let mut parsed = FastaRecord::new("Query_1", b"q gb", b"ACGTACGTA");
+    parsed.source = Some(Box::new(crate::blastinput::fasta_reader::RecordSource {
+        believed: Some(Arc::new(
+            crate::blastinput::fasta_reader::believed::BelievedIds::new(
+                crate::seqid::parse::parse_ids(b"gb|KCW91004.1|", 0, &mut |_| {})
+                    .unwrap()
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                crate::report::archive::bioseq::SeqLocStrand::Unknown,
+            ),
+        )),
+        ..Default::default()
+    }));
+    assert!(parsed.bioseq(false).seq_loc.is_some());
+    let parsed = [parsed];
+    RunRequests::new(blastx, Some(&subjects[..]))
+        .with_found(&[(1, 0)], |item| parsed.get(item))
+        .with_batch(&parsed[..], None, |request| {
+            let [(subject, bioseq)] = request.found_subjects else {
+                panic!("{} found", request.found_subjects.len());
+            };
+            assert_eq!((*subject, bioseq.title), (1, &b"q gb"[..]));
+            assert!(bioseq.seq_loc.is_none(), "a Seq-loc");
+            assert!(!bioseq.protein, "protein");
+        });
 }
 
 #[test]

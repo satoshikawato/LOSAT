@@ -5289,11 +5289,12 @@ fn a_holder_is_taken_where_ncbis_exact_rule_takes_it() {
     ));
     assert!(!holder_taken(true, &id("gb|KCW91004|"), None));
     // A name-only text id (no accession) goes through the rule although it is not weak: a holder
-    // that is not the same Seq-id choice and release is not taken, none is not taken.
+    // of the same Seq-id choice and release is taken, one that is not and none are not taken.
     let name_only = id("sp||NAMEY");
     assert!(name_only
         .textseq()
         .is_some_and(|text| text.accession.is_none() && text.name.is_some()));
+    assert!(holder_taken(false, &name_only, Some(&held("sp||NAMEY"))));
     assert!(!holder_taken(false, &name_only, None));
     assert!(!holder_taken(false, &name_only, Some(&held("gb||NAMEY"))));
 }
@@ -5526,6 +5527,22 @@ fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
             (Program::Tblastx, "TBLASTX")
         ),
         Err((words("lcl|kco1", "TBLASTX"), Vec::new()))
+    );
+    // A call without the archive keeps nothing for it (`archived` empty), where the program's
+    // archive would write the find: BLASTP's own find and BLASTX's weak `pir` find beside a table
+    // alone are found, not archived (BLASTX keeps, or reads again, the found records of
+    // `archived` for its archive: `blastx::native::archived_records`).
+    assert_eq!(
+        resolve(own, vec![FoundWriter::Table(None)], blastp),
+        Ok((vec![4], Vec::new()))
+    );
+    assert_eq!(
+        resolve(
+            ("pir|KCPIR7|", "pir||KCPIR7"),
+            vec![FoundWriter::Table(None)],
+            (Program::Blastx, "BLASTX")
+        ),
+        Ok((vec![4], Vec::new()))
     );
     // BLASTX's and TBLASTN's mapper (rule 1) refuses before the archive.
     for program in [(Program::Blastx, "BLASTX"), (Program::Tblastn, "TBLASTN")] {

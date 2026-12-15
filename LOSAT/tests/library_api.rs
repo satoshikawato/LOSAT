@@ -1894,8 +1894,10 @@ fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
 /// the run's `-outfmt 11`), each report is the command line's run of that format alone (rows
 /// `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.own_lcl.p2.f11`, `db.x76.blastn.own_lcl.p2.f0`,
 /// `db.x76.blastn.own_lcl.p2.f7`). Beside BLASTP's default table, which reads the found query's
-/// letters, the call keeps LOSAT's refusal of the reported record, as before the archive wrote
-/// such finds (a check for each format of a call is line RG-XT's item X7-2h).
+/// letters, beside BLAST XML and beside BLASTN's SAM, each of which writes the find alone (rows
+/// `db.x76.blastp.own_lcl.p2.f7`, `db.x76.blastp.own_lcl.p2.f5`, `db.x76.blastn.own_lcl.p2.f17`),
+/// the call keeps LOSAT's refusal of the reported record, as before the archive wrote such finds
+/// (a check for each format of a call is line RG-XT's item X7-2h).
 #[test]
 fn the_subject_archive_beside_other_formats_is_checked_once_for_the_call() {
     let fixture = |name: &str| {
@@ -1924,6 +1926,20 @@ fn the_subject_archive_beside_other_formats_is_checked_once_for_the_call() {
             "qpp_own_lcl_2.faa",
             "kcp.fa",
             &["6", "11"][..],
+            false,
+        ),
+        (
+            Program::Blastp,
+            "qpp_own_lcl_2.faa",
+            "kcp.fa",
+            &["5", "11"][..],
+            false,
+        ),
+        (
+            Program::Blastn,
+            "qnn_own_lcl_2.fna",
+            "kcn.fa",
+            &["17", "11"][..],
             false,
         ),
     ] {

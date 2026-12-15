@@ -178,6 +178,7 @@
 .plot-popup-fields dd {
   margin: 0;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .plot-popup-actions {
@@ -334,4 +335,12 @@
 
 .graphic-more button {
   min-height: 28px;
+}
+
+/* Keep score legend swatches matching the canvas colours in Windows High Contrast. */
+@media (forced-colors: active) {
+  .graphic-swatch,
+  .plot-swatch {
+    forced-color-adjust: none;
+  }
 }

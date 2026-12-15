@@ -239,16 +239,18 @@ function onSessionChange(event: Event): void {
       <div v-else class="param-row">
         <label class="param-label" for="bf-session-select">Search run</label>
         <div class="param-control">
-          <select
-            id="bf-session-select"
-            :value="state.sessionArchive?.runId ?? ''"
-            data-testid="bf-session-select"
-            @change="onSessionChange"
-          >
-            <option v-for="entry in sessionArchives" :key="entry.runId" :value="entry.runId">
-              Run {{ entry.runNumber }} · {{ entry.program }} ({{ entry.name }})
-            </option>
-          </select>
+          <span class="select-clip">
+            <select
+              id="bf-session-select"
+              :value="state.sessionArchive?.runId ?? ''"
+              data-testid="bf-session-select"
+              @change="onSessionChange"
+            >
+              <option v-for="entry in sessionArchives" :key="entry.runId" :value="entry.runId">
+                Run {{ entry.runNumber }} · {{ entry.program }} ({{ entry.name }})
+              </option>
+            </select>
+          </span>
         </div>
       </div>
 
@@ -265,17 +267,19 @@ function onSessionChange(event: Event): void {
         </label>
         <div class="param-control">
           <div class="control-tip bf-outfmt-row" :class="{ custom: customOutfmt }">
-            <select
-              id="bf-outfmt"
-              :value="outfmtSelectValue"
-              data-testid="bf-outfmt-select"
-              @change="onOutfmtSelect(($event.target as HTMLSelectElement).value)"
-            >
-              <option v-for="choice in BLAST_FORMATTER_OUTFMT_CHOICES" :key="choice.value" :value="choice.value">
-                {{ choice.label }}
-              </option>
-              <option :value="OTHER_OUTFMT">Other / custom format…</option>
-            </select>
+            <span class="select-clip">
+              <select
+                id="bf-outfmt"
+                :value="outfmtSelectValue"
+                data-testid="bf-outfmt-select"
+                @change="onOutfmtSelect(($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="choice in BLAST_FORMATTER_OUTFMT_CHOICES" :key="choice.value" :value="choice.value">
+                  {{ choice.label }}
+                </option>
+                <option :value="OTHER_OUTFMT">Other / custom format…</option>
+              </select>
+            </span>
             <div class="control-tip bf-outfmt-tail">
               <input
                 v-if="customOutfmt"

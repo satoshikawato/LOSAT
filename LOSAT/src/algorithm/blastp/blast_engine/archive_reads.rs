@@ -1,6 +1,6 @@
 //! The reads of the subjects that psiblast's PSSMs make at the boundaries between rounds, kept
 //! for the archive that shares another format's search (`LOSAT_X_PSIARCH`,
-//! `BlastpArgs::archive_joins`, DESIGN of line PSIR).
+//! `BlastpArgs::archive_joins`).
 //!
 //! The joined search writes the archive round by round. At each boundary after a round the
 //! search's PSSM is made of the reads that the first format's reports leave; the archive's own
@@ -106,7 +106,7 @@ impl Holder {
     }
 }
 
-/// What the call has read of its subjects over the rounds so far (R of the design), kept in
+/// What the call has read of its subjects over the rounds so far (R above), kept in
 /// `run_queries` for a call whose search shares its lists with an archive (`PsiRoundIo::
 /// archive_reads`). One owner of the verdict at a boundary.
 #[derive(Debug, Default)]

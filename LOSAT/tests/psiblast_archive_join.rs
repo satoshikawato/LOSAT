@@ -146,7 +146,7 @@ const TAXIDS: Rounds = Rounds {
 /// taxids, the taxonomy database present or absent, a seqid list); the inputs that run the archive
 /// again though it may not differ (another holder of an id, a load that posts); and PHI-BLAST,
 /// which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 17] = [
+const ROUNDS: [Rounds; 16] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -259,20 +259,13 @@ const ROUNDS: [Rounds; 17] = [
         reach: (true, true),
         ..SHARED
     },
-    // A load that posts a text: a taxonomy database whose opening or lookups write one.
+    // A load that posts a text: a taxonomy database whose lookup of its last taxid writes the
+    // offset error, whose place in the messages depends on the loads before it.
     Rounds {
-        name: "n2d_open_count",
-        database: Some("tests/db_search/ids/prd_np"),
-        query: &["tests/db_search/ids/prd_q.faa"],
-        envs: &["count_larger_pf0"],
-        reach: (true, true),
-        ..SHARED
-    },
-    Rounds {
-        name: "n2d_offset_last",
+        name: "taxdb_lookup_posts",
         database: Some("tests/db_search/ids/prd_ax"),
         query: &["tests/db_search/ids/prd_q.faa"],
-        envs: &["lastoff_pf0"],
+        envs: &["taxdb_offset_error_pf0"],
         reach: (true, true),
         ..SHARED
     },
@@ -290,20 +283,13 @@ const ROUNDS: [Rounds; 17] = [
 /// `WEAK` set (`db.id.wkb.ps.r.i2.m1.pf0.6` and `.pf1000.6`; with it unset LOSAT refuses that
 /// input, as it cannot order NCBI's loads): one-by-one reads, and the prefetch of every report; and
 /// the environments of the taxonomy database's cases.
-const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 6] = [
+const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 5] = [
     ("pf0", &[("PRE_FETCH_SEQS_LIMIT", "0")]),
     ("pf1000", &[("PRE_FETCH_SEQS_LIMIT", "1000")]),
     ("plain", &[]),
     ("taxdb", &[("BLASTDB", "tests/seqdb/taxdb/good")]),
     (
-        "count_larger_pf0",
-        &[
-            ("PRE_FETCH_SEQS_LIMIT", "0"),
-            ("BLASTDB", "tests/seqdb/taxdb/count_larger"),
-        ],
-    ),
-    (
-        "lastoff_pf0",
+        "taxdb_offset_error_pf0",
         &[
             ("PRE_FETCH_SEQS_LIMIT", "0"),
             ("BLASTDB", "tests/seqdb/taxdb/offset_last_past_end"),

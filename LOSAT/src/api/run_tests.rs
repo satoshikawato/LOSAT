@@ -52,7 +52,7 @@ fn groups_follow_the_hit_list_sizes() {
     assert_eq!(search_groups(&same, &[0, 6]), vec![vec![0, 1]]);
 }
 
-// D4 of line PSIR: the archive that shares the search of a psiblast call with rounds fails alone
+// The archive that shares the search of a psiblast call with rounds fails alone
 // (`FormatRefusal::FailsAlone`: the engine stops it where its own run may differ, and the call
 // goes on with the other formats), and the archive of one round keeps failing the call
 // (`FailsCall`; a FailsCall archive at a stop would fail the call). `joined_archive` decides it
@@ -397,7 +397,7 @@ fn each_report_is_its_formats_alone(
 // outfmt 6 it joins their search at one round and saves that warning as alone
 // (`HandlerLines`, Q-PSIARCH-H=A); at two rounds it shares the search while its own run would make
 // the same PSSMs and runs alone from the first round boundary where it may not
-// (`api::archive_rerun`, M1). Each report is the one of its format alone.
+// (`api::archive_rerun`). Each report is the one of its format alone.
 #[test]
 fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_formats() {
     let query_name = "tests/fasta/psiblast/ps5_pk.faa";

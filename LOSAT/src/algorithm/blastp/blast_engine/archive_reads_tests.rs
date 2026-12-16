@@ -61,7 +61,7 @@ fn subjects_without_parsed_ids_are_read_from_their_own_blobs() {
 }
 
 #[test]
-fn form_two_unique_ids_give_the_subjects_themselves() {
+fn unique_ids_give_the_subjects_themselves() {
     let (a, b, c) = (
         lines(vec![vec![gb("AAA00001", 1)]]),
         lines(vec![vec![gb("BBB00001", 1)]]),
@@ -71,10 +71,10 @@ fn form_two_unique_ids_give_the_subjects_themselves() {
     assert!(reads.boundary(&[read(0, &a), read(1, &b), read(2, &c)]));
 }
 
-/// Form 5 (D7): `nr`'s `ref|WP_|` with the same sequence's other lines, and swissprot's
+/// `nr`'s `ref|WP_|` with the same sequence's other lines, and swissprot's
 /// `sp|ACC.v|NAME`, merged: every accession and name is held by one sequence only.
 #[test]
-fn form_five_merged_deflines_of_nr_and_swissprot_say_same() {
+fn merged_deflines_of_nr_and_swissprot_say_same() {
     let nr = lines(vec![
         vec![refseq("WP_000001")],
         vec![refseq("WP_000002")],
@@ -89,7 +89,7 @@ fn form_five_merged_deflines_of_nr_and_swissprot_say_same() {
     assert!(reads.boundary(&[read(0, &nr), read(1, &swiss), read(2, &other)]));
 }
 
-/// Form 5 (ii): a second subject whose loaded line holds a key of the first's id.
+/// A second subject whose loaded line holds a key of the first's id.
 #[test]
 fn another_subject_whose_loaded_line_holds_a_key_of_the_id_may_differ() {
     let first = lines(vec![vec![sp("P12345", "NAMEA_HUMAN")]]);

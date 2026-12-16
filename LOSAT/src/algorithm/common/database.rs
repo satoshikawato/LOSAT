@@ -3708,7 +3708,7 @@ fn holds_handle(db: &SeqDb, ordinal: u32, handle: &[u8], lines: Lines) -> bool {
 /// The keys by which the lines of a sequence hold Seq-ids that NCBI's places give for another
 /// sequence's Seq-align id: the same choices as [`HeaderReader::holds_key`] and
 /// [`holds_handle`], kept as keys so that a run's reads can be compared without reading the
-/// headers again (`blastp::blast_engine::archive_reads`, line PSIR).
+/// headers again (`blastp::blast_engine::archive_reads`).
 #[derive(Debug, Default)]
 pub(crate) struct HeldKeys {
     /// The key of the `CSeq_id_Handle` of every Seq-id of every line ([`Lines::Every`]).

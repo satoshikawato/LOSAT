@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::support::{
-    assert_later_batch_find_as_alone, assert_observer_ranges, assert_tabular_ranges,
-    reader_records, run_formats, temp_path, Run, TempFasta,
+    assert_formats_as_alone, assert_later_batch_find_as_alone, assert_observer_ranges,
+    assert_tabular_ranges, reader_records, run_formats, temp_path, Run, TempFasta,
 };
 use crate::algorithm::tblastn::TblastnArgs;
 use crate::api::local_blast::{
@@ -685,4 +685,29 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
         &["-db", "tests/db_search/x7r/nq2t", "-evalue", "0.01"],
         "6",
     );
+}
+
+// The refusals of outfmt 0 to 4 that TBLASTN's writers make before any format of a `-db` call is
+// written (`stage_e_report::render`) are each format's (line RG item X7-2h, review RV2H-1 A-F5):
+// the query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the record
+// lcl|kcd8 that `-query_loc` skips (rows db.x73.tn.disp.skip.ql.*; `common::database::
+// refuse_display_ids_in_run_scopes`): outfmt 0 refuses it alone and outfmt 6 and 7 write it, also
+// in one call (LOSAT Web's outfmt 0 beside the argv's 6; until then the call failed in every
+// format).
+#[test]
+fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
+    let argv = [
+        "losat",
+        "tblastn",
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-query",
+        "tests/db_search/kb12c/qpp_skip_1.faa",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+        "-query_loc",
+        "11-120",
+    ];
+    assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
 }

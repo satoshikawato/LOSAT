@@ -1707,18 +1707,6 @@ impl TblastxOutputFormat {
         }
     }
 
-    /// Whether the report is a table that reads the alignment's two rows: the default fields of
-    /// outfmt 6 and 7 (`pident`, `mismatch`) and a field list with a field that reads them
-    /// (`tabular::reads_rows`; the organism report has none). NCBI translates the found query's
-    /// Bioseq for the subject row there (`report::query_bioseq::tblastx_rows_throw`).
-    pub(crate) fn reads_rows(self) -> bool {
-        match self {
-            Self::Tabular | Self::TabularWithComments => true,
-            Self::CustomTabular(spec) => super::tabular::reads_rows(&spec.fields),
-            _ => false,
-        }
-    }
-
     /// What the report shows of a reported sequence that NCBI's scope finds as a query
     /// (`report::query_bioseq::FoundWriter`, line RG item X7), of a `-subject` record where
     /// `subject_records` (line RG-XT item X7-6): the archive of a `-subject` search writes every
@@ -1876,11 +1864,12 @@ impl TblastxOutputFormat {
 
 /// Whether the report `writer` (`TblastxOutputFormat::found_writer`) translates the found query's
 /// Bioseq for the subject row of an HSP (`report::query_bioseq::tblastx_rows_throw`): a table that
-/// reads the rows (TBLASTX's default fields of outfmt 6, 7 and 10, or a field list with a field
-/// that reads them: `TblastxOutputFormat::reads_rows`) and BLAST XML, XML2 and JSON (outfmt 5, 13
-/// to 16), whose HSPs write both rows. Where the translation throws, NCBI's tables end the run and
-/// its XML and JSON writers fail the query's report (outfmt 13 and 14 end the run). Asked of each
-/// format's writer apart, as its command line alone (line RG item X7-2h, review RV2H-1 F2).
+/// reads the rows (the default fields of outfmt 6, 7 and 10: `pident`, `mismatch`; or a field list
+/// with a field that reads them: `tabular::reads_rows`; the organism report has none) and BLAST
+/// XML, XML2 and JSON (outfmt 5, 13 to 16), whose HSPs write both rows. Where the translation
+/// throws, NCBI's tables end the run and its XML and JSON writers fail the query's report (outfmt
+/// 13 and 14 end the run). Asked of each format's writer apart, as its command line alone (line RG
+/// item X7-2h, review RV2H-1 F2).
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:745-764
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778

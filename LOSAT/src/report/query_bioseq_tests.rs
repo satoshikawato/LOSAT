@@ -2382,10 +2382,10 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
         &bare
     ));
     assert!(seen.of(0, 7).is_none());
-    // A later batch's query of outfmt 5 (Query_4 is past prefetch_end 2) is not held at the prefetch
-    // (`held_at_prefetch` is false), so `note_generated_find` notes nothing (`found_record` gives no
-    // record for `Found::Later`); `check` keeps the
-    // comparison of `FoundWriters::generated_effect`.
+    // A later batch's query of outfmt 5 (Query_4 is past 2, the end of `GeneratedQueries`' `batch`)
+    // is not held at the prefetch (`held_at_prefetch` is false), so `note_generated_find` notes
+    // nothing (`found_record` gives no record for `Found::Later`); `check` keeps the comparison of
+    // `FoundWriters::generated_effect`.
     let later = GeneratedQueries::new(&make, Some(3..5), 0..2).with_records(&records, true);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(

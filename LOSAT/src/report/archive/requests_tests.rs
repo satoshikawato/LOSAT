@@ -228,3 +228,99 @@ fn a_cut_first_query_gives_the_required_interval() {
     let cut_required = requests.with_batch(&cut_queries, Some(cut), |r| r.required);
     assert_eq!(cut_required, Some((4, 6)));
 }
+
+/// `with_found` keeps the found queries' Bioseqs of the records the scope finds (the query's own
+/// molecule, no interval, also for BLASTX's nucleotide query of a `-parse_deflines` id that is not
+/// local), by subject index, and a run with no find holds none (no allocation).
+#[test]
+fn the_found_queries_bioseqs_stand_by_subject_index() {
+    let subjects = [
+        FastaRecord::new("Subject_1", b"s0", b"MKV"),
+        FastaRecord::new("Subject_2", b"s1", b"MKA"),
+    ];
+    let queries = [
+        FastaRecord::new("Query_1", b"q0", b"MKT"),
+        FastaRecord::new("Query_2", b"q1", b"MKG"),
+    ];
+    let none = RunRequests::new(PROTEIN, Some(&subjects[..]));
+    none.with_batch(&queries[..1], None, |request| {
+        assert!(request.found_subjects.is_empty());
+    });
+    let found = RunRequests::new(PROTEIN, Some(&subjects[..]))
+        .with_found(&[(0, 1)], |item| queries.get(item));
+    for batch in [&queries[..1], &queries[..2]] {
+        found.with_batch(batch, None, |request| {
+            let [(subject, bioseq)] = request.found_subjects else {
+                panic!("{} found", request.found_subjects.len());
+            };
+            assert_eq!(
+                (*subject, bioseq.title, bioseq.letters),
+                (0, &b"q1"[..], &b"MKG"[..])
+            );
+            assert!(bioseq.seq_loc.is_none() && bioseq.protein);
+            assert_eq!(request.subjects.len(), 2);
+        });
+    }
+    // BLASTX's policy (a nucleotide query, protein subjects) and a `-parse_deflines` query whose
+    // id is not local, whose own Bioseq has its searched interval as a Seq-loc: in the record's
+    // place the found query's Bioseq is nucleotide (the query's molecule, not the subjects') and
+    // has no Seq-loc.
+    let blastx = RequestPolicy {
+        query_protein: false,
+        subject_protein: true,
+        lcase: None,
+    };
+    let mut parsed = FastaRecord::new("Query_1", b"q gb", b"ACGTACGTA");
+    parsed.source = Some(Box::new(crate::blastinput::fasta_reader::RecordSource {
+        believed: Some(Arc::new(
+            crate::blastinput::fasta_reader::believed::BelievedIds::new(
+                crate::seqid::parse::parse_ids(b"gb|KCW91004.1|", 0, &mut |_| {})
+                    .unwrap()
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                crate::report::archive::bioseq::SeqLocStrand::Unknown,
+            ),
+        )),
+        ..Default::default()
+    }));
+    assert!(parsed.bioseq(false).seq_loc.is_some());
+    let parsed = [parsed];
+    RunRequests::new(blastx, Some(&subjects[..]))
+        .with_found(&[(1, 0)], |item| parsed.get(item))
+        .with_batch(&parsed[..], None, |request| {
+            let [(subject, bioseq)] = request.found_subjects else {
+                panic!("{} found", request.found_subjects.len());
+            };
+            assert_eq!((*subject, bioseq.title), (1, &b"q gb"[..]));
+            assert!(bioseq.seq_loc.is_none(), "a Seq-loc");
+            assert!(!bioseq.protein, "protein");
+        });
+}
+
+#[test]
+fn the_found_records_give_the_input_records_by_number() {
+    let records = [
+        FastaRecord::new("Query_3", b"q2", b"MKT"),
+        FastaRecord::new("Query_4", b"q3", b"MKG"),
+    ];
+    fn title(record: Option<&FastaRecord>) -> Option<&[u8]> {
+        record.map(|record| &record.title[..])
+    }
+    let from = FoundRecords::From(&records[..], 2);
+    assert_eq!(title(from.get(1)), None);
+    assert_eq!(title(from.get(2)), Some(&b"q2"[..]));
+    assert_eq!(title(from.get(3)), Some(&b"q3"[..]));
+    assert_eq!(title(from.get(4)), None);
+    assert_eq!(title(FoundRecords::default().get(0)), None);
+    let kept = [
+        (1, FastaRecord::new("Query_2", b"q1", b"MKA")),
+        (5, FastaRecord::new("Query_6", b"q5", b"MKV")),
+    ];
+    let kept = FoundRecords::Kept(&kept[..]);
+    assert_eq!(title(kept.get(1)), Some(&b"q1"[..]));
+    assert_eq!(title(kept.get(5)), Some(&b"q5"[..]));
+    for item in [0, 2, 4, 6] {
+        assert_eq!(title(kept.get(item)), None);
+    }
+}

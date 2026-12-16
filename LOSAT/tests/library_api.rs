@@ -1697,6 +1697,292 @@ fn run_batches_later_batch_finds_child() {
     }
 }
 
+/// The variable that runs [`run_archive_of_a_first_batch_find_child`] in its child process.
+const ARCHIVE_FIRST_FIND_CHILD: &str = "LOSAT_TEST_ARCHIVE_FIRST_FIND_CHILD";
+
+/// Line RG-XT item X7-6c (lead decision 5): under `BATCH_SIZE=1` the BLASTX and TBLASTN archives
+/// (outfmt 11) of `-subject` records under `-parse_deflines` write in the second batch the first
+/// batch's query `pir||KCPIR7`, found for the record `pir|KCPIR7|` (rows
+/// `db.x76.blastx.batch_first.f11` and `db.x76.tblastn.batch_first.f11`, NCBI's bytes): a library
+/// call of the archive alone writes the command line's bytes, as its archive's finds are those that
+/// the run's resolve decided, which no per-pair check judges again (that check reads the queries of
+/// the batch on, and refused the second batch: BLASTX's library alone, TBLASTN's library and
+/// command line, whose batches share one loop). The variable is set in a child process
+/// (`ARCHIVE_FIRST_FIND_CHILD`), not in this one, whose other tests run at once.
+#[test]
+fn run_writes_the_archive_of_a_first_batch_find_as_the_command_line() {
+    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
+        let name = name.to_string_lossy();
+        name.starts_with("NCBI") || name == "BATCH_SIZE"
+    }) {
+        eprintln!("skipped: {} is set", name.to_string_lossy());
+        return;
+    }
+    let exe = std::env::current_exe().unwrap();
+    let child = command(exe.to_str().unwrap())
+        .env("BATCH_SIZE", "1")
+        .env(ARCHIVE_FIRST_FIND_CHILD, "1")
+        .args([
+            "library_api::run_archive_of_a_first_batch_find_child",
+            "--exact",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// The run of the test above in its child process; without [`ARCHIVE_FIRST_FIND_CHILD`] it does
+/// nothing.
+#[test]
+fn run_archive_of_a_first_batch_find_child() {
+    if std::env::var_os(ARCHIVE_FIRST_FIND_CHILD).is_none() {
+        return;
+    }
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
+    // Two archives, one per batch: the second is the one that was refused.
+    let starts = |bytes: &[u8]| {
+        bytes
+            .split(|&byte| byte == b'\n')
+            .filter(|line| line.starts_with(b"Blast4-archive ::= {"))
+            .count()
+    };
+    for (program, name, query, subject) in [
+        (Program::Blastx, "blastx", "qpn_batch_first.fna", "kcp.fa"),
+        (Program::Tblastn, "tblastn", "qnp_batch_first.faa", "kcn.fa"),
+    ] {
+        let search = validate(program, options).unwrap();
+        let (query_path, subject_path) = (fixture(query), fixture(subject));
+        let query_bytes = std::fs::read(&query_path).unwrap();
+        let subject_bytes = std::fs::read(&subject_path).unwrap();
+        let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        let inputs = records
+            .inputs()
+            .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let (mut archive, mut diagnostics) = (Vec::new(), Vec::new());
+        run(
+            &search,
+            inputs,
+            &mut [("11", &mut archive)],
+            &mut diagnostics,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let output = command(env!("CARGO_BIN_EXE_losat"))
+            .arg(name)
+            .arg("-query")
+            .arg(&query_path)
+            .arg("-subject")
+            .arg(&subject_path)
+            .args(options)
+            .args(["-outfmt", "11"])
+            .output()
+            .expect("run the command line");
+        assert!(
+            output.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(starts(&output.stdout), 2, "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&archive),
+            String::from_utf8_lossy(&output.stdout),
+            "{name}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&diagnostics),
+            String::from_utf8_lossy(&output.stderr),
+            "{name}"
+        );
+    }
+}
+
+/// Line RG-XT item X7-6c, fix round 1 of #2096: BLASTX's `-subject` archive (outfmt 11) under
+/// `-query_loc`, alone in a library call, writes the rows' NCBI bytes: a found query that the
+/// batch keeps with no reported pair (`db.x76.blastx.qloc_nohit.f11`) and one that `-query_loc`
+/// skips, whose whole sequence fills the record's place (`db.x76.blastx.qloc_skip.f11`); a
+/// reported pair of a found query is refused (`db.x76.blastx.qloc.f11.reject`), as BLASTP and
+/// TBLASTN refuse it. The library's inputs are in memory, which it reads again for the skipped
+/// record; the command line on its standard input, which cannot be read again, holds that record
+/// instead and writes the same bytes (and the same refusal).
+#[test]
+fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(name)
+    };
+    let subject_path = fixture("db_search/x76/kcp.fa");
+    let subject_bytes = std::fs::read(&subject_path).unwrap();
+    for (query, range, row) in [
+        (
+            "qpn_weak_pir_1.fna",
+            "421-480",
+            Some("db.x76.blastx.qloc_nohit.f11"),
+        ),
+        ("skip_q.fna", "421-480", Some("db.x76.blastx.qloc_skip.f11")),
+        ("qpn_weak_pir_1.fna", "2-180", None),
+    ] {
+        let context = format!("{query} -query_loc {range}");
+        let options = ["-query_loc", range, "-evalue", "1e-10", "-parse_deflines"];
+        let search = validate(Program::Blastx, &options).unwrap();
+        let query_path = fixture(&format!("db_search/x76/{query}"));
+        let query_bytes = std::fs::read(&query_path).unwrap();
+        let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        let inputs = records
+            .inputs()
+            .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let (mut archive, mut diagnostics) = (Vec::new(), Vec::new());
+        let outcome = run(
+            &search,
+            inputs,
+            &mut [("11", &mut archive)],
+            &mut diagnostics,
+        );
+        let cli = run_with_stdin(
+            command(env!("CARGO_BIN_EXE_losat"))
+                .args(["blastx", "-query", "-", "-subject"])
+                .arg(&subject_path)
+                .args(options)
+                .args(["-outfmt", "11"]),
+            std::str::from_utf8(&query_bytes).unwrap(),
+        );
+        let stderr = String::from_utf8_lossy(&cli.stderr);
+        let Some(row) = row else {
+            let error = outcome.map(|_| ()).unwrap_err().to_string();
+            assert_eq!(cli.status.code(), Some(1), "{context}: {stderr}");
+            assert!(
+                stderr.contains(error.trim()),
+                "{context}: {error}\n{stderr}"
+            );
+            continue;
+        };
+        outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
+        // NCBI's bytes as LOSAT writes them (its own name in the archive, `wording`).
+        let frozen = std::fs::read(fixture(&format!("fixtures/db_search/{row}.out"))).unwrap();
+        let frozen = losat::wording::losat_output_bytes(&frozen).into_owned();
+        assert!(
+            archive == frozen,
+            "{context}: library\n{}",
+            String::from_utf8_lossy(&archive)
+        );
+        assert!(cli.status.success(), "{context}: {stderr}");
+        assert!(
+            cli.stdout == frozen,
+            "{context}: command line\n{}",
+            String::from_utf8_lossy(&cli.stdout)
+        );
+    }
+}
+
+/// Line RG-XT item X7-6c: one call that writes the `-subject` archive (outfmt 11) beside other
+/// formats checks a record found by a query's own id once for all of them
+/// (`FoundWriters::shows_shown`, which counts the archive as writing the find). Beside the
+/// pairwise report of BLASTP and BLASTN, which write such a find, and beside BLASTN's default
+/// tables, which read no letter of the found query (LOSAT Web's set of `-outfmt` 0, 6 and 7 with
+/// the run's `-outfmt 11`), each report is the command line's run of that format alone (rows
+/// `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.own_lcl.p2.f11`, `db.x76.blastn.own_lcl.p2.f0`,
+/// `db.x76.blastn.own_lcl.p2.f7`). Beside BLASTP's default table, which reads the found query's
+/// letters, beside BLAST XML and beside BLASTN's SAM, each of which writes the find alone (rows
+/// `db.x76.blastp.own_lcl.p2.f7`, `db.x76.blastp.own_lcl.p2.f5`, `db.x76.blastn.own_lcl.p2.f17`),
+/// the call keeps LOSAT's refusal of the reported record, as before the archive wrote such finds
+/// (a check for each format of a call is line RG-XT's item X7-2h).
+#[test]
+fn the_subject_archive_beside_other_formats_is_checked_once_for_the_call() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
+    for (program, query, subject, formats, written) in [
+        (
+            Program::Blastp,
+            "qpp_own_lcl_2.faa",
+            "kcp.fa",
+            &["0", "11"][..],
+            true,
+        ),
+        (
+            Program::Blastn,
+            "qnn_own_lcl_2.fna",
+            "kcn.fa",
+            &["0", "6", "7", "11"][..],
+            true,
+        ),
+        (
+            Program::Blastp,
+            "qpp_own_lcl_2.faa",
+            "kcp.fa",
+            &["6", "11"][..],
+            false,
+        ),
+        (
+            Program::Blastp,
+            "qpp_own_lcl_2.faa",
+            "kcp.fa",
+            &["5", "11"][..],
+            false,
+        ),
+        (
+            Program::Blastn,
+            "qnn_own_lcl_2.fna",
+            "kcn.fa",
+            &["17", "11"][..],
+            false,
+        ),
+    ] {
+        let case = Case {
+            program,
+            query: "",
+            subject: "",
+            options,
+            formats: &[],
+        };
+        let context = format!("{program} {formats:?}");
+        let (query_path, subject_path) = (fixture(query), fixture(subject));
+        let (query_bytes, subject_bytes) = (
+            std::fs::read(&query_path).unwrap(),
+            std::fs::read(&subject_path).unwrap(),
+        );
+        let search = validate(program, options).unwrap();
+        let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        let inputs = records
+            .inputs()
+            .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let outcome = run_collect(&search, inputs, formats);
+        if !written {
+            let error = outcome.map(|_| ()).unwrap_err();
+            let words = "a query and a subject record have the Seq-id lcl|kco1 under";
+            assert!(error.to_string().contains(words), "{context}: {error}");
+            continue;
+        }
+        let outcome = outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
+        assert_eq!(outcome.reports.len(), formats.len(), "{context}");
+        for (report, outfmt) in outcome.reports.iter().zip(formats) {
+            assert_eq!(report.outfmt, *outfmt, "{context}");
+            let (bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
+            assert!(
+                report.bytes == bytes,
+                "{context} -outfmt {outfmt}\n--- api\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&report.bytes),
+                String::from_utf8_lossy(&bytes)
+            );
+        }
+    }
+}
+
 /// The search of `program` with `options` on the FASTA bytes `query` and `subject`: its
 /// `-outfmt 6` report is the command line's, and each HSP's ids are the bytes of its row's first
 /// two columns (`Report::spans`) and those of `query_ids[q_idx]` and `subject_ids[s_idx]`. Returns

@@ -4589,41 +4589,60 @@ fn a_dropped_finds_refusals_name_the_cause_in_the_sequence() {
     );
 }
 
-// Line RG-XT item X7-6 (DESIGN §3.4, probe p812): the archive of a `-subject` search, in which NCBI
-// writes the found query's Bioseq in the subject record's place, writes no find, as a report that
-// reads nothing of it.
+// Line RG-XT item X7-6 (DESIGN §3.4, probe p812) and X7-6c: the archive of a `-subject` search, in
+// which NCBI writes the found query's Bioseq in the subject record's place, writes the finds of
+// the program's rule (BLASTX's since X7-6c step 4a, TBLASTN's since step 4b), no find of a rule
+// that refuses them (RPSTBLASTN's `WrittenFinds::GeneratedOnly`), and no generated-id find; it
+// reads nothing of the found query.
 #[test]
-fn the_subject_archive_writes_no_find() {
+fn the_subject_archive_writes_the_finds_of_the_programs_rule() {
     use crate::blastinput::app::Program;
-    let writers = |writers| FoundWriters {
-        program: Program::Blastp,
+    let writers = |program, writers| FoundWriters {
+        program,
         writers,
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
     };
-    let archive = writers(vec![FoundWriter::SubjectArchive]);
-    assert!(!archive.needs_found_letters(1));
-    assert!(!archive.reads_aligned_rows());
-    assert!(!archive.shows_shown());
-    assert!(!archive.writes_found());
-    assert!(!archive.describes_found());
-    assert_eq!(
-        archive.finds_of(&FoundWriter::SubjectArchive),
-        WrittenFinds::Refused
-    );
-    // Beside the Seq-annots, which write every find: no longer every report.
-    assert!(writers(vec![FoundWriter::Annots]).writes_found());
-    assert!(writers(vec![FoundWriter::Annots]).shows_shown());
-    let both = writers(vec![FoundWriter::Annots, FoundWriter::SubjectArchive]);
-    assert!(!both.writes_found());
-    assert!(!both.shows_shown());
-    let found = subject("lcl|Query_1");
-    let effect = |writers: &FoundWriters<'_>| {
-        writers.generated_effect(&found, 1, (false, true, false), &FoundMatch::default)
+    for program in [Program::Blastx, Program::Tblastn] {
+        let archive = writers(program, vec![FoundWriter::SubjectArchive]);
+        assert!(!archive.needs_found_letters(1));
+        assert!(!archive.reads_aligned_rows());
+        assert!(archive.shows_shown(), "{program:?}");
+        assert!(!archive.writes_found());
+        assert!(!archive.describes_found());
+        assert_eq!(
+            archive.finds_of(&FoundWriter::SubjectArchive),
+            WrittenFinds::All,
+            "{program:?}"
+        );
+        // Beside the Seq-annots, which show every find. (The mappers' rows read no found query,
+        // `rows_read_found`, so their Seq-annots write none.)
+        assert!(!writers(program, vec![FoundWriter::Annots]).writes_found());
+        assert!(writers(program, vec![FoundWriter::Annots]).shows_shown());
+        let both = writers(
+            program,
+            vec![FoundWriter::Annots, FoundWriter::SubjectArchive],
+        );
+        assert!(!both.writes_found());
+        assert!(both.shows_shown(), "{program:?}");
+        let found = subject("lcl|Query_1");
+        let effect = |writers: &FoundWriters<'_>| {
+            writers.generated_effect(&found, 1, (false, true, false), &FoundMatch::default)
+        };
+        assert_eq!(effect(&archive), Some(SUBJECT_ARCHIVE_EFFECT));
+        assert_eq!(effect(&both), Some(SUBJECT_ARCHIVE_EFFECT));
+        assert_eq!(effect(&writers(program, vec![FoundWriter::Annots])), None);
+    }
+    // A rule that writes no own or weak find keeps the archive's refusal.
+    let refusing = FoundWriters {
+        finds: WrittenFinds::GeneratedOnly,
+        ..writers(Program::Blastx, vec![FoundWriter::SubjectArchive])
     };
-    assert_eq!(effect(&archive), Some(SUBJECT_ARCHIVE_EFFECT));
-    assert_eq!(effect(&both), Some(SUBJECT_ARCHIVE_EFFECT));
-    assert_eq!(effect(&writers(vec![FoundWriter::Annots])), None);
+    assert_eq!(
+        refusing.finds_of(&FoundWriter::SubjectArchive),
+        WrittenFinds::GeneratedOnly
+    );
+    assert!(!refusing.shows_shown());
 }
 
 // Line RG-XT item X7-6 (DESIGN §3.3): `check` of a `-subject` record (`Named::Record`) refuses in
@@ -4832,6 +4851,87 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     assert!(!seen.describes_any());
 }
 
+/// The resolution of a batch's `-subject` record 4 (`SubjectFinds::resolve`) for a pair of the
+/// probe's cells, `(subject ids, query ids)`, the run's `writers` and `program`. The subjects
+/// after the first, separated by a space, are other `-subject` records of the scope (not resolved);
+/// a leading `~`: a record whose id is generated (`lcl|Subject_N`, read without a mark).
+fn resolve_subject_finds(
+    pair: (&str, &str),
+    writers: Vec<FoundWriter<'static>>,
+    program: (crate::blastinput::app::Program, &str),
+) -> Result<crate::blastinput::query_batch::SubjectFinds, crate::blastinput::query_batch::RefusedFind>
+{
+    resolve_subject_finds_with(pair, writers, program, WrittenFinds::All, SearchReads::None)
+}
+
+/// [`resolve_subject_finds`] of a program whose find rule is `finds` and whose search reads the
+/// found letters as `search_reads`.
+fn resolve_subject_finds_with(
+    (subject_ids, query_ids): (&str, &str),
+    writers: Vec<FoundWriter<'static>>,
+    program: (crate::blastinput::app::Program, &str),
+    finds: WrittenFinds,
+    search_reads: SearchReads,
+) -> Result<crate::blastinput::query_batch::SubjectFinds, crate::blastinput::query_batch::RefusedFind>
+{
+    use crate::blastinput::query_batch::SubjectFinds;
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let scope = IdScope::new();
+    let mut subjects = subject_ids.split(' ');
+    let first_subject = subjects.next().unwrap();
+    let subject_record = believed(first_subject.trim_start_matches('~'));
+    let subject_mark = if first_subject.starts_with('~') {
+        None
+    } else {
+        mark(b"MKW")
+    };
+    scope.add_record(&subject_record.ids, subject_mark, "subject");
+    for other in subjects {
+        scope.add_record(&believed(other).ids, mark(b"MKW"), "subject");
+    }
+    // The queries, separated by a space; those after a `/` are a later batch's (a leading `/`:
+    // a call after others of one run, which holds none of the run's first batch); those
+    // before a `;`, the queries of the calls before, which the run's scope holds and the
+    // call's does not.
+    let (before, query_ids) = query_ids.split_once(" ; ").unwrap_or(("", query_ids));
+    for ids in before.split(' ').filter(|ids| !ids.is_empty()) {
+        scope.add_record(&believed(ids).ids, mark(b"MKV"), "query");
+    }
+    let first = query_ids
+        .split(' ')
+        .position(|ids| ids == "/")
+        .unwrap_or_else(|| query_ids.split(' ').count());
+    let queries: Vec<_> = query_ids
+        .split(' ')
+        .filter(|ids| *ids != "/")
+        .map(|ids| (believed(ids), &b"query"[..], 3))
+        .collect();
+    for (query, ..) in &queries {
+        scope.add_record(&query.ids, mark(b"MKV"), "query");
+    }
+    let record = records(&queries);
+    let index = crate::blastinput::query_batch::index_of_shown(
+        queries.iter().map(|(query, ..)| ("", Some(query))),
+    );
+    let reported = ParsedSubject::of_record(&subject_record, b"subject");
+    let writers = FoundWriters {
+        program: program.0,
+        writers,
+        search_reads,
+        finds,
+    };
+    SubjectFinds::resolve(
+        &scope,
+        crate::seqid::relation::QueryFinds::Index(&index),
+        first..queries.len(),
+        [(4, &reported)],
+        &record,
+        &writers,
+        program.1,
+    )
+}
+
 // Line RG-XT item X7-6 (DESIGN §3.2): the resolution of a batch's `-subject` records that the
 // scope finds as a query with other contents, rule by rule: none in a run whose reads found none;
 // else BLASTX's and TBLASTN's mapper (1), the `-subject` archive (2) and a pairwise or
@@ -4840,69 +4940,8 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
 #[test]
 fn subject_finds_resolve_the_records_found_as_another_query() {
     use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::SubjectFinds;
-    use crate::seqid::id_scope::{subject_find_refusal, IdScope, RecordMark};
-    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
-    // (the subject, the query) of the probe's pairs: own, display (`x76/fx`). The subjects after
-    // the first, separated by a space, are other `-subject` records of the scope (not resolved);
-    // a leading `~`: a record whose id is generated (`lcl|Subject_N`, read without a mark).
-    let resolve_finds = |(subject_ids, query_ids): (&str, &str),
-                         writers: Vec<FoundWriter<'static>>,
-                         program: (Program, &str)| {
-        let scope = IdScope::new();
-        let mut subjects = subject_ids.split(' ');
-        let first_subject = subjects.next().unwrap();
-        let subject_record = believed(first_subject.trim_start_matches('~'));
-        let subject_mark = if first_subject.starts_with('~') {
-            None
-        } else {
-            mark(b"MKW")
-        };
-        scope.add_record(&subject_record.ids, subject_mark, "subject");
-        for other in subjects {
-            scope.add_record(&believed(other).ids, mark(b"MKW"), "subject");
-        }
-        // The queries, separated by a space; those after a `/` are a later batch's (a leading `/`:
-        // a call after others of one run, which holds none of the run's first batch); those
-        // before a `;`, the queries of the calls before, which the run's scope holds and the
-        // call's does not.
-        let (before, query_ids) = query_ids.split_once(" ; ").unwrap_or(("", query_ids));
-        for ids in before.split(' ').filter(|ids| !ids.is_empty()) {
-            scope.add_record(&believed(ids).ids, mark(b"MKV"), "query");
-        }
-        let first = query_ids
-            .split(' ')
-            .position(|ids| ids == "/")
-            .unwrap_or_else(|| query_ids.split(' ').count());
-        let queries: Vec<_> = query_ids
-            .split(' ')
-            .filter(|ids| *ids != "/")
-            .map(|ids| (believed(ids), &b"query"[..], 3))
-            .collect();
-        for (query, ..) in &queries {
-            scope.add_record(&query.ids, mark(b"MKV"), "query");
-        }
-        let record = records(&queries);
-        let index = crate::blastinput::query_batch::index_of_shown(
-            queries.iter().map(|(query, ..)| ("", Some(query))),
-        );
-        let reported = ParsedSubject::of_record(&subject_record, b"subject");
-        let writers = FoundWriters {
-            program: program.0,
-            writers,
-            search_reads: SearchReads::None,
-            finds: WrittenFinds::All,
-        };
-        SubjectFinds::resolve(
-            &scope,
-            crate::seqid::relation::QueryFinds::Index(&index),
-            first..queries.len(),
-            [(4, &reported)],
-            &record,
-            &writers,
-            program.1,
-        )
-    };
+    use crate::seqid::id_scope::subject_find_refusal;
+    let resolve_finds = resolve_subject_finds;
     let resolve = |pair: (&str, &str), writers: Vec<FoundWriter<'static>>, program| {
         resolve_finds(pair, writers, program)
             .map(|finds| {
@@ -4917,6 +4956,7 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
     let own = ("lcl|kco1", "lcl|kco1");
     let display = ("gi|91008|lcl|kcd8", "lcl|kcd8");
     let blastp = (Program::Blastp, "BLASTP");
+    let blastx = (Program::Blastx, "BLASTX");
     let words = |text: &str, program| subject_find_refusal(&id(text), program).to_string();
     // Nothing differs (an ordinary run, whose ids differ): no find, no allocation.
     let none = resolve(
@@ -4950,9 +4990,11 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
             Ok((vec![4], Some(id(named)), None)),
             "{pair:?}"
         );
+        // BLASTX's archive: the mapper refuses the weak find (rule 1), and several queries are
+        // refused (no numbered query).
         assert_eq!(
-            resolve(pair, vec![FoundWriter::SubjectArchive], blastp),
-            Err(words(named, "BLASTP")),
+            resolve(pair, vec![FoundWriter::SubjectArchive], blastx),
+            Err(words(named, "BLASTX")),
             "{pair:?}"
         );
     }
@@ -4964,13 +5006,11 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
             "{program:?}"
         );
     }
-    // 2. The `-subject` archive refuses a find by the Seq-align id, and writes a display find.
+    // 2. The `-subject` archive (BLASTX's, whose mapper refuses an own find and a weak find by an
+    // accession first: rule 1 above) writes a display find as the record (BLASTP's archive and
+    // the finds it writes: `the_subject_archive_keeps_...`).
     assert_eq!(
-        resolve(own, vec![FoundWriter::SubjectArchive], blastp),
-        Err(words("lcl|kco1", "BLASTP"))
-    );
-    assert_eq!(
-        resolve(display, vec![FoundWriter::SubjectArchive], blastp),
+        resolve(display, vec![FoundWriter::SubjectArchive], blastx),
         Ok((vec![4], Some(id("lcl|kcd8")), None))
     );
     // 3. A pairwise report that refuses the find (TBLASTX's), or that does not write the found
@@ -5211,4 +5251,321 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         subject_find_refusal(&named, "BLASTP").to_string()
     );
     assert!(seen.is_empty());
+}
+
+// Line RG-XT item X7-6c (DESIGN_6c 2.2): the one rule for "a find that NCBI's exact rule surely
+// takes", shared by `FoundShown`'s holders and the `-subject` archive's finds: a find by the id
+// itself always, a weak find or one by a name-only text id where one of the query's ids passes
+// `relation::weak_match_holds`.
+#[test]
+fn a_holder_is_taken_where_ncbis_exact_rule_takes_it() {
+    let held = |text: &str| believed(text);
+    // Own, not weak: taken, whatever the ids held.
+    assert!(holder_taken(
+        false,
+        &id("lcl|kco1"),
+        Some(&held("lcl|kco1"))
+    ));
+    assert!(holder_taken(false, &id("lcl|kco1"), None));
+    // A record without an id, whose generated id `lcl|Subject_1` the query `lcl|Subject_1` holds:
+    // an own find, taken.
+    assert!(holder_taken(
+        false,
+        &id("lcl|Subject_1"),
+        Some(&held("lcl|Subject_1"))
+    ));
+    // Weak, by an accession without a version: taken by the query's versioned id.
+    assert!(holder_taken(
+        true,
+        &id("gb|KCW91004|"),
+        Some(&held("gb|KCW91004.1|"))
+    ));
+    // Weak by the weak keys alone (a `pir` accession that packs): not taken. Not weak, no holder
+    // of a weak find: not taken.
+    assert!(!holder_taken(
+        true,
+        &id("pir|AB12|"),
+        Some(&held("pir||AB12"))
+    ));
+    assert!(!holder_taken(true, &id("gb|KCW91004|"), None));
+    // A name-only text id (no accession) goes through the rule although it is not weak: a holder
+    // of the same Seq-id choice and release is taken, one that is not and none are not taken.
+    let name_only = id("sp||NAMEY");
+    assert!(name_only
+        .textseq()
+        .is_some_and(|text| text.accession.is_none() && text.name.is_some()));
+    assert!(holder_taken(false, &name_only, Some(&held("sp||NAMEY"))));
+    assert!(!holder_taken(false, &name_only, None));
+    assert!(!holder_taken(false, &name_only, Some(&held("gb||NAMEY"))));
+}
+
+// Line RG-XT item X7-6c (DESIGN_6c 2.3): the predicates of the `-subject` archive follow the
+// program's own find rule (`WrittenFinds`) in every program (each program's archive writes its
+// finds since step 4b), in every set of the call's writers.
+#[test]
+fn the_subject_archive_predicates_follow_the_programs_finds() {
+    use crate::blastinput::app::Program;
+    let writers = |program, writers, finds| FoundWriters {
+        program,
+        writers,
+        search_reads: SearchReads::None,
+        finds,
+    };
+    let archive_of = |program, finds| writers(program, vec![FoundWriter::SubjectArchive], finds);
+    let archive = |finds| archive_of(Program::Blastp, finds);
+    let all_values = [
+        WrittenFinds::All,
+        WrittenFinds::GeneratedOnly,
+        WrittenFinds::WithoutRows,
+        WrittenFinds::Refused,
+    ];
+    // Every program's archive (BLASTP's for blastp, psiblast and deltablast): its own rule
+    // decides, and the archive alone shows the finds where the rule writes own finds (`All`,
+    // `WithoutRows`).
+    for program in [
+        Program::Blastp,
+        Program::Blastn,
+        Program::Tblastx,
+        Program::Blastx,
+        Program::Tblastn,
+    ] {
+        for finds in all_values {
+            let alone = archive_of(program, finds);
+            assert_eq!(
+                alone.finds_of(&FoundWriter::SubjectArchive),
+                finds,
+                "{program:?}"
+            );
+            assert_eq!(
+                alone.shows_shown(),
+                matches!(finds, WrittenFinds::All | WrittenFinds::WithoutRows),
+                "{program:?} {finds:?}"
+            );
+        }
+    }
+    // The sets: the archive alone and beside the Seq-annots show what resolve handed them (where
+    // the program's rule writes own finds); beside a table that reads the found letters, or the
+    // structured reports of a program whose rows read them, they do not; BLASTN's default table
+    // reads none.
+    let set = |program, with: Vec<FoundWriter<'static>>| {
+        let mut all = vec![FoundWriter::SubjectArchive];
+        all.extend(with);
+        writers(program, all, WrittenFinds::All).shows_shown()
+    };
+    assert!(set(Program::Blastp, vec![]));
+    assert!(set(Program::Blastp, vec![FoundWriter::Annots]));
+    assert!(!set(Program::Blastp, vec![FoundWriter::Table(None)]));
+    assert!(set(Program::Blastn, vec![FoundWriter::Table(None)]));
+    assert!(!set(Program::Blastp, vec![FoundWriter::Structured]));
+    assert!(!set(Program::Blastn, vec![FoundWriter::Structured]));
+    // The archive writes the Bioseq and reads no letter of the found query, and writes no
+    // generated-id find (`generated_effect` keeps its effect).
+    let found = subject("lcl|Query_1");
+    let alone = archive(WrittenFinds::All);
+    assert!(!alone.needs_found_letters(1) && !alone.reads_aligned_rows() && !alone.writes_found());
+    assert_eq!(
+        alone.generated_effect(&found, 1, (false, true, false), &FoundMatch::default),
+        Some(SUBJECT_ARCHIVE_EFFECT)
+    );
+}
+
+// Line RG-XT item X7-6c (PLAN_6c step 4): the `-subject` archives of BLASTX and TBLASTN write
+// only the weak find that NCBI's mapper does not take for one sequence (the kinds of the probe,
+// tests/db_search/x76: BLASTX's subjects kcp.fa, TBLASTN's kcn.fa): rule 1 refuses every other
+// kind before the archive, in its own words (the found query's id), and the weak `pir` find is
+// archived with its query's number.
+#[test]
+fn the_mappers_archive_keeps_rule_1_for_each_kind() {
+    use crate::blastinput::app::Program;
+    use crate::seqid::id_scope::subject_find_refusal;
+    for (program, own_ref) in [
+        ((Program::Blastx, "BLASTX"), "ref|NP_912002.1|"),
+        ((Program::Tblastn, "TBLASTN"), "ref|NM_912002.1|"),
+    ] {
+        let resolve = |pair| {
+            resolve_subject_finds(pair, vec![FoundWriter::SubjectArchive], program)
+                .map(|finds| (finds.finds().to_vec(), finds.archived().to_vec()))
+                .map_err(|refused| (refused.error.to_string(), refused.found.archived().to_vec()))
+        };
+        for (kind, pair) in [
+            ("own_lcl", ("lcl|kco1", "lcl|kco1")),
+            ("own_ref", (own_ref, own_ref)),
+            ("own_pdb", ("pdb|9KC3|A", "pdb|9KC3|A")),
+            ("weak_unver", ("gb|KCW91004|", "gb|KCW91004.1|")),
+            ("weak_name", ("gb|KCW91005.1|KCNAMEE", "gb||KCNAMEE")),
+            ("weak_alone", ("gb||KCNAMEF", "gb|KCW91006.1|KCNAMEF")),
+        ] {
+            assert_eq!(
+                resolve(pair),
+                Err((
+                    subject_find_refusal(&id(pair.1), program.1).to_string(),
+                    Vec::new()
+                )),
+                "{kind} {program:?}"
+            );
+        }
+        assert_eq!(
+            resolve(("pir|KCPIR7|", "pir||KCPIR7")),
+            Ok((vec![4], vec![(4, 0)])),
+            "{program:?}"
+        );
+    }
+}
+
+// Line RG-XT item X7-6c (DESIGN_6c 2.2): `SubjectFinds::resolve` rule 2 where the program's archive
+// writes finds. A find of one numbered query by the Seq-align id that NCBI's exact rule takes (own,
+// a record without an id found by its generated id `lcl|Subject_1`, weak true) is found and kept
+// for the archive (`archived`: the subject index and the query's number); several queries
+// (`Found::Several`), a weak find by the weak keys alone, a query of a later batch, a display find
+// (written, nothing archived), BLASTX's and TBLASTN's mapper (rule 1) and the PSSM forms
+// (`search_reads`, `WrittenFinds::Refused`) keep today's refusal. Every program's archive writes
+// its finds since step 4b.
+#[test]
+fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
+    use crate::blastinput::app::Program;
+    use crate::seqid::id_scope::subject_find_refusal;
+    let blastp = (Program::Blastp, "BLASTP");
+    let own = ("lcl|kco1", "lcl|kco1");
+    let display = ("gi|91008|lcl|kcd8", "lcl|kcd8");
+    let weak = ("gb|KCW91004|", "gb|KCW91004.1|");
+    let superset = ("pir|AB12|", "lcl|qa pir||AB12");
+    let several = ("gb|KCW91004|", "gb|KCW91004.1| gb|KCW91004.2|");
+    let later = ("lcl|kco1", "lcl|qa / lcl|kco1");
+    // A record without an id (`~`), whose generated id `lcl|Subject_1` is the query's id.
+    let generated = ("~lcl|Subject_1", "lcl|Subject_1");
+    let words = |text: &str, program| subject_find_refusal(&id(text), program).to_string();
+    let resolve = |pair, writers: Vec<FoundWriter<'static>>, program| {
+        resolve_subject_finds(pair, writers, program)
+            .map(|finds| (finds.finds().to_vec(), finds.archived().to_vec()))
+            .map_err(|refused| (refused.error.to_string(), refused.found.archived().to_vec()))
+    };
+    let archive = || vec![FoundWriter::SubjectArchive];
+    // BLASTX's and TBLASTN's mapper (rule 1) refuses an own find (by a generated id too) and a
+    // weak find by an accession; a display find is written and not archived.
+    for program in [(Program::Tblastn, "TBLASTN"), (Program::Blastx, "BLASTX")] {
+        for (pair, named) in [
+            (own, "lcl|kco1"),
+            (generated, "lcl|Subject_1"),
+            (weak, "gb|KCW91004.1|"),
+        ] {
+            assert_eq!(
+                resolve(pair, archive(), program),
+                Err((words(named, program.1), Vec::new())),
+                "{pair:?} {program:?}"
+            );
+        }
+        assert_eq!(
+            resolve(display, archive(), program),
+            Ok((vec![4], Vec::new())),
+            "{program:?}"
+        );
+    }
+    // BLASTP's, BLASTN's and TBLASTX's archives: their own find is archived, by a generated id
+    // too.
+    for program in [
+        blastp,
+        (Program::Blastn, "BLASTN"),
+        (Program::Tblastx, "TBLASTX"),
+    ] {
+        for pair in [own, generated] {
+            assert_eq!(
+                resolve(pair, archive(), program),
+                Ok((vec![4], vec![(4, 0)])),
+                "{pair:?} {program:?}"
+            );
+        }
+    }
+    // Own, and weak where the exact rule takes it: found and archived, with the found query's
+    // number (the query after `lcl|qa` is number 1).
+    assert_eq!(resolve(own, archive(), blastp), Ok((vec![4], vec![(4, 0)])));
+    assert_eq!(
+        resolve(("lcl|kco1", "lcl|qa lcl|kco1"), archive(), blastp),
+        Ok((vec![4], vec![(4, 1)]))
+    );
+    assert_eq!(
+        resolve(weak, archive(), blastp),
+        Ok((vec![4], vec![(4, 0)]))
+    );
+    // A record without an id found by its generated id `lcl|Subject_1` (rows
+    // `db.x76.*.gen.f11`): found and archived as an own find.
+    assert_eq!(
+        resolve(generated, archive(), blastp),
+        Ok((vec![4], vec![(4, 0)]))
+    );
+    // A display find changes nothing in the archive.
+    assert_eq!(
+        resolve(display, archive(), blastp),
+        Ok((vec![4], Vec::new()))
+    );
+    // Several queries, the weak keys alone, a later batch's query: refused as before.
+    assert_eq!(
+        resolve(several, archive(), blastp),
+        Err((words("gb|KCW91004.1|", "BLASTP"), Vec::new()))
+    );
+    assert_eq!(
+        resolve(superset, archive(), blastp),
+        Err((words("pir||AB12", "BLASTP"), Vec::new()))
+    );
+    assert_eq!(
+        resolve(later, archive(), blastp),
+        Err((words("lcl|kco1", "BLASTP"), Vec::new()))
+    );
+    // Beside a table the find is the table's too (the reports' `check` judges the pair): found,
+    // archived. Beside a pairwise report that refuses it (TBLASTX's): refused.
+    assert_eq!(
+        resolve(
+            own,
+            vec![FoundWriter::SubjectArchive, FoundWriter::Table(None)],
+            blastp
+        ),
+        Ok((vec![4], vec![(4, 0)]))
+    );
+    assert_eq!(
+        resolve(
+            own,
+            vec![FoundWriter::SubjectArchive, FoundWriter::Pairwise],
+            (Program::Tblastx, "TBLASTX")
+        ),
+        Err((words("lcl|kco1", "TBLASTX"), Vec::new()))
+    );
+    // A call without the archive keeps nothing for it (`archived` empty), where the program's
+    // archive would write the find: BLASTP's own find and BLASTX's weak `pir` find beside a table
+    // alone are found, not archived (BLASTX keeps, or reads again, the found records of
+    // `archived` for its archive: `blastx::native::archived_records`).
+    assert_eq!(
+        resolve(own, vec![FoundWriter::Table(None)], blastp),
+        Ok((vec![4], Vec::new()))
+    );
+    assert_eq!(
+        resolve(
+            ("pir|KCPIR7|", "pir||KCPIR7"),
+            vec![FoundWriter::Table(None)],
+            (Program::Blastx, "BLASTX")
+        ),
+        Ok((vec![4], Vec::new()))
+    );
+    // BLASTX's and TBLASTN's mapper (rule 1) refuses before the archive.
+    for program in [(Program::Blastx, "BLASTX"), (Program::Tblastn, "TBLASTN")] {
+        assert_eq!(
+            resolve(own, archive(), program),
+            Err((words("lcl|kco1", program.1), Vec::new())),
+            "{program:?}"
+        );
+    }
+    // The program's own find rule and a PSSM made of the found query's letters.
+    for (finds, search_reads) in [
+        (WrittenFinds::Refused, SearchReads::None),
+        (WrittenFinds::GeneratedOnly, SearchReads::None),
+        (WrittenFinds::WithoutRows, SearchReads::None),
+        (WrittenFinds::All, SearchReads::Psiblast),
+    ] {
+        let found = resolve_subject_finds_with(own, archive(), blastp, finds, search_reads)
+            .map(|finds| finds.archived().to_vec())
+            .map_err(|refused| refused.error.to_string());
+        assert_eq!(
+            found,
+            Err(words("lcl|kco1", "BLASTP")),
+            "{finds:?} {search_reads:?}"
+        );
+    }
 }

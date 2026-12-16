@@ -218,6 +218,9 @@ pub(super) struct ArchiveData<'a> {
     /// The record that the archive lists in each subject record's place (the run's
     /// `db_subject::archive_listed`).
     pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
+    /// NCBI's scope finds as them (line RG-XT item X7-6c); none in an ordinary run.
+    pub found: crate::report::archive::requests::FoundQueries<'a>,
     /// The final hits in report order and their engine counts.
     pub hits: &'a [TblastxHsp],
     pub engine: &'a [(u32, u32)],
@@ -292,8 +295,9 @@ fn for_each_batch(
     data: &ArchiveData<'_>,
     mut each: impl FnMut(Range<usize>, &BatchArchive<'_>) -> Result<()>,
 ) -> Result<()> {
-    let requests =
-        requests(Some(data.subject_records), data.lcase_masking).with_listing(data.subject_listing);
+    let requests = data.found.requests(
+        requests(Some(data.subject_records), data.lcase_masking).with_listing(data.subject_listing),
+    );
     for span in data.spans.iter().cloned() {
         if span.is_empty() {
             continue;

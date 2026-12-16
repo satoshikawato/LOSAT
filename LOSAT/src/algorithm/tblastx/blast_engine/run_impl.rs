@@ -2029,6 +2029,9 @@ pub(crate) struct TblastxReportRun<'a> {
     /// The archive's listing of the `-subject` records (`db_subject::archive_listed`), made once
     /// by the run before its search (`BatchReports::listing`).
     pub listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
+    /// NCBI's scope finds as them (`BatchReports::archived`, line RG-XT item X7-6c).
+    pub found: crate::report::archive::requests::FoundQueries<'a>,
     pub args: &'a TblastxArgs,
     /// The queries reported (those of the batches searched so far) and the subjects.
     pub queries: &'a [FastaRecord],
@@ -2385,6 +2388,7 @@ fn archive_data<'a>(
             None => run.subjects,
         },
         subject_listing: run.listing,
+        found: run.found,
         hits,
         engine: engine_counts,
         subjects,
@@ -3460,6 +3464,7 @@ fn run_in_pool(
     let reports = BatchReports {
         record_hits: std::cell::RefCell::default(),
         listing,
+        archived: std::cell::RefCell::default(),
         filtered_empty,
         args: &args,
         query_runs,
@@ -4685,7 +4690,10 @@ fn run_batch_loop(
             (query_runs.input_records, start),
             &parsed_records,
         ) {
-            Ok(finds) => finds,
+            Ok(finds) => {
+                reports.note_archived(&finds);
+                finds
+            }
             Err(refusal) => {
                 reports.write_before_failed_batch(outputs, done, &warnings)?;
                 batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
@@ -5514,6 +5522,11 @@ struct BatchReports<'a> {
     /// The archive's listing of the `-subject` records (`db_subject::archive_listed`), made once
     /// in `run_in_pool` before the search; each its own for a database.
     listing: crate::report::db_subject::ArchiveListing,
+    /// The finds whose found query's Bioseq the archive writes in the record's place
+    /// (`SubjectFinds::archived`, line RG-XT item X7-6c), those of the batch resolved last
+    /// (`note_archived`): the queries are of the run's first batch, which every batch's archive
+    /// lists; empty in an ordinary run.
+    archived: std::cell::RefCell<Vec<(u32, usize)>>,
     /// How the loop writes the batches' reports (`report_stream::Writes`, set before the loop).
     writes: std::cell::Cell<report_stream::Writes>,
     /// The texts of the subjects that each query's report reads one by one (its batch's prefetch
@@ -5539,6 +5552,14 @@ struct BatchReports<'a> {
 }
 
 impl BatchReports<'_> {
+    /// Notes the finds of the batch just resolved whose found query's Bioseq the archive writes
+    /// (`SubjectFinds::archived`, `archived`).
+    fn note_archived(&self, finds: &crate::blastinput::query_batch::SubjectFinds) {
+        let mut archived = self.archived.borrow_mut();
+        archived.clear();
+        archived.extend_from_slice(finds.archived());
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-640
     /// NCBI's view of the run's searched queries after the add of the batch of the searched queries
     /// `batch` to the scopes, where a batch added holds a query whose set-up NCBI reads past its
@@ -5622,6 +5643,8 @@ impl BatchReports<'_> {
         // The query Bioseqs that the scope finds for reported sequences (`-db`) or records
         // (`-subject`, line RG-XT item X7-6).
         let seen = self.seen.borrow();
+        // The finds that the archive writes (`note_archived`).
+        let archived = self.archived.borrow();
         // `-db`: the reported sequences by rank (their records hold the stored titles, their
         // letters are read from the stored codes).
         let reported_subjects;
@@ -5808,6 +5831,13 @@ impl BatchReports<'_> {
             &TblastxReportRun {
                 record_hits: &self.record_hits,
                 listing: &self.listing,
+                found: crate::report::archive::requests::FoundQueries {
+                    archived: &archived,
+                    records: crate::report::archive::requests::FoundRecords::From(
+                        self.query_runs.input_records,
+                        0,
+                    ),
+                },
                 args: self.args,
                 queries,
                 subjects,

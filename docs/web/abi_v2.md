@@ -332,25 +332,26 @@ the WASI imports.
   Known over-refusal: a `-subject` record that NCBI's scope finds as a query under `-parse_deflines` and
   that is not the same record (changelog, `refusals.md`) is checked once for all the formats of one search (one
   `run_local` call), not for each format and not once for the whole Web run or library call. Where one format of a
-  search cannot write it (for instance `-outfmt` 0 to 4 of `tblastx`, `blastx` and `tblastn`, or `-outfmt 11` with an
-  own or weak find) and another could (such as `-outfmt 6`), that search refuses it in all its formats, where the CLI
-  writes each format that can. A Web run (which asks for streams 0, 6 and 7 with the default fields beside stream 4
-  where the argv's own `-outfmt` adds one, above) or a library call with a list of formats splits into several searches
-  where the formats' hit list sizes differ (`-num_descriptions` and `-num_alignments` can give `-outfmt` 0 to 4 another
-  size than the tables, below), and `psiblast` also searches its `-outfmt` 5, 13 to 16 and 18 apart (and on the Web the
-  argv's own `-outfmt 11` as well, below); without `-num_descriptions` and `-num_alignments`, `blastp` and `blastn`
-  make one search of all their formats. For an own or weak find, a search also refuses the record where it mixes the
-  pairwise report or the query-anchored formats (`-outfmt` 0 to 4) with BLAST XML, XML2 or JSON (5, 13 to 16), SAM
-  (17), the archive (11), or a table whose fields read the found query's letters (the default fields of BLASTP and
-  psiblast do, those of BLASTN do not; `sseq` does), and `-outfmt 11` with such a find is refused in every case; other
-  library calls, such as BLASTP with `-outfmt` 6 and 7, 5 and 6, or 0 and 18, write it. A refused search fails the
-  whole library call; on the Web it fails the run where that search writes the argv's own `-outfmt` (`-outfmt 0`,
-  stream 0, where the argv gives none), and otherwise fails only that search's streams (discarded with stream 9, error
-  on stream 3, below) while the run completes. So on the Web without `-num_descriptions` and `-num_alignments`, for
-  such an own or weak find that has a hit, every `blastp` run is refused, a `psiblast` run fails at least streams 0, 6
-  and 7, and a `blastn` run writes the record unless stream 4 is BLAST XML, XML2 or JSON, SAM, the archive or a table
-  whose fields read the found query's letters. Earlier versions refused such records too. A check for each format is a
-  follow-up.
+  search cannot write it (for instance `-outfmt` 0 to 4 of `tblastx`, `blastx` and `tblastn`) and another could (such as
+  `-outfmt 6` or `-outfmt 11`), that search refuses it in all its formats, where the CLI writes each format that can. A
+  Web run (which asks for streams 0, 6 and 7 with the default fields beside stream 4 where the argv's own `-outfmt` adds
+  one, above) or a library call with a list of formats splits into several searches where the formats' hit list sizes
+  differ (`-num_descriptions` and `-num_alignments` can give `-outfmt` 0 to 4 another size than the tables, below), and
+  `psiblast` also searches its `-outfmt` 5, 13 to 16 and 18 apart (and on the Web the argv's own `-outfmt 11` as well,
+  below); without `-num_descriptions` and `-num_alignments`, `blastp` and `blastn` make one search of all their formats.
+  For an own or weak find that has a hit, a search also refuses the record where it mixes the pairwise report, the
+  query-anchored formats (`-outfmt` 0 to 4) or the archive (`-outfmt 11`) with BLAST XML, XML2 or JSON (5, 13 to 16),
+  SAM (17), or a table whose fields read the found query's letters (the default fields of BLASTP and psiblast do, those
+  of BLASTN do not; `sseq` does); other library calls, such as BLASTP with `-outfmt` 6 and 7, 5 and 6, 0 and 18, or 0
+  and 11, write it, and a search asking for `-outfmt 11` writes it where every other format of the search shows it
+  (`-outfmt` 0 to 4 in `blastp`, `psiblast`, `deltablast` and `blastn`, `-outfmt` 8, 9 and 12, the organism report, or a
+  table whose fields read none of the found query's letters). A refused search fails the whole library call; on the Web
+  it fails the run where that search writes the argv's own `-outfmt` (`-outfmt 0`, stream 0, where the argv gives none),
+  and otherwise fails only that search's streams (discarded with stream 9, error on stream 3, below) while the run
+  completes. So on the Web without `-num_descriptions` and `-num_alignments`, for such an own or weak find that has a
+  hit, every `blastp` run is refused, a `psiblast` run fails at least streams 0, 6 and 7, and a `blastn` run writes the
+  record unless stream 4 is BLAST XML, XML2 or JSON, SAM or a table whose fields read the found query's letters. Earlier
+  versions refused such records too. A check for each format is a follow-up.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
   (`blast_args.cpp:2894-2973`): format 0 keeps the larger of `-num_descriptions` (500) and `-num_alignments` (250) where

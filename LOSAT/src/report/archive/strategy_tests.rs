@@ -56,6 +56,7 @@ fn request<'a>(queries: &'a [BioseqInput<'a>], lcase_masks: &'a [MaskEntry]) -> 
         queries: crate::report::archive::writer::RequestQueries::Bioseqs(queries),
         subjects: &[],
         listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+        found_subjects: &[],
         required: None,
         lcase_masks,
     }
@@ -483,6 +484,7 @@ fn a_pssm_query_is_the_pssm_as_read() {
             queries: crate::report::archive::writer::RequestQueries::Pssm(&pssm),
             subjects: &[],
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+            found_subjects: &[],
             required: None,
             lcase_masks: &[],
         };
@@ -572,6 +574,7 @@ fn the_posts_of_a_request_that_ncbis_stream_threw_in_go_before_the_runs_error() 
             queries: crate::report::archive::writer::RequestQueries::Pssm(&pssm),
             subjects: &[],
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+            found_subjects: &[],
             required: None,
             lcase_masks: &[],
         };

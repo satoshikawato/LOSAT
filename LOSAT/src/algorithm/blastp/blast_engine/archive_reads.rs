@@ -22,9 +22,12 @@
 //! - (d) no load posts a text, so no post depends on which loads came before
 //!   (`BlastpDatabase::loads_may_post`, and a UTF8String header at the lookup).
 //!
-//! The archive's own run loads only members of R (the subjects read so far), so where none of
-//! them holds a key of S and the lookup gives S, its read of S gives S; (c) says the shared run's
-//! read gave S as well, so the PSSMs and their messages are the same.
+//! Besides the batches' prefetches, which a run of the archive alone makes only where the
+//! shared run's first format makes the same (psiblast's at `PRE_FETCH_SEQS_LIMIT` `INT_MAX`, which
+//! prefetches every batch for every format: `PrefetchFormat::reads_at`), the archive's own run
+//! loads only members of R (the subjects read so far), so where none of them holds a key of S and
+//! the lookup gives S, its read of S gives S; (c) says the shared run's read gave S as well, so the
+//! PSSMs and their messages are the same.
 //!
 //! No NCBI counterpart: NCBI's psiblast writes one format per run.
 

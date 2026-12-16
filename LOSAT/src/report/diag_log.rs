@@ -49,9 +49,10 @@ enum Post {
     /// The posts of a query that the call's first format makes itself and a run of the BLAST
     /// archive alone does not (`Posts::first_format`): the query's result warnings, which the
     /// archive's format does not write, and the texts of the first format's reads of the
-    /// subjects (its batch prefetch, its fetches one by one), which the archive alone does not
-    /// make. They show on the diagnostics as any post; the archive's handle does not hold them
-    /// for an archive written after the first format (`ArchiveHandle::unheld`).
+    /// subjects (its fetches one by one, and its batch prefetch where the archive alone does not
+    /// prefetch: `query_warnings::query_posts`), which the archive alone does not make. They show
+    /// on the diagnostics as any post; the archive's handle does not hold them for an archive
+    /// written after the first format (`ArchiveHandle::unheld`).
     FirstFormat(Posts),
     /// The place of a file that NCBI saves among the posts (`Posts::save`).
     Save(SaveMark),
@@ -194,7 +195,7 @@ impl Posts {
     /// Adds `posts`, posts of the query that the call's first format makes itself and a run of
     /// the BLAST archive alone does not (`Post::FirstFormat`): the query's result warnings, which
     /// the first format writes when the query's report starts, and the texts of its reads of the
-    /// subjects. In a call of several formats, the archive written after the first format saves
+    /// subjects that the archive alone does not make (`query_warnings::query_posts`). In a call of several formats, the archive written after the first format saves
     /// the query's other posts that the first format writes (`ArchiveHandle::at_query`), not
     /// these.
     pub fn first_format(&mut self, posts: &Posts) {

@@ -146,7 +146,7 @@ const TAXIDS: Rounds = Rounds {
 /// taxids, the taxonomy database present or absent, a seqid list); the inputs that run the archive
 /// again though it may not differ (another holder of an id, a load that posts); and PHI-BLAST,
 /// which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 16] = [
+const ROUNDS: [Rounds; 23] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -161,6 +161,19 @@ const ROUNDS: [Rounds; 16] = [
         options: &["-num_iterations", "3", "-max_target_seqs", "1"],
         ..WEAK
     },
+    // Two archives after the format that cuts: each stops at the boundary and runs alone.
+    Rounds {
+        name: "two_archives",
+        formats: &["6", "11", "11"],
+        ..WEAK
+    },
+    // The messages that outfmt 7's end posts after the archive stopped at a boundary: not the
+    // archive's, which runs alone from there.
+    Rounds {
+        name: "diverged_epilog_posts",
+        formats: &["7 std sscinames", "11"],
+        ..WEAK
+    },
     Rounds {
         name: "subject3",
         subject: Some("tests/fasta/PajaWSV.faa"),
@@ -173,6 +186,16 @@ const ROUNDS: [Rounds; 16] = [
     },
     // The archive's own run ends at the first query's round 2: what the shared search posts after
     // that (the warnings of the later queries' rounds) is not among its messages.
+    // Two archives that fail alone: the formats before them are whole.
+    Rounds {
+        name: "subject3_two_archives",
+        subject: Some("tests/fasta/PajaWSV.faa"),
+        query: &["tests/fasta/psiblast/tk.faa"],
+        options: &["-num_iterations", "3"],
+        end: End::ArchiveFails,
+        formats: &["6", "11", "11"],
+        ..SHARED
+    },
     Rounds {
         name: "subject3_later_posts",
         subject: Some("tests/fasta/PajaWSV.faa"),
@@ -225,6 +248,13 @@ const ROUNDS: [Rounds; 16] = [
         formats: &["7 std sscinames", "11"],
         ..TAXIDS
     },
+    // One round: the archive joins the search of outfmt 7 too.
+    Rounds {
+        name: "one_round_epilog_posts",
+        options: &["-num_iterations", "1"],
+        formats: &["7 std sscinames", "11"],
+        ..TAXIDS
+    },
     Rounds {
         name: "subject3_epilog_posts",
         subject: Some("tests/fasta/PajaWSV.faa"),
@@ -269,6 +299,35 @@ const ROUNDS: [Rounds; 16] = [
         reach: (true, true),
         ..SHARED
     },
+    // The texts of the prefetch's loads where a run of the archive alone prefetches too
+    // (`PRE_FETCH_SEQS_LIMIT` `INT_MAX`): its first round's messages hold them. At rounds, at one
+    // round, and after the organism report, whose search the archive shares at any setting (so
+    // its archive is compared with that of a call of outfmt 11 alone).
+    Rounds {
+        name: "prefetch_posts",
+        database: Some("tests/db_search/ids/prd_ax"),
+        query: &["tests/db_search/ids/prd_q.faa"],
+        envs: &["taxdb_offset_error_pfmax", "taxdb_count_larger_pfmax"],
+        reach: (true, true),
+        ..SHARED
+    },
+    Rounds {
+        name: "prefetch_posts_one_round",
+        database: Some("tests/db_search/ids/prd_ax"),
+        query: &["tests/db_search/ids/prd_q.faa"],
+        options: &["-num_iterations", "1"],
+        envs: &["taxdb_offset_error_pfmax"],
+        ..SHARED
+    },
+    Rounds {
+        name: "prefetch_posts_organisms",
+        database: Some("tests/db_search/ids/prd_ax"),
+        query: &["tests/db_search/ids/prd_q.faa"],
+        formats: &["18", "11"],
+        envs: &["taxdb_offset_error_pfmax"],
+        reach: (false, false),
+        ..SHARED
+    },
     // PHI-BLAST: the rule refuses, so the archive has its own search.
     Rounds {
         name: "phi",
@@ -283,7 +342,7 @@ const ROUNDS: [Rounds; 16] = [
 /// `WEAK` set (`db.id.wkb.ps.r.i2.m1.pf0.6` and `.pf1000.6`; with it unset LOSAT refuses that
 /// input, as it cannot order NCBI's loads): one-by-one reads, and the prefetch of every report; and
 /// the environments of the taxonomy database's cases.
-const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 5] = [
+const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 7] = [
     ("pf0", &[("PRE_FETCH_SEQS_LIMIT", "0")]),
     ("pf1000", &[("PRE_FETCH_SEQS_LIMIT", "1000")]),
     ("plain", &[]),
@@ -293,6 +352,20 @@ const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 5] = [
         &[
             ("PRE_FETCH_SEQS_LIMIT", "0"),
             ("BLASTDB", "tests/seqdb/taxdb/offset_last_past_end"),
+        ],
+    ),
+    (
+        "taxdb_offset_error_pfmax",
+        &[
+            ("PRE_FETCH_SEQS_LIMIT", "2147483647"),
+            ("BLASTDB", "tests/seqdb/taxdb/offset_last_past_end"),
+        ],
+    ),
+    (
+        "taxdb_count_larger_pfmax",
+        &[
+            ("PRE_FETCH_SEQS_LIMIT", "2147483647"),
+            ("BLASTDB", "tests/seqdb/taxdb/count_larger"),
         ],
     ),
 ];
@@ -476,8 +549,8 @@ fn child_outcomes() {
 
 /// One call of `ROUNDS`: the reports (`<name>-report<i>`; of a call that fails, what the writers
 /// hold), the diagnostics, the error text (`<name>-error`, empty without one), of a call that
-/// succeeds the rest of the outcome (`<name>-rest`), and of a call that fails the archive of a call
-/// of outfmt 11 alone (`<name>-alone`).
+/// succeeds the rest of the outcome (`<name>-rest`), and the archive of a call of outfmt 11 alone
+/// (`<name>-alone`).
 fn rounds_call(dir: &Path, case: &Rounds) {
     let write = |name: &str, bytes: &[u8]| {
         std::fs::write(dir.join(format!("{}-{name}", case.name)), bytes).expect(name)
@@ -531,11 +604,11 @@ fn rounds_call(dir: &Path, case: &Rounds) {
     }
     write("diagnostics", &diagnostics);
     let collected = run_collect(&search, inputs, case.formats);
+    // The archive of a call of outfmt 11 alone.
+    let (archive, _, _) = reports_of(&["11"]);
+    write("alone", &archive[0]);
     if case.end != End::Whole {
-        // The archive of a call of outfmt 11 alone. `run_collect` gives a call that fails as its
-        // error, without the reports.
-        let (archive, _, _) = reports_of(&["11"]);
-        write("alone", &archive[0]);
+        // `run_collect` gives a call that fails as its error, without the reports.
         let Err(error) = collected else {
             panic!("{}: run_collect fails where run does", case.name)
         };
@@ -781,12 +854,19 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                     "{context}: -outfmt {outfmt}"
                 );
             }
-            if case.end == End::ArchiveFails {
-                assert!(
-                    own.file(&format!("{}-alone", case.name))
-                        == own.file(&format!("{}-report{}", case.name, case.formats.len() - 1)),
-                    "{context}: the archive and that of a call of it alone"
-                );
+            // The archive of a call that ends whole or with the archive's error is that of a call
+            // of outfmt 11 alone, also where `=0` shares the search (`prefetch_posts_organisms`).
+            // (Only the first: a second archive of one search lacks the rounds' messages, at
+            // either setting.)
+            let first_archive = case.formats.iter().position(|f| *f == "11");
+            for index in first_archive.filter(|_| !matches!(case.end, End::SearchFails(_))) {
+                for (child, setting) in [(&joined, "joined"), (&own, "own")] {
+                    assert!(
+                        child.file(&format!("{}-alone", case.name))
+                            == child.file(&format!("{}-report{index}", case.name)),
+                        "{context}: {setting}: the archive {index} and that of a call of it alone"
+                    );
+                }
             }
             for part in ["diagnostics", "error"] {
                 let name = format!("{}-{part}", case.name);

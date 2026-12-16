@@ -1817,14 +1817,19 @@ fn before_report(
 /// they are not the first format's own, and are held for the archive like the reader's
 /// (`ArchiveHandle::at_query`). (The posts of a prefetch's loads that they carry,
 /// `TitleReads::Prefetched`, are of a call of one format only.)
-/// The prefetch's posts and, of every query, the bytes of its lines after `reader(query)` (its
-/// result warnings, the texts of the first format's reads one by one) are the first format's own
-/// (`Posts::first_format`): a run of the BLAST archive alone makes none of them.
+/// Of every query, the bytes of its lines after `reader(query)` (its result warnings, the texts
+/// of the first format's reads one by one) are the first format's own (`Posts::first_format`): a
+/// run of the BLAST archive alone makes none of them. So are the prefetch's posts, but where a run
+/// of the archive alone prefetches too (`archive_prefetches`: psiblast's at `INT_MAX`,
+/// `PrefetchFormat::reads_at`), which makes them at the same place: then they are held for the
+/// archive like the reader's (`ArchiveHandle::at_query`).
+#[allow(clippy::too_many_arguments)]
 pub fn query_posts(
     lines: Vec<Vec<u8>>,
     requests: Vec<(usize, Posts)>,
     titles: Vec<(usize, Posts)>,
     prefetches: Vec<(usize, Posts)>,
+    archive_prefetches: bool,
     reader: impl Fn(usize) -> usize,
     header_read: Option<(usize, Posts)>,
     search_start: Option<(usize, Posts)>,
@@ -1838,6 +1843,9 @@ pub fn query_posts(
         .chain(header_read)
         .chain(titles)
         .chain(prefetches.into_iter().map(|(first, prefetch)| {
+            if archive_prefetches {
+                return (first, prefetch);
+            }
             let mut posts = Posts::new();
             posts.first_format(&prefetch);
             (first, posts)

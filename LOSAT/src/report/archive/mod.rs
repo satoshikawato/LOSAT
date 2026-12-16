@@ -714,8 +714,9 @@ impl ArchiveHandle {
     }
 
     /// Runs `write`, which writes posts that exist because the search's first format reads the
-    /// subjects, or that its format alone writes (`diag_log::Posts::first_format`: its batch
-    /// prefetch, its fetches one by one, the query's result warnings), with the hold of `at_query`
+    /// subjects, or that its format alone writes (`diag_log::Posts::first_format`: its fetches
+    /// one by one, its batch prefetch where a run of the archive alone does not prefetch,
+    /// `query_warnings::query_posts`, the query's result warnings), with the hold of `at_query`
     /// suspended: a run of the archive alone makes none of them, so they are not held for the
     /// archive; they are saved only where the handle is not muted (the archive is the first
     /// format), as any post.

@@ -55,8 +55,8 @@ fn groups_follow_the_hit_list_sizes() {
 // The archive that shares the search of a psiblast call with rounds fails alone
 // (`FormatRefusal::FailsAlone`: the engine stops it where its own run may differ, and the call
 // goes on with the other formats), and the archive of one round keeps failing the call
-// (`FailsCall`; a FailsCall archive at a stop would fail the call). `joined_archive` decides it
-// from the group alone, on either state of the switch.
+// (`FailsCall`; a FailsCall archive at a stop would fail the call). `joined_archives` decides it
+// from the group alone, on either state of the switch, for every archive of the group alike.
 #[test]
 fn the_joined_archive_of_a_search_with_rounds_fails_alone() {
     let inputs = Inputs::new(&[], &[]);
@@ -67,41 +67,48 @@ fn the_joined_archive_of_a_search_with_rounds_fails_alone() {
             .unwrap()
     };
     let joins = crate::utils::xswitch::on("LOSAT_X_PSIARCH");
-    let archive_of = |command: &Commands, formats: &[&str]| {
+    let archive_of = |command: &Commands, formats: &[&str]| -> Vec<usize> {
         let numbers: Vec<i32> = formats.iter().map(|f| f.parse().unwrap()).collect();
         let groups = search_groups(command, &numbers);
         groups
             .iter()
-            .find_map(|group| joined_archive(command, formats, group))
+            .flat_map(|group| joined_archives(command, formats, group))
+            .collect()
     };
+    let none: Vec<usize> = Vec::new();
     let rounds = command(Program::Psiblast, &["-num_iterations", "3"]);
-    let expected = |position| joins.then_some(position);
-    assert_eq!(archive_of(&rounds, &["6", "11"]), expected(1));
-    assert_eq!(archive_of(&rounds, &["0", "6", "7", "11"]), expected(3));
-    assert_eq!(archive_of(&rounds, &["7", "11", "0"]), expected(1));
+    let expected = |positions: &[usize]| match joins {
+        true => positions.to_vec(),
+        false => Vec::new(),
+    };
+    assert_eq!(archive_of(&rounds, &["6", "11"]), expected(&[1]));
+    assert_eq!(archive_of(&rounds, &["0", "6", "7", "11"]), expected(&[3]));
+    assert_eq!(archive_of(&rounds, &["7", "11", "0"]), expected(&[1]));
+    // A repeated archive joins as the first: every archive of the group is treated alike.
+    assert_eq!(archive_of(&rounds, &["6", "11", "11"]), expected(&[1, 2]));
     // The archive first, or with the organism report (a format that cuts before the PSSM), has its
     // own search.
-    assert_eq!(archive_of(&rounds, &["11", "6"]), None);
-    assert_eq!(archive_of(&rounds, &["11"]), None);
-    assert_eq!(archive_of(&rounds, &["6", "11", "18"]), None);
+    assert_eq!(archive_of(&rounds, &["11", "6"]), none);
+    assert_eq!(archive_of(&rounds, &["11"]), none);
+    assert_eq!(archive_of(&rounds, &["6", "11", "18"]), none);
     // Until convergence is rounds too.
     let until = command(Program::Psiblast, &["-num_iterations", "0"]);
-    assert_eq!(archive_of(&until, &["6", "11"]), expected(1));
+    assert_eq!(archive_of(&until, &["6", "11"]), expected(&[1]));
     // One round: the archive joins (FailsCall) and is not a joined archive of rounds.
     for options in [&[][..], &["-num_iterations", "1"][..]] {
         let one = command(Program::Psiblast, options);
-        assert_eq!(archive_of(&one, &["6", "11"]), None, "{options:?}");
+        assert_eq!(archive_of(&one, &["6", "11"]), none, "{options:?}");
     }
     // A PSSM file is written: the rule refuses, the archive has its own search.
     let pssm_file = command(
         Program::Psiblast,
         &["-num_iterations", "3", "-out_pssm", "p.asn"],
     );
-    assert_eq!(archive_of(&pssm_file, &["6", "11"]), None);
+    assert_eq!(archive_of(&pssm_file, &["6", "11"]), none);
     // Not psiblast.
     assert_eq!(
         archive_of(&command(Program::Blastp, &[]), &["6", "11"]),
-        None
+        none
     );
 }
 

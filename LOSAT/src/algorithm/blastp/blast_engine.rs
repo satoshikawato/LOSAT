@@ -14225,6 +14225,7 @@ fn report_call(
         // NCBI's posts of the titles that the batches' Seq-aligns read: the archive's too.
         prefetched.title_posts,
         prefetched.posts,
+        prefetched.archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
         reads.header_read(args.formatter_app().ncbi_name()),
         // The search's first request of the database's OIDs, in the call's first searched batch

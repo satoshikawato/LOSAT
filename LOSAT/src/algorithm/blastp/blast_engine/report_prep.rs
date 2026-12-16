@@ -751,8 +751,17 @@ pub(super) struct ReportedPrefetch {
     /// the BLAST archive's too, not the first format's own (`query_warnings::query_posts`).
     pub(super) title_posts: Vec<(usize, crate::report::diag_log::Posts)>,
     /// The posts of each batch's prefetch, by the batch's first query, which go after the
-    /// reader's messages of the batch (`query_warnings::query_posts`): the first format's own.
+    /// reader's messages of the batch (`query_warnings::query_posts`): the first format's own,
+    /// but where a run of the BLAST archive alone prefetches too (`archive_prefetches`).
     pub(super) posts: Vec<(usize, crate::report::diag_log::Posts)>,
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-277
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
+    /// Whether a run of the BLAST archive alone prefetches the batches too, and so makes the posts
+    /// of `posts` (`query_warnings::query_posts`): psiblast calls the prefetch before it writes
+    /// the archive, and at `PRE_FETCH_SEQS_LIMIT` `INT_MAX` it runs for the archive as for any
+    /// format (`PrefetchFormat::reads_at` of the archive at the call's limit, read once for the
+    /// run, `BatchPrefetch::limit`); deltablast's are written as made (`posts_as_made`).
+    pub(super) archive_prefetches: bool,
     /// rpsblast: the posts of each batch's search start, by the batch's first query, which go
     /// after the batch's request (`common::database::rps_batch_posts`); empty for the others.
     pub(super) search_posts: Vec<(usize, crate::report::diag_log::Posts)>,
@@ -1870,6 +1879,11 @@ pub(super) fn prefetch_reported_subjects(
         subject_reads,
         title_posts,
         posts: prefetch_posts,
+        archive_prefetches: crate::algorithm::common::database::PrefetchFormat::of(
+            crate::blastinput::app::output_format::ARCHIVE_FORMAT,
+            args.archive_after_prefetch(),
+        )
+        .reads_at(batch_prefetch.limit()),
         search_posts: search_posts
             .into_iter()
             .filter(|(_, posts)| !posts.is_empty())

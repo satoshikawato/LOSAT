@@ -3015,8 +3015,10 @@ impl PrefetchFormat {
     /// Whether a batch's prefetch reads its Seq-aligns (their subject ids and ranges,
     /// `s_ExtractSeqidsAndRanges`) where the limit `limit` allows its count: the application
     /// calls it for the format, which `s_IsPrefetchFormat` takes or which the limit `INT_MAX`
-    /// takes whatever it is.
-    fn reads_at(self, limit: Option<i32>) -> bool {
+    /// takes whatever it is. Of the archive (`ARCHIVE_FORMAT`), whether a run of the archive alone
+    /// prefetches (psiblast's at `INT_MAX`), so that the posts of a batch's prefetch are its too
+    /// (`query_warnings::query_posts`).
+    pub(crate) fn reads_at(self, limit: Option<i32>) -> bool {
         use crate::blastinput::app::output_format::{
             ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,
         };

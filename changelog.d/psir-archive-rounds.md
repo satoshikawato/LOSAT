@@ -6,3 +6,7 @@
   round 2 with its own error, as NCBI BLAST+ does, and the other formats are written whole. The output bytes do not
   change (`LOSAT_X_PSIARCH=0` turns it off). A search that writes a PSSM file, `-phi_pattern` and `-subject` with
   `-in_pssm` or `-in_msa` keep the archive's own search. The command line writes one format per run and is unchanged.
+- Fixed: with `PRE_FETCH_SEQS_LIMIT=2147483647`, the BLAST archive that a library call of `psiblast` writes after
+  another format of the same search (at one round too, and after `-outfmt 18`) now holds the messages of the
+  sequence reads in its first round, as the archive written alone does. A call that asks for the archive twice
+  beside a table writes the table whole.

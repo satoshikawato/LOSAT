@@ -335,10 +335,11 @@ the WASI imports.
   in every format, as on the CLI, these cases fail the run whatever the argv's `-outfmt`: in `blastx` and
   `tblastn`, a subject that NCBI BLAST+ maps as one sequence with the query; and a subject found as a query that is
   not in the run's first query batch.
-  With `-db`, two more cases refuse a stream that its CLI run alone writes: in `blastp`, `blastn` and `tblastx`,
-  where the argv's `-outfmt` is 5, a stream 0, 6 or 7 of the same search (below) fails alone where a reported
+  With `-db`, two more cases refuse a stream that its CLI run alone writes: where the argv's `-outfmt` is 5 in
+  `blastp`, `blastn` or `tblastx`, a stream 0, 6 or 7 of the same search (below) fails alone where a reported
   sequence has the id of a query of an earlier query batch and that stream would show the query apart from the
-  sequence; and the run fails where a reported sequence has an id that another sequence of the database also
+  sequence (in `blastx` and `tblastn` too, stream 0, where that id is the one of the sequence's description
+  line); and the run fails where a reported sequence has an id that another sequence of the database also
   holds and NCBI's lookup gives that other sequence first.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
@@ -358,8 +359,10 @@ the WASI imports.
   one search for each distinct hit list size of the formats 0, 6 and 7 (the engine's `run_local` writes the formats of
   one hit list size from one search, and refuses formats whose search options differ otherwise): the tabular
   formats first, then format 0 if its size differs; `psiblast` also searches its formats 5, 13 to 16, 11 and 18 apart
-  from the others (on the Web the run's own `-outfmt 11` is always a search of its own). Without `-num_descriptions`
-  and `-num_alignments`, and outside those `psiblast` formats, this is the one search of today. Each stream is the
+  from the others (on the Web the run's own `-outfmt 11` is always a search of its own). A search whose streams
+  have all failed alone (above) ends there, as the CLI run of each of them ends at its refusal: in `psiblast` and
+  `deltablast` it makes no later round and searches no later query. Without `-num_descriptions` and
+  `-num_alignments`, and outside those `psiblast` formats, this is the one search of today. Each stream is the
   CLI's output for that format alone with the same options (but for the refusals above), because the
   hit list size takes part in the search (a smaller list is not a prefix of a larger one: the preliminary list evicts
   subjects before their alignments are extended). With two searches the run costs about twice the time of one. Its

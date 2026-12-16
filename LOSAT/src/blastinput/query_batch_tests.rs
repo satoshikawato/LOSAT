@@ -2412,7 +2412,18 @@ fn a_runs_scope_with_batch_starts_knows_the_batch_of_a_find() {
             weak: true
         })
     );
-    assert!(run.earlier_batch(3, 1));
+    // That record is of a batch before query 3's (`batch_of_find`): a format whose scope holds one
+    // batch does not find it.
+    assert_eq!(
+        run.batch_of_find(
+            3,
+            Found::Query {
+                item: 1,
+                weak: true
+            }
+        ),
+        Earlier
+    );
     // The first record skipped (`-query_loc`): b is query 0, c query 1; the records keep their
     // numbers in the scope.
     let skipping = scopes_of(QueryScopeSpan::Run, true, true);

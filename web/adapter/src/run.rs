@@ -1285,16 +1285,10 @@ fn blastn_group_check(
 ) -> Result<(), String> {
     use losat::web_adapter::{check_losat_limits, check_scoring_options};
     let outfmts: Vec<i32> = group.iter().map(|output| output.number as i32).collect();
-    // `process_options` sets the counts that the checks read.
-    let counts = losat::web_adapter::run_report_counts(
-        "blastn",
-        &outfmts,
-        args.max_target_seqs,
-        args.num_descriptions,
-        args.num_alignments,
-    )
-    .map_err(|error| format!("{error:#}"))?;
-    args.report_counts = counts;
+    // `process_options` sets the counts that the checks read, by the run's own derivation: from an
+    // imported strategy's `HitlistSize` where the argv has one (WUX-3 W1 review round 2, Low-B).
+    args.report_counts = losat::web_adapter::blastn_report_counts(args, &outfmts)
+        .map_err(|error| format!("{error:#}"))?;
     check_scoring_options(args)
         .and_then(|()| check_losat_limits(args))
         .map_err(|error| format!("{error:#}"))

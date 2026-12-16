@@ -861,6 +861,18 @@ pub use crate::algorithm::blastn::coordination::{
 pub use crate::algorithm::blastn::scoring::{check_losat_limits, check_scoring_options};
 pub use crate::algorithm::blastn::BlastnArgs;
 
+/// The counts of BLASTN's report (the hit list size and the pairwise format's numbers) of a run
+/// that writes the output formats `outfmts`, as the run derives them before its checks of the
+/// options (`process_options`: `blastn::scoring::report_counts_of`, from an imported search
+/// strategy's `HitlistSize` where `args` has one), used by `web/adapter`'s `validate` for those
+/// checks (`check_scoring_options`).
+pub fn blastn_report_counts(
+    args: &BlastnArgs,
+    outfmts: &[i32],
+) -> anyhow::Result<crate::blastinput::report_counts::ReportCounts> {
+    crate::algorithm::blastn::scoring::report_counts_of(args, outfmts).map(|(counts, _)| counts)
+}
+
 /// Gives BLASTN's `-filtering_db` its repeat search with the run's `settings` (the lookup of the
 /// database as of `-db`: the run's working directory and registry), as the command line does
 /// before a search; nothing without the option (`BlastnArgs::resolve_repeat_filter`).
@@ -962,7 +974,7 @@ pub use crate::blastinput::app::{
 
 // The hit list sizes of the formats (`blastinput/report_counts.rs`), the scoring matrices that
 // `describe` lists, and the `-query_loc`/`-subject_loc` ranges (`blastinput/seq_range.rs`).
-pub use crate::blastinput::report_counts::{report_counts, run_report_counts};
+pub use crate::blastinput::report_counts::report_counts;
 pub use crate::blastinput::seq_range::{
     parse_optional_range, record_interval, RangeRole, RecordInterval,
 };

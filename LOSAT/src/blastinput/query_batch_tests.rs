@@ -2319,9 +2319,9 @@ fn a_call_has_both_spans_where_outfmt_5_is_beside_another_format() {
 fn a_runs_scope_with_batch_starts_knows_an_earlier_batchs_record() {
     use super::{QueryScopeSpan, QueryScopes};
     use crate::seqid::relation::Found;
-    // Records a, b | c | d, e; the searched queries 0 to 4.
+    // Records a, b | c | d, e (b of the id `pir||KCPIR7`); the searched queries 0 to 4.
     let batches: [&[u8]; 3] = [
-        b">a x\nAC\n>b x\nAC\n",
+        b">a x\nAC\n>pir||KCPIR7 x\nAC\n",
         b">c x\nAC\n",
         b">d x\nAC\n>e x\nAC\n",
     ];
@@ -2354,7 +2354,8 @@ fn a_runs_scope_with_batch_starts_knows_an_earlier_batchs_record() {
     ] {
         assert_eq!(run.earlier_batch(query, item), earlier, "{query} {item}");
     }
-    // The run's scope finds an earlier batch's record by its own id and weakly.
+    // The run's scope finds an earlier batch's record by its own id and weakly (a reported
+    // `pir|KCPIR7|` finds b, `weak_pir_keys`).
     assert_eq!(
         run.of_query(3).found(&local_keys("a")),
         Some(Found::Query {
@@ -2362,6 +2363,14 @@ fn a_runs_scope_with_batch_starts_knows_an_earlier_batchs_record() {
             weak: false
         })
     );
+    assert_eq!(
+        run.of_query(3).found(&weak_pir_keys()),
+        Some(Found::Query {
+            item: 1,
+            weak: true
+        })
+    );
+    assert!(run.earlier_batch(3, 1));
     // The first record skipped (`-query_loc`): b is query 0, c query 1; the records keep their
     // numbers in the scope.
     let skipping = scopes_of(QueryScopeSpan::Run, true, true);

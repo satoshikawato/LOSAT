@@ -11915,6 +11915,15 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
     args.delta.is_some() || args.domain_formatter.is_some()
 }
 
+/// Whether every format of a call has failed alone (`FormatRefusal::refused` of each output), at
+/// this call or an earlier one: psiblast's run ends after it (`psi_round::run_queries`,
+/// `psi_round::search_rounds`), where each format's run alone ended with its refusal (line RG item
+/// X7-2h, review RV2H-1 A3; PR 2's L2-ONEANSWER: round 1's reports refuse every format of a call).
+/// A call without formats (a library call of hits only) is not one.
+fn formats_all_failed(outputs: &[crate::api::local_blast::FormatOutput<'_>]) -> bool {
+    !outputs.is_empty() && outputs.iter().all(|output| output.refusal.refused())
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:293-381

@@ -1955,3 +1955,251 @@ fn formats_of_one_answer_write_or_refuse_as_alone() {
         assert_formats_as_alone(&argv, &[("6", false), ("0", true)]);
     }
 }
+
+/// A library call of `search_refusing` with the PSSM file `file` (`-out_pssm` of `argv`) removed
+/// before and after: the call's result, each format's bytes, its posts and the PSSM file it left.
+fn search_ending(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    file: Option<&Path>,
+) -> (Result<(), String>, Vec<Vec<u8>>, Vec<u8>, Option<Vec<u8>>) {
+    let remove = || {
+        if let Some(file) = file {
+            let _ = std::fs::remove_file(file);
+        }
+    };
+    remove();
+    let (result, sinks, _, posts) = search_refusing(argv, formats);
+    let pssm = file.and_then(|file| std::fs::read(file).ok());
+    remove();
+    (result, sinks, posts, pssm)
+}
+
+/// Each format of `formats` (outfmt, whether its command line alone refuses) of the psiblast
+/// command line `argv` is judged in one library call as its command line alone, past
+/// `assert_formats_as_alone`, to the end of the call: the call where the marked formats fail alone
+/// writes each format's alone bytes, to its refusal where it refuses (its run alone ends there),
+/// and leaves the posts and the PSSM file `file` (`-out_pssm`) of the alone runs of the formats
+/// that stay, or, where every format refuses, of each format's alone run (line RG item X7-2h, PR
+/// 2's L2-ONEANSWER).
+fn assert_formats_end_as_alone(argv: &[&str], formats: &[(&str, bool)], file: Option<&Path>) {
+    assert_formats_as_alone(argv, formats);
+    let alone: Vec<_> = formats
+        .iter()
+        .map(|&(outfmt, _)| search_ending(argv, &[(outfmt, false)], file))
+        .collect();
+    let (result, sinks, posts, pssm) = search_ending(argv, formats, file);
+    assert_eq!(result, Ok(()), "the call");
+    let stays = formats.iter().any(|&(_, refuses)| !refuses);
+    for ((&(outfmt, refuses), sink), (_, alone_sinks, alone_posts, alone_pssm)) in
+        formats.iter().zip(&sinks).zip(&alone)
+    {
+        assert_eq!(
+            String::from_utf8_lossy(sink),
+            String::from_utf8_lossy(&alone_sinks[0]),
+            "outfmt {outfmt}: the call's bytes as its run alone's"
+        );
+        if stays && refuses {
+            continue;
+        }
+        assert_eq!(
+            String::from_utf8_lossy(&posts),
+            String::from_utf8_lossy(alone_posts),
+            "the call's posts as outfmt {outfmt}'s run alone's"
+        );
+        assert!(
+            pssm == *alone_pssm,
+            "the call's PSSM file ({:?} bytes) as outfmt {outfmt}'s run alone's ({:?} bytes)",
+            pssm.as_ref().map(Vec::len),
+            alone_pssm.as_ref().map(Vec::len)
+        );
+    }
+}
+
+/// The error of the command line `argv` alone with the format `outfmt`.
+fn alone_error(argv: &[&str], outfmt: &str) -> String {
+    search_refusing(argv, &[(outfmt, false)])
+        .0
+        .expect_err(outfmt)
+}
+
+/// psiblast on prd_ah4 (manifest row db.id.prd.ah4.reject), whose database sequences 1 and 2
+/// share the Seq-align id gb|AAA00001.1|: each format with sseqid refuses alone at round 1's
+/// reports, and `6 qseqid evalue bitscore` (which lists no subject id) refuses alone only with the
+/// refusal of psiblast's PSSM reads, which come after round 1's reports. `options` follow the
+/// query; `-out_pssm` and `file` are added.
+fn prd_ah4_argv<'a>(file: &'a str, options: &[&'a str]) -> Vec<&'a str> {
+    let mut argv = vec![
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/ids/prd_ah4",
+        "-query",
+        "tests/db_search/ids/prd_q.faa",
+    ];
+    argv.extend_from_slice(options);
+    argv.extend_from_slice(&["-out_pssm", file]);
+    argv
+}
+
+const PRD_A: &str = "6 qseqid sseqid evalue";
+const PRD_B: &str = "6 qseqid sseqid evalue qcovs";
+const PRD_D: &str = "7 qseqid sseqid evalue";
+
+/// The refusals that `prd_ah4_argv` names, on its command line `argv`: `6 qseqid evalue bitscore`
+/// alone refuses with the refusal of psiblast's PSSM reads, `PRD_A`, `PRD_B` and `PRD_D` alone
+/// with another (round 1's reports').
+fn assert_prd_ah4_refusals(argv: &[&str]) {
+    let pssm = alone_error(argv, "6 qseqid evalue bitscore");
+    assert!(
+        pssm.contains("psiblast's PSSM reads"),
+        "outfmt 6 qseqid evalue bitscore alone: {pssm}"
+    );
+    for outfmt in [PRD_A, PRD_B, PRD_D] {
+        let error = alone_error(argv, outfmt);
+        assert!(!error.contains("PSSM"), "outfmt {outfmt} alone: {error}");
+    }
+}
+
+// A psiblast call of one answer whose formats all fail alone at round 1's reports, where psiblast's
+// PSSM reads refuse after them (prd_ah4, `prd_ah4_argv`): each format refuses as alone and the call
+// goes on to no PSSM refusal, writes no PSSM file and posts nothing, as each alone run (line RG item
+// X7-2h, L2-ONEANSWER: `check_call_reports`' `stays`; until then the call failed with the PSSM's
+// refusal).
+#[test]
+fn a_one_answer_psiblast_call_whose_formats_all_fail_alone_gets_no_pssm_refusal() {
+    let file = TempFasta(temp_path("prd_ah4_last.pssm"));
+    let path = file.0.display().to_string();
+    let argv = prd_ah4_argv(&path, &["-save_pssm_after_last_round"]);
+    assert_prd_ah4_refusals(&argv);
+    for formats in [[PRD_A, PRD_B], [PRD_B, PRD_A], [PRD_D, PRD_A]] {
+        let formats = formats.map(|outfmt| (outfmt, true));
+        assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
+    }
+}
+
+// A psiblast call of rounds whose formats all fail alone at round 1's reports ends there, as each
+// format's run alone ends with its refusal: no round 2, no PSSM file, no post of the next PSSM's
+// reads, no converged line, no epilog (line RG item X7-2h, L2-ONEANSWER; until then the call went
+// on to round 2 and wrote them). prd_ah4 (`prd_ah4_argv`, where the PSSM's reads also refuse) and
+// pfound_v5 (manifest row db.id.blastp.joined.qcovs.6.reject: database sequences 6 and 7 follow
+// each other in query 1's hits with Seq-align ids that the columns with qcovs count as one
+// sequence; no PSSM refusal).
+#[test]
+fn a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round() {
+    let file = TempFasta(temp_path("all_refused_it2.pssm"));
+    let path = file.0.display().to_string();
+    let argv = prd_ah4_argv(
+        path.as_str(),
+        &["-num_iterations", "2", "-save_pssm_after_last_round"],
+    );
+    assert_prd_ah4_refusals(&argv);
+    for formats in [[PRD_A, PRD_B], [PRD_B, PRD_A], [PRD_D, PRD_A]] {
+        let formats = formats.map(|outfmt| (outfmt, true));
+        assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
+    }
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/ids/pfound_v5",
+        "-query",
+        "tests/db_search/ids/pfound_q4.faa",
+        "-evalue",
+        "1e-20",
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        path.as_str(),
+    ];
+    for formats in [
+        ["6 qseqid evalue qcovs", "7 qseqid evalue qcovs"],
+        ["7 qseqid evalue qcovs", "6 qseqid evalue qcovs"],
+    ] {
+        let formats = formats.map(|outfmt| (outfmt, true));
+        assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
+    }
+}
+
+// The call of `a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round` on pfound_v5
+// whose query file ends with a record without residues: psiblast searches one query per batch, so
+// that record is the batch that stops the run alone of a format that does not refuse, after query
+// 1's rounds (LOSAT's refusal of a query without letters alone in its batch, `query_batch::
+// psiblast_batch_error`); the run alone of each format that refuses at query 1 ends there, and so
+// does the call where they all fail alone: Ok, without the stopping batch's error, posts or
+// request (line RG item X7-2h, L2-ONEANSWER; until then the call failed with that error).
+#[test]
+fn a_psiblast_call_whose_formats_all_fail_alone_ends_before_a_later_batch_that_stops() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut queries =
+        std::fs::read(manifest.join("tests/db_search/ids/pfound_q4.faa")).expect("pfound_q4");
+    queries.extend_from_slice(b">e\n");
+    let query = TempFasta(temp_path("pfound_q4_empty_last.faa"));
+    std::fs::write(&query.0, queries).expect("write the query file");
+    let file = TempFasta(temp_path("stopping_batch.pssm"));
+    let (query_path, path) = (query.0.display().to_string(), file.0.display().to_string());
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/ids/pfound_v5",
+        "-query",
+        query_path.as_str(),
+        "-evalue",
+        "1e-20",
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        path.as_str(),
+    ];
+    let (stop, sinks, ..) = search_refusing(&argv, &[("6 qseqid evalue bitscore", false)]);
+    let stop = stop.expect_err("outfmt 6 qseqid evalue bitscore alone");
+    assert!(
+        stop.contains("a query without letters alone in its batch") && !sinks[0].is_empty(),
+        "outfmt 6 qseqid evalue bitscore alone stops at the last batch after query 1's reports \
+         ({} bytes): {stop}",
+        sinks[0].len()
+    );
+    for formats in [
+        ["6 qseqid evalue qcovs", "7 qseqid evalue qcovs"],
+        ["7 qseqid evalue qcovs", "6 qseqid evalue qcovs"],
+    ] {
+        let formats = formats.map(|outfmt| (outfmt, true));
+        assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
+    }
+}
+
+// A format that fails alone at round 1's reports of a psiblast call where another format stays
+// gets none of the rounds' end: no converged line (`write_converged`), no epilog
+// (`write_round_epilogs`: outfmt 7's `# BLAST processed`), as its run alone, which ends with its
+// refusal; the format that stays writes, posts and leaves the PSSM file as alone (pfound_v5 of
+// `a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round`; line RG item X7-2h,
+// L2-ONEANSWER; until then the call wrote them into the refused formats).
+#[test]
+fn a_format_that_fails_alone_gets_no_round_end_of_the_formats_that_stay() {
+    let file = TempFasta(temp_path("one_stays_it2.pssm"));
+    let path = file.0.display().to_string();
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/ids/pfound_v5",
+        "-query",
+        "tests/db_search/ids/pfound_q4.faa",
+        "-evalue",
+        "1e-20",
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        path.as_str(),
+    ];
+    let formats = [
+        ("6 qseqid evalue bitscore", false),
+        ("6 qseqid evalue qcovs", true),
+        ("7 qseqid evalue qcovs", true),
+    ];
+    assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
+    let mut reversed = formats;
+    reversed.reverse();
+    assert_formats_end_as_alone(&argv, &reversed, Some(file.0.as_path()));
+}

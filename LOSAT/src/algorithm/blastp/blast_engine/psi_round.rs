@@ -198,6 +198,13 @@ pub(super) fn search_rounds(
                 &mut files,
             )
         })?;
+        // Where every format has failed alone (`formats_all_failed`: at a call, where
+        // `run_queries` ended, or at the epilog), each format's run alone ended with its refusal:
+        // nothing after it comes, neither the stopping batch's request, messages and error nor
+        // the end of the PSSM files.
+        if super::formats_all_failed(&outputs.formats) {
+            return Ok(());
+        }
         // The request of the batch that stops the run follows the queries' rounds (NCBI wrote it
         // before the search that fails).
         write_stop_request()?;
@@ -2521,6 +2528,15 @@ fn run_queries(
                         outcome
                     }
                 };
+                // The run ends after a call whose formats have all failed alone, there or before
+                // (`formats_all_failed`): each format's run alone ended with its refusal, so no
+                // later round, PSSM file or query of theirs is made, and neither the posts of the
+                // next PSSM's reads (the call made it before its reports' checks) nor the
+                // converged line or the epilog are written (line RG item X7-2h, review RV2H-1 A3;
+                // PR 2's L2-ONEANSWER, where round 1's checks refuse every format of the call).
+                if super::formats_all_failed(&outputs.formats) {
+                    return Ok(());
+                }
                 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:507-516
                 // deltablast's later rounds are the batch's first query's (`(*results)[0]`): the
                 // other queries of the batch end with round 1.
@@ -2847,11 +2863,15 @@ fn later_round_report_contexts<'a>(
 /// (`Site::Report`: no `CBlastTabularInfo` lives there, so a failed write there is the
 /// application's "BLAST failed to write output", exit 6), each `NcbiEndl` a line feed and a flush
 /// (`ostream::ncbi_endl`). The next query's report starts in the format's region again
-/// (`Site::of_format`).
+/// (`Site::of_format`). A format that failed alone gets none: its run alone ended with its refusal
+/// (`FormatRefusal`; line RG item X7-2h, PR 2's L2-ONEANSWER).
 fn write_converged(outputs: &mut ReportOutputs<'_>) -> Result<()> {
     use crate::blastinput::app::ReportFormat;
     use crate::report::ostream::{ncbi_endl, ReportWrite, Site};
     for format in outputs.formats.iter_mut() {
+        if format.refusal.refused() {
+            continue;
+        }
         let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
         if !matches!(
             ReportFormat::from_number(number),
@@ -2970,7 +2990,9 @@ fn epilog_made_loads(
 /// reports 1 to 4), outfmt 7's `# BLAST processed R queries` (R the rounds formatted,
 /// `m_QueriesFormatted`), BLAST XML's end after its `result_sets` `Iteration`s, the held report
 /// and end of the XML2 and JSON documents (`write_xml2_round_end`; NCBI's error there for a matrix
-/// name its XML does not know), nothing for outfmt 6, 8 to 12, 18 and 20.
+/// name its XML does not know), nothing for outfmt 6, 8 to 12, 18 and 20; nothing, nor a post, for
+/// a format that failed alone (`FormatRefusal`: its run alone ended with its refusal; line RG item
+/// X7-2h, PR 2's L2-ONEANSWER).
 fn write_round_epilogs(
     args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,
@@ -3048,6 +3070,10 @@ fn write_round_epilogs(
         _ => (None, None, None, Vec::new()),
     };
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
+        // A format that failed alone writes nothing more (`FormatRefusal`).
+        if format.refusal.refused() {
+            continue;
+        }
         if let Some(spec) = super::super::tabular::custom_tabular_spec(format.outfmt, args.app) {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             super::super::tabular::write_tabular_round_epilog(
@@ -3087,10 +3113,6 @@ fn write_round_epilogs(
                 continue;
             }
             number @ 13..=16 => {
-                // A format that failed alone writes nothing more (`FormatRefusal`).
-                if format.refusal.refused() {
-                    continue;
-                }
                 let kind = crate::blastinput::app::ReportFormat::from_number(number)
                     .and_then(crate::report::blast_xml2::Xml2Kind::of)
                     .expect("outfmt 13 to 16 are the XML2 and JSON documents");

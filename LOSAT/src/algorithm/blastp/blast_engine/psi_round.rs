@@ -2539,12 +2539,12 @@ fn run_queries(
                     }
                 };
                 // The run ends after a call whose formats have all failed alone, there or before
-                // (`formats_all_failed`): each format's run alone ended with its refusal, so no
-                // later round, PSSM file or query of theirs is made (line RG item X7-2h, review
-                // RV2H-1 A3). Such a call made no next PSSM (`prefetch_call`).
-                if super::formats_all_failed(&outputs.formats) {
-                    return Ok(());
-                }
+                // (`ReportOutputs::end_if_all_failed`): each format's run alone ended with its
+                // refusal, so no later round, PSSM file or query of theirs is made, nor the
+                // request, messages and error of a batch that stops the run after the rounds
+                // (`search_rounds`) (line RG item X7-2h, review RV2H-1 A3). Such a call made no
+                // next PSSM (`prefetch_call`).
+                outputs.end_if_all_failed()?;
                 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:507-516
                 // deltablast's later rounds are the batch's first query's (`(*results)[0]`): the
                 // other queries of the batch end with round 1.

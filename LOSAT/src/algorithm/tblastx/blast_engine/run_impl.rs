@@ -5424,6 +5424,11 @@ fn run_batch_loop(
                 spans: vec![0..count],
             };
             reports.write(outputs, batch_done, &warnings, false)?;
+            // Formats that have all failed alone, in this batch's reports or before, end the call
+            // here: no later batch is read, searched or prefetched, as each one's run alone ended
+            // with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review
+            // RV2H-1 A3).
+            outputs.end_if_all_failed()?;
             reports.stores.borrow_mut().clear();
             reports.lengths.borrow_mut().clear();
             for query_warnings in &mut warnings[start..end] {
@@ -5945,7 +5950,11 @@ impl BatchReports<'_> {
             }
             Ok(())
         } else {
-            self.write_batches(outputs, done, warnings, false)
+            self.write_batches(outputs, done, warnings, false)?;
+            // Formats that have all failed alone in those reports end the call there, without
+            // the batch's messages and error (`ReportOutputs::end_if_all_failed`; line RG item
+            // X7-2h, review RV2H-1 A3).
+            outputs.end_if_all_failed()
         }
     }
 
@@ -5968,7 +5977,10 @@ impl BatchReports<'_> {
             && self.queries_written.get() == 0
             && !done.searched.is_empty()
         {
-            self.write_batches(outputs, done, warnings, false)
+            self.write_batches(outputs, done, warnings, false)?;
+            // Not the refusal after formats that have all failed alone in those reports
+            // (`ReportOutputs::end_if_all_failed`).
+            outputs.end_if_all_failed()
         } else {
             Ok(())
         }

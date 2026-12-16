@@ -10248,6 +10248,10 @@ fn run_in_pool(
                 } else {
                     before(outputs)?;
                 }
+                // Formats that have all failed alone in those reports (or their prologs) end the
+                // call there, without the batch's messages and error
+                // (`ReportOutputs::end_if_all_failed`).
+                outputs.end_if_all_failed()?;
             }};
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:145-152
@@ -11225,6 +11229,11 @@ fn run_in_pool(
                     x_pool,
                 )
             })?;
+            // Formats that have all failed alone, in this batch's reports or before, end the call
+            // here: no later batch is read, searched or prefetched, as each one's run alone ended
+            // with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review
+            // RV2H-1 A3).
+            outputs.end_if_all_failed()?;
         } else {
             // The batch numbers its queries from 0.
             let first = start as u32;

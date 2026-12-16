@@ -2718,6 +2718,9 @@ fn search(
             resolved.html.as_deref(),
             false,
         )?;
+        // Not after formats that have all failed alone at their prologs
+        // (`ReportOutputs::end_if_all_failed`).
+        outputs.end_if_all_failed()?;
         if let (Some(strategy), Some(requests), Some(span)) = (
             args.strategy.as_ref(),
             requests.as_ref(),
@@ -3830,6 +3833,11 @@ fn search(
                 .collect::<Vec<_>>(),
         )?;
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Output, t_output);
+        // Formats that have all failed alone in these reports end the call here, without a
+        // failed or stopping batch's request, messages and error, as each one's run alone ended
+        // with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review
+        // RV2H-1 A3).
+        outputs.end_if_all_failed()?;
         // The failed batch's reading messages, NCBI's posts of the bytes replaced in its search
         // strategy request (written before its search), then its error.
         if let Some((range, error)) = failed {

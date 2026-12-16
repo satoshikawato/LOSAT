@@ -2765,8 +2765,8 @@ pub(super) fn refuse_unreportable(
     // ids of the queries), so a format refuses only where its command line alone refuses and the
     // call's error under `FailsCall` is the first refused format's alone (lead answer Q1). Each is
     // a writer's refusal: only the pairwise and query-anchored formats make the first two and the
-    // last (the walk of the other writers passes them). Nothing is walked where neither the check
-    // of the generated ids nor a pairwise format is.
+    // last (the walk of the other writers passes them). Nothing is walked where none of them can
+    // refuse (below).
     // A database search whose queries are read without `-parse_deflines` (line RG item X7,
     // decision XT-X7-1b; T3a review 2 D2 and D1, PS15a-1, PS15a-2): a reported database sequence
     // whose Seq-align id is the generated id (`lcl|Query_N`, or the local id of a PSSM's query) of
@@ -2795,7 +2795,17 @@ pub(super) fn refuse_unreportable(
     let call_writers;
     let writers = match &check {
         Some(check) => &check.writers,
-        None if pairwise_views.is_empty() => return Ok(()),
+        // Without the check of the generated ids the walk refuses only by a query-anchored
+        // format's merge or section (`anchored_view`) and by the display ids of the queries whose
+        // ids the reports show (`listed_titles` with `reports.query_scopes`), each with a
+        // pairwise or query-anchored format: where the call has none of these, no walk refuses,
+        // so none is made, nor the call's writers (no heap where nothing is refused).
+        None if pairwise_views.is_empty()
+            || (anchored_view.is_none()
+                && (listed_titles.is_none() || reports.query_scopes.is_none())) =>
+        {
+            return Ok(())
+        }
         None => {
             call_writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
             &call_writers

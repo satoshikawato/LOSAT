@@ -12,8 +12,9 @@
 use std::io::{self, Write};
 
 /// The error of a joined archive that the round driver stopped (`FormatRefusal::FailsAlone`
-/// stores it as the format's refusal): the archive's own run may differ from the shared search,
-/// so the caller runs the archive alone (`archive_end`).
+/// stores it as the format's refusal; for one that fails the call, `FailsCall`, it is the call's
+/// error): the archive's own run may differ from the shared search, so the caller runs the
+/// archive alone (`archive_end`).
 #[derive(Debug)]
 pub struct ArchiveDiverged;
 

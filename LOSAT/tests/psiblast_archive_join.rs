@@ -875,7 +875,8 @@ fn rounds_call(dir: &Path, case: &Rounds) {
             };
             write("collect-error", error.to_string().as_bytes());
         } else {
-            // `run_collect` gathers the same call with its own rerun, and the records of the search.
+            // `run_collect` gathers the same call with its own rerun, and the records of the
+            // search.
             let outcome = collected.unwrap_or_else(|error| panic!("{}: {error}", case.name));
             assert_eq!(outcome.reports.len(), case.formats.len());
             for (index, report) in outcome.reports.iter().enumerate() {
@@ -1218,7 +1219,8 @@ impl std::io::Write for Failing {
 }
 
 // The archive that failed alone ends the call with its own error, also where its error archive
-// cannot be written: as the archive's own run, whose error a failed write after it does not replace.
+// cannot be written: as the archive's own run, whose error a failed write after it does not
+// replace.
 #[test]
 fn a_failed_write_of_the_error_archive_keeps_the_archives_error() {
     let case = ROUNDS.iter().find(|case| case.name == "subject3").unwrap();

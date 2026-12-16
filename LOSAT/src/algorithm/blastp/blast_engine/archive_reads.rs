@@ -1,12 +1,14 @@
 //! The reads of the subjects that psiblast's PSSMs make at the boundaries between rounds, kept
 //! for the archive that shares another format's search (`LOSAT_X_PSIARCH`,
-//! `BlastpArgs::archive_joins`).
+//! `BlastpArgs::archive_joins`; every archive after its search's first format at rounds under
+//! the rule, whatever its refusal, `BlastpArgs::archives_share_rounds`).
 //!
 //! The joined search writes the archive round by round. At each boundary after a round the
 //! search's PSSM is made of the reads that the first format's reports leave; the archive's own
 //! run would make it of its own reads. Where they cannot differ the archive goes on in the
 //! shared search; where they may, the round driver stops it (`ArchiveDiverged`) and the caller
-//! runs it alone (`api::archive_rerun`).
+//! runs it alone (`api::archive_rerun`), or, for an archive that fails the call
+//! (`FormatRefusal::FailsCall`), the call fails there.
 //!
 //! The check is conservative: "same" only where it is proven, so a wrong "same" (bytes that
 //! NCBI's `-outfmt 11` run does not write) cannot happen, and a rare input may rerun the archive

@@ -133,8 +133,8 @@ impl BlastpApp {
     /// this is the one owner of that grouping (`api::run::search_groups`, the Web adapter's
     /// `search_groups`, the engine's check in `resolve_for_formats`). It is the format's
     /// `list_cut`, except for psiblast's archive (outfmt 11) under the rule of
-    /// `BlastpArgs::archive_joins` (LOSAT_X_PSIARCH), where the search's first format, which decides
-    /// its reads of the subjects, is another:
+    /// `BlastpArgs::archive_joins` (LOSAT_X_PSIARCH), where the search's first format, which
+    /// decides its reads of the subjects, is another:
     /// - after a format that cuts a copy of the lists after the round's PSSM, without the organism
     ///   report (outfmt 18), the archive joins that format's search where `joins` says so (asked
     ///   once, and only there): such a search keeps the lists before the cut for the archive

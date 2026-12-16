@@ -2565,10 +2565,10 @@ fn run_queries(
                 last_candidate = outcome.last;
                 state.advance(outcome.set);
                 // The archive that shares the search stops where its own run may differ: what it
-                // wrote of rounds 1 to `round` is its own run's, and it writes nothing more, of this
-                // query or the next (`FormatRefusal::FailsAlone`; the caller runs it alone,
-                // `api::archive_rerun`), or the call fails (`FailsCall`). A boundary after the last
-                // round has no archive after it.
+                // wrote of rounds 1 to `round` is its own run's, and it writes nothing more, of
+                // this query or the next (`FormatRefusal::FailsAlone`; the caller runs it alone,
+                // `api::archive_rerun`), or the call fails (`FailsCall`). A boundary after the
+                // last round has no archive after it.
                 if outcome.archive_may_differ && state.go() {
                     for format in outputs.formats.iter_mut() {
                         if super::blastp_is_archive(format.outfmt) {

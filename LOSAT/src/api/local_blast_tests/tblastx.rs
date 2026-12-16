@@ -3,8 +3,9 @@
 //! through `losat::api` (`LOSAT/tests/run_local_tblastx.rs`).
 
 use super::support::{
-    assert_formats_as_alone, assert_later_batch_find_as_alone, assert_observer_ranges,
-    assert_tabular_ranges, fixture_sequence, reader_records, run_formats, Run, TempFasta,
+    assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
+    assert_observer_ranges, assert_tabular_ranges, fixture_sequence, reader_records, run_formats,
+    Run, TempFasta,
 };
 use crate::algorithm::tblastx::TblastxArgs;
 use crate::api::local_blast::{run_local_tblastx, FormatOutput, OutputSink, ReportOutputs};
@@ -893,4 +894,12 @@ fn a_rows_throw_of_a_found_query_refuses_only_the_formats_that_translate_the_row
     );
     let subject = [&own[..], &["-subject", "tests/db_search/x76/kcn.fa"]].concat();
     assert_formats_as_alone(&subject, &[("11", false), ("16", true), (no_rows, false)]);
+}
+
+// TBLASTX: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
+// line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
+// first query batch instead of the second batch's prefetch error.
+#[test]
+fn a_call_whose_formats_all_failed_alone_ends_the_run() {
+    assert_all_failed_call_ends_run("tblastx", (b'N', 10_002));
 }

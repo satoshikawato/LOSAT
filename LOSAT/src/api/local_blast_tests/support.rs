@@ -650,6 +650,89 @@ pub(super) fn with_padded_first_record(fixture: &str, letter: u8, pad: usize) ->
     TempFasta(path)
 }
 
+/// A call whose formats all failed alone ends the run there, as each format's run alone ended
+/// with its refusal (line RG item X7-2h, review RV2H-1 A3; X7-2h PR 1 F7h): LOSAT Web's call of
+/// outfmt 0 alone (FailsAlone; `-num_descriptions`/`-num_alignments` beside an own outfmt above 4)
+/// holds 0's alone refusal of the first query batch and returns `Ok`, where until then it went on
+/// to the second batch and failed with that batch's prefetch error, which the Web showed in place
+/// of 0's refusal. The first query (padded past its batch with `pad`) holds the letters of
+/// `pdbnorm`'s 1AB8 (record_letters(pdup, 2) of `make_pdbchain.py`; chain 200, no Bioseq), whose
+/// description line `-show_gis` refuses (rows `db.pdbchain.norm.blastp.0gs`); the second query is
+/// `q_dualx` (`pdbdualx`'s X, whose prefetch stops at the dual record, row
+/// `db.pdbchain.pf9b.blastp.on.6slen`). `program`'s query is back-translated where it is
+/// nucleotide (`make_pdbchain.py` BACK), and its databases the nucleotide twins where they are.
+pub(super) fn assert_all_failed_call_ends_run(program: &str, (letter, pad): (u8, usize)) {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |path: &str| -> Vec<u8> {
+        let text = std::fs::read_to_string(manifest.join(path)).expect(path);
+        text.lines()
+            .filter(|line| !line.starts_with('>'))
+            .flat_map(|line| line.trim().bytes())
+            .collect()
+    };
+    let mut protein = read("tests/db_search/ids/pdup.faa");
+    protein[30] = if protein[30] == b'W' { b'Y' } else { b'W' };
+    let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
+    let back = |residue: &u8| -> &'static [u8] {
+        match residue {
+            b'A' => b"GCT",
+            b'R' => b"CGT",
+            b'N' => b"AAC",
+            b'D' => b"GAC",
+            b'C' => b"TGC",
+            b'Q' => b"CAG",
+            b'E' => b"GAA",
+            b'G' => b"GGC",
+            b'H' => b"CAC",
+            b'I' => b"ATC",
+            b'L' => b"CTG",
+            b'K' => b"AAA",
+            b'M' => b"ATG",
+            b'F' => b"TTC",
+            b'P' => b"CCG",
+            b'S' => b"TCT",
+            b'T' => b"ACC",
+            b'W' => b"TGG",
+            b'Y' => b"TAC",
+            b'V' => b"GTG",
+            other => panic!("residue {other}"),
+        }
+    };
+    let (mut first, second) = if nucleotide_query {
+        let first: Vec<u8> = protein.iter().flat_map(back).copied().collect();
+        (first, read("tests/db_search/pdbchain/q_dualx.fna"))
+    } else {
+        (protein, read("tests/db_search/pdbchain/q_dualx.faa"))
+    };
+    first.extend(std::iter::repeat_n(letter, pad));
+    let fasta = TempFasta::new(
+        &format!("all_failed_{program}.fa"),
+        &[
+            ("q8 the letters of pdbnorm's 1AB8", &first),
+            ("qx", &second),
+        ],
+    );
+    let query = fasta.0.display().to_string();
+    let db = match program {
+        "blastp" | "blastx" => "tests/db_search/pdbchain/pdbnorm tests/db_search/pdbchain/pdbdualx",
+        _ => "tests/db_search/pdbchain/pdbnnorm tests/db_search/pdbchain/pdbndualx",
+    };
+    let argv = [
+        "losat",
+        program,
+        "-db",
+        db,
+        "-query",
+        &query,
+        "-show_gis",
+        "-num_descriptions",
+        "1",
+        "-num_alignments",
+        "1",
+    ];
+    assert_formats_as_alone(&argv, &[("0", true)]);
+}
+
 /// The formats `formats` (outfmt 5 and another) of the `-db` command line `argv` each write
 /// alone, and the other format refuses a find whose found query lies in an earlier query batch
 /// than the reporting query's beside outfmt 5 (`refusal`), where outfmt 5 keeps the run's scope

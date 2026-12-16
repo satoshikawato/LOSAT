@@ -5,10 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_formats_as_alone, assert_later_batch_find_as_alone, assert_observer_ranges,
-    assert_refused_beside_outfmt_5, assert_tabular_ranges, field, read_records, reader_records,
-    run_formats, run_formats_with, search_refusing, temp_path, with_padded_first_record, Run,
-    TempFasta,
+    assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
+    assert_observer_ranges, assert_refused_beside_outfmt_5, assert_tabular_ranges, field,
+    read_records, reader_records, run_formats, run_formats_with, search_refusing, temp_path,
+    with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1647,4 +1647,12 @@ fn a_later_batchs_query_met_by_a_display_id_leaves_outfmt_5_as_alone() {
     // Both fail alone, or both fail the call.
     assert_refused_beside_outfmt_5(&argv, &["0", "5"], refusal);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// BLASTP: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
+// line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
+// first query batch instead of the second batch's prefetch error.
+#[test]
+fn a_call_whose_formats_all_failed_alone_ends_the_run() {
+    assert_all_failed_call_ends_run("blastp", (b'X', 10_000));
 }

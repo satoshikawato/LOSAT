@@ -2694,6 +2694,22 @@ impl ListedTitles<'_> {
             .of_with_own(query, *self.listed.ordinals.get(rank)?)
     }
 
+    /// `found_at` of the finds that only outfmt 5's scope of the run makes (an earlier batch's
+    /// query beside a format of one batch's scope, `FoundFrom::run_layer`, line RG item X7-2h
+    /// kept case 2), whose letters outfmt 5's rows read (`report_prep::HeldLetters::of_run_scope`);
+    /// `None` where there are none, as in every call without such a find.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn run_found_at<'s>(
+        &'s self,
+    ) -> Option<
+        impl Fn(usize, usize) -> Option<(&'s crate::report::shown_bioseq::FoundBioseq, bool)> + 's,
+    > {
+        let layer = self.seen().run_layer()?;
+        Some(move |query: usize, rank: usize| {
+            layer.of_with_own(query, *self.listed.ordinals.get(rank)?)
+        })
+    }
+
     /// The query Bioseq that the scope of the call's query `query` finds by the display id of the
     /// subject of rank `rank` only (`seen`, `FoundShown::note_described`): the Bioseq whose title
     /// the subject's description line in the pairwise report writes (line RG item X7-3).

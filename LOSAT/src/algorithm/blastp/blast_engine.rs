@@ -14189,6 +14189,21 @@ fn report_call(
     };
     let rows_of =
         |window: std::ops::Range<usize>| row_inputs.rows(&hit_lists, window, &engine_counts);
+    // BLAST XML's (outfmt 5) rows where its scope of the run finds a query that the call's
+    // formats of one batch's scope do not (an earlier batch's query, line RG item X7-2h kept
+    // case 2, `ListedTitles::run_found_at`): on the found queries' letters, as its run alone
+    // reads them (`HeldLetters::of_run_scope`). None, and nothing made, in every other call.
+    let run_held = listed_titles.as_ref().and_then(|titles| {
+        let found = titles.run_found_at()?;
+        Some(held.of_run_scope(&hit_lists, &found))
+    });
+    let run_inputs = run_held
+        .as_ref()
+        .map(|held| RowBuildInputs { held, ..row_inputs });
+    let run_rows = |window: std::ops::Range<usize>| match run_inputs.as_ref() {
+        Some(inputs) => inputs.rows(&hit_lists, window, &engine_counts),
+        None => rows_of(window),
+    };
     let phi_reports = report_write::PhiPairwise::of(
         phi_call.as_ref(),
         &rows_of_lists,
@@ -14437,6 +14452,9 @@ fn report_call(
         uncut: uncut.as_ref(),
         held: &held,
         pairwise_hits: &pairwise_hits,
+        run_scope_rows: run_inputs
+            .is_some()
+            .then_some(&run_rows as &dyn Fn(std::ops::Range<usize>) -> Result<Vec<PairwiseHit>>),
         psiblast_hits_found: &psiblast_hits_found,
         psi_found_before: &psi_found_before,
         rps_gapped_k: &rps_gapped_k,

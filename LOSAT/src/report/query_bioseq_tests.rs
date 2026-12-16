@@ -3454,9 +3454,13 @@ fn check_splits_an_earlier_batchs_query_beside_outfmt_5_as_each_scope_alone() {
     // The check of the sequence `id` of the searched query `query` in the reports `writers`, with
     // whether the notes that the batch's formats read, outfmt 5's layer, and the description
     // line's notes hold a query for it.
+    // A find by a generated id is given the found query's record, as every caller gives it
+    // (`GeneratedQueries::with_records`): outfmt 5 alone then notes that query and writes it.
     let noted = |id: &str, query: usize, writers, generated: bool, can_show: bool| {
         let queries = if generated {
-            BatchQueries::Generated(GeneratedQueries::new(&make, None, 6..7))
+            BatchQueries::Generated(
+                GeneratedQueries::new(&make, None, 6..7).with_records(&record, false),
+            )
         } else {
             BatchQueries::Shown(&scopes)
         };

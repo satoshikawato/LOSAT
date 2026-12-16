@@ -131,6 +131,11 @@ pub(super) struct ReportView<'a> {
     /// (`report_prep::HeldLetters`, line DBID hr-2).
     pub(super) held: &'a super::report_prep::HeldLetters,
     pub(super) pairwise_hits: &'a Option<Arc<Vec<PairwiseHit>>>,
+    /// BLAST XML's (outfmt 5) rows where its scope of the run finds a query that the call's
+    /// formats of one batch's scope do not (an earlier batch's query,
+    /// `report_prep::HeldLetters::of_run_scope`, line RG item X7-2h kept case 2); `None` in every
+    /// other call, whose outfmt 5 reads the call's rows.
+    pub(super) run_scope_rows: Option<&'a dyn Fn(Range<usize>) -> Result<Vec<PairwiseHit>>>,
     pub(super) psiblast_hits_found: &'a Option<Vec<usize>>,
     pub(super) psi_found_before: &'a Option<psi_round::FoundBefore>,
     pub(super) rps_gapped_k: &'a Option<Vec<f64>>,
@@ -727,6 +732,13 @@ fn write_xml_of<const PHI: bool>(
         }
         _ => (Vec::new(), Vec::new(), Vec::new(), Default::default()),
     };
+    // BLAST XML (outfmt 5, no `xml2_kind`) keeps NCBI's scope for the run: it also reads the
+    // finds of an earlier batch's query that only that scope makes (`FoundFrom::run_scope`, line
+    // RG item X7-2h kept case 2); XML2 and JSON keep one batch's.
+    let xml_scope = |seen| match xml2_kind {
+        None => crate::report::query_bioseq::FoundFrom::run_scope(seen),
+        Some(_) => seen,
+    };
     let xml_subjects = match (listed_subjects.as_ref(), listed_titles.as_ref(), database) {
         // The stored titles by rank, of the records or of LOSAT_X_BPLISTEDLEAN
         // (`subject_titles`, from `report_prep::shown_of`).
@@ -743,9 +755,11 @@ fn write_xml_of<const PHI: bool>(
                 parsed_taxonomy: &xml_parsed_taxonomy,
                 loads: hit_loads,
                 found: crate::report::blast_xml::FoundHits {
-                    query_bioseqs: listed_titles
-                        .as_ref()
-                        .map_or_else(Default::default, database::ListedTitles::seen),
+                    query_bioseqs: xml_scope(
+                        listed_titles
+                            .as_ref()
+                            .map_or_else(Default::default, database::ListedTitles::seen),
+                    ),
                     protein: true,
                 },
             }
@@ -755,7 +769,7 @@ fn write_xml_of<const PHI: bool>(
             records: subject_records,
             length: &record_length,
             found: crate::report::blast_xml::FoundHits {
-                query_bioseqs: view.subject_seen,
+                query_bioseqs: xml_scope(view.subject_seen),
                 protein: true,
             },
         },
@@ -912,11 +926,20 @@ fn write_xml_of<const PHI: bool>(
             None,
             &phi_rows,
         ),
-        None => query_rows::QueryRows::new(
-            (0..hit_lists.len()).map(|q_idx| q_idx..q_idx + 1).collect(),
-            pairwise_hits.as_deref().map(Vec::as_slice),
-            rows_of,
-        ),
+        // Outfmt 5's own rows where its scope of the run finds a query that the call's other
+        // formats do not (`ReportView::run_scope_rows`); XML2 and JSON keep one batch's scope.
+        None => match view.run_scope_rows.filter(|_| xml2_kind.is_none()) {
+            Some(run_rows) => query_rows::QueryRows::new(
+                (0..hit_lists.len()).map(|q_idx| q_idx..q_idx + 1).collect(),
+                None,
+                run_rows,
+            ),
+            None => query_rows::QueryRows::new(
+                (0..hit_lists.len()).map(|q_idx| q_idx..q_idx + 1).collect(),
+                pairwise_hits.as_deref().map(Vec::as_slice),
+                rows_of,
+            ),
+        },
     };
     match xml2_kind {
         None => blast_xml::write_blastp_xml(

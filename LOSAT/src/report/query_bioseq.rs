@@ -646,6 +646,20 @@ impl<'a> FoundFrom<'a> {
         }
     }
 
+    /// The finds that only outfmt 5's scope of the run makes (`FoundShown::run`, line RG item
+    /// X7-2h kept case 2) as a view of their own, where there are some: what outfmt 5 reads
+    /// apart from the call's other formats (BLASTP's rows of those pairs on the found queries'
+    /// letters, `report_prep::HeldLetters::of_run_scope`). `None` in every other call.
+    #[inline]
+    pub fn run_layer(self) -> Option<Self> {
+        let run = self.seen?.run.as_deref()?;
+        Some(Self {
+            seen: Some(run),
+            layer: None,
+            ..self
+        })
+    }
+
     /// The query Bioseq of [`FoundFrom::of`], with whether it is the call's query `query`'s own
     /// (`FoundShown::of_with_own`).
     #[inline]

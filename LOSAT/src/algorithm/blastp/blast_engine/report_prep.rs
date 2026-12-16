@@ -3820,6 +3820,46 @@ impl HeldLetters {
         (letters, records, own_pairs)
     }
 
+    /// The letters that BLAST XML (outfmt 5) reads where its scope of the run finds a query that
+    /// the call's formats of one batch's scope do not find (an earlier batch's query, `found`:
+    /// `database::ListedTitles::run_found_at`, line RG item X7-2h kept case 2): the found
+    /// queries' letters of those pairs of `hit_lists` (`found_pairs`) in place of these letters'
+    /// own pairs, and these letters' other pairs and holders, as outfmt 5 alone reads them; its
+    /// rows (`RowBuildInputs`) and the identities and positives that it counts from them are
+    /// then those of its run alone. Made only where such a find exists (cold: every other call
+    /// makes none and reads `self`).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn of_run_scope<'f>(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        found: &dyn Fn(
+            usize,
+            usize,
+        ) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
+    ) -> Self {
+        // Records and own pairs are the pairwise and query-anchored reports': outfmt 5 reads
+        // neither.
+        let (mut run, _, _) = Self::found_pairs(hit_lists, found, false);
+        let kept: Vec<_> = self
+            .found
+            .iter()
+            .filter(|(pair, _)| {
+                run.binary_search_by_key(pair, |&(run_pair, _)| run_pair)
+                    .is_err()
+            })
+            .cloned()
+            .collect();
+        run.extend(kept);
+        run.sort_unstable_by_key(|&(pair, _)| pair);
+        Self {
+            held: self.held.clone(),
+            found: run,
+            found_records: Vec::new(),
+            own: Vec::new(),
+        }
+    }
+
     /// The residues (between two sentinels) and length that the reports of the call's query
     /// `q_idx` read for the subject `s_idx`, if they read a found query's or a holder's.
     #[inline]

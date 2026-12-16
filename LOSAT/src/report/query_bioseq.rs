@@ -108,7 +108,8 @@ pub struct FoundShown {
     /// queries of the span, and the records that a `-query_loc` range skips in its scope, as
     /// NCBI's scope finds them ([`SpanHolders`]), made at the span's first
     /// sequence that a query holds and read on as a later batch's caller has more of them (the
-    /// scope of the run in outfmt 5), so that each query is walked once.
+    /// scope of the run in outfmt 5), so that each query is walked once; read again from the
+    /// first by a walk that reads the call's batches again ([`FoundShown::walk_again`]).
     holders: rustc_hash::FxHashMap<usize, SpanHolders>,
     /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses).
     made: rustc_hash::FxHashMap<usize, Option<Arc<FoundBioseq>>>,
@@ -438,6 +439,9 @@ impl FoundShown {
     /// The Bioseq of the query `holder` (`span_holder`'s number, `record(holder)` its record) that
     /// the scope finds for the reported id `reported` (`weak`: weakly), made once per query: `Err` where a weak or name-only find is
     /// not one that NCBI's exact rule surely takes, or LOSAT refuses the query's tabular ids.
+    /// A holder whose record the caller does not give is none of this walk (`NoHolder`, nothing
+    /// made): `made` keeps only what the query's own record decides, which every walk of the call
+    /// reads alike (`per_format`).
     fn holder_bioseq<'r>(
         &mut self,
         (holder, weak): (usize, bool),
@@ -445,22 +449,27 @@ impl FoundShown {
         record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
     ) -> Result<Arc<FoundBioseq>, NotNoted> {
-        if !holder_taken(
-            weak,
-            reported,
-            record(holder).and_then(|found| found.believed),
-        ) {
+        let Some(found) = record(holder) else {
+            return Err(NotNoted::NoHolder);
+        };
+        if !holder_taken(weak, reported, found.believed) {
             return Err(NotNoted::NoHolder);
         }
         self.made
             .entry(holder)
-            .or_insert_with(|| {
-                record(holder)
-                    .and_then(|found| FoundBioseq::of_query(found, protein))
-                    .map(Arc::new)
-            })
+            .or_insert_with(|| FoundBioseq::of_query(found, protein).map(Arc::new))
             .clone()
             .ok_or(NotNoted::Refused)
+    }
+
+    /// Before a walk that reads the call's batches again from its first (`per_format`'s walks
+    /// after the first, in a call of several batches): the scopes' queries are read again from
+    /// each span's first ([`SpanHolders`]), as far as that walk's batch gives them, so that a walk
+    /// does not find at an earlier batch a query that an earlier walk read at a later one. The
+    /// Bioseqs made and the noted finds stay: each is what the query's record, or every walk
+    /// alike, decides.
+    pub(crate) fn walk_again(&mut self) {
+        self.holders.clear();
     }
 }
 
@@ -1543,7 +1552,10 @@ pub(crate) enum FormatWalk {
 ///
 /// The walks only add finds to what the caller notes (the pairs of a query and a sequence), and a
 /// failed walk adds only what the formats that pass add too, so the walks of one call can share
-/// the caller's notes. `refusals` is the call's formats, 1:1 with `writers.writers`.
+/// the caller's notes. Which queries a scope holds is read per walk: a walk that reads the call's
+/// batches again from its first (BLASTP's call of several batches) reads them after
+/// [`FoundShown::walk_again`], which starts the scopes' reading over; a walk of one batch reads
+/// the same queries in every walk. `refusals` is the call's formats, 1:1 with `writers.writers`.
 pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
     writers: &FoundWriters<'_>,
     refusals: &mut R,

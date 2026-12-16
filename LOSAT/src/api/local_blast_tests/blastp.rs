@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::support::{
     assert_formats_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
     assert_tabular_ranges, field, read_records, reader_records, run_formats, run_formats_with,
-    temp_path, with_padded_first_record, Run, TempFasta,
+    search_refusing, temp_path, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1424,4 +1424,106 @@ fn a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_refuses_the_ot
     for formats in [["5", "6"], ["0", "5"]] {
         assert_refused_beside_outfmt_5(&argv, &formats, "keeps the scope of outfmt 5 for the run");
     }
+}
+
+/// `length` letters of a protein drawn from `seed` (a 64-bit LCG over the 20 amino acids): two
+/// seeds give sequences that no search of `-evalue 1e-10` aligns.
+fn drawn_protein(seed: u64, length: usize) -> Vec<u8> {
+    const AMINO_ACIDS: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
+    let mut state = seed;
+    (0..length)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            AMINO_ACIDS[(state >> 33) as usize % AMINO_ACIDS.len()]
+        })
+        .collect()
+}
+
+// A query of the second query batch (`gi|77|lcl|qx`) that the first batch's query (`lcl|qa`)
+// meets by the display id of its database sequence `gi|91|lcl|qx` (outfmt 0's description line),
+// and that finds its own sequence `gi|77` after a sequence `lcl|qa` of the earlier batch's query,
+// beside outfmt 5 (whose scope is the run's): outfmt 0 refuses the earlier batch's find (kept
+// case 2 of line RG item X7-2h) and outfmt 5 writes as alone. Each walk of the call reads the
+// scope's queries again from the first batch (`FoundShown::walk_again`): a walk of outfmt 0 alone
+// after the call's walk, which read the second batch, does not meet `gi|77|lcl|qx` at the first
+// batch, where no query of its record is held, nor keeps it as one whose Bioseq LOSAT refuses
+// (review RV2H-1 A-F4 of PR #2098: outfmt 5 then refused `gi|77` and failed the call).
+#[test]
+fn a_later_batchs_query_met_by_a_display_id_leaves_outfmt_5_as_alone() {
+    let (a, x) = (drawn_protein(11, 120), drawn_protein(29, 120));
+    // `gi|77` is a weaker hit of `qx` than `lcl|qa` (ten letters changed).
+    let mut weaker = x.clone();
+    for at in (5..120).step_by(12) {
+        weaker[at] = if weaker[at] == b'W' { b'A' } else { b'W' };
+    }
+    let dir = temp_path("display_find_db");
+    std::fs::create_dir_all(&dir).expect("database folder");
+    let records = TempFasta::new(
+        "display_find_db.fa",
+        &[
+            ("gi|91|lcl|qx sequence of qa", &a),
+            ("lcl|qa sequence of qx", &x),
+            ("gi|77 weaker sequence of qx", &weaker),
+        ],
+    );
+    let db = dir.join("db").display().to_string();
+    let records_path = records.0.display().to_string();
+    crate::api::run_makeblastdb(
+        &[
+            "-in",
+            &records_path,
+            "-dbtype",
+            "prot",
+            "-parse_seqids",
+            "-out",
+            &db,
+        ],
+        &mut std::io::empty(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+    // The first query fills the first batch (10000 letters, `with_padded_first_record`).
+    let padded: Vec<u8> = a.iter().copied().chain([b'X'; 10_000]).collect();
+    let queries = TempFasta::new(
+        "display_find_queries.fa",
+        &[("lcl|qa query a", &padded), ("gi|77|lcl|qx query x", &x)],
+    );
+    let query = queries.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastp",
+        "-query",
+        &query,
+        "-db",
+        &db,
+        "-parse_deflines",
+        "-evalue",
+        "1e-10",
+    ];
+    // Outfmt 0 refuses database sequence 1 (`lcl|qa`, found as the earlier batch's query).
+    let refusal = "database sequence 1 ";
+    // Outfmt 0 fails alone and outfmt 5 fails the call: the call writes outfmt 5 as alone.
+    let (result, mut alone, _) = search_refusing(&argv, &[("5", false)]);
+    assert_eq!(result, Ok(()), "outfmt 5 alone");
+    let (result, sinks, refused) = search_refusing(&argv, &[("0", true), ("5", false)]);
+    assert_eq!(
+        result,
+        Ok(()),
+        "the call of outfmt 0 failing alone and outfmt 5"
+    );
+    assert!(
+        refused[0]
+            .as_ref()
+            .is_some_and(|error| error.contains(refusal)),
+        "outfmt 0: {:?}",
+        refused[0]
+    );
+    assert_eq!(refused[1], None, "outfmt 5");
+    assert!(sinks[1] == alone.remove(0), "outfmt 5 as alone");
+    // Both fail alone, or both fail the call.
+    assert_refused_beside_outfmt_5(&argv, &["0", "5"], refusal);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -25,6 +25,10 @@ pub(crate) mod x_ungapped_sent;
 // BLASTP and TBLASTN use the same protein gapped-score path.
 mod blast_xml;
 pub(crate) mod gapalign;
+// The held database reports of the runs whose reports several calls write (psiblast's and
+// deltablast's rounds, deltablast's domain sections), made from the kept results where NCBI makes
+// them.
+mod held_report;
 pub(crate) mod hsp;
 mod query_split;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:145-171 (`CQuerySplitter`): the protein query batch's

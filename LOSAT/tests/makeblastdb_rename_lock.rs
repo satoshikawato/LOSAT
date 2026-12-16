@@ -7,10 +7,12 @@
 //! directory that cannot be read) keeps the volume file under its numbered name, the build goes on
 //! and ends where the database is read (`No alias or index file found ...`, `Could not find volume
 //! or alias file ...`, exit status 2) or normally (exit status 0) when the missing file is not one
-//! the reader opens. A file that is already there under the numbered name of a file the writer
-//! never created is renamed as well. LMDB's `mdb_env_open` creates `NAME.pdb-lock` and
-//! `NAME.ptf-lock`; the destructors of the writers remove them; one whose environment did not open
-//! stays.
+//! the reader opens. LOSAT's build that NCBI's ends normally ends with LOSAT's text of a failed
+//! write and exit status 6: the volume file under its numbered name is a failed write of the run's
+//! own output (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A). A file that is already there under
+//! the numbered name of a file the writer never created is renamed as well. LMDB's `mdb_env_open`
+//! creates `NAME.pdb-lock` and `NAME.ptf-lock`; the destructors of the writers remove them; one
+//! whose environment did not open stays.
 //!
 //! Each case runs the `losat` binary in a directory of its own, with the setup of the case made
 //! before it. A case lists the top-level entries of the output directory with their sizes
@@ -32,6 +34,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+mod temp_support;
+use temp_support::empty_home;
 
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROT: &str = ">sp|P12345|AAA_HUMAN Alpha protein\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV\n>sp|Q99999|BBB_HUMAN Beta protein\nMVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNA\n>sp|P55555|CCC_HUMAN Gamma\nMSTNPKPQRKTKRNTNRRPQDVKFPGGGQIVGGVYLLPRRGPRLGVRATRKTSERSQPRGRRQPIPKARR\n";
@@ -80,6 +85,12 @@ struct Case {
     files: &'static str,
 }
 
+/// LOSAT's text of a failed write (`cli::NativeError::write_failure`, exit status 6).
+const FAILED_WRITE: &str = "BLAST failed to write output\n";
+
+/// The cases with makeblastdb 2.17.0's exit status and standard error; where a name is blocked
+/// (`Setup::Blocked`, `Setup::StaleAndBlocked`) and NCBI's build ends normally, LOSAT's ends with
+/// its text of a failed write, exit status 6 (`expected_end`).
 const CASES: &[Case] = &[
     Case {
         name: "s5_pin",
@@ -578,11 +589,11 @@ fn run(case_name: &str, kind: Kind, setup: Option<&Setup>) -> Outcome {
         }
     }
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    command.current_dir(&tmp.0);
+    // `$HOME/.ncbirc` is read like the one of the current directory: it would change the
+    // search path that the messages name.
+    empty_home(&mut command, &tmp.0);
     command
-        .current_dir(&tmp.0)
-        // `$HOME/.ncbirc` is read like the one of the current directory: it would change the
-        // search path that the messages name.
-        .env("HOME", &tmp.0)
         .arg("makeblastdb")
         .args(["-in", "in.fa"])
         .args(args)
@@ -713,6 +724,18 @@ fn running_as_root(tag: &str) -> bool {
     std::fs::read_dir(tmp.0.join("u")).is_ok()
 }
 
+/// LOSAT's exit status and standard error for `case`: makeblastdb's, but where a volume file kept
+/// its numbered name (a blocked name) in a build that NCBI's makeblastdb ends normally (exit
+/// status 0), which LOSAT ends with its text of a failed write and exit status 6 (line RG's
+/// RGCUT-1, Owner 2026-12-04 Q-RGCUT=A). A build that ends with an error keeps it.
+fn expected_end(case: &Case) -> (i32, &'static str) {
+    let blocked = matches!(case.setup, Setup::Blocked(_) | Setup::StaleAndBlocked(..));
+    match case.status {
+        0 if blocked => (6, FAILED_WRITE),
+        status => (status, case.stderr),
+    }
+}
+
 #[test]
 fn renames_that_fail_and_lock_files_end_as_makeblastdb_ends() {
     if running_as_root("table") {
@@ -729,10 +752,11 @@ fn renames_that_fail_and_lock_files_end_as_makeblastdb_ends() {
             listing(&outcome.entries)
         };
         let got = (outcome.status, outcome.stdout, outcome.stderr, files);
+        let (status, stderr) = expected_end(case);
         let want = (
-            case.status,
+            status,
             case.stdout.to_string(),
-            case.stderr.to_string(),
+            stderr.to_string(),
             case.files.to_string(),
         );
         if got != want {
@@ -766,8 +790,10 @@ fn the_lock_files_makeblastdb_leaves_hold_the_bytes_of_an_unused_lock_region() {
             unreachable!()
         };
         names.iter().for_each(|n| blocked(&d.join(n)));
-        let status = Command::new(env!("CARGO_BIN_EXE_losat"))
-            .current_dir(&tmp.0)
+        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        command.current_dir(&tmp.0);
+        empty_home(&mut command, &tmp.0);
+        let status = command
             .args([
                 "makeblastdb",
                 "-in",
@@ -779,7 +805,6 @@ fn the_lock_files_makeblastdb_leaves_hold_the_bytes_of_an_unused_lock_region() {
             ])
             .arg(d.join("db"))
             .env_remove("BLASTDB")
-            .env("HOME", &tmp.0)
             .output()
             .unwrap()
             .status

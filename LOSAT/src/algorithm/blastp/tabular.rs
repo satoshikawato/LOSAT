@@ -65,6 +65,10 @@ pub(super) struct BlastpTabular<'a> {
     pub searched_lengths: &'a [usize],
     /// The length of the `-query_loc` range as given (NCBI's `m_QueryRange`), `None` without it.
     pub range_length: Option<usize>,
+    /// Without `-query_loc`, in a call with a query whose ids repeat an earlier record's of another
+    /// length, by query the length that the rows show: that record's for such a query, else the
+    /// searched length (`query_batch::shown_lengths`); `None` in the other calls.
+    pub repeat_lengths: Option<&'a [usize]>,
     /// An ungapped search (`-ungapped`), whose Seq-aligns are Dense-diags (`qcovhsp`,
     /// `report::tabular::QueryCoveragePerHsp`).
     pub ungapped: bool,
@@ -300,14 +304,19 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// What LOSAT's refusal at a row of subject `s_idx` where NCBI has no result
-    /// (`report::tabular::RowStop`) says of it: a `-subject` record's title
+    /// How the end of the run at a row of subject `s_idx` where NCBI has no result
+    /// (`report::tabular::RowStop`) names it (`report::tabular::StoppedSubject`): a `-subject`
+    /// record's title
     /// (`failed_record_title`), or the database sequence and the load that throws
     /// (`failed_database_subject`).
-    pub(super) fn stopped_subject(&self, s_idx: usize, lineless: bool) -> String {
+    pub(super) fn stopped_subject(
+        &self,
+        s_idx: usize,
+        lineless: bool,
+    ) -> crate::report::tabular::StoppedSubject {
         match self {
             TabularSubjects::Records { records, .. } => {
-                crate::report::tabular::failed_record_title(s_idx, records[s_idx].shown_id())
+                crate::report::tabular::StoppedSubject::record(s_idx, records[s_idx].shown_id())
             }
             TabularSubjects::Database {
                 ordinals,
@@ -315,7 +324,7 @@ impl<'a> TabularSubjects<'a> {
                 parsed,
                 loads,
                 ..
-            } => crate::report::tabular::failed_database_subject(
+            } => crate::report::tabular::StoppedSubject::database(
                 oids.oid(ordinals[s_idx]),
                 loads.thrown(s_idx),
                 parsed.get(s_idx).and_then(Option::as_deref),
@@ -921,6 +930,16 @@ fn write_rpsblast_tabular(
     write_tabular_rows::<true>(tab, hit_lists, writer, warnings, probe, rows)
 }
 
+/// Bioseq length of a query in a call with a query whose ids repeat an earlier record's of another
+/// length (`BlastpTabular::repeat_lengths`), kept out of line so that the queries of the other
+/// calls test one `Option` in `write_tabular_rows`.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
+#[cold]
+#[inline(never)]
+fn repeat_query_length(repeat_lengths: &[usize], q_idx: usize, query_length: usize) -> usize {
+    repeat_lengths.get(q_idx).copied().unwrap_or(query_length)
+}
+
 /// `write_blastp_tabular`; `RPS`: rpsblast's report, whose rows are read for its identities and
 /// handed only to the HSPs whose alignment block opens (`needs_rows`).
 fn write_tabular_rows<const RPS: bool>(
@@ -993,8 +1012,11 @@ fn write_tabular_rows<const RPS: bool>(
         }
         warn(&mut *writer, warnings.as_deref_mut())?;
         let searched_length = tab.searched_lengths.get(q_idx).copied().unwrap_or_default();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
-        let query_length = tab.range_length.unwrap_or(searched_length);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
+        let mut query_length = tab.range_length.unwrap_or(searched_length);
+        if let Some(repeat_lengths) = tab.repeat_lengths {
+            query_length = repeat_query_length(repeat_lengths, q_idx, query_length);
+        }
         let query = TabularQuery::of_ids(
             tab.query_records.get(q_idx).and_then(FastaRecord::believed),
             tab.query_ids.get(q_idx).map_or(&b""[..], |id| id.as_ref()),

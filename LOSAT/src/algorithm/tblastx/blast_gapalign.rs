@@ -91,7 +91,7 @@ pub fn trace_init_hsp_if_match(stage: &str, init: &InitHSP, contexts: &[QueryCon
     let (s_start, s_end) = convert_coords(s_aa_start, s_aa_end, init.s_frame, init.s_orig_len);
 
     if trace_match_target(target, q_start, q_end, s_start, s_end) {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TRACE_HSP] stage={} raw_score={} ctx_idx={} s_f_idx={} q_frame={} s_frame={} q={}-{} s={}-{}",
             stage,
             init.score,

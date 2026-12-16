@@ -56,7 +56,7 @@ export function serveRpc<T extends object>(
   ready.catch(() => undefined);
   endpoint.addEventListener('message', (event) => {
     const request = (event as MessageEvent<RpcRequest>).data;
-    // Not a call: a message of another protocol on the same endpoint (data-worker.ts, the outputs of runs), not answered.
+    // Not a call: a message of another protocol on the same endpoint (serve.ts, the outputs of runs), not answered.
     if (typeof request?.id !== 'number') return;
     void (async () => {
       try {

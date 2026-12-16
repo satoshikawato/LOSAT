@@ -1,8 +1,10 @@
 //! The directory of the tests' temporary files, the number in their names, the guard that removes
-//! a test's directory (`TempDir`), and the name NCBI's database reader gives such a directory
-//! (`ncbi_dir`).
+//! a test's directory (`TempDir`), a copy of a fixture database with a UTF8String title
+//! (`d4_with_utf8_title`), the name NCBI's database reader gives such a directory (`ncbi_dir`)
+//! and its files (`ncbi_path`, `lists_file`, `name_in_dir`), and a path of NCBI's text from Linux
+//! as NCBI's code writes it on the platform (`ncbi_platform_path`).
 //!
-//! No NCBI counterpart for the first three: test plumbing; the product code that needs a temporary
+//! No NCBI counterpart for the first four: test plumbing; the product code that needs a temporary
 //! directory handles WASI itself (`blastinput::input_files::temporary_directory`).
 
 /// `std::env::temp_dir()` off WASI. On WASI Rust's `temp_dir()` panics ("no filesystem on wasm",
@@ -60,7 +62,11 @@ pub(crate) struct TempDir(std::path::PathBuf);
 
 impl TempDir {
     pub(crate) fn new(name: &str) -> Self {
-        let dir = temp_dir().join(name);
+        Self::made(temp_dir().join(name))
+    }
+
+    /// The directory `dir`, made empty.
+    fn made(dir: std::path::PathBuf) -> Self {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
@@ -68,12 +74,24 @@ impl TempDir {
 
     /// A directory of its own for each call of the process: `losat-<stem>-<process>-<number>`.
     pub(crate) fn unique(stem: &str) -> Self {
+        Self::new(&Self::unique_name(stem))
+    }
+
+    /// [`Self::unique`] in the directory `parent` in place of the temporary one (a test whose
+    /// paths must be on the disk of the working directory, Windows's other drive than the
+    /// temporary directory's on GitHub's runners).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn unique_in(parent: &std::path::Path, stem: &str) -> Self {
+        Self::made(parent.join(Self::unique_name(stem)))
+    }
+
+    fn unique_name(stem: &str) -> String {
         static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        Self::new(&format!(
+        format!(
             "losat-{stem}-{}-{}",
             process_id(),
             COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ))
+        )
     }
 }
 
@@ -97,6 +115,37 @@ impl Drop for TempDir {
     }
 }
 
+/// A copy of the version 4 protein database `tests/blastdbcmd/db/d4` in a directory of its own
+/// (`TempDir::unique(stem)`; the database is `<dir>/d4`), whose title of OID 1 (`XP_800001.1 dup
+/// one a`) has the tag of a UTF8String where a VisibleString's stands: the version check of an
+/// accession that no sequence holds in that version (`XP_800001.3`) reads that header, whose read
+/// posts NCBI's warning of a UTF8String.
+#[cfg(unix)]
+pub(crate) fn d4_with_utf8_title(stem: &str) -> TempDir {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blastdbcmd/db");
+    let dir = TempDir::unique(stem);
+    for ext in ["pin", "psq", "psd", "psi"] {
+        std::fs::copy(
+            source.join(format!("d4.{ext}")),
+            dir.join(format!("d4.{ext}")),
+        )
+        .unwrap();
+    }
+    let index = std::fs::read(dir.join("d4.pin")).unwrap();
+    let word = |at: usize| u32::from_be_bytes(index[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 8;
+    for _ in 0..2 {
+        at += 4 + word(at);
+    }
+    let first_header = at + 4 + 8 + 4;
+    let mut header = std::fs::read(source.join("d4.phr")).unwrap();
+    let title = word(first_header + 4) + 6;
+    assert_eq!(header[title], 0x1a);
+    header[title] = 0x0c;
+    std::fs::write(dir.join("d4.phr"), header).unwrap();
+    dir
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:820-972
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:325-335
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
@@ -113,4 +162,51 @@ pub(crate) fn ncbi_dir(dir: &std::path::Path) -> std::path::PathBuf {
     } else {
         dir.to_path_buf()
     }
+}
+
+/// The file `path` as NCBI's database reader names it: its directory as [`ncbi_dir`] gives it
+/// (the path as it is where it names no directory, or a directory that does not exist).
+pub(crate) fn ncbi_path(path: &std::path::Path) -> std::path::PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) if dir.is_dir() => ncbi_dir(dir).join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Whether `list` (paths as bytes: LOSAT's lists of the files that a run looks up or reads, for
+/// the refusal of a `-logfile` that names one and for LOSAT Web's reads) holds the file `path` by
+/// either of its names: as the test names it, or as the database reader names it ([`ncbi_path`]),
+/// which differ only where its directory lies under a symbolic link (macOS's temporary directory).
+/// Which name a list holds is not output: the refusals compare files by their identity
+/// (`utils::same_file`), and LOSAT Web reads them by name from file systems without links.
+pub(crate) fn lists_file(list: &[Vec<u8>], path: &std::path::Path) -> bool {
+    let names = [path.to_path_buf(), ncbi_path(path)];
+    list.iter().any(|file| {
+        names
+            .iter()
+            .any(|name| file.as_slice() == name.as_os_str().as_encoded_bytes())
+    })
+}
+
+/// `file` (a path of such a list, as text) without the directory `dir` and the separator after it
+/// (as NCBI's code writes them on the platform, [`ncbi_platform_path`]) before it, by either of the
+/// directory's names (as [`lists_file`] reads them); `None` for a file outside `dir`.
+pub(crate) fn name_in_dir<'a>(file: &'a str, dir: &std::path::Path) -> Option<&'a str> {
+    [dir.to_path_buf(), ncbi_dir(dir)]
+        .iter()
+        .find_map(|dir| file.strip_prefix(&ncbi_platform_path(&format!("{}/", dir.display()))))
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:95-114
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:430-436
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:284-295
+// NCBI's code joins the parts of a path with the platform's separator (`DIR_SEPARATOR`, returned
+// by `CDirEntry::GetPathSeparator`; `AddTrailingPathSeparator`, `ConcatPath`, `NormalizePath`),
+// and its database reader writes every separator of a database's name as that separator
+// (`SeqDB_ConvertOSPath`): `\` on Windows, `/` elsewhere.
+/// `path`, a path of NCBI's text from Linux or the part of a path that NCBI's code joins, written
+/// with `/`, as NCBI's code writes it on this platform: every `/` is `\` on Windows; unchanged
+/// elsewhere. A part that NCBI's code writes as it was given (a name as typed) is not passed.
+pub(crate) fn ncbi_platform_path(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
 }

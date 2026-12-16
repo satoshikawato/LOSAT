@@ -55,16 +55,19 @@ pub(super) fn print_hsp_saving_stats(
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3265-3274
     // DEBUG: Print HSP statistics for long sequences only when requested.
     if collect_hsp_saving_stats {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG HSP_STATS] After reevaluation: {} HSPs",
             ungapped_hits.len()
         );
-        eprintln!("[DEBUG HSP_STATS] Saved by cutoff: {}", stats_hsp_saved);
-        eprintln!(
+        crate::report::ostream::diag_line!(
+            "[DEBUG HSP_STATS] Saved by cutoff: {}",
+            stats_hsp_saved
+        );
+        crate::report::ostream::diag_line!(
             "[DEBUG HSP_STATS] Filtered by cutoff: {}",
             stats_hsp_filtered_by_cutoff
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG HSP_STATS] Filtered by reeval: {}",
             stats_hsp_filtered_by_reeval
         );
@@ -73,9 +76,11 @@ pub(super) fn print_hsp_saving_stats(
             let max_score = stats_score_distribution.iter().max().unwrap();
             let avg_score = stats_score_distribution.iter().sum::<i32>() as f64
                 / stats_score_distribution.len() as f64;
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[DEBUG HSP_STATS] Score range: {} - {} (avg: {:.2})",
-                min_score, max_score, avg_score
+                min_score,
+                max_score,
+                avg_score
             );
         }
     }
@@ -96,11 +101,12 @@ pub(super) fn print_hsp_saving_stats(
             + stats_hsp_filtered_by_cutoff
             + stats_hsp_filtered_by_reeval
             + stats_hsp_filtered_by_hsp_test;
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG HSP_SAVING] subject_len_nucl={}, cutoff={}",
-            subject_len_nucl, cutoff_score_min
+            subject_len_nucl,
+            cutoff_score_min
         );
-        eprintln!("[DEBUG HSP_SAVING] total_attempted={}, saved={}, filtered_by_cutoff={}, filtered_by_reeval={}, filtered_by_hsp_test={}",
+        crate::report::ostream::diag_line!("[DEBUG HSP_SAVING] total_attempted={}, saved={}, filtered_by_cutoff={}, filtered_by_reeval={}, filtered_by_hsp_test={}",
                 total_attempted, stats_hsp_saved, stats_hsp_filtered_by_cutoff, stats_hsp_filtered_by_reeval, stats_hsp_filtered_by_hsp_test);
         if !stats_score_distribution.is_empty() {
             stats_score_distribution.sort();
@@ -108,7 +114,7 @@ pub(super) fn print_hsp_saving_stats(
             let max_score = stats_score_distribution[stats_score_distribution.len() - 1];
             let median_score = stats_score_distribution[stats_score_distribution.len() / 2];
             let low_score_count = stats_score_distribution.iter().filter(|&&s| s < 30).count();
-            eprintln!("[DEBUG HSP_SAVING] score_distribution: min={}, max={}, median={}, low_score(<30)={}/{} ({:.2}%)",
+            crate::report::ostream::diag_line!("[DEBUG HSP_SAVING] score_distribution: min={}, max={}, median={}, low_score(<30)={}/{} ({:.2}%)",
                     min_score, max_score, median_score, low_score_count, stats_score_distribution.len(),
                     if !stats_score_distribution.is_empty() { (low_score_count as f64 / stats_score_distribution.len() as f64) * 100.0 } else { 0.0 });
         }
@@ -171,25 +177,26 @@ pub(super) fn print_output_filter(
     // DEBUG: Print output filtering statistics.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1018-1020 - continue is NOT an output filter
     // Chain members are included in output via link pointer traversal.
-    eprintln!("[DEBUG OUTPUT_FILTER] Total linked HSPs: {}", total_linked);
-    eprintln!(
+    crate::report::ostream::diag_line!("[DEBUG OUTPUT_FILTER] Total linked HSPs: {}", total_linked);
+    crate::report::ostream::diag_line!(
         "[DEBUG OUTPUT_FILTER] Single HSPs (linked_set=false): {}",
         stats_single_hsps
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[DEBUG OUTPUT_FILTER] Chain heads (linked_set=true, start_of_chain=true): {}",
         stats_chain_heads
     );
-    eprintln!("[DEBUG OUTPUT_FILTER] Chain members (linked_set=true, start_of_chain=false): {} (included in output)", stats_chain_members);
-    eprintln!(
+    crate::report::ostream::diag_line!("[DEBUG OUTPUT_FILTER] Chain members (linked_set=true, start_of_chain=false): {} (included in output)", stats_chain_members);
+    crate::report::ostream::diag_line!(
         "[DEBUG OUTPUT_FILTER] Filtered by E-value (threshold={}): {}",
-        evalue_threshold, filtered_by_evalue
+        evalue_threshold,
+        filtered_by_evalue
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[DEBUG OUTPUT_FILTER] Expected after E-value filter: {} (all HSPs - E-value filtered)",
         total_linked - filtered_by_evalue
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[DEBUG OUTPUT_FILTER] Final hits after filtering: {}",
         final_hits.len()
     );
@@ -280,7 +287,7 @@ pub(super) fn trace_hsp_masks<S: TbxScore>(sc: S, trace: &MaskTrace<'_>) {
             if let Some(start) = current_mask_start.take() {
                 mask_runs.push(format!("{}..{}", start, len));
             }
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TRACE_HSP_MASKS] q={}-{} s={}-{} ctx_idx={} q_frame={} s_frame={} len={} raw_score={} masked_score={} unmasked_score={} report_unmasked_score={} masked_residues={} mask_runs={}",
                 q_start,
                 q_end,

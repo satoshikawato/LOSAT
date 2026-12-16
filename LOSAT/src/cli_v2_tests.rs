@@ -2349,7 +2349,7 @@ fn toolkit_file_options_need_an_application_start() {
     let library = |program: &str, extra: &[&str]| {
         let mut argv = vec!["losat", program, "-query", "q.fa", "-subject", "s.fa"];
         argv.extend(extra);
-        crate::cli::try_parse_with_own_start(argv, &DiagTarget::Stderr)
+        crate::cli::try_parse_with_own_start(argv, &DiagTarget::Stderr, None)
     };
     for (program, upper) in [
         ("blastn", "BLASTN"),
@@ -2435,7 +2435,7 @@ fn toolkit_file_options_need_an_application_start() {
     };
     let makedb = |words: &[&'static str]| try_parse_from(argv(words));
     let library_makedb = |words: &[&'static str]| {
-        crate::cli::try_parse_with_own_start(argv(words), &DiagTarget::Stderr)
+        crate::cli::try_parse_with_own_start(argv(words), &DiagTarget::Stderr, None)
     };
     for (words, name) in [
         (&["-conffile", "c.ini"][..], "-conffile"),
@@ -2764,8 +2764,8 @@ fn help_full_is_help_and_the_reader_stops_at_a_help_flag() {
 fn ncbi_version_request_reads_the_word_before_the_arguments() {
     use crate::cli::ncbi_version_request;
     let version = |words: &[&str]| ncbi_version_request(words.iter().copied());
-    // LOSAT's version where NCBI's programs print their own (`crate::wording::LOSAT_VERSION`).
-    let losat = format!("LOSAT {}", env!("CARGO_PKG_VERSION"));
+    // NCBI's version, then LOSAT's name and version (the Owner 2026-12-10 「Q-VERLINE=A」).
+    let losat = format!("2.17.0+ compatible (LOSAT {})", env!("CARGO_PKG_VERSION"));
     let text = version(&["losat", "blastn", "-version"]).unwrap();
     assert!(
         text.starts_with(&format!("blastn: {losat}\n Package: LOSAT ")),

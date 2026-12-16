@@ -749,7 +749,7 @@ fn write_pssm_query<E: Encoder>(enc: &mut E, pssm: &super::pssm::PssmWithParamet
     enc.end_member();
     enc.member("queries", 2);
     enc.variant("Blast4-queries", "pssm", 0);
-    super::pssm::write_value(enc, pssm);
+    super::pssm::write_value(enc, pssm, &mut |_| {});
     enc.end_variant();
     enc.end_member();
     if !close {

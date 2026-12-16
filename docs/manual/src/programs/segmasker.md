@@ -49,7 +49,7 @@ For every option: `losat segmasker -help`.
 
 ## Differences from NCBI BLAST+
 
-None that change the output of a normal run. When the reader of the output closes a pipe early, LOSAT stops at once with exit status 0, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).
+None that change the output of a normal run. When the reader of the output closes a pipe early, LOSAT stops at once and ends with `BLAST failed to write output` (exit status 6), as the search programs do, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).
 
 ## What LOSAT refuses
 

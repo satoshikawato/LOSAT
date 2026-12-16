@@ -25,6 +25,11 @@ fn ncbi_s_platform_values_by_operating_system() {
         ),
         (700_000_000, 300_000_000, false, 8, PageSize::Fixed(16384))
     );
+    // writedb_impl.cpp:430: the alias file's `ofstream` in text mode.
+    assert_eq!(
+        (windows.text_line_ends, unix.text_line_ends),
+        (LineEnds::Windows, LineEnds::Unix)
+    );
     assert_eq!(
         Platform::LINUX_X86_64,
         ncbi_platform(NcbiOs::Unix, PageSize::Fixed(4096), 8, u64::MAX)

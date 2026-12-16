@@ -36,6 +36,7 @@ use super::stage_e_report::{
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::config::ProteinScoringSpec;
+use crate::core::subject_pos::{SubjectLengths, SubjectPos};
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::names::{self, QueryText};
@@ -45,7 +46,7 @@ use crate::report::blast_xml::{
     XmlQuery, XmlRun, XmlStats, REFERENCE_GAPPED_BLAST,
 };
 use crate::report::blast_xml2::{Xml2Run, Xml2Target};
-use crate::report::query_warnings::{query_messages, QueryWarnings};
+use crate::report::query_warnings::{messages_of, query_messages, QueryRead, QueryWarnings};
 use crate::report::serial::seqalign::{
     read_num_ident, reported_std_seg_rows_range, row_range_exception, seqalign_evalue_read,
 };
@@ -106,7 +107,7 @@ pub(super) struct PreparedXml {
     /// By subject index: the names of the subjects with hits.
     subject_names: Vec<Option<HitNames>>,
     /// By subject index: `Hit_len`, the length of the subject's record.
-    subject_lengths: Vec<i32>,
+    subject_lengths: SubjectLengths,
     /// By rank: the reported database sequences with parsed Seq-ids, or by index the `-subject`
     /// records whose ids `-parse_deflines` read (empty without them; `parsed_subjects`), which
     /// show in one `Hit` the subjects that follow each other as `db_subject::joins_in_hit` says.
@@ -183,6 +184,47 @@ pub(super) fn query_stats(
         .collect()
 }
 
+// No NCBI counterpart for the attribute: the reports' map makes every query's text with it as one
+// body, as dev's map did, so that the per-query code stays dev's; the repeated queries' texts
+// (made after the others) take a copy of their own.
+/// The `QueryText` of query `q_idx` of the call (`reports` written, `holds_back`: whether every
+/// document holds back the last query's report) with its `messages`: its labelled text when no
+/// written result shows its names (`query_batch::names_unshown_in`), else its names' text.
+#[inline(always)]
+fn query_text_of(
+    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+    reports: usize,
+    holds_back: bool,
+    q_idx: usize,
+    query: &FastaRecord,
+    hitlist: &KappaResultHitList,
+    messages: &[String],
+) -> Result<QueryText> {
+    let has_hits = hitlist
+        .lists()
+        .iter()
+        .any(|list| !list.hsps.hsps.is_empty());
+    if crate::blastinput::query_batch::names_unshown_in(scopes, reports, holds_back, q_idx) {
+        return Ok(names::labelled_query_text(
+            query.warning_id(),
+            query.title(),
+            messages,
+            has_hits,
+        ));
+    }
+    names::query_text(
+        PROGRAM,
+        query.local_id.as_bytes(),
+        query.warning_id(),
+        query.believed(),
+        query.seq_loc_believed(),
+        query.title(),
+        true,
+        messages,
+        has_hits,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     values: XmlValues,
@@ -213,12 +255,6 @@ pub(super) fn prepare(
     // reports (`stage_e_report::xml_matrix_failure`, `render`): here only a run without a query.
     let positives = FormattingMatrix::new(matrix_name);
     let stats = query_stats(parameters, query_validity, scoring, ungapped_karlin, pssm);
-    let has_hits = |hitlist: &KappaResultHitList| {
-        hitlist
-            .lists()
-            .iter()
-            .any(|list| !list.hsps.hsps.is_empty())
-    };
     let target = match shown {
         ShownSubjects::Fasta { .. } => Xml2Target::Subjects(subject_records.len()),
         ShownSubjects::Database { .. } => Xml2Target::Database,
@@ -238,7 +274,7 @@ pub(super) fn prepare(
         holds_back,
         crate::blastinput::query_batch::held_start_of(scopes, query_records.len()),
     );
-    let texts = query_records[..reports]
+    let mut texts = query_records[..reports]
         .iter()
         .zip(hitlists)
         .zip(query_validity)
@@ -250,28 +286,27 @@ pub(super) fn prepare(
                 q_idx < values.identity_warned,
                 values.filtered_empty && !query_batch_skipped[q_idx],
             );
-            // A query whose names no written result shows (`names_unshown_in`) has its message.
-            if crate::blastinput::query_batch::names_unshown_in(scopes, reports, holds_back, q_idx)
-            {
-                return Ok(names::labelled_query_text(
-                    query.warning_id(),
-                    query.title(),
-                    &messages,
-                    has_hits(hitlist),
-                ));
-            }
-            names::query_text(
-                PROGRAM,
-                query.local_id.as_bytes(),
-                query.warning_id(),
-                query.believed(),
-                query.title(),
-                true,
-                &messages,
-                has_hits(hitlist),
+            query_text_of(
+                scopes, reports, holds_back, q_idx, query, hitlist, &messages,
             )
         })
         .collect::<Result<Vec<_>>>()?;
+    // A query whose ids repeat an earlier record's has the messages of that record's Bioseq
+    // (`query_warnings::messages_of`), set after the others.
+    for (q_idx, repeat) in crate::blastinput::query_batch::call_repeats(scopes, reports) {
+        let messages = messages_of(
+            query_records[q_idx].seq(),
+            QueryRead::Protein,
+            Some(repeat),
+            query_validity[q_idx],
+            q_idx < values.identity_warned,
+            values.filtered_empty && !query_batch_skipped[q_idx],
+        );
+        let (query, hitlist) = (&query_records[q_idx], &hitlists[q_idx]);
+        texts[q_idx] = query_text_of(
+            scopes, reports, holds_back, q_idx, query, hitlist, &messages,
+        )?;
+    }
     // The names of the subjects with hits, made once each.
     let mut subject_names: Vec<Option<HitNames>> = Vec::new();
     let count = match shown {
@@ -279,7 +314,7 @@ pub(super) fn prepare(
         ShownSubjects::Database { reported, .. } => reported.records.len(),
     };
     subject_names.resize_with(count, || None);
-    let mut subject_lengths = vec![0i32; count];
+    let mut subject_lengths = SubjectLengths::zeroed(count);
     // What the reports do at each subject's `Hit` (`database::ReportedSubjects::loads`, the one
     // answer; a subject set's records are always loaded).
     let every_loaded = crate::report::db_subject::HitLoads::default();
@@ -331,8 +366,10 @@ pub(super) fn prepare(
             },
         )?);
         // The whole record (`-subject_loc` searches part of it).
-        subject_lengths[s_idx] =
-            i32::try_from(ranges.subjects.length(s_idx, subject_letters.length(s_idx)))?;
+        subject_lengths.set(
+            s_idx,
+            SubjectPos::try_from(ranges.subjects.length(s_idx, subject_letters.length(s_idx)))?,
+        );
     }
     let (db_name, db_num, db_len, db_len_overflow, db_lines) = match shown {
         ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false, Vec::new()),
@@ -587,16 +624,18 @@ impl PreparedXml {
             }
             // The query whose id, title and length the result shows (`XmlShow::label`).
             let label = show.label.unwrap_or(q_idx);
+            let shown_id = query_records[label].names().query_id();
             let xml_query = XmlQuery {
-                id: self.texts[label].query_id(query_records[label].local_id.as_bytes()),
+                id: self.texts[label].query_id(&shown_id),
                 title: &self.texts[label].title,
                 len: i32::try_from(query_records[label].seq().len())?,
                 stats: self.stats[q_idx],
                 message: text.message.as_deref(),
                 // Read by XML2 alone.
-                searched: self.searched[q_idx],
+                result: crate::report::blast_xml::ResultSet::of_batch(self.searched[q_idx]),
                 masks: &masks,
                 joins_held: show.joins_held,
+                found: false,
             };
             // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): the texts of
             // the subjects that the query's report reads one by one
@@ -634,7 +673,7 @@ impl PreparedXml {
                         .as_ref()
                         .context("names of a subject with hits")?
                         .names()?;
-                    let hit = XmlHit::of(names, self.subject_lengths[first]);
+                    let hit = XmlHit::of(names, self.subject_lengths.get(first));
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time (nothing for the other formats).
@@ -682,7 +721,7 @@ impl PreparedXml {
                             if hsps.unaligned(unaligned)? {
                                 continue;
                             }
-                            let record_length = self.subject_lengths[oid];
+                            let record_length = self.subject_lengths.get(oid);
                             let subject_seq = subject_letters.nt(oid);
                             let mut translation = TargetTranslation::of(subject_seq, &code);
                             for (linked, payload) in list.hsps.hsps.iter().zip(&list.payloads) {
@@ -736,7 +775,7 @@ impl PreparedXml {
                                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1087-1105:
                                 // translated coordinates use three nucleotide letters per
                                 // residue and reverse strand endpoints run in descending order.
-                                let subject_len = i32::try_from(subject_seq.len())?;
+                                let subject_len = SubjectPos::try_from(subject_seq.len())?;
                                 let (s_start, s_end) =
                                     super::stage_e_report::subject_endpoints(hsp, subject_len);
                                 // The rows, without the lower case of the masks (a PSSM query's

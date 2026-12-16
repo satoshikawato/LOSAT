@@ -1802,7 +1802,7 @@ pub(super) fn summary() {
     if std::env::var_os("LOSAT_TIMING").is_some() {
         let load = |c: &AtomicU64| c.load(Ordering::Relaxed);
         let s = |c: &AtomicU64| c.load(Ordering::Relaxed) as f64 / 1e9;
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_pairpar_seed: chunks={} strips={} seeds={} skipped={} fold={:.3}s owner_scan={:.3}s owner_wait={:.3}s{}",
             load(&X_CHUNKS),
             load(&X_STRIPS),

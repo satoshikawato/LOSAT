@@ -16,8 +16,8 @@ test.beforeEach(async ({ page }) => {
   await openSearch(page);
 });
 
-/** Words that Run details and the results header say only of a search (S3-1). */
-const SEARCH_WORDS = [/Support status/, /Supported/, /not compared/, /outfmt \d+:/, /Engine memory/, /after the search/, /read for this search/, /kept from the previous search/];
+/** Words that Run details and the results header never say of a printed run (S3-1). */
+const SEARCH_WORDS = [/Support status/, /Not yet supported/, /not compared/, /Command line/, /outfmt \d+:/, /Engine memory/, /after the search/, /read for this search/, /kept from the previous search/];
 
 /** Every word with which the command line prints its help or version (line WQA's D14), and what it prints. */
 const WORDS = [
@@ -54,7 +54,7 @@ test('a run that printed help or version says nothing of options compared, outfm
     const label = (await page.getByTestId(`run-${run}-option`).textContent()) ?? '';
     expect(label.trim(), word).toBe(`Run ${run} · BLASTN`);
     await page.getByTestId('results-view-details').click();
-    await expect(page.getByRole('heading', { name: 'Command (fixed when the run was submitted)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Command', exact: true })).toBeVisible();
     await expect(page.getByTestId('run-argv')).toHaveText(`blastn ${word}`);
     const details = page.getByTestId('run-details');
     await expect(details).toBeVisible();
@@ -65,9 +65,9 @@ test('a run that printed help or version says nothing of options compared, outfm
     await expect(page.locator('[data-testid^="run-command-"]')).toHaveCount(0);
     await expect(page.getByTestId('run-input-query')).toHaveCount(0);
     // What is true of the run stays.
-    await expect(page.getByTestId('run-record')).toContainText('Took');
+    await expect(page.getByTestId('run-record')).toContainText('Time');
   }
-  // A search of the same page still says what it compared: the badge, the support status and the command lines.
+  // A search of the same page shows its Search heading, single command line, and inputs (no badge for a supported default run).
   await page.getByTestId('tab-search').click();
   await openParameters(page);
   await page.getByTestId('param-extra').fill('');
@@ -77,13 +77,13 @@ test('a run that printed help or version says nothing of options compared, outfm
   await submit(page);
   await waitStatus(page, WORDS.length + 1, 'completed');
   await chooseRun(page, WORDS.length + 1);
-  await expect(page.getByTestId('results-summary').getByTestId('verification-badge')).toBeVisible();
+  await expect(page.getByTestId('results-summary').getByTestId('verification-badge')).toHaveCount(0);
   expect(((await page.getByTestId(`run-${WORDS.length + 1}-option`).textContent()) ?? '').trim()).toBe(`Run ${WORDS.length + 1} · BLASTN · pasted text vs pasted text`);
   await page.getByTestId('results-view-details').click();
-  await expect(page.getByRole('heading', { name: 'Search (fixed when the run was submitted)' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Search', exact: true })).toBeVisible();
   await expect(page.getByTestId('results-program')).toHaveText('BLASTN (task megablast)');
-  await expect(page.getByTestId('verification-details')).toBeVisible();
-  await expect(page.getByTestId('run-command-6')).toBeVisible();
+  await expect(page.getByTestId('verification-details')).toHaveCount(0);
+  await expect(page.getByTestId('run-command-0')).toBeVisible();
   await expect(page.getByTestId('run-input-query')).toBeVisible();
 });
 

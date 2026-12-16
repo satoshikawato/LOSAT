@@ -33,6 +33,7 @@ use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::cli::NativeError;
 use crate::config::ScoringMatrix;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::row_letters::QueryLetters;
@@ -255,7 +256,15 @@ pub(super) fn write_tblastn_tabular(
             .map(
                 |(q_idx, (query, hitlist))| crate::report::tax_report::TaxQuery {
                     title: &titles[q_idx],
-                    length: tab.ranges.queries.length(q_idx, query.seq().len()),
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
+                    length: crate::blastinput::query_batch::QueryScopes::repeat(
+                        tab.ranges.query_scopes,
+                        q_idx,
+                    )
+                    .map_or_else(
+                        || tab.ranges.queries.length(q_idx, query.seq().len()),
+                        |repeat| repeat.first_length,
+                    ),
                     // A query of a batch that NCBI did not search has no Seq-align-set.
                     hsps: (!tab.query_batch_skipped[q_idx]).then(|| {
                         hitlist
@@ -337,8 +346,11 @@ pub(super) fn write_tblastn_tabular(
         warn(&mut *writer, warnings.as_deref_mut())?;
         let query_letters = query.seq();
         let searched_length = query_letters.len();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
-        let query_length = tab.inputs.range_length.unwrap_or(searched_length);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
+        let query_length = tab.inputs.range_length.unwrap_or_else(|| {
+            crate::blastinput::query_batch::QueryScopes::repeat(tab.ranges.query_scopes, q_idx)
+                .map_or(searched_length, |repeat| repeat.first_length)
+        });
         let tabular_query = TabularQuery::of_ids(query.believed(), query.shown_id(), query_length);
         let hit_count: usize = hitlist
             .lists()
@@ -452,8 +464,8 @@ pub(super) fn write_tblastn_tabular(
             let kept = kept_values
                 .as_ref()
                 .map(|values| values.nucleotide_subject(names, -1, -1));
-            let subject_len = i32::try_from(tab.letters.length(oid))?;
-            let whole_length = i32::try_from(record_length(oid))?;
+            let subject_len = SubjectPos::try_from(tab.letters.length(oid))?;
+            let whole_length = SubjectPos::try_from(record_length(oid))?;
             // The subject's `qcovhsp` rule: its rows only divide.
             let qcovhsp = QueryCoveragePerHsp::of_subject(
                 tab.inputs.ungapped,
@@ -637,8 +649,8 @@ pub(super) fn write_tblastn_tabular(
                 let row = TabularHsp {
                     q_start: i64::from(q_start),
                     q_end: i64::from(q_end),
-                    s_start: i64::from(s_start),
-                    s_end: i64::from(s_end),
+                    s_start,
+                    s_end,
                     // The e-value of the default row: a linked set's sum e-value (`sum_e`).
                     evalue: crate::report::serial::seqalign::seqalign_evalue_read(linked.evalue),
                     bit_score: payload.bit_score,

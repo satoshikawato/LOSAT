@@ -412,7 +412,8 @@ impl TranslatedRpsSearch {
                     break;
                 }
                 // The empty matrix name fails every query's score block (blastx's unknown
-                // matrix: one "Unknown error code -1" per query).
+                // matrix: one "Unknown error code -1" per query; a query read past its earlier
+                // record's end keeps the failure of its read, `unknown_matrix_message`).
                 Ok(Err(RpsVolumeError::NoMatrix)) => {
                     let text = unknown_matrix_message(batches[0]).into_bytes();
                     fail(

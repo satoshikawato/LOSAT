@@ -528,3 +528,33 @@ fn input_files_and_the_current_directory_are_read_as_ncbi_s() {
         check("K36", blastdbcmd(&["-list", ""], &lst, None, &config.0), 0);
     }
 }
+
+// Options of
+// the lists without `-list` exclude `-db`, which then has no value, not its default `nr`:
+// NCBI's `x_InitBlastDB` reads it and throws `eExcludedValue`, after the list of `-taxids`
+// (its warning first). `-info`, `-metadata`, `-tax_info`, `-entry` and `-outfmt` exclude these
+// options themselves (usage errors).
+#[test]
+fn an_excluded_db_is_ncbi_s_argument_error() {
+    let dir = TestDir::new("excluded");
+    let line = "Command line argument error: Argument \"db\". The value is excluded by other \
+                arguments.\n";
+    for words in [
+        &["-recursive"][..],
+        &["-remove_redundant_dbs"],
+        &["-list_outfmt", "%f %t"],
+        &["-remove_redundant_dbs", "-ipg", "5"],
+    ] {
+        let (stdout, stderr, code) = blastdbcmd(words, &dir.0, None, &dir.0);
+        assert!(stdout.is_empty(), "{words:?}: stdout");
+        assert_eq!(String::from_utf8_lossy(&stderr), line, "{words:?}: stderr");
+        assert_eq!(code, 1, "{words:?}: exit status");
+    }
+    let words = ["-recursive", "-taxids", "9606"];
+    let (stdout, stderr, code) = blastdbcmd(&words, &dir.0, None, &dir.0);
+    let stderr = String::from_utf8_lossy(&stderr);
+    assert!(stdout.is_empty(), "{words:?}: stdout");
+    assert_eq!(stderr.lines().count(), 2, "{words:?}: {stderr}");
+    assert!(stderr.ends_with(line), "{words:?}: {stderr}");
+    assert_eq!(code, 1, "{words:?}: exit status");
+}

@@ -36,6 +36,9 @@ export default tseslint.config(
   {
     files: ['**/*.vue'],
     languageOptions: { parserOptions: { parser: tseslint.parser } },
+    rules: {
+      'vue/no-v-html': 'error',
+    },
   },
   restrict(['src/domain/**'], ['application', 'ports', 'infra', 'ui', 'vue']),
   restrict(['src/ports/**'], ['application', 'infra', 'ui', 'vue']),

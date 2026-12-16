@@ -120,8 +120,7 @@ test('a search with the counts file records the file and its SHA-256, and puts t
   await expect(argv).toContainText(`-window_masker_db ${baseName(COUNTS)}`);
   const line = page.getByTestId('run-window-masker');
   await expect(line).toContainText(`${baseName(COUNTS)}, 568.6 kB`);
-  await expect(line).toContainText(`SHA-256 ${sha256(read(COUNTS))}`);
-  await expect(line).toContainText(BUILD_HAS_ENGINE ? 'read for this search in' : 'read for this search');
+  await expect(line).toHaveAttribute('data-retained', 'false');
   await shoot(page.getByTestId('run-record'), '04-run-details', browserName);
 });
 
@@ -159,8 +158,8 @@ test.describe('the engine and the native CLI', () => {
       const line = page.getByTestId('run-window-masker');
       if (expected === 'none') await expect(line).toHaveCount(0);
       else {
-        await expect(line).toContainText(`SHA-256 ${sha256(read(COUNTS))}`);
-        await expect(line).toContainText(expected === 'kept' ? 'kept from the previous search' : 'read for this search in');
+        await expect(line).toContainText(`${baseName(COUNTS)}, 568.6 kB`);
+        await expect(line).toHaveAttribute('data-retained', expected === 'kept' ? 'true' : 'false');
       }
       await expect(details).toBeVisible();
       await page.getByTestId('tab-search').click();

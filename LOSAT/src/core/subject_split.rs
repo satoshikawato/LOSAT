@@ -17,6 +17,8 @@
 
 use crate::core::blast_encoding::COMPRESSION_RATIO;
 
+use crate::core::subject_pos::SubjectPos;
+
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:53-54
 /// The longest chunk of a subject (NCBI's `MAX_DBSEQ_LEN`).
 pub const MAX_DBSEQ_LEN: usize = 5_000_000;
@@ -99,11 +101,13 @@ impl HardChunk {
 /// search's worker keeps one, its ranges empty outside a hard-masked sequence.
 #[derive(Debug, Default)]
 pub struct HardSplitState {
-    full_right: i32,
+    /// The full range's end: the subject's length ([`SubjectPos`], NCBI's `Int4` widened).
+    full_right: SubjectPos,
     /// The hard ranges of the sequence being cut (empty outside one; the buffer is kept).
     pub ranges: Vec<(i32, i32)>,
     hm_index: usize,
-    next: i32,
+    /// The next chunk's first letter in the subject ([`SubjectPos`]).
+    next: SubjectPos,
     /// `is_nucleotide` (`Blast_ProgramIsNucleotide`): BLASTN's chunks start at a multiple of
     /// `COMPRESSION_RATIO`, those of the protein programs (`residual` 0) at the range's left.
     nucleotide: bool,
@@ -116,7 +120,7 @@ impl HardSplitState {
     /// packed: blast_engine.c:448, `Blast_ProgramIsNucleotide`).
     pub fn start(&mut self, subject_len: usize, ranges: Vec<(i32, i32)>, nucleotide: bool) {
         debug_assert!(!ranges.is_empty());
-        self.full_right = subject_len as i32;
+        self.full_right = subject_len as SubjectPos;
         self.ranges = ranges;
         self.hm_index = 0;
         self.next = 0;
@@ -147,26 +151,30 @@ impl HardSplitState {
             return None;
         }
         let residual = if self.nucleotide {
-            self.next % COMPRESSION_RATIO as i32
+            self.next % COMPRESSION_RATIO as SubjectPos
         } else {
             0
         };
         let offset = self.next - residual;
         let range = self.hm_index;
-        let hard_right = self.ranges[range].1;
-        let length = if offset + (MAX_DBSEQ_LEN as i32) < hard_right {
-            self.next = offset + MAX_DBSEQ_LEN as i32 - chunk_overlap as i32;
+        let hard_right = SubjectPos::from(self.ranges[range].1);
+        let length = if offset + (MAX_DBSEQ_LEN as SubjectPos) < hard_right {
+            self.next = offset + MAX_DBSEQ_LEN as SubjectPos - chunk_overlap as SubjectPos;
             MAX_DBSEQ_LEN as i32
         } else {
             self.hm_index += 1;
             self.next = self
                 .ranges
                 .get(self.hm_index)
-                .map_or(self.full_right, |&(left, _)| left);
-            hard_right - offset
+                .map_or(self.full_right, |&(left, _)| SubjectPos::from(left));
+            // NCBI's `Int4` `right - offset` (negative for an inverted range).
+            (hard_right - offset) as i32
         };
         let full_range = offset == 0 && residual == 0 && self.next == self.full_right;
-        let next_left = self.ranges.get(self.hm_index).map(|&(left, _)| left);
+        let next_left = self
+            .ranges
+            .get(self.hm_index)
+            .map(|&(left, _)| SubjectPos::from(left));
         Some(HardChunk {
             offset: offset as usize,
             length,

@@ -1250,3 +1250,142 @@ fn an_argument_error_posts_to_the_calls_logfile() {
         assert!(!log.exists(), "{name}: validate makes no file");
     }
 }
+
+// No NCBI counterpart: NCBI's application reads its arguments once per run (cited at
+// `cli::main_entry`). LOSAT's `-logfile` check reads them before the start opens the file
+// (`report::log_inputs`), and the run's reader takes that reading (`ncbi_app::read`): a library
+// call's start reads the words of the call's reader (`Search::words`: its inputs' words, `-out`
+// too), and a caller's start (`begin_with`, LOSAT Web's) those of `web_adapter::try_parse_cli`, so
+// that every run reads its arguments once, with a disk `-logfile` or without (line WQA D40 review
+// r6, M1-r6). The count is the readings' test seam (`ncbi_app::args::readings`).
+#[test]
+fn a_run_reads_its_arguments_once() {
+    use crate::blastinput::ncbi_environment::ApplicationStart;
+    use crate::ncbi_app::args::readings;
+    use crate::report::run_files::RunFiles;
+    let dir = scratch("one-reading");
+    let log = dir.join("log.txt");
+    let out = dir.join("out.txt");
+    let (query, subject) = proteins();
+    for logged in [false, true] {
+        let mut words = vec!["-max_target_seqs", "5"];
+        if logged {
+            words.extend(["-logfile", path_text(&log)]);
+        }
+        let search = validate(Program::Blastp, &words).unwrap();
+        for search in [search.clone(), search.writing_to(&out)] {
+            let before = readings();
+            let started = CallStart::new(&search, Inputs::new(&query, &subject), &mut Vec::new());
+            assert!(started.is_ok(), "{words:?}");
+            assert_eq!(
+                readings() - before,
+                1,
+                "library {words:?} {:?}",
+                search.out_path()
+            );
+        }
+        let before = readings();
+        let mut started = begin_with(
+            ApplicationStart::with_files("blastp", &words, &[], &Files(Vec::new())),
+            &words,
+            &RunFiles::Disk,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let argv = ["losat", "blastp"].into_iter().chain(words.iter().copied());
+        assert!(crate::web_adapter::try_parse_cli(argv, Some(&mut started)).is_ok());
+        assert_eq!(readings() - before, 1, "caller {words:?}");
+        started.finish();
+    }
+    assert!(log.is_file());
+}
+
+// No NCBI counterpart: a library call holds its PHI-BLAST pattern (`Inputs::phi_pattern`) and its
+// strategy (`Inputs::strategy`) in memory, which its words name as the command line's files
+// (`Search::words`: `-phi_pattern phi_pattern`, `-import_search_strategy strategy`). The call's
+// `-logfile` check reads those names as no file of the run (`IN_MEMORY`, `Inputs::supplied`), and
+// the command line's check, of the same words, as files that its run reads (line WQA D40 review
+// r7, L2-r7).
+#[test]
+fn a_calls_pattern_and_strategy_in_memory_are_no_files_of_its_run() {
+    use crate::blastinput::ncbi_environment::ApplicationStart;
+    use crate::report::log_inputs::{check_disk_logfile_with, Supplied};
+    use crate::report::run_files::OpenFiles;
+    use std::ffi::OsStr;
+    let (query, subject) = proteins();
+    let psiblast = validate(Program::Psiblast, &[]).unwrap();
+    let blastp = validate(Program::Blastp, &[]).unwrap();
+    let strategy_file = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strategy/import/ss/blastp.sub.ss"
+    ))
+    .unwrap();
+    let strategy = blastp.read_strategy(&strategy_file).unwrap();
+    let rows = [
+        (
+            &psiblast,
+            Inputs::new(&query, &subject).phi_pattern(b"PA   G-x-G\n"),
+            "phi_pattern",
+        ),
+        (&blastp, Inputs::strategy(&strategy), "strategy"),
+    ];
+    for (search, inputs, name) in rows {
+        let program = search.program().name();
+        let words = search.words(&inputs);
+        assert!(words.iter().any(|word| word == name), "{words:?}");
+        let start = ApplicationStart::of_process(program, &words);
+        let check = |supplied| {
+            check_disk_logfile_with(
+                program,
+                &words,
+                supplied,
+                &start,
+                &OpenFiles::disk(),
+                Some(OsStr::new(name)),
+            )
+        };
+        if let Err(reason) = check(inputs.supplied()) {
+            panic!("{program} -logfile {name}: the call's check refused: {reason}");
+        }
+        match check(Supplied::default()) {
+            Err(reason) => assert!(
+                reason.contains("that is also an input file read by this run"),
+                "{program} -logfile {name}: {reason}"
+            ),
+            Ok(_) => panic!("{program} -logfile {name}: the command line's check accepted"),
+        }
+    }
+}
+
+/// A failed post to the file of `-logfile` ends a run that ended without an error with LOSAT's
+/// error of a failed write (`RunLog::end`, line RG-T item W2i), as a failed post of the start
+/// does; a post that the file took, or no post, ends it as before.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_post_to_the_logfile_ends_the_run_with_a_failed_write() {
+    let log = |path: &str| RunLog {
+        target: Some(DiagTarget::file(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .expect("open the log"),
+        )),
+        start_failed: false,
+    };
+    let mut full = log("/dev/full");
+    full.post_text(b"Warning: [tblastx] Examining 5 or more matches is recommended\n");
+    let ended = full.end().expect_err("a failed post");
+    assert!(
+        ended.to_string().contains("BLAST failed to write output"),
+        "{ended}"
+    );
+    let mut taken = log("/dev/null");
+    taken.post_text(b"Warning: [tblastx] Examining 5 or more matches is recommended\n");
+    assert!(taken.end().is_ok());
+    assert!(log("/dev/full").end().is_ok(), "no post");
+    let started = RunLog {
+        target: None,
+        start_failed: true,
+    };
+    assert!(started.end().is_err(), "a failed post of the start");
+}

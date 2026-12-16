@@ -1,0 +1,624 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/x72c/r41_s"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "other",
+              "query_title": "qA title",
+              "query_len": 184,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|29117",
+                      "accession": "29117",
+                      "title": "cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit conformational polymorphism shifting from native to cleaved, latent, delta, or polymorphic forms. Many serpins, such as antitrypsin and antichymotrypsin, function as serine protease inhibitors which regulate blood coagulation cascades. Non-inhibitory serpins perform many diverse functions such as chaperoning proteins or transporting hormones. Serpins are of medical interest because mutants have been associated with blood clotting disorders, emphysema, cirrhosis, and dementia."
+                    }
+                  ],
+                  "len": 364,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 251.788,
+                      "score": 644,
+                      "evalue": 6.22996e-88,
+                      "identity": 147,
+                      "positive": 148,
+                      "query_from": 2,
+                      "query_to": 184,
+                      "hit_from": 182,
+                      "hit_to": 364,
+                      "align_len": 183,
+                      "gaps": 0,
+                      "qseq": "VSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                      "hseq": "VSEGESVQVPMMYQTGKFRYAEDEELDAQVLELPYKGSDLSMLIILPKEVTGLAELEEKLSAEKLDDLLSNLKEREVEVTLPKFKIESSLDLKEVLQALGITDLFSPSADLSSISSDEPLYVSKVIHKAFIEVNEEGTEAAAATAVSIVPRRPSPPVEFKADRPFLFLIRDDTTGTILFLGRV",
+                      "midline": "VSEG SVQV MMYQ GKFR AEDE LDAQ LELP KGSD SMLI+LPKE TGLA LEEK SAEK DDLL NLKE EVEV LPKF IESS DLKE LQAL ITDL SPSA LSSI SDEP YVSK IHKA IEVN EGTE AAAT VSIV RRPS PVEF ADRP LFLI DDTT TILF GRV"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|200983",
+                      "accession": "200983",
+                      "title": "pfam00079, Serpin, Structure is a multi-domain fold containing a bundle of helices and a beta sandwich."
+                    }
+                  ],
+                  "len": 369,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 214.393,
+                      "score": 547,
+                      "evalue": 2.74933e-73,
+                      "identity": 107,
+                      "positive": 124,
+                      "query_from": 2,
+                      "query_to": 184,
+                      "hit_from": 183,
+                      "hit_to": 366,
+                      "align_len": 185,
+                      "gaps": 3,
+                      "qseq": "VSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLK--EVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                      "hseq": "VDNGTTVKVPMMSQEGTFRYAEDEELGCKVLELPYKG-NLSMLIILPDEGGGLEELEKSLTAELLEEWLSSLKPRKVREELYLPKFKIESSYDLKEVLKKLGITDAFSSKADFSGISSSEPLYVSKVVHKAFIEVNEEGTEAAAATGVVIVPRAPPPPPEFVADRPFLFLIRDNSTGSILFMGRV",
+                      "midline": "V  G +V+V MM Q G FR AEDE L  + LELP KG + SMLI+LP E  GL  LE+  +AE  ++ L +LK  +V  E+YLPKF IESS DLKE L+ L ITD  S  A  S I S EP YVSK +HKA IEVN EGTE AAAT V IV R P  P EF ADRP LFLI D++T +ILF GRV"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|197513",
+                      "accession": "197513",
+                      "title": "smart00093, SERPIN"
+                    }
+                  ],
+                  "len": 359,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 192.395,
+                      "score": 490,
+                      "evalue": 6.81926e-65,
+                      "identity": 94,
+                      "positive": 117,
+                      "query_from": 2,
+                      "query_to": 184,
+                      "hit_from": 177,
+                      "hit_to": 356,
+                      "align_len": 184,
+                      "gaps": 5,
+                      "qseq": "VSEGHSVQVSMMYQYGK-FRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                      "hseq": "VDETTTVKVPMMSQTGRTFNYGHDEELNCQVLELPYKG-NASMLIILPDE-GGLEKLEKALTPETLKKWMKSLTKRSVELYLPKFKIEGTYDLKDVLEKLGITDLFSNKADLSGISEDKDLKVSKVLHKAVLEVNEEGTEAAAATGVIAVPR--SLPPEFKANRPFLFLIRDNKTGSILFMGKV",
+                      "midline": "V E  +V+V MM Q G+ F    DE L+ Q LELP KG + SMLI+LP E  GL  LE+  + E     + +L +  VE+YLPKF IE + DLK+ L+ L ITDL S  A LS I  D+   VSK +HKA++EVN EGTE AAAT V  V R  S P EF A+RP LFLI D+ T +ILF G+V"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 364,
+                "hsp_len": 32,
+                "eff_space": 151392,
+                "kappa": 0.079790928,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "other",
+              "query_title": "qA title",
+              "query_len": 184,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AAY12345.1|",
+                      "accession": "AAY12345",
+                      "title": "db y title"
+                    }
+                  ],
+                  "len": 184,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 242.44,
+                      "score": 619,
+                      "evalue": 2.5916e-87,
+                      "identity": 184,
+                      "positive": 184,
+                      "query_from": 1,
+                      "query_to": 184,
+                      "hit_from": 1,
+                      "hit_to": 184,
+                      "align_len": 184,
+                      "gaps": 0,
+                      "qseq": "DVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                      "hseq": "DVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                      "midline": "DVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "other",
+                      "title": "qA title"
+                    }
+                  ],
+                  "len": 184,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 17.4831,
+                      "score": 35,
+                      "evalue": 0.225322,
+                      "identity": 0,
+                      "positive": 0,
+                      "query_from": 29,
+                      "query_to": 40,
+                      "hit_from": 30,
+                      "hit_to": 41,
+                      "align_len": 12,
+                      "gaps": 0,
+                      "qseq": "AQALELPDKGSD",
+                      "hseq": "QALELPDKGSDP",
+                      "midline": "            "
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 15.9423,
+                      "score": 31,
+                      "evalue": 0.657663,
+                      "identity": 0,
+                      "positive": 1,
+                      "query_from": 141,
+                      "query_to": 145,
+                      "hit_from": 122,
+                      "hit_to": 126,
+                      "align_len": 5,
+                      "gaps": 0,
+                      "qseq": "EAAAT",
+                      "hseq": "YVSKA",
+                      "midline": "  +  "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 364,
+                "hsp_len": 24,
+                "eff_space": 50560,
+                "kappa": 0.0624743813006228,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/x72c/r41_s"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "gb|AAZ12345|",
+              "query_len": 180,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|200983",
+                      "accession": "200983",
+                      "title": "pfam00079, Serpin, Structure is a multi-domain fold containing a bundle of helices and a beta sandwich."
+                    }
+                  ],
+                  "len": 369,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 222.868,
+                      "score": 569,
+                      "evalue": 1.13682e-76,
+                      "identity": 107,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|29117",
+                      "accession": "29117",
+                      "title": "cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit conformational polymorphism shifting from native to cleaved, latent, delta, or polymorphic forms. Many serpins, such as antitrypsin and antichymotrypsin, function as serine protease inhibitors which regulate blood coagulation cascades. Non-inhibitory serpins perform many diverse functions such as chaperoning proteins or transporting hormones. Serpins are of medical interest because mutants have been associated with blood clotting disorders, emphysema, cirrhosis, and dementia."
+                    }
+                  ],
+                  "len": 364,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 214.424,
+                      "score": 547,
+                      "evalue": 1.92694e-73,
+                      "identity": 144,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|197513",
+                      "accession": "197513",
+                      "title": "smart00093, SERPIN"
+                    }
+                  ],
+                  "len": 359,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 176.602,
+                      "score": 449,
+                      "evalue": 8.32322e-59,
+                      "identity": 83,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 364,
+                "hsp_len": 31,
+                "eff_space": 148851,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "gb|AAZ12345|",
+              "query_len": 180,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "other",
+                      "accession": "other",
+                      "title": "db other title"
+                    }
+                  ],
+                  "len": 180,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 222.836,
+                      "score": 568,
+                      "evalue": 1.19454e-79,
+                      "identity": 180,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gb|AAY12345.1|",
+                      "accession": "AAY12345",
+                      "title": "db y title"
+                    }
+                  ],
+                  "len": 184,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 18.2946,
+                      "score": 37,
+                      "evalue": 0.108278,
+                      "identity": 6,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 364,
+                "hsp_len": 24,
+                "eff_space": 49296,
+                "kappa": 0.0606119444447289,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 3,
+            "search": {
+              "query_id": "gb|AAZ12345|",
+              "query_len": 180,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|29117",
+                      "accession": "29117",
+                      "title": "cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit conformational polymorphism shifting from native to cleaved, latent, delta, or polymorphic forms. Many serpins, such as antitrypsin and antichymotrypsin, function as serine protease inhibitors which regulate blood coagulation cascades. Non-inhibitory serpins perform many diverse functions such as chaperoning proteins or transporting hormones. Serpins are of medical interest because mutants have been associated with blood clotting disorders, emphysema, cirrhosis, and dementia."
+                    }
+                  ],
+                  "len": 364,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 460.181,
+                      "score": 1185,
+                      "evalue": 4.81289e-167,
+                      "identity": 291,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|200983",
+                      "accession": "200983",
+                      "title": "pfam00079, Serpin, Structure is a multi-domain fold containing a bundle of helices and a beta sandwich."
+                    }
+                  ],
+                  "len": 369,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 430.876,
+                      "score": 1109,
+                      "evalue": 2.09918e-155,
+                      "identity": 214,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|197513",
+                      "accession": "197513",
+                      "title": "smart00093, SERPIN"
+                    }
+                  ],
+                  "len": 359,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 363.809,
+                      "score": 935,
+                      "evalue": 3.87781e-129,
+                      "identity": 177,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 364,
+                "hsp_len": 37,
+                "eff_space": 320787,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 4,
+            "search": {
+              "query_id": "gb|AAZ12345|",
+              "query_len": 180,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AAY12345.1|",
+                      "accession": "AAY12345",
+                      "title": "db y title"
+                    }
+                  ],
+                  "len": 184,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 243.613,
+                      "score": 622,
+                      "evalue": 6.37834e-85,
+                      "identity": 183,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 18.2717,
+                      "score": 37,
+                      "evalue": 0.298209,
+                      "identity": 6,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "other",
+                      "accession": "other",
+                      "title": "db other title"
+                    }
+                  ],
+                  "len": 180,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 227.05,
+                      "score": 579,
+                      "evalue": 1.57672e-78,
+                      "identity": 180,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 17.5013,
+                      "score": 35,
+                      "evalue": 0.568099,
+                      "identity": 6,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    },
+                    {
+                      "num": 3,
+                      "bit_score": 15.9605,
+                      "score": 31,
+                      "evalue": 1.59533,
+                      "identity": 4,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 364,
+                "hsp_len": 29,
+                "eff_space": 102510,
+                "kappa": 0.0614651420748347,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

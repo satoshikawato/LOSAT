@@ -3,22 +3,138 @@
 //! the archives' rows of `tests/blast_formatter` (`of17_*`) run the whole object.
 
 use super::*;
+use crate::algorithm::common::database::StoredTitle;
+use crate::blast_formatter::tabular::LoaderRun;
+use crate::report::serial::seqalign::Strand;
+use crate::seqid::model::ObjectId;
+
+/// The refusal of a Bioseq declaring 4294967295 letters, as the run reports it.
+const DECLARES_INVALID_ERROR: &str = "the SAM output format (17) of a BLAST archive with a \
+     Bioseq declaring 4294967295 letters is not supported by LOSAT's BLAST_FORMATTER";
+
+/// A database subject (`SubjectSource::Database`) of a stored title.
+fn database_subject() -> SubjectSource {
+    SubjectSource::Database {
+        oid: 0,
+        ordinal: 0,
+        header: ReportedHeader::Stored(StoredTitle::default()),
+    }
+}
 
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:183-186, :208-221
-// `GetBioseqLength` is a `TSeqPos`: every length below 4294967295 is written as it is; a Bioseq
-// declaring 4294967295 letters, whose length NCBI takes from its sequence map where its scope
-// made one, is refused by name.
+// A query's `GetBioseqLength` is a `TSeqPos`: every length below 4294967295 is written as it
+// is; a Bioseq declaring 4294967295 letters, whose length NCBI takes from its sequence map where
+// its scope made one, is refused by name, and so is a length that a `TSeqPos` does not hold.
 #[test]
-fn a_reference_length_is_a_32_bit_unsigned_length() {
+fn a_query_reference_length_is_a_32_bit_unsigned_length() {
     for length in [0, 1, i64::from(i32::MAX), 1 << 31, i64::from(u32::MAX) - 1] {
-        assert_eq!(reference_length(length).ok(), u32::try_from(length).ok());
-    }
-    for length in [i64::from(u32::MAX), 1 << 32, -1] {
-        let error = reference_length(length).unwrap_err();
         assert_eq!(
-            error.to_string(),
-            "the SAM output format (17) of a BLAST archive with a Bioseq declaring 4294967295 \
-             letters is not supported by LOSAT's BLAST_FORMATTER"
+            query_reference_length(length).ok(),
+            u32::try_from(length).ok()
         );
     }
+    for length in [i64::from(u32::MAX), 1 << 32, (1 << 32) + 5, -1] {
+        let error = query_reference_length(length).unwrap_err();
+        assert_eq!(error.to_string(), DECLARES_INVALID_ERROR, "{length}");
+    }
+}
+
+/// A subject's length is its true length (Owner 2026-11-30 Q-LS-OUT=A, as the search's SAM
+/// writes it): a database sequence's, 4294967295 and 2^32 or more too; a Bioseq of the request
+/// (a `-subject` Bioseq, or a query's that a Seq-align names as its subject) declaring 4294967295
+/// letters keeps the query's refusal.
+#[test]
+fn a_subject_reference_length_is_its_true_length() {
+    for source in [
+        SubjectSource::Bioseq(0),
+        SubjectSource::Query(1),
+        database_subject(),
+    ] {
+        for length in [0, 1 << 31, i64::from(u32::MAX) - 1] {
+            assert_eq!(subject_reference_length(&source, length).ok(), Some(length));
+        }
+    }
+    for length in [i64::from(u32::MAX), 1 << 32, (1 << 32) + 5, (1 << 33) + 5] {
+        assert_eq!(
+            subject_reference_length(&database_subject(), length).ok(),
+            Some(length)
+        );
+    }
+    for source in [SubjectSource::Bioseq(0), SubjectSource::Query(1)] {
+        let error = subject_reference_length(&source, i64::from(u32::MAX)).unwrap_err();
+        assert_eq!(error.to_string(), DECLARES_INVALID_ERROR);
+    }
+}
+
+/// No letters: the records below write no `SEQ`.
+struct NoLetters;
+
+impl SamLetters for NoLetters {
+    fn letters(&mut self, _: SamRow, _: usize, _: usize, _: usize, _: &mut Vec<u8>) -> Result<()> {
+        unreachable!("no SEQ")
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:183-186, :208-221
+/// A database subject of 2^32 + 5 letters (the archive's reader holds a Bioseq's declared length
+/// to NCBI's `TSeqPos`) through the object's subject slot (`Slots::slot_of`, `Slots::reference`)
+/// into the document: with the subjects as the references (`SR`) its `@SQ` line writes its true
+/// length, with the query as the reference its true length gives the record's back clip
+/// (`AddRow`), as the search's SAM writes both.
+#[test]
+fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
+    let mut subjects = Subjects::default();
+    subjects.sources.push(database_subject());
+    subjects.facts.push((true, (1 << 32) + 5));
+    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default());
+    let id = ParsedSeqId::Local(ObjectId::Str(b"big".to_vec()));
+    let query_id = ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()));
+    let dense_seg = PairDenseg::new(&[0, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
+    let text = |spec: &[u8]| {
+        let spec = SamSpec::parse(spec);
+        let mut slots = Slots::default();
+        let slot = slots.slot_of(&id, 0, &subjects, &scope, spec).unwrap();
+        let subject = slots.reference(slot);
+        assert_eq!(subject.length, 4294967301);
+        let query = SamSequence {
+            record: SamId::Query(QueryRecord {
+                id: SeqId::Db(&query_id),
+                searched_length: 120,
+                offset: 0,
+            }),
+            key: SamKey::Own(0),
+            index: 0,
+            length: 120,
+        };
+        let align = SamAlign {
+            subject: 0,
+            dense_seg: &dense_seg,
+            scores: SamScores {
+                score: Some(117),
+                ..SamScores::default()
+            },
+            sort_evalue: None,
+        };
+        let mut document = SamDocument::new(spec, "2.17.0+", None);
+        assert!(document
+            .query_aligns(&query, &[subject], &[align], &mut NoLetters)
+            .unwrap());
+        let mut out = Vec::new();
+        document.finish(&mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let text_sr = text(b"SR");
+    assert!(
+        text_sr.contains("\n@SQ\tSN:big\tLN:4294967301\n"),
+        "{text_sr}"
+    );
+    let text_default = text(b"");
+    assert!(
+        text_default.contains("\n@SQ\tSN:Query_1\tLN:120\n"),
+        "{text_default}"
+    );
+    assert!(
+        text_default.contains("\nbig\t0\tQuery_1\t1\t255\t100H120M4294967081H\t"),
+        "{text_default}"
+    );
 }

@@ -85,3 +85,8 @@ k_bp_pf_f7	blastp	BATCH_SIZE=1;PRE_FETCH_SEQS_LIMIT=abc	-query	in/k_pb3.fa	-subj
 k_bx_pf_f7	blastx	BATCH_SIZE=1;PRE_FETCH_SEQS_LIMIT=abc	-query	in/k_nb3.fa	-subject	in/s_p.fa	-outfmt	7	-export_search_strategy	{ss}
 k_tbn_pf_f7	tblastn	BATCH_SIZE=1;PRE_FETCH_SEQS_LIMIT=abc	-query	in/k_pb3.fa	-subject	in/s_n.fa	-outfmt	7	-export_search_strategy	{ss}
 k_tbx_pf_f7	tblastx	BATCH_SIZE=1;PRE_FETCH_SEQS_LIMIT=abc	-query	in/k_nb3.fa	-subject	in/s_n.fa	-outfmt	7	-export_search_strategy	{ss}
+# ps_*: psiblast -in_pssm with a delayed member written over several lines (line WQA-AR item D65, 2026-12-08): in/pssm_dl3.asn (a pub descriptor whose author list is written over 4 lines) and ps9_xml_dl_base.xml (the test's copy of tests/fixtures/pssm/ps9_xml_dl_base.xml, whose <Auth-list_names> is written over several lines), the database tests/db_search/paja under in/d%01/ (the test's copy, Unix only): NCBI's 803.7 post of the path names the line of its own count, which leaves out the delayed member's ends of line (ASN.1 text line 1757 of physical line 1760, XML line 177 of 186; probe P-D65, web-qa-20261119/fix-d65/p); ps_*_ctrl_*: the same under in/d/, no post. NCBI run by web-qa-20261119/fix-d65/w/freeze_b.sh (the official release on ws).
+ps_dl3_db_txt	psiblast	-	-in_pssm	in/pssm_dl3.asn	-db	in/d%01/paja	-comp_based_stats	0	-evalue	1000	-outfmt	11	-out	{out}
+ps_dl3_ctrl_txt	psiblast	-	-in_pssm	in/pssm_dl3.asn	-db	in/d/paja	-comp_based_stats	0	-evalue	1000	-outfmt	11	-out	{out}
+ps_xdl_db_xml	psiblast	ARCHIVE_FORMAT=xml	-in_pssm	in/ps9_xml_dl_base.xml	-db	in/d%01/paja	-comp_based_stats	0	-evalue	1000	-outfmt	11	-out	{out}
+ps_xdl_ctrl_xml	psiblast	ARCHIVE_FORMAT=xml	-in_pssm	in/ps9_xml_dl_base.xml	-db	in/d/paja	-comp_based_stats	0	-evalue	1000	-outfmt	11	-out	{out}

@@ -84,6 +84,35 @@ fn find_first_is_the_first_index() {
 }
 
 #[test]
+fn find_last_byte_is_the_last_index() {
+    // One match alone, and with a second match at the start, at every place of haystacks across
+    // the front bytes short of a window, one window and several; and no match.
+    for len in 0..=200usize {
+        let mut text = vec![b' '; len];
+        assert_eq!(find_last_byte(&text, b'\n'), None, "{len}");
+        for at in 0..len {
+            text[at] = b'\n';
+            assert_eq!(find_last_byte(&text, b'\n'), Some(at), "{len} {at}");
+            if at > 0 {
+                text[0] = b'\n';
+                assert_eq!(find_last_byte(&text, b'\n'), Some(at), "{len} {at} and 0");
+                text[0] = b' ';
+            }
+            text[at] = b' ';
+        }
+    }
+    for text in search_texts() {
+        for byte in b"ab\\t\x01\t. [z\x00\xff".iter().copied() {
+            assert_eq!(
+                find_last_byte(&text, byte),
+                text.iter().rposition(|&b| b == byte),
+                "{text:?} {byte}"
+            );
+        }
+    }
+}
+
+#[test]
 fn find_first_finds_a_match_at_every_place_of_every_window() {
     // One match alone, and with a second match at the end, at every place of haystacks across the
     // 32-byte folds, the first window of 64, the later windows and the overlapping last one; and
@@ -194,6 +223,35 @@ fn count_byte_is_the_number_of_equal_bytes() {
         for byte in [b'\n', b'>', 0, u8::MAX] {
             let expected = text.iter().filter(|&&b| b == byte).count();
             assert_eq!(count_byte(&text, byte), expected);
+        }
+    }
+}
+
+#[test]
+fn leading_bytes_is_the_run_of_the_byte_at_the_start() {
+    // Every run length around the 8-byte words, ended by another byte or by the text's end, with
+    // bytes after it (a byte of the run again, and others).
+    for run in 0..=40 {
+        for tail in [&b""[..], b"<", b"<a> ", b"\n  x", b"        "] {
+            for byte in [b' ', 0, u8::MAX] {
+                let mut text = vec![byte; run];
+                text.extend(
+                    tail.iter()
+                        .map(|&b| if b == b' ' && byte != b' ' { b'x' } else { b }),
+                );
+                let expected = text.iter().take_while(|&&b| b == byte).count();
+                assert_eq!(
+                    leading_bytes(&text, byte),
+                    expected,
+                    "{run} {tail:?} {byte}"
+                );
+            }
+        }
+    }
+    for text in search_texts() {
+        for byte in [b' ', b'a', 0] {
+            let expected = text.iter().take_while(|&&b| b == byte).count();
+            assert_eq!(leading_bytes(&text, byte), expected);
         }
     }
 }

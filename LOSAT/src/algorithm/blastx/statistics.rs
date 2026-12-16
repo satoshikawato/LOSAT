@@ -72,7 +72,7 @@ pub fn evaluate_gapped(
                     &ka,
                     gumbel,
                     query_lengths[h.context],
-                    subject_length,
+                    i64::from(subject_length),
                 ),
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1886-1891
                 None => {

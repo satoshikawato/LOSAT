@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastXML2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastp</program>
+      <version>BLASTP 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>in/db/bpgb</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>F</filter>
+          <cbs>2</cbs>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>P0E1A2.1</query-id>
+              <query-title>one</query-title>
+              <query-len>40</query-len>
+              <query-masking>
+                <Range>
+                  <from>10</from>
+                  <to>19</to>
+                </Range>
+              </query-masking>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>sp|P0E1A2.1|E1A2_TEST</id>
+                      <accession>P0E1A2</accession>
+                      <title>one</title>
+                    </HitDescr>
+                  </description>
+                  <len>40</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>60.077</bit-score>
+                      <score>144</score>
+                      <evalue>4.00624e-20</evalue>
+                      <identity>40</identity>
+                      <positive>40</positive>
+                      <query-from>1</query-from>
+                      <query-to>40</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>40</hit-to>
+                      <align-len>40</align-len>
+                      <gaps>0</gaps>
+                      <qseq>DYLTKKIELDdhaahllfsaNRWEVCSKIKQLLDDGIHVV</qseq>
+                      <hseq>DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV</hseq>
+                      <midline>DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>sp|P0E1A1.1|E1A1_TEST</id>
+                      <accession>P0E1A1</accession>
+                      <title>subject two</title>
+                    </HitDescr>
+                  </description>
+                  <len>40</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>53.1434</bit-score>
+                      <score>126</score>
+                      <evalue>2.01343e-17</evalue>
+                      <identity>34</identity>
+                      <positive>34</positive>
+                      <query-from>1</query-from>
+                      <query-to>40</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>40</hit-to>
+                      <align-len>40</align-len>
+                      <gaps>0</gaps>
+                      <qseq>DYLTKKIELDdhaahllfsaNRWEVCSKIKQLLDDGIHVV</qseq>
+                      <hseq>DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV</hseq>
+                      <midline>DYL KKIELD HAAHLL SANRWE CSKIKQ LDDGIH V</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>2</db-num>
+                  <db-len>80</db-len>
+                  <hsp-len>3</hsp-len>
+                  <eff-space>2738</eff-space>
+                  <kappa>0.041</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

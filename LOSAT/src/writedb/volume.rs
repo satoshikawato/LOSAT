@@ -92,10 +92,12 @@ impl Volume {
     /// `arrays`: the offset arrays of the previous volume
     /// (`take_offset_arrays`), or new ones for the first; `sizeof_long` the
     /// platform's `sizeof` of `long` (`Platform::sizeof_long`); `indices` makeblastdb's index
-    /// type, `scratch` the index memory of the previous volume (`take_index_scratch`).
+    /// type, `scratch` the index memory of the previous volume (`take_index_scratch`);
+    /// `lmdb_base` the name the index file's LMDB name is cut from (`IndexFile::create`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn create(
         dbname: &[u8],
+        lmdb_base: &[u8],
         protein: bool,
         title: &[u8],
         date: &[u8],
@@ -112,6 +114,7 @@ impl Volume {
         // written to nowhere (`super::ofstream`) and the build goes on.
         let idx = IndexFile::create(
             dbname,
+            lmdb_base,
             protein,
             title,
             date,

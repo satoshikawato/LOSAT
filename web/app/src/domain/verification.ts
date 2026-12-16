@@ -293,6 +293,15 @@ export interface Badge {
 export const SUPPORTED_LABEL = 'Supported';
 export const NOT_SUPPORTED_LABEL = 'Not yet supported';
 
+/**
+ * Whether a run's support badge is shown in the results header and Run details: supported runs
+ * (`'certified'`) show no badge and no "Support status" heading; "Not yet supported" and
+ * "Development build" stay visible.
+ */
+export function showSupportBadge(badge: Badge | undefined): boolean {
+  return badge !== undefined && badge.level !== 'certified';
+}
+
 export function verificationBadge(input: BadgeInput, table: VerificationTable): Badge {
   const exceptions = approvedExceptions(input.program, input.argv);
   if (input.runtimePath === 'fake') {

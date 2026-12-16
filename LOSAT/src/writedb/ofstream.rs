@@ -70,6 +70,15 @@
 //!
 //! `close(2)` is reported on Unix (rustix's `try_close`); other targets close by dropping the
 //! file and never see a close error.
+//!
+//! # Text mode
+//!
+//! A few files are written through a stream opened without `ios::binary` (makeblastdb's
+//! metadata file and alias file, makeprofiledb's `.aux`): the C runtime's text mode, which on
+//! Windows writes each `\n` of the stream as `\r\n` and elsewhere the bytes as they are
+//! (`LineEnds::text_file_bytes`). Such a stream ([`TextOfStream`]) hands its file buffer the
+//! bytes of the file ([`TextBuf`]): off Windows the very bytes and calls of a binary stream, so
+//! the rules above hold for it unchanged.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, IoSlice, Seek, SeekFrom, Write};
@@ -77,6 +86,7 @@ use std::ops::BitOr;
 use std::path::Path;
 
 use crate::cli::{NcbiBuffer, NcbiStdio};
+use crate::ncbi_app::files::LineEnds;
 use crate::report::run_files::OpenedFile;
 
 /// `BUFSIZ` of the Linux x64 build: the file buffer's size. Its put area is one byte shorter,
@@ -115,6 +125,11 @@ pub(crate) trait RawFile: Sized {
     fn seek(&mut self, pos: u64) -> io::Result<()>;
     /// `close(2)`: the descriptor is released whether or not it reports an error.
     fn close(self) -> io::Result<()>;
+    /// NCBI's file buffer of this file (`NcbiStdio::of_file`): Linux's unless a file says
+    /// otherwise (the tables of `ofstream_fixture_tests` are Linux's).
+    fn stdio(&self) -> NcbiStdio {
+        NcbiStdio::File
+    }
 }
 
 /// `close(2)` of a file on disk (`RawFile::close`).
@@ -173,6 +188,10 @@ impl RawFile for OpenedFile {
         }
     }
 
+    fn stdio(&self) -> NcbiStdio {
+        OpenedFile::stdio(self)
+    }
+
     fn close(self) -> io::Result<()> {
         match self {
             OpenedFile::Disk(file) => close_disk_file(file),
@@ -206,6 +225,27 @@ pub(crate) struct FileBuf<F: RawFile> {
     held: Vec<u8>,
     /// A write failed as on a closed pipe (`StreamBuf::closed_pipe`).
     closed_pipe: bool,
+    /// NCBI's file buffer (`NcbiBuffer`) between insertions: when the bytes held are written.
+    /// Linux's (`NcbiStdio::File`) holds all or writes all and counts nothing but the bytes held,
+    /// so a build without macOS's buffers (`cli::stdio_buffer`'s head) keeps none and makes it from
+    /// them at each insertion (`FileBuf::rule`); macOS's (`NcbiStdio::MacFile`) writes the bytes
+    /// before the last ones that it holds and keeps its put area and `FILE` here.
+    #[cfg(any(target_os = "macos", test))]
+    rule: NcbiBuffer,
+}
+
+/// A call on the file that failed with `error` (the system did not open the file, a `write` that
+/// failed or took nothing, a failed `lseek` or `close(2)`): noted in the active run
+/// (`report::run_files::note_failed_file_write`) but at a closed pipe, which ends the run as a
+/// closed pipe (`StreamBuf::closed_pipe`). NCBI's stream drops the failure (exit status 0); the
+/// run's end reports it (LOSAT's text of a failed write, exit status 6; line RG's RGCUT-1, Owner
+/// 2026-12-04 Q-RGCUT=A). Nothing is noted on success. Whether `error` is that of a closed pipe.
+fn note_failed(error: &io::Error) -> bool {
+    let closed = crate::ncbi_app::files::ends_like_sigpipe(error);
+    if !closed {
+        crate::report::run_files::note_failed_file_write();
+    }
+    closed
 }
 
 impl<F: RawFile> FileBuf<F> {
@@ -215,6 +255,33 @@ impl<F: RawFile> FileBuf<F> {
             file: None,
             held: Vec::with_capacity(BUFSIZ),
             closed_pipe: false,
+            #[cfg(any(target_os = "macos", test))]
+            rule: NcbiBuffer::new(NcbiStdio::File),
+        }
+    }
+
+    /// NCBI's file buffer holding the bytes held here (the field `rule`).
+    #[inline]
+    fn rule(&self) -> NcbiBuffer {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            self.rule
+        }
+        #[cfg(not(any(target_os = "macos", test)))]
+        {
+            let mut rule = NcbiBuffer::new(NcbiStdio::File);
+            rule.set_held(self.held.len());
+            rule
+        }
+    }
+
+    /// Keeps `rule` as NCBI's file buffer after an insertion, a flush or an open (`rule`).
+    #[inline]
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(unused_variables))]
+    fn keep(&mut self, rule: NcbiBuffer) {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            self.rule = rule;
         }
     }
 
@@ -229,11 +296,14 @@ impl<F: RawFile> FileBuf<F> {
             }
             let mut taken = match file.write(segments) {
                 // A call that takes nothing of bytes still to go would repeat for ever.
-                Ok(0) => return false,
+                Ok(0) => {
+                    crate::report::run_files::note_failed_file_write();
+                    return false;
+                }
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => {
-                    *closed_pipe |= crate::ncbi_app::files::ends_like_sigpipe(&e);
+                    *closed_pipe |= note_failed(&e);
                     return false;
                 }
             };
@@ -250,50 +320,82 @@ impl<F: RawFile> FileBuf<F> {
         }
     }
 
-    /// The file buffer's rule (`NcbiBuffer`) holding the bytes held here.
-    fn rule(&self) -> NcbiBuffer {
-        let mut rule = NcbiBuffer::new(NcbiStdio::File);
-        rule.set_held(self.held.len());
-        rule
+    /// After the file buffer `rule` took `data` (none for a `put`, whose byte is held already):
+    /// writes the bytes that it no longer holds, the first ones (`NcbiBuffer::written`: all of the
+    /// bytes held and the first of `data` on Linux, where the held bytes and `data` go out in one
+    /// gathered write), keeping the rest, and keeps `rule`. `false` when a call fails; the bytes
+    /// held before stay held, and the file buffer holds them (`NcbiBuffer::set_held`).
+    fn write_settled(&mut self, rule: NcbiBuffer, data: &[u8]) -> bool {
+        let Some(file) = self.file.as_mut() else {
+            return false;
+        };
+        let Some(written) = rule.written(self.held.len(), data.len()) else {
+            self.keep(rule);
+            return true;
+        };
+        let ok = if written.inserted == 0 {
+            // Bytes held only (a `put`'s, which is held already: one write), or, in macOS's
+            // file buffer after a flush, a block of them that its `FILE` writes.
+            let ok = FileBuf::write_all(
+                file,
+                &mut [&self.held[..written.held]],
+                &mut self.closed_pipe,
+            );
+            if ok {
+                self.held.drain(..written.held);
+                self.held.extend_from_slice(data);
+            }
+            ok
+        } else {
+            let cut = written.inserted;
+            let ok =
+                FileBuf::write_all(file, &mut [&self.held, &data[..cut]], &mut self.closed_pipe);
+            if ok {
+                self.held.clear();
+                self.held.extend_from_slice(&data[cut..]);
+            }
+            ok
+        };
+        if ok {
+            self.keep(rule);
+        } else {
+            let mut kept = self.rule();
+            kept.set_held(self.held.len());
+            self.keep(kept);
+        }
+        ok
     }
 
     /// `sputn`: whether all `data` was taken (held or written).
     fn put_bytes(&mut self, data: &[u8]) -> bool {
-        let mut rule = self.rule();
-        let Some(file) = self.file.as_mut() else {
+        if self.file.is_none() {
             return data.is_empty();
-        };
+        }
+        let mut rule = self.rule();
         rule.sputn(data.len(), data);
         if rule.held() == self.held.len() + data.len() {
             self.held.extend_from_slice(data);
+            self.keep(rule);
             return true;
         }
-        if FileBuf::write_all(file, &mut [&self.held, data], &mut self.closed_pipe) {
-            self.held.clear();
-            true
-        } else {
-            // The held bytes stay; a call of no bytes takes all of them.
-            data.is_empty()
-        }
+        // The held bytes stay where the write fails; a call of no bytes takes all of them.
+        self.write_settled(rule, data) || data.is_empty()
     }
 
     /// `sputc`.
     fn put_byte(&mut self, byte: u8) -> bool {
-        let mut rule = self.rule();
-        let Some(file) = self.file.as_mut() else {
+        if self.file.is_none() {
             return false;
-        };
+        }
+        let mut rule = self.rule();
         rule.sputc(&[byte]);
         self.held.push(byte);
         if rule.held() == self.held.len() {
+            self.keep(rule);
             return true;
         }
-        if FileBuf::write_all(file, &mut [&self.held], &mut self.closed_pipe) {
-            self.held.clear();
-            true
-        } else {
-            false
-        }
+        // The byte is held already; on failure it stays held.
+        self.write_settled(rule, &[])
     }
 
     /// `sync`: the held bytes go out; a stream with no file is in sync.
@@ -301,11 +403,13 @@ impl<F: RawFile> FileBuf<F> {
         let Some(file) = self.file.as_mut() else {
             return true;
         };
-        if self.held.is_empty() {
-            return true;
-        }
-        if FileBuf::write_all(file, &mut [&self.held], &mut self.closed_pipe) {
+        if self.held.is_empty()
+            || FileBuf::write_all(file, &mut [&self.held], &mut self.closed_pipe)
+        {
             self.held.clear();
+            let mut rule = self.rule();
+            rule.flush();
+            self.keep(rule);
             true
         } else {
             false
@@ -319,7 +423,7 @@ impl<F: RawFile> FileBuf<F> {
         }
         self.file
             .as_mut()
-            .is_some_and(|file| file.seek(pos).is_ok())
+            .is_some_and(|file| file.seek(pos).map_err(|e| note_failed(&e)).is_ok())
     }
 
     /// `close`: `sync`, then the file is closed whatever `sync` did. `false` for a stream with
@@ -329,7 +433,10 @@ impl<F: RawFile> FileBuf<F> {
             return false;
         }
         let synced = self.sync();
-        let closed = self.file.take().is_some_and(|file| file.close().is_ok());
+        let closed = self
+            .file
+            .take()
+            .is_some_and(|file| file.close().map_err(|e| note_failed(&e)).is_ok());
         synced && closed
     }
 }
@@ -361,6 +468,92 @@ impl<F: RawFile> Drop for FileBuf<F> {
     }
 }
 
+/// A stream buffer on a file (`FileBuf`, or a `TextBuf` over one): what the file stream's own
+/// functions (`seekp`, `close`, its end) ask of it.
+pub(crate) trait FileStreamBuf: StreamBuf {
+    /// Whether the buffer has a file.
+    fn is_open(&self) -> bool;
+    /// `seekpos`: `sync`, then `lseek` to `pos`.
+    fn seek(&mut self, pos: u64) -> bool;
+    /// `close`: `sync`, then the file is closed whatever `sync` did.
+    fn close(&mut self) -> bool;
+}
+
+impl<F: RawFile> FileStreamBuf for FileBuf<F> {
+    fn is_open(&self) -> bool {
+        self.file.is_some()
+    }
+    fn seek(&mut self, pos: u64) -> bool {
+        FileBuf::seek(self, pos)
+    }
+    fn close(&mut self) -> bool {
+        FileBuf::close(self)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1310
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:743
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+// makeblastdb's metadata file, makeprofiledb's `.aux` and the alias file of `x_MakeAlias` are
+// each an `ofstream` opened by name only, without `ios::binary`. On Windows (MSVC, the official
+// build) the C runtime writes each `\n` of such a stream as `\r\n` when its buffer goes to the
+// file; the calls on the file there are not modeled (see the module's text), so the conversion is
+// made before the buffer.
+/// The buffer `B` of a stream opened in text mode: what each output function writes, as the text
+/// mode of `line_ends` puts it in the file (`LineEnds::text_file_bytes`: off Windows the bytes as
+/// they are, so `B` gets the calls of a binary stream).
+pub(crate) struct TextBuf<B> {
+    line_ends: LineEnds,
+    buf: B,
+}
+
+impl<B: StreamBuf> StreamBuf for TextBuf<B> {
+    fn put_bytes(&mut self, data: &[u8]) -> bool {
+        self.buf.put_bytes(&self.line_ends.text_file_bytes(data))
+    }
+    fn put_byte(&mut self, byte: u8) -> bool {
+        let one = [byte];
+        match &*self.line_ends.text_file_bytes(&one) {
+            [byte] => self.buf.put_byte(*byte),
+            bytes => self.buf.put_bytes(bytes),
+        }
+    }
+    fn sync(&mut self) -> bool {
+        self.buf.sync()
+    }
+    fn closed_pipe(&self) -> bool {
+        self.buf.closed_pipe()
+    }
+}
+
+impl<B: FileStreamBuf> FileStreamBuf for TextBuf<B> {
+    fn is_open(&self) -> bool {
+        self.buf.is_open()
+    }
+    fn seek(&mut self, pos: u64) -> bool {
+        self.buf.seek(pos)
+    }
+    fn close(&mut self) -> bool {
+        self.buf.close()
+    }
+}
+
+/// A file stream opened in text mode (`std::ofstream`, `CNcbiOfstream` without `ios::binary`).
+pub(crate) type TextOfStream = BasicStream<TextBuf<FileBuf<OpenedFile>>>;
+
+impl<F: RawFile> BasicStream<TextBuf<FileBuf<F>>> {
+    /// `ofstream(path)` in text mode, whose file gets the line ends `line_ends` (the platform's:
+    /// `super::Platform::text_line_ends`, `LineEnds::HOST`): the file created or truncated; a
+    /// failure leaves the stream failed.
+    pub(crate) fn create_text(path: &Path, line_ends: LineEnds) -> Self {
+        let BasicStream { state, buf } = Stream::<F>::create(path);
+        BasicStream {
+            state,
+            buf: TextBuf { line_ends, buf },
+        }
+    }
+}
+
 /// Whether the command line's run has met a closed pipe where SIGPIPE ends NCBI's process
 /// ([`end_at_closed_pipe`]).
 static ENDED_AT_CLOSED_PIPE: std::sync::atomic::AtomicBool =
@@ -369,8 +562,10 @@ static ENDED_AT_CLOSED_PIPE: std::sync::atomic::AtomicBool =
 /// The end of the command line's run at a write that met a closed pipe, where SIGPIPE ends
 /// NCBI's process (makeblastdb's log, `super::build_db::endl`; the writer's `cout` line,
 /// `super::writer::WriteDb::add_sequence_with_cout`; each of makeprofiledb's, its
-/// `RunError::closed_pipe`): LOSAT's run goes on only to its end with exit status 0
-/// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10), and the file buffers dropped after this
+/// `RunError::closed_pipe`): LOSAT's run goes on only to its end, which reports `BLAST failed to
+/// write output` with exit status 6 (makeblastdb's and makeprofiledb's own ends, every `ncbi_app`
+/// tool's `Diag::end_at_closed_pipe`; Owner 2026-12-04 Q-RGT-PIPE=A;
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10), and the file buffers dropped after this
 /// point drop the bytes they hold, as NCBI's file streams lose theirs (NCBI makeblastdb 2.17.0,
 /// a reader closed before "Adding sequences from FASTA": the volume's files hold the blocks its
 /// buffers wrote, empty for a small input; line RG item T8b; NCBI makeprofiledb 2.17.0: the
@@ -456,11 +651,15 @@ impl<F: RawFile> Stream<F> {
         }
         match opener() {
             Ok(file) => {
+                self.buf.keep(NcbiBuffer::new(file.stdio()));
                 self.buf.file = Some(file);
                 self.buf.held.clear();
                 self.state = IoState::GOOD;
             }
-            Err(_) => self.setstate(IoState::FAIL),
+            Err(error) => {
+                note_failed(&error);
+                self.setstate(IoState::FAIL);
+            }
         }
     }
 }
@@ -546,7 +745,7 @@ impl<B: StreamBuf> BasicStream<B> {
     }
 }
 
-impl<F: RawFile> Stream<F> {
+impl<B: FileStreamBuf> BasicStream<B> {
     /// `seekp` to `pos`.
     pub(crate) fn seekp(&mut self, pos: u64) {
         if self.bad() {
@@ -566,6 +765,21 @@ impl<F: RawFile> Stream<F> {
             self.setstate(IoState::FAIL);
         }
     }
+
+    /// The stream's destructor (`Drop for FileBuf`: what it holds written, the file closed),
+    /// with whether a write or the close of the file that it opened failed other than at a
+    /// closed pipe: NCBI's stream drops the failure, which LOSAT's tools report at the run's end
+    /// (`report::run_files::OpenFiles::note_failed_write`; in a run, the stream has noted it
+    /// already, `note_failed`). A stream that opened no file is no failed write here (the failed
+    /// open was noted, `open_with`), nor one after the run met a closed pipe
+    /// ([`ended_at_closed_pipe`]: the destructor writes nothing).
+    pub(crate) fn end_failed(mut self) -> bool {
+        if !self.buf.is_open() || ended_at_closed_pipe() {
+            return false;
+        }
+        self.close();
+        self.fail() && !self.buf.closed_pipe()
+    }
 }
 
 impl<F: RawFile> std::fmt::Debug for Stream<F> {
@@ -581,3 +795,7 @@ impl<F: RawFile> std::fmt::Debug for Stream<F> {
 #[cfg(test)]
 #[path = "ofstream_fixture_tests.rs"]
 mod fixture_tests;
+
+#[cfg(test)]
+#[path = "ofstream_tests.rs"]
+mod tests;

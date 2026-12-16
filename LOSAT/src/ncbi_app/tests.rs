@@ -9,6 +9,7 @@ fn run_dustmasker_words(words: Vec<OsString>) -> (i32, Vec<u8>, Vec<u8>) {
         refusal_name: "DUSTMASKER",
         help: include_str!("../dustmasker/help.txt"),
         post_prefix: None,
+        ncbi_version: "1.0.0",
         components: &[],
         help_full: None,
         short_description: None,
@@ -56,7 +57,7 @@ fn a_word_that_is_not_utf8_is_read_by_its_bytes() {
             crate::ncbi_version::VersionRequest::FullJson,
         ),
     ] {
-        let printed = crate::ncbi_version::print(request, "dustmasker");
+        let printed = crate::ncbi_version::print(request, &crate::dustmasker::TOOL);
         assert_eq!(
             run(vec!["-infmt".into(), bytes(), word.into()]),
             (0, printed.into_bytes(), Vec::new())
@@ -126,6 +127,7 @@ fn a_run_s_arg_exception_is_reported_after_the_usage_with_its_backlog() {
         refusal_name: "P",
         help: "USAGE\n  p [-h]\n\nOPTIONAL ARGUMENTS\n -h\n",
         post_prefix: None,
+        ncbi_version: "1.0.0",
         components: &[],
         help_full: None,
         short_description: None,
@@ -310,4 +312,33 @@ fn a_tool_s_prints_are_where_its_run_stops() {
     );
     // A search is no tool of the start's model (`run::prints` answers it).
     assert_eq!(tool_prints("blastn", &["-help"]), None);
+}
+
+// Each program of the command line's entry (`cli::ENTRY_NAMES`) but NCBI's
+// `cleanup-blastdb-volumes.py` is on one reader, `cli::reader` or this one (`tool`), so
+// `ncbi_environment::dry_run_reads_inputs` reads the `Tool::dry_run` of every program on this
+// reader: the programs whose `-dryrun` reads inputs are makeprofiledb and rpsbproc.
+#[test]
+fn every_program_is_on_one_reader() {
+    for program in crate::cli::ENTRY_NAMES {
+        let on = [
+            crate::cli::reader::tool(program).is_some(),
+            tool(program).is_some(),
+        ];
+        let readers = on.iter().filter(|&&on| on).count();
+        let expected = usize::from(program != "cleanup-blastdb-volumes.py");
+        assert_eq!(readers, expected, "{program}");
+    }
+    for tool in TOOLS {
+        assert!(
+            crate::cli::ENTRY_NAMES.contains(&tool.program),
+            "{}",
+            tool.program
+        );
+    }
+    let reading: Vec<&str> = crate::cli::ENTRY_NAMES
+        .into_iter()
+        .filter(|program| crate::blastinput::ncbi_environment::dry_run_reads_inputs(program))
+        .collect();
+    assert_eq!(reading, ["makeprofiledb", "rpsbproc"]);
 }

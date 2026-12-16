@@ -80,3 +80,45 @@ fn a_volume_outside_its_sections_is_refused() {
         Some("a local id outside its sections")
     );
 }
+
+/// `GetIndexVersion` reads the first byte through a stream in text mode (PD-LOSAT-NCBI-DEFECTS
+/// #2047): on Windows a first 0x0D 0x0A reads as 0x0A (a wrong version, as anywhere a version
+/// other than 5 or 6), a first byte 0x1A gives nothing, which leaves NCBI's version unset;
+/// elsewhere the first byte as it is.
+#[test]
+fn the_version_reads_as_the_text_mode_of_the_platform_gives_it() {
+    for (start, unix, windows) in [
+        (&[5u8, 0][..], Some(5), Some(5)),
+        (&[6, 0x1a][..], Some(6), Some(6)),
+        (&[0x0d, 0x0a][..], Some(0x0d), Some(0x0a)),
+        (&[0x0d, 0x0d][..], Some(0x0d), Some(0x0d)),
+        (&[0x0d, 0x1a][..], Some(0x0d), Some(0x0d)),
+        (&[0x0d][..], Some(0x0d), Some(0x0d)),
+        (&[0x1a, 5][..], Some(0x1a), None),
+        (&[][..], None, None),
+    ] {
+        assert_eq!(index_version(start, LineEnds::Unix), unix, "{start:?}");
+        assert_eq!(index_version(start, LineEnds::Darwin), unix, "{start:?}");
+        assert_eq!(
+            index_version(start, LineEnds::Windows),
+            windows,
+            "{start:?}"
+        );
+    }
+    // A run reads with the text mode of its own platform.
+    let mut options = Options::default_options();
+    options.hkey_width = 8;
+    let (_dir, path) = test_volume("ctrl-z", &fasta(), &options);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[0] = 0x1a;
+    let ctrl_z = path.with_file_name("ctrl-z.idx");
+    std::fs::write(&ctrl_z, &bytes).unwrap();
+    assert_eq!(
+        IndexVolume::open(&ctrl_z).err().as_deref(),
+        Some(if cfg!(windows) {
+            "an index version that NCBI does not read"
+        } else {
+            "wrong index version"
+        })
+    );
+}

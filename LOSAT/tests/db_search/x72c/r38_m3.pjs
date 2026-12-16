@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "r38_m3",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "db/r38_m3.faa",
+  "number-of-letters": 56,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-07T07:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49746,
+  "bytes-to-cache": 180,
+  "files": [
+    "r38_m3.pdb",
+    "r38_m3.phr",
+    "r38_m3.pin",
+    "r38_m3.pog",
+    "r38_m3.pos",
+    "r38_m3.pot",
+    "r38_m3.psq",
+    "r38_m3.ptf",
+    "r38_m3.pto"
+  ]
+}

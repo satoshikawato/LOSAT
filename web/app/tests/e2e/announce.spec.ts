@@ -11,7 +11,7 @@ import { exampleById } from '../../src/domain/examples';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { focused, forget, listen, told } from './support/live';
-import { chooseRun, fasta, openFiles, openSearch, paste, program, settled, submit, waitStatus } from './support/search';
+import { chooseRun, fasta, openFiles, openSearch, paste, program, settled, showDotPlot, submit, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
 
@@ -358,7 +358,7 @@ test('n and p on the Dot Plot, with its popup closed, tell the HSP selected', as
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('query-row-1').click();
-  await page.getByTestId('pane-dotplot').click();
+  await showDotPlot(page);
   const canvas = page.getByTestId('dotplot-canvas');
   await expect(canvas).toHaveAttribute('data-segments', '2');
   await canvas.focus();
@@ -481,8 +481,9 @@ test('axe finds nothing on the pages that these changes touch', async ({ page })
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   expect(await violations(page)).toEqual([]);
+  await showDotPlot(page);
+  expect(await violations(page), 'results-dotplot').toEqual([]);
   for (const [tab, shown] of [
-    ['pane-dotplot', 'dotplot-canvas'],
     ['results-view-details', 'run-record'],
     ['results-view-outputs', 'result-output'],
   ] as const) {

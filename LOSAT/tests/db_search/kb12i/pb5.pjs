@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pb5",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pb5.faa",
+  "number-of-letters": 40,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T07:15:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49550,
+  "bytes-to-cache": 147,
+  "files": [
+    "pb5.pdb",
+    "pb5.phr",
+    "pb5.pin",
+    "pb5.pog",
+    "pb5.pos",
+    "pb5.pot",
+    "pb5.psq",
+    "pb5.ptf",
+    "pb5.pto"
+  ]
+}

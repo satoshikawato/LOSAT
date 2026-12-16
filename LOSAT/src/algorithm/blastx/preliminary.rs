@@ -40,11 +40,11 @@ impl crate::core::blast_hits::ChunkMergeHsp for PreliminaryHsp {
     fn merge_q_end(&self) -> i32 {
         self.q_end
     }
-    fn merge_s_start(&self) -> i32 {
-        self.s_start
+    fn merge_s_start(&self) -> crate::core::subject_pos::SubjectPos {
+        crate::core::subject_pos::SubjectPos::from(self.s_start)
     }
-    fn merge_s_end(&self) -> i32 {
-        self.s_end
+    fn merge_s_end(&self) -> crate::core::subject_pos::SubjectPos {
+        crate::core::subject_pos::SubjectPos::from(self.s_end)
     }
     fn merge_score(&self) -> i32 {
         self.score
@@ -52,18 +52,28 @@ impl crate::core::blast_hits::ChunkMergeHsp for PreliminaryHsp {
     fn merge_q_gapped_start(&self) -> i32 {
         self.q_gapped_start
     }
-    fn merge_s_gapped_start(&self) -> i32 {
-        self.s_gapped_start
+    fn merge_s_gapped_start(&self) -> crate::core::subject_pos::SubjectPos {
+        crate::core::subject_pos::SubjectPos::from(self.s_gapped_start)
     }
-    fn set_merge_bounds(&mut self, q_start: i32, q_end: i32, s_start: i32, s_end: i32) {
+    fn set_merge_bounds(
+        &mut self,
+        q_start: i32,
+        q_end: i32,
+        s_start: crate::core::subject_pos::SubjectPos,
+        s_end: crate::core::subject_pos::SubjectPos,
+    ) {
         self.q_start = q_start;
         self.q_end = q_end;
-        self.s_start = s_start;
-        self.s_end = s_end;
+        self.s_start = crate::core::subject_pos::merged_bound_i32(s_start);
+        self.s_end = crate::core::subject_pos::merged_bound_i32(s_end);
     }
-    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: i32) {
+    fn set_merge_gapped_start(
+        &mut self,
+        q_gapped_start: i32,
+        s_gapped_start: crate::core::subject_pos::SubjectPos,
+    ) {
         self.q_gapped_start = q_gapped_start;
-        self.s_gapped_start = s_gapped_start;
+        self.s_gapped_start = crate::core::subject_pos::merged_bound_i32(s_gapped_start);
     }
     fn set_merge_score(&mut self, score: i32) {
         self.score = score;

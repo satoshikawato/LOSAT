@@ -60,7 +60,7 @@ impl ReportSequences for AnchoredSequences<'_> {
             }
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         query_record_letters(
             crate::report::row_letters::QueryLetters::new(self.queries[q_idx].seq(), None),
             self.query_placements.offset(q_idx),
@@ -70,7 +70,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
         let length = self.subject_letters.length(s_idx);
@@ -83,7 +83,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let rank = s_idx as usize;
         match self.names {
             SeqalignSubjects::Database {
@@ -201,7 +201,7 @@ pub(crate) fn refuse_pairwise_reports(
             &[],
             crate::report::pairwise::section_joins(joined),
             sort,
-            true,
+            (true, &[]),
         )
         .map_or_else(Vec::new, |group| group.described(num_descriptions).to_vec()))
     };
@@ -233,14 +233,13 @@ pub(crate) fn refuse_pairwise_reports(
         run.queries,
         run.archive_spans.to_vec(),
     );
-    crate::algorithm::common::database::refuse_display_ids_of_queries(
+    crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
         0..run.queries.len(),
         reported_ranks,
         described,
-        (&reported.parsed, &[]),
+        &reported.parsed,
         oid_of,
-        |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
-        scopes.generated(),
+        (run.query_scopes, &scopes),
         program,
     )
 }

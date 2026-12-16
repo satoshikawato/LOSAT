@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "gA",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "gA.fa",
+  "number-of-letters": 160,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-07T01:03:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49566,
+  "bytes-to-cache": 250,
+  "files": [
+    "gA.pdb",
+    "gA.phr",
+    "gA.pin",
+    "gA.pog",
+    "gA.pos",
+    "gA.pot",
+    "gA.psq",
+    "gA.ptf",
+    "gA.pto"
+  ]
+}

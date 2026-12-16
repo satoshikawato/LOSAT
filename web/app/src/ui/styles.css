@@ -450,6 +450,8 @@ input[type='radio'] {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 2px;
+  max-width: 100%;
+  box-sizing: border-box;
   margin: 8px 0;
   padding: 4px;
   border-radius: var(--radius-sm);
@@ -1919,6 +1921,12 @@ label.inline {
   line-height: 1.45;
 }
 
+/* The Dot Plot's section before its plot is shown (ResultsPanel): about as tall as its plot with the tools and the legend
+   on a phone, so that the page does not end at its heading, and what a taller plot adds comes below it. */
+.dotplot-placeholder {
+  min-height: 45rem;
+}
+
 .hits-view h4,
 .hsp-detail h4 {
   margin: 10px 0 4px;
@@ -2205,8 +2213,9 @@ label.inline {
 }
 
 /* W4b: the Alignments, after NCBI's block of a subject and its Ranges. The view keeps the Range in
-   view in place itself as sections are read and Ranges added (AlignmentsView keepInPlace), the same
-   in every browser: the browsers' own scroll anchoring (not in WebKit) is left out for the blocks. */
+   view in place itself as sections are read and Ranges added (keep-in-place.ts, keepRangesInPlace),
+   the same in every browser: the browsers' own scroll anchoring (not in WebKit) is left out for the
+   blocks. */
 .alignments {
   overflow-anchor: none;
 }
@@ -2287,6 +2296,13 @@ pre.range-text {
   margin: 6px 0;
 }
 
+/* A Range's section is laid out in blocks only near the view (OutputText). A block out of view has
+   the width of its longest line (a section's lines are one-column letters), so that a section that
+   scrolls sideways does so, and is a Tab stop, before its blocks are laid out. */
+pre.range-text > .output-chunk {
+  contain-intrinsic-inline-size: auto calc(var(--output-chunk-columns) * 1ch);
+}
+
 /* A Range whose section waits to be read keeps some height, so that a screenful holds a few of them. */
 .range-pending {
   min-height: 6em;
@@ -2314,6 +2330,10 @@ pre.range-text {
    screen review L13), about as far as the Outputs tab's first line. */
 .run-details {
   padding-top: 12px;
+}
+
+.run-details > .notice:first-child {
+  margin-top: 0;
 }
 
 .details-list {
@@ -2347,11 +2367,11 @@ pre.range-text {
   overflow-wrap: anywhere;
 }
 
-.commands {
-  padding-left: 18px;
+.command-line {
+  margin: 4px 0 8px;
 }
 
-.commands code {
+.command-line code {
   overflow-wrap: anywhere;
 }
 
@@ -2857,17 +2877,12 @@ body {
 
 .db-single,
 .db-meta,
-.db-privacy,
 .db-status,
 .db-reload,
 .db-mismatch,
 .db-refused {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.db-privacy {
-  font-size: 0.88em;
 }
 
 .db-filters {

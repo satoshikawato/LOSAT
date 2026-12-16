@@ -2869,7 +2869,7 @@ pub fn x_greedy_row_print_summary() {
     #[cfg(target_arch = "x86_64")]
     if let Some(kernel) = X_GREEDY_ROW_KERNEL.get() {
         if std::env::var_os("LOSAT_X_STATS").is_some() {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] GREEDYROWFUSE kernel={} fused_rows={}",
                 match kernel {
                     XGreedyRowKernel::Plain => "plain",
@@ -4127,9 +4127,11 @@ pub(super) fn greedy_gapped_alignment_internal(
         }
         if debug_greedy_traceback_enabled(q_off, s_off) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2808-2818
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[GREEDY_DIRECTION] right q_ext={} s_ext={} score={}",
-                q_ext_r, s_ext_r, score
+                q_ext_r,
+                s_ext_r,
+                score
             );
         }
         if score >= 0 {
@@ -4193,9 +4195,11 @@ pub(super) fn greedy_gapped_alignment_internal(
         }
         if debug_greedy_traceback_enabled(q_off, s_off) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2839-2851
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[GREEDY_DIRECTION] left q_ext={} s_ext={} score={}",
-                q_ext_l, s_ext_l, score_left
+                q_ext_l,
+                s_ext_l,
+                score_left
             );
         }
         if score_left >= 0 {
@@ -4288,7 +4292,7 @@ fn finish_greedy_gapped_core(
             let debug_traceback = debug_greedy_traceback_enabled(q_off, s_off);
             if debug_traceback {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2876-2882
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "[GREEDY_TRACEBACK] start=({}, {}) q_ext_l={} q_ext_r={} s_ext_l={} s_ext_r={} rev_block={} fwd_block={} pre_reduce={}",
                     q_off,
                     s_off,
@@ -4316,7 +4320,7 @@ fn finish_greedy_gapped_core(
             );
             if debug_traceback {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2669-2759
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "[GREEDY_TRACEBACK] start=({}, {}) post_reduce={}",
                     q_off,
                     s_off,

@@ -735,3 +735,76 @@ test("verifyGuarded rejects an unguarded memory.grow, a forged helper and a wron
   assert.throws(() => verifyGuarded(recount({ ...guarded.record, grow: 2 })), /0 fills, 0 copies, 2 grows and 0 atomics/);
   assert.throws(() => guardSharedMemory(recount({ version: 4, fill: 0, copy: 0, atomic: 0, atomic_helpers: 0 })), /unsupported losat\.shared_memory_guard record/);
 });
+
+test("exported __losat_wasm_guard_cells relocates GROWN_PAGES, WAITS_ENDING and WAIT_TABLE out of low stack memory", () => {
+  const { GUARD_CELLS_EXPORT, GROWN_PAGES, WAITS_ENDING, WAIT_TABLE } = require("./wasi_shared_memory");
+  const BSS_BASE = 1_048_576; // 1 MiB, above --stack-first's [0..1 MiB) main-thread stack
+  const i32Leb = (n) => {
+    const out = [];
+    for (;;) {
+      const b = n & 127;
+      n >>= 7;
+      if ((n === 0 && !(b & 64)) || (n === -1 && (b & 64))) return [...out, b];
+      out.push(b | 128);
+    }
+  };
+  const bssModule = (base = BSS_BASE, initialPages = 20) => Buffer.from([
+    0, 97, 115, 109, 1, 0, 0, 0,
+    ...section(1, vector([
+      [0x60, 1, I32, 1, I32],
+      [0x60, 2, I32, I64, 1, I32],
+      [0x60, 0, 1, I32],
+    ])),
+    ...section(2, vector([
+      [...name("env"), ...name("memory"), 2, 3, ...uleb(initialPages), ...uleb(64)],
+      yieldImport(2),
+    ])),
+    ...section(3, vector([[0], [1]])),
+    ...section(6, vector([[I32, 0, 0x41, ...i32Leb(base), 0x0b]])),
+    ...section(7, vector([
+      [...name("grow"), 0, 1],
+      [...name("wait0"), 0, 2],
+      [...name(GUARD_CELLS_EXPORT), 3, 0],
+    ])),
+    ...section(10, vector([
+      body([0x20, 0, 0x40, 0]),
+      body([0x41, 0, 0x20, 0, 0x20, 1, 0xfe, 1, 2, ...uleb(2048)]),
+    ])),
+  ]);
+  const guarded = guardSharedMemory(bssModule());
+  assert.equal(guarded.record.cells_base, BSS_BASE);
+  assert.deepEqual(verifyGuarded(guarded.bytes), guarded.record);
+  const memory = new WebAssembly.Memory({ initial: 20, maximum: 64, shared: true });
+  let yields = 0;
+  const { grow, wait0 } = new WebAssembly.Instance(new WebAssembly.Module(guarded.bytes), {
+    env: { memory },
+    wasi_snapshot_preview1: { sched_yield: () => { yields += 1; return 0; } },
+  }).exports;
+  assert.equal(grow(2), 20);
+  const view = new Int32Array(memory.buffer);
+  assert.equal(view[(BSS_BASE + GROWN_PAGES) / 4], 22);
+  const lowMemoryZero = () => [...new Uint8Array(memory.buffer, 0, 1024)].every((b) => b === 0);
+  // Low stack memory [0..1024) stays untouched.
+  assert.ok(lowMemoryZero(), "low memory untouched after grow");
+  // Setting WAITS_ENDING at BSS_BASE + WAITS_ENDING switches waits to sliced mode.
+  Atomics.store(view, (BSS_BASE + WAITS_ENDING) / 4, 1);
+  assert.equal(wait0(0, 220_000_000n), 2);
+  assert.equal(yields, 2);
+  assert.ok([...view.subarray((BSS_BASE + WAIT_TABLE) / 4, (BSS_BASE + WAIT_TABLE) / 4 + 128)].every((c) => c === 0));
+  assert.ok(lowMemoryZero(), "low memory untouched after wait");
+  // Misaligned or below-1024 export is rejected at guard time.
+  assert.throws(() => guardSharedMemory(bssModule(512, 20)), /invalid __losat_wasm_guard_cells export/);
+  assert.throws(() => guardSharedMemory(bssModule(BSS_BASE + 4, 20)), /invalid __losat_wasm_guard_cells export/);
+  // Extended-const global initializers (such as i32.add) are not parsed unless __losat_wasm_guard_cells names them.
+  const extendedConstNoExport = Buffer.from([
+    0, 97, 115, 109, 1, 0, 0, 0,
+    ...section(1, vector([[0x60, 1, I32, 1, I32]])),
+    ...section(2, vector([[...name("env"), ...name("memory"), 2, 3, 1, 4]])),
+    ...section(3, vector([[0]])),
+    ...section(6, vector([[I32, 0, 0x41, 1, 0x41, 2, 0x6a, 0x0b]])),
+    ...section(7, vector([[...name("grow"), 0, 0]])),
+    ...section(10, vector([body([0x20, 0, 0x40, 0])])),
+  ]);
+  assert.ok(WebAssembly.validate(extendedConstNoExport));
+  assert.equal(guardSharedMemory(extendedConstNoExport).record.grow, 1);
+});

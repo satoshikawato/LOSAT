@@ -13,6 +13,9 @@
 
 use std::process::{Command, Output};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// The programs with their database, query (paths under `tests/db_search/`), the heading NCBI
@@ -92,10 +95,8 @@ fn run(program: &str, db: &str, query: &str, taxdb: &str, home: &str) -> Output 
             command.env_remove(name);
         }
     }
-    command
-        .env("BLASTDB", format!("tests/seqdb/taxdb/{taxdb}"))
-        .env("HOME", home)
-        .env("USERPROFILE", home);
+    command.env("BLASTDB", format!("tests/seqdb/taxdb/{taxdb}"));
+    empty_home(&mut command, home);
     command.output().expect("run LOSAT CLI")
 }
 

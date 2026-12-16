@@ -1791,7 +1791,7 @@ fn long_chunk_overlap_merge_matches_ncbi_input_score_and_order() {
     crate::core::blast_hits::merge_subject_chunk_hsps(
         &mut first,
         &mut first_in,
-        0,
+        crate::core::subject_pos::ChunkOrigin::new(0),
         0,
         i32::MAX as usize,
         true,
@@ -1805,7 +1805,7 @@ fn long_chunk_overlap_merge_matches_ncbi_input_score_and_order() {
     crate::core::blast_hits::merge_subject_chunk_hsps(
         &mut old,
         &mut second_in,
-        4_999_900,
+        crate::core::subject_pos::ChunkOrigin::new(4_999_900),
         100,
         i32::MAX as usize,
         true,
@@ -3279,7 +3279,7 @@ fn long_subject_chunk_local_gapped_hsps_match_ncbi() {
     crate::core::blast_hits::merge_subject_chunk_hsps(
         &mut merged,
         &mut second_in,
-        4_999_900,
+        crate::core::subject_pos::ChunkOrigin::new(4_999_900),
         100,
         i32::MAX as usize,
         true,

@@ -246,7 +246,10 @@ pub(super) fn record(
                 Ok(f) => *file = Some(f),
                 Err(e) => {
                     if !WARNED.swap(true, Ordering::Relaxed) {
-                        eprintln!("LOSAT_X_DPCAPTURE: cannot open {}: {e}", path.display());
+                        crate::report::ostream::diag_line!(
+                            "LOSAT_X_DPCAPTURE: cannot open {}: {e}",
+                            path.display()
+                        );
                     }
                     return;
                 }
@@ -255,7 +258,7 @@ pub(super) fn record(
         if let Some(f) = file.as_mut() {
             if let Err(e) = f.write_all(&buf) {
                 if !WARNED.swap(true, Ordering::Relaxed) {
-                    eprintln!("LOSAT_X_DPCAPTURE: write failed: {e}");
+                    crate::report::ostream::diag_line!("LOSAT_X_DPCAPTURE: write failed: {e}");
                 }
             }
         }

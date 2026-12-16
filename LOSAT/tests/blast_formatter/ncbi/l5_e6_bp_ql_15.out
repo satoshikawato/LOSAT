@@ -1,0 +1,100 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "in/db/bpgb"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "P0E1A2.1",
+          "query_title": "one",
+          "query_len": 26,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "sp|P0E1A2.1|E1A2_TEST",
+                  "accession": "P0E1A2",
+                  "title": "one"
+                }
+              ],
+              "len": 40,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 55.8398,
+                  "score": 133,
+                  "evalue": 1.14952e-18,
+                  "identity": 26,
+                  "positive": 26,
+                  "query_from": 5,
+                  "query_to": 30,
+                  "hit_from": 5,
+                  "hit_to": 30,
+                  "align_len": 26,
+                  "gaps": 0,
+                  "qseq": "KKIELDDHAAHLLFSANRWEVCSKIK",
+                  "hseq": "KKIELDDHAAHLLFSANRWEVCSKIK",
+                  "midline": "KKIELDDHAAHLLFSANRWEVCSKIK"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "sp|P0E1A1.1|E1A1_TEST",
+                  "accession": "P0E1A1",
+                  "title": "subject two"
+                }
+              ],
+              "len": 40,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 30.8018,
+                  "score": 68,
+                  "evalue": 8.00246e-09,
+                  "identity": 23,
+                  "positive": 23,
+                  "query_from": 5,
+                  "query_to": 30,
+                  "hit_from": 5,
+                  "hit_to": 30,
+                  "align_len": 26,
+                  "gaps": 0,
+                  "qseq": "KKIELDDHAAHLLFSANRWEVCSKIK",
+                  "hseq": "KKIELDAHAAHLLASANRWEACSKIK",
+                  "midline": "KKIELD HAAHLL SANRWE CSKIK"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 80,
+            "hsp_len": 0,
+            "eff_space": 2080,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

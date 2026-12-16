@@ -77,7 +77,7 @@ def main():
                         raise perf.GateFailure("retained output byte length changed")
                 if row["status"] == "PASS":
                     expected = cases[(row["program"], row["case_id"])]["losat_sha256"]
-                    if row.get("raw_output_sha256") != expected:
+                    if perf.losat_gate(row, expected) != "PASS":
                         raise perf.GateFailure("PASS sample differs from frozen output")
                     if row.get("exit_status", 0) != 0:
                         raise perf.GateFailure("PASS sample has nonzero process exit")
@@ -155,7 +155,7 @@ def main():
                 "program": row["program"],
                 "case_id": row["case_id"],
                 "kind": row["kind"],
-                "canonical_gate": perf.raw_gate(result, case["losat_sha256"]),
+                "canonical_gate": perf.losat_gate(result, case["losat_sha256"]),
                 "oracle_contract": perf.oracle_contract(case, oracle, result),
             }
         )

@@ -1,0 +1,172 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/bslice.faa).
+           35 sequences; 14,391 total letters
+
+
+
+Query= q2 c
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT61960.1 hypothetical protein [Penaeus monodon majanivirus A]       46.2    7e-11
+BDT61900.1 wsv303-like protein [Penaeus monodon majanivirus A]        20.0    0.16 
+BDT61866.1 wsv220-like protein [Penaeus monodon majanivirus A]        16.9    2.4  
+BDT61938.1 wsv308-like protein [Penaeus monodon majanivirus A]        16.5    2.9  
+BDT61897.1 wsv427-like protein [Penaeus monodon majanivirus A]        16.5    3.2  
+BDT61857.1 innexin [Penaeus monodon majanivirus A]                    16.5    3.2  
+BDT61930.1 semaphorin-1A-like protein [Penaeus monodon majaniviru...  15.4    9.0  
+BDT61913.1 wsv136-like protein [Penaeus monodon majanivirus A]        15.0    9.7  
+
+
+>BDT61960.1 hypothetical protein [Penaeus monodon majanivirus A]
+Length=492
+
+ Score = 46.2 bits (108),  Expect = 7e-11, Method: Compositional matrix adjust.
+ Identities = 25/51 (49%), Positives = 34/51 (67%), Gaps = 1/51 (2%)
+ Frame = -1
+
+Query  240  YKVLFFDKDVYQDIKTIRDRVSFIINHMNN-QSGDNLLFLKNKAYSVDNIM  91
+            YK+LFF +DV   I  IR++  F+IN +   Q  DNLLF K K Y+V+N+M
+Sbjct  7    YKLLFFGEDVIHRILQIRNQALFVINGIKKVQEHDNLLFSKEKIYTVNNVM  57
+
+
+>BDT61900.1 wsv303-like protein [Penaeus monodon majanivirus A]
+Length=851
+
+ Score = 20.0 bits (40),  Expect = 0.16, Method: Composition-based stats.
+ Identities = 6/12 (50%), Positives = 8/12 (67%), Gaps = 0/12 (0%)
+ Frame = +2
+
+Query  155  FIWFMIKDTLSL  190
+            F W+ I DT+ L
+Sbjct  233  FFWYFIDDTVHL  244
+
+
+ Score = 16.9 bits (32),  Expect = 2.4, Method: Composition-based stats.
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = +2
+
+Query  119  FFKNNKLS  142
+            FFK NK++
+Sbjct  141  FFKENKIA  148
+
+
+>BDT61866.1 wsv220-like protein [Penaeus monodon majanivirus A]
+Length=731
+
+ Score = 16.9 bits (32),  Expect = 2.4, Method: Composition-based stats.
+ Identities = 8/21 (38%), Positives = 10/21 (48%), Gaps = 2/21 (10%)
+ Frame = -3
+
+Query  214  CVPGYKNDKR--QSIFYHKPY  158
+            C+P Y  D +     FY  PY
+Sbjct  408  CMPMYLFDSKWMDENFYSWPY  428
+
+
+>BDT61938.1 wsv308-like protein [Penaeus monodon majanivirus A]
+Length=592
+
+ Score = 16.5 bits (31),  Expect = 2.9, Method: Compositional matrix adjust.
+ Identities = 6/13 (46%), Positives = 9/13 (69%), Gaps = 0/13 (0%)
+ Frame = -1
+
+Query  129  FLKNKAYSVDNIM  91
+            F KN+AY+   +M
+Sbjct  418  FQKNRAYNTHCMM  430
+
+
+>BDT61897.1 wsv427-like protein [Penaeus monodon majanivirus A]
+Length=639
+
+ Score = 16.5 bits (31),  Expect = 3.2, Method: Composition-based stats.
+ Identities = 8/14 (57%), Positives = 9/14 (64%), Gaps = 0/14 (0%)
+ Frame = +2
+
+Query  188  LIVFISWYTSLSKN  229
+            LIVFIS    L +N
+Sbjct  336  LIVFISSALKLIRN  349
+
+
+>BDT61857.1 innexin [Penaeus monodon majanivirus A]
+Length=378
+
+ Score = 16.5 bits (31),  Expect = 3.2, Method: Compositional matrix adjust.
+ Identities = 6/14 (43%), Positives = 12/14 (86%), Gaps = 0/14 (0%)
+ Frame = +2
+
+Query  158  IWFMIKDTLSLIVF  199
+            +WF++  +LS++VF
+Sbjct  279  LWFILLISLSILVF  292
+
+
+>BDT61930.1 semaphorin-1A-like protein [Penaeus monodon majanivirus A]
+Length=575
+
+ Score = 15.4 bits (28),  Expect = 9.0, Method: Compositional matrix adjust.
+ Identities = 7/11 (64%), Positives = 8/11 (73%), Gaps = 0/11 (0%)
+ Frame = -1
+
+Query  222  DKDVYQDIKTI  190
+            DK+ Y  IKTI
+Sbjct  275  DKESYVWIKTI  285
+
+
+>BDT61913.1 wsv136-like protein [Penaeus monodon majanivirus A]
+Length=139
+
+ Score = 15.0 bits (27),  Expect = 9.7, Method: Compositional matrix adjust.
+ Identities = 6/21 (29%), Positives = 10/21 (48%), Gaps = 0/21 (0%)
+ Frame = -1
+
+Query  198  KTIRDRVSFIINHMNNQSGDN  136
+            KT+ D  SF++       G +
+Sbjct  109  KTLIDPRSFLMTSYGTHLGRS  129
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 352326
+
+
+Query= q1 a
+
+Length=60
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+  Database: User specified sequence set (Input: tests/db_search/bslice.faa).
+    Posted date:  Unknown
+  Number of letters in database: 14,391
+  Number of sequences in database:  35
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

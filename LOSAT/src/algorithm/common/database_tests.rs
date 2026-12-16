@@ -1077,11 +1077,11 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     .flat_map(|app| limits.map(|limit| (app, limit)))
     {
         let of = |outfmts: &[i32]| TitleReads::of_outfmts(app, outfmts.iter().copied(), limit);
+        let posts = |outfmts: &[i32]| TitleReads::of_posts(app, outfmts.iter().copied(), limit);
         assert_eq!(of(&[11]), TitleReads::SeqAligns, "{app:?}");
         assert_eq!(of(&[11, 11]), TitleReads::SeqAligns, "{app:?}");
-        for outfmts in [&[][..], &[11, 6], &[11, 0], &[6, 6], &[6, 11], &[0, 0]] {
-            assert_eq!(of(outfmts), TitleReads::Reports, "{app:?} {outfmts:?}");
-        }
+        assert_eq!(of(&[]), TitleReads::Reports, "{app:?}");
+        assert_eq!(posts(&[]), TitleReads::Reports, "{app:?}");
         // Every batch prefetches where the limit is unset or `INT_MAX`; a positive count or 0 may
         // turn a batch's prefetch off. The tables 10 and 20 and the organism report 18 prefetch as
         // 6 does; the pairwise reports read at their lines, the structured ones at their `Hit`s
@@ -1094,18 +1094,42 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
         for outfmt in [6, 7, 10, 20, 18, 17, 0, 1, 2, 3, 4, 5, 13, 14, 15, 16] {
             assert_eq!(of(&[outfmt]), every_batch, "{app:?} {outfmt} {limit:?}");
         }
+        // Several formats: what one of them alone refuses, the last of their readings (L2-TITLE
+        // of line RG item X7-2h PR 2: these were all `Reports`); the call's posts are its first
+        // format's alone.
+        for outfmts in [
+            &[11, 6][..],
+            &[11, 0],
+            &[6, 6],
+            &[6, 11],
+            &[0, 0],
+            &[6, 0, 11],
+        ] {
+            assert_eq!(of(outfmts), every_batch, "{app:?} {outfmts:?} {limit:?}");
+        }
+        for (outfmts, first) in [
+            (&[11, 6][..], TitleReads::SeqAligns),
+            (&[11, 0], TitleReads::SeqAligns),
+            (&[6, 11], every_batch),
+            (&[0, 0], every_batch),
+        ] {
+            assert_eq!(posts(outfmts), first, "{app:?} {outfmts:?} {limit:?}");
+        }
         // Only `INT_MAX` prefetches the Seq-aligns 8, 9 and 12, and every batch then; alone they
         // read the titles there, with the archive 11 (written without the prefetch) again; at any
         // other limit only their Seq-aligns read them.
-        let (alone, with_archive) = match limit {
-            Some(i32::MAX) => (TitleReads::Prefetched, TitleReads::Reports),
-            _ => (TitleReads::SeqAligns, TitleReads::SeqAligns),
+        let alone = match limit {
+            Some(i32::MAX) => TitleReads::Prefetched,
+            _ => TitleReads::SeqAligns,
         };
         for outfmt in [8, 9, 12] {
             assert_eq!(of(&[outfmt]), alone, "{app:?} {outfmt} {limit:?}");
+            assert_eq!(of(&[outfmt, 11]), alone, "{app:?} {outfmt} {limit:?}");
+            assert_eq!(of(&[11, outfmt]), alone, "{app:?} {outfmt} {limit:?}");
+            assert_eq!(posts(&[outfmt, 11]), alone, "{app:?} {outfmt} {limit:?}");
             assert_eq!(
-                of(&[outfmt, 11]),
-                with_archive,
+                posts(&[11, outfmt]),
+                TitleReads::SeqAligns,
                 "{app:?} {outfmt} {limit:?}"
             );
         }
@@ -1120,6 +1144,11 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
         for outfmts in [&[][..], &[8], &[9], &[11], &[12], &[8, 11], &[0], &[6]] {
             assert_eq!(
                 TitleReads::of_outfmts(app, outfmts.iter().copied(), None),
+                TitleReads::Reports,
+                "{app:?} {outfmts:?}"
+            );
+            assert_eq!(
+                TitleReads::of_posts(app, outfmts.iter().copied(), None),
                 TitleReads::Reports,
                 "{app:?} {outfmts:?}"
             );

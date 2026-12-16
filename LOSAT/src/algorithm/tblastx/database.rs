@@ -1242,7 +1242,8 @@ pub(crate) fn titles_prefetched(
         .iter()
         .map(|format| super::report::output_format(format.outfmt))
         .collect();
-    parsed_shown(&shown, prefetch_format(formats), limit).titles == shared::TitleReads::Prefetched
+    parsed_shown(&shown, prefetch_format(formats), limit).title_posts
+        == shared::TitleReads::Prefetched
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
@@ -1316,6 +1317,13 @@ pub(crate) fn parsed_shown(
             .is_some_and(|format| format.prefetches_subjects(limit))
             && !shared::prefetch_always_off_at(prefetch_format, limit),
         titles: shared::TitleReads::of_outfmts(
+            crate::report::archive::options::RequestKind::Tblastx,
+            formats
+                .iter()
+                .map(|format| format.report_format().map_or(-1, |format| format as i32)),
+            limit,
+        ),
+        title_posts: shared::TitleReads::of_posts(
             crate::report::archive::options::RequestKind::Tblastx,
             formats
                 .iter()

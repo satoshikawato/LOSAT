@@ -1178,8 +1178,12 @@ pub(super) struct ReportedAsks {
     /// throws (not `report::db_subject::unchanged_by_load_throws`), for the batches' prefetch.
     changed_by_load_throws: bool,
     /// What the reports read of a definition line besides the Seq-aligns
-    /// (`common::database::TitleReads`; by default the prefetch or a formatter).
+    /// (`common::database::TitleReads`; by default the prefetch or a formatter): what LOSAT
+    /// refuses of them, each format's as alone (`TitleReads::of_outfmts`).
     titles: crate::algorithm::common::database::TitleReads,
+    /// What the call's own posts of the titles read: its first format's
+    /// (`TitleReads::of_posts`).
+    title_posts: crate::algorithm::common::database::TitleReads,
 }
 
 impl ReportedAsks {
@@ -1257,9 +1261,14 @@ impl ReportedAsks {
                     crate::blastinput::app::Program::Blastx,
                 )
             }),
-            titles: crate::algorithm::common::database::TitleReads::of_outfmts(
+            titles: crate::algorithm::common::database::TitleReads::of_outfmt(
                 options.request_kind(),
-                [i32::from(options.outfmt)],
+                i32::from(options.outfmt),
+                limit,
+            ),
+            title_posts: crate::algorithm::common::database::TitleReads::of_outfmt(
+                options.request_kind(),
+                i32::from(options.outfmt),
                 limit,
             ),
         }
@@ -1269,14 +1278,16 @@ impl ReportedAsks {
     /// the reported sequences but their titles' reads by the Seq-aligns
     /// (`common::database::TitleReads::SeqAligns` for BLASTX; `Reports` for RPSTBLASTN).
     pub(super) fn of_archive(options: &super::args::ResolvedOptions) -> Self {
+        // BLASTX and RPSTBLASTN write the archive without calling the prefetch, whatever the
+        // limit (`PrefetchFormat::reads_at`): no read of `PRE_FETCH_SEQS_LIMIT` here.
+        let titles = crate::algorithm::common::database::TitleReads::of_outfmt(
+            options.request_kind(),
+            11,
+            None,
+        );
         Self {
-            // BLASTX and RPSTBLASTN write the archive without calling the prefetch, whatever the
-            // limit (`PrefetchFormat::reads_at`): no read of `PRE_FETCH_SEQS_LIMIT` here.
-            titles: crate::algorithm::common::database::TitleReads::of_outfmts(
-                options.request_kind(),
-                [11],
-                None,
-            ),
+            titles,
+            title_posts: titles,
             ..Self::default()
         }
     }
@@ -1314,6 +1325,11 @@ impl ReportedAsks {
             options.iter().map(|options| i32::from(options.outfmt)),
             limit,
         );
+        asks.title_posts = crate::algorithm::common::database::TitleReads::of_posts(
+            app,
+            options.iter().map(|options| i32::from(options.outfmt)),
+            limit,
+        );
         asks
     }
 
@@ -1332,11 +1348,9 @@ impl ReportedAsks {
             one_by_one: self.one_by_one || other.one_by_one,
             throw: self.throw.and(other.throw),
             changed_by_load_throws: self.changed_by_load_throws || other.changed_by_load_throws,
-            titles: if self.titles == other.titles {
-                self.titles
-            } else {
-                crate::algorithm::common::database::TitleReads::Reports
-            },
+            // What one of them refuses (`TitleReads::of_outfmts`); the posts of the first.
+            titles: self.titles.max(other.titles),
+            title_posts: self.title_posts,
         }
     }
 }
@@ -1439,7 +1453,7 @@ pub(super) fn batch_titles(
         .batch_title_posts(
             aligned,
             utf8.is_some(),
-            asks.titles == crate::algorithm::common::database::TitleReads::Prefetched,
+            asks.title_posts == crate::algorithm::common::database::TitleReads::Prefetched,
         )?
         .write(diagnostics, archive)?;
     Ok(Some(titles))

@@ -699,7 +699,7 @@ impl<'a> CallReads<'a> {
             utf8: shared::CallUtf8::default(),
             titled: Default::default(),
             failed_titled: Default::default(),
-            title_prefetch: prefetch.shown.titles == shared::TitleReads::Prefetched,
+            title_prefetch: prefetch.shown.title_posts == shared::TitleReads::Prefetched,
             title_loads: Default::default(),
         }
     }
@@ -1491,6 +1491,13 @@ fn parsed_shown(
         prefetched: shared::prefetches_subjects_at(Some(format), limit)
             && !shared::prefetch_always_off_at(format, limit),
         titles: shared::TitleReads::of_outfmts(
+            crate::report::archive::options::RequestKind::Tblastn,
+            formats
+                .iter()
+                .map(|format| super::stage_e_report::format_number(format.outfmt)),
+            limit,
+        ),
+        title_posts: shared::TitleReads::of_posts(
             crate::report::archive::options::RequestKind::Tblastn,
             formats
                 .iter()

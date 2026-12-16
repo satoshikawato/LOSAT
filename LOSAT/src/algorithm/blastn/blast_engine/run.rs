@@ -9867,7 +9867,7 @@ fn run_in_pool(
     // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
     // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
     let title_prefetch =
-        parsed_shown.titles == crate::algorithm::common::database::TitleReads::Prefetched;
+        parsed_shown.title_posts == crate::algorithm::common::database::TitleReads::Prefetched;
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`), added as the
     // loop cuts the batches.
     // With outfmt 5 against a database, every query's ids from the start (`with_whole_run_of`):

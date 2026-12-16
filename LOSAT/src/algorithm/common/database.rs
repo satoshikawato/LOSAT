@@ -5632,8 +5632,11 @@ pub(crate) struct ParsedShown {
     /// a batch whose Seq-aligns outnumber a positive limit reads nothing).
     pub(crate) prefetched: bool,
     /// What the reports read of a definition line besides the Seq-aligns ([`TitleReads`],
-    /// [`check_reported_title`]; by default the batches' prefetch or a formatter).
+    /// [`check_reported_title`]; by default the batches' prefetch or a formatter): what LOSAT
+    /// refuses of them, each format's as alone ([`TitleReads::of_outfmts`]).
     pub(crate) titles: TitleReads,
+    /// What the call's own posts of the titles read: its first format's ([`TitleReads::of_posts`]).
+    pub(crate) title_posts: TitleReads,
     /// What the tables read of a holder besides its record ([`HolderTables`]).
     pub(crate) holder_tables: HolderTables,
 }
@@ -6489,22 +6492,24 @@ pub(crate) fn library_subjects(
 // the formatters (the formatter reads, at [`check_reported_title`]). Probes of lines RG-KB 9(b)
 // and 9b-2, `K/kb/i9b/agent1/probe` (1,368 cases, 5 programs) and `K/kb/i9b2/probe`.
 /// What the reports of a run read of a reported database sequence's definition line besides
-/// NCBI's Seq-aligns of its batch ([`check_reported_title`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// NCBI's Seq-aligns of its batch ([`check_reported_title`]). The order is that of what LOSAT
+/// refuses ([`refuse_reported_title`]): a reading refuses every title that a reading before it
+/// refuses, so the reading of several formats that refuses what one of them alone refuses is the
+/// last of theirs ([`TitleReads::of_outfmts`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum TitleReads {
-    /// Nothing: every format writes the Seq-aligns as they are (outfmt 8, 9, 11 and 12,
-    /// `ReportFormat::writes_seqaligns`), the first one does not prefetch the subjects
+    /// Nothing: the format writes the Seq-aligns as they are (outfmt 8, 9, 11 and 12,
+    /// `ReportFormat::writes_seqaligns`) and does not prefetch the subjects
     /// ([`prefetches_subjects`]: a `PRE_FETCH_SEQS_LIMIT` of `INT_MAX` makes 8, 9 and 12 prefetch),
     /// and the application is one of the five search programs (`blastn`, `blastp`, `blastx`,
     /// `tblastn`, `tblastx`; not `psiblast`, `rpsblast` or `rpstblastn`).
     SeqAligns,
-    /// Each batch's prefetch loads the subjects (`PRE_FETCH_SEQS_LIMIT` turns it off for no
-    /// batch: [`prefetch_may_be_off`]; `prefetch_title_posts`), and the run has one format, whose
-    /// formatter's reads LOSAT writes NCBI's posts of (the formatter reads, at
-    /// [`check_reported_title`]).
+    /// Each batch's prefetch of the format loads the subjects (`PRE_FETCH_SEQS_LIMIT` turns it off
+    /// for no batch: [`prefetch_may_be_off`]; `prefetch_title_posts`), and LOSAT writes NCBI's
+    /// posts of its formatter's reads (the formatter reads, at [`check_reported_title`]).
     Prefetched,
-    /// A prefetch that may be off, several formats, `psiblast`, `rpsblast`, or `rpstblastn` reads
-    /// it too.
+    /// A prefetch that may be off, `psiblast`, `deltablast`, `rpsblast`, or `rpstblastn` reads it
+    /// too.
     #[default]
     Reports,
 }
@@ -6517,8 +6522,48 @@ impl TitleReads {
     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:191-209
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-400
-    /// What the reports of the formats `outfmts` (NCBI's numbers, the first format first) of a
-    /// run of the application `app` read.
+    /// What LOSAT refuses of the titles that the reports of the formats `outfmts` (NCBI's
+    /// numbers, the first format first) of a call of the application `app` read: each format's
+    /// as its run alone reads them ([`TitleReads::of_outfmt`]), the call refusing what one of
+    /// them refuses (the last of their readings; [`TitleReads::Reports`] for no format). A format
+    /// that does not refuse a title alone writes it in the call as alone, where its program
+    /// checks each format alone after a refusal (`query_bioseq::per_format`); the call's own
+    /// posts are those of its first format ([`TitleReads::of_posts`]). Line RG item X7-2h PR 2,
+    /// L2-TITLE of ad-RG-XT-79 (lead decision, Owner-delegated 2026-12-16): until then a call of
+    /// more than one format read [`TitleReads::Reports`] and was refused whole by a title that
+    /// each of its formats alone writes.
+    pub(crate) fn of_outfmts(
+        app: crate::report::archive::options::RequestKind,
+        outfmts: impl IntoIterator<Item = i32>,
+        limit: Option<i32>,
+    ) -> Self {
+        outfmts
+            .into_iter()
+            .map(|outfmt| Self::of_outfmt(app, outfmt, limit))
+            .max()
+            .unwrap_or(TitleReads::Reports)
+    }
+
+    /// What the call's own posts of the titles read (the Seq-aligns', and its batches'
+    /// prefetch's loads where it is [`TitleReads::Prefetched`]): those of the run of its first
+    /// format `outfmts` alone, whose prefetch the call's batches make ([`TitleReads::of_outfmt`];
+    /// [`TitleReads::Reports`] for no format). The formatters of every format post their own
+    /// reads (`QueryWarnings::title_read`).
+    pub(crate) fn of_posts(
+        app: crate::report::archive::options::RequestKind,
+        outfmts: impl IntoIterator<Item = i32>,
+        limit: Option<i32>,
+    ) -> Self {
+        outfmts
+            .into_iter()
+            .next()
+            .map_or(TitleReads::Reports, |first| {
+                Self::of_outfmt(app, first, limit)
+            })
+    }
+
+    /// What the reports of the format `outfmt` (NCBI's number) of a run of the application `app`
+    /// alone read.
     ///
     /// `RequestKind::Psiblast`, `RequestKind::Deltablast`, `RequestKind::Rpsblast`, and
     /// `RequestKind::Rpstblastn` always return [`TitleReads::Reports`]:
@@ -6536,9 +6581,9 @@ impl TitleReads {
     ///
     /// `limit` is the run's `PRE_FETCH_SEQS_LIMIT` ([`prefetch_seqs_limit`]), which the caller
     /// reads once for the run (review 3 of line RG-KB item 9b-2, R3-L2).
-    pub(crate) fn of_outfmts(
+    pub(crate) fn of_outfmt(
         app: crate::report::archive::options::RequestKind,
-        outfmts: impl IntoIterator<Item = i32>,
+        outfmt: i32,
         limit: Option<i32>,
     ) -> Self {
         use crate::blastinput::app::ReportFormat;
@@ -6551,21 +6596,16 @@ impl TitleReads {
         ) {
             return TitleReads::Reports;
         }
-        let mut outfmts = outfmts.into_iter();
-        let Some(first) = outfmts.next() else {
-            return TitleReads::Reports;
-        };
-        let second = outfmts.next();
         // `s_IsPrefetchFormat` takes the tables 10 and 20 and the organism report 18 as 6 (cited at
         // `PrefetchFormat`), as each program's prefetch does.
         let prefetch = PrefetchFormat::of(
-            match ReportFormat::from_number(first) {
+            match ReportFormat::from_number(outfmt) {
                 Some(
                     ReportFormat::CommaSeparatedValues
                     | ReportFormat::CommaSeparatedValuesWithHeader
                     | ReportFormat::TaxFormat,
                 ) => crate::blastinput::app::output_format::TABULAR,
-                _ => first,
+                _ => outfmt,
             },
             // Only non-iterative apps reach here (Psiblast/Deltablast returned
             // `TitleReads::Reports` above), so none of them prefetch before writing an archive.
@@ -6576,11 +6616,10 @@ impl TitleReads {
             ReportFormat::from_number(number).is_some_and(ReportFormat::writes_seqaligns)
         };
         let prefetches = prefetches_subjects_at(Some(prefetch), limit);
-        if seq_aligns(first) && second.into_iter().chain(outfmts).all(seq_aligns) && !prefetches {
+        if seq_aligns(outfmt) && !prefetches {
             return TitleReads::SeqAligns;
         }
-        if second.is_none()
-            && ReportFormat::from_number(first).is_some()
+        if ReportFormat::from_number(outfmt).is_some()
             && prefetches
             && !prefetch_may_be_off(prefetch, limit)
         {

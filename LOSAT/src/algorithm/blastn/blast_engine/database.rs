@@ -2130,6 +2130,13 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
                 .map(|format| format.report_format() as i32),
             limit,
         ),
+        title_posts: shared::TitleReads::of_posts(
+            crate::report::archive::options::RequestKind::Blastn,
+            output_formats
+                .iter()
+                .map(|format| format.report_format() as i32),
+            limit,
+        ),
     }
 }
 

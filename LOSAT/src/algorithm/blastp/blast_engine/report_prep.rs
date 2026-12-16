@@ -1960,7 +1960,17 @@ pub(super) fn prefetch_reported_subjects(
         .filter(|(_, posts)| !posts.is_empty())
         .chain(prefetch_posts)
         .collect();
-    let prefetched = title_reads == crate::algorithm::common::database::TitleReads::Prefetched;
+    // The call's own posts of the titles are those of the run of its first format that stays
+    // alone (`TitleReads::of_posts`): a format that failed alone writes nothing, its prefetch
+    // included (L2-TITLE of line RG item X7-2h PR 2).
+    let prefetched = {
+        use crate::report::query_bioseq::FormatRefusals;
+        let staying = (read_outfmts.iter().enumerate())
+            .filter(|&(format, _)| !refusals.refused(format))
+            .map(|(_, outfmt)| outfmt);
+        call_title_posts(args, staying, batch_prefetch.limit())
+            == crate::algorithm::common::database::TitleReads::Prefetched
+    };
     let (title_posts, title_decodes) = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) => (
             titles.title_posts(
@@ -3146,14 +3156,35 @@ fn call_title_reads<'f>(
 ) -> crate::algorithm::common::database::TitleReads {
     crate::algorithm::common::database::TitleReads::of_outfmts(
         args.app.request_kind(),
-        read_outfmts.into_iter().map(|outfmt| {
-            crate::blastinput::app::parse_formatting_string(outfmt)
-                .ok()
-                .and_then(|choice| crate::blastinput::app::ReportFormat::from_number(choice.number))
-                .map_or(-1, |format| format as i32)
-        }),
+        outfmt_numbers(read_outfmts),
         limit,
     )
+}
+
+/// What the call's own posts of the titles read where the formats of the `-outfmt` values
+/// `read_outfmts` stay (`TitleReads::of_posts`: the first's), at the call's limit `limit`.
+fn call_title_posts<'f>(
+    args: &ResolvedBlastpArgs,
+    read_outfmts: impl IntoIterator<Item = &'f std::borrow::Cow<'f, [u8]>>,
+    limit: Option<i32>,
+) -> crate::algorithm::common::database::TitleReads {
+    crate::algorithm::common::database::TitleReads::of_posts(
+        args.app.request_kind(),
+        outfmt_numbers(read_outfmts),
+        limit,
+    )
+}
+
+/// NCBI's numbers of the `-outfmt` values `read_outfmts` (-1 for one that names no format).
+fn outfmt_numbers<'f>(
+    read_outfmts: impl IntoIterator<Item = &'f std::borrow::Cow<'f, [u8]>>,
+) -> impl Iterator<Item = i32> {
+    read_outfmts.into_iter().map(|outfmt| {
+        crate::blastinput::app::parse_formatting_string(outfmt)
+            .ok()
+            .and_then(|choice| crate::blastinput::app::ReportFormat::from_number(choice.number))
+            .map_or(-1, |format| format as i32)
+    })
 }
 
 /// The refusals of the reports `format_plans` (the formats of one throw answer of the call, or the

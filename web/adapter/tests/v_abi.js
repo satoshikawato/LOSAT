@@ -683,6 +683,13 @@ function checkFailure(run, expected, search, label) {
   }
 }
 
+// The IDs that a subject found as a query of the FASTA file `query` can be shown with: each query's shown ID and the first
+// word of its title after the ID.
+function foundIds(query, shown) {
+  const titles = fs.readFileSync(query, "latin1").split("\n").filter((line) => line.startsWith(">"));
+  return new Set([...shown, ...titles.map((line) => line.trimEnd().split(/\s+/)[1]).filter((word) => word !== undefined)]);
+}
+
 function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false) {
   const records = (streams.get(1) || Buffer.alloc(0)).toString().split("\n").filter(Boolean).map((line) => JSON.parse(line));
   // A stream without bytes (a search without hits) is never emitted.
@@ -725,8 +732,11 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
       const shown = subjectOf.get(record.s_idx) ?? fields[1];
       assert.equal(fields[1], shown, `${label}: the subject ID of OID ${record.s_idx} at HSP ${index}`);
       subjectOf.set(record.s_idx, shown);
-    } else if (shownIds) {
-      assert.equal(fields[1], shownIds.subject[record.s_idx], `${label}: the shown subject ID of HSP ${index}`);
+    } else if (shownIds && fields[1] !== shownIds.subject[record.s_idx]) {
+      // A subject that NCBI's scope finds as a query of the hit's batch (`-parse_deflines`) is shown as that query
+      // (abi_v2.md §9, `shown_id`; decision D-52-1): its ID, or the first word of its title where the subject has a
+      // generated id (`Subject_1` found as the query `>Subject_1 a` is `a`, db.x76.blastn.gen). Nothing else stands here.
+      assert.ok(shownIds.found?.has(fields[1]), `${label}: the shown subject ID of HSP ${index}: ${fields[1]} is neither the record's (${shownIds.subject[record.s_idx]}) nor a query's`);
     }
     // A subject beyond the alignments that outfmt 0 shows (for example BLASTN's 250) has
     // no section and no heading.
@@ -2525,6 +2535,7 @@ async function main() {
           handles = [response.query.handle, response.subject === null ? 0 : response.subject.handle];
           queryIds = response.query.records.map((record) => record.id);
           shownIds = { query: response.query.records.map((record) => record.shown_id), subject: (response.subject?.records ?? []).map((record) => record.shown_id) };
+          if (search.argv.includes("-parse_deflines")) shownIds.found = foundIds(query, shownIds.query);
         }
         const run = reactor.call("losat_web2_run", argv, ...handles);
         if (instance.waitForWorkers) await instance.waitForWorkers();

@@ -6,7 +6,7 @@
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
 import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
-import { recordName } from '../domain/dataset';
+import { recordName, subjectLength } from '../domain/dataset';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
 import { customOutfmt } from '../domain/output-format';
@@ -761,7 +761,7 @@ export class ResultsBrowser {
       table,
       (sIdx) => {
         const recordLength = subjectRecords[sIdx]?.length;
-        if (recordLength !== undefined) return recordLength;
+        if (recordLength !== undefined) return subjectLength(recordLength, sIdx, loaded.run.record.shownIds);
         const first = unfiltered.get(sIdx)?.rows[0];
         return first === undefined ? 0 : (table.subjectLength[first] ?? 0);
       },
@@ -806,7 +806,7 @@ export class ResultsBrowser {
     return {
       sIdx: shown.sIdx,
       recordId: record?.id ?? firstRow.sseqid,
-      length: record?.length ?? loaded.index.table.subjectLength[first] ?? 0,
+      length: record === undefined ? (loaded.index.table.subjectLength[first] ?? 0) : subjectLength(record.length, shown.sIdx, loaded.run.record.shownIds),
       order,
       first: firstRow,
       hspCount: all.rows.length,

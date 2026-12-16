@@ -2861,35 +2861,35 @@ fn search_all(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
-/// The *found* response of a run (docs/web/abi_v2.md §9; decision D-53-1): each subject record that
-/// the engine's searches found as a query (`FormatObserver::found_subjects`, the engine's one rule of
-/// the find: once per run, from its first query batch), by its registered index, with the id that
-/// every output of the run shows for it, the found query's `saccver` (`FoundSubject::id`), lossy
-/// UTF-8 as the *inputs* `shown_id`. The first search that reports a record names it; a search of
-/// `-db` has no subject records, and gives none. `None` where no search found one.
+/// The *found* response of a run (docs/web/abi_v2.md §9; decisions D-53-1 and D-53-2): each subject
+/// record that the engine's searches found as a query (`FormatObserver::found_subjects`, the
+/// engine's one rule of the find: once per run, from its first query batch), by its registered
+/// index, with what every output of the run shows for it from the found query: its `saccver`
+/// (`FoundSubject::id`), lossy UTF-8 as the *inputs* `shown_id`, and its letters, the tables' `slen`
+/// (`FoundSubject::length`). The first search that reports a record names it; a search of `-db` has
+/// no subject records, and gives none. `None` where no search found one.
 fn found_response<'r>(recorders: impl Iterator<Item = &'r RangeRecorder>) -> Option<String> {
-    let mut found: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
+    let mut found: std::collections::BTreeMap<u32, &losat::web_adapter::FoundSubject> =
+        std::collections::BTreeMap::new();
     for part in recorders.flat_map(|recorder| &recorder.parts) {
         if part.database_oids.is_some() {
             continue;
         }
         for subject in &part.found {
-            found
-                .entry(subject.pair.1)
-                .or_insert_with(|| subject.id.to_string_lossy().into_owned());
+            found.entry(subject.pair.1).or_insert(subject);
         }
     }
     if found.is_empty() {
         return None;
     }
     let mut response = String::from("{\"subjects\":[");
-    for (at, (index, shown_id)) in found.iter().enumerate() {
+    for (at, (index, subject)) in found.iter().enumerate() {
         if at > 0 {
             response.push(',');
         }
         let _ = write!(response, "{{\"index\":{index},\"shown_id\":");
-        json::string(&mut response, shown_id);
-        response.push('}');
+        json::string(&mut response, &subject.id.to_string_lossy());
+        let _ = write!(response, ",\"length\":{}}}", subject.length);
     }
     response.push_str("]}");
     Some(response)
@@ -3754,9 +3754,11 @@ pub(crate) mod tests {
         );
     }
 
-    /// The *found* response of a run's streams (§9): each subject record's index and the id that
-    /// the run's outputs show for it; none where the run sent no response.
-    fn found_ids(streams: &std::collections::BTreeMap<u32, Vec<u8>>) -> Vec<(usize, String)> {
+    /// The *found* response of a run's streams (§9): each subject record's index, the id that the
+    /// run's outputs show for it and its letters there; none where the run sent no response.
+    fn found_subjects(
+        streams: &std::collections::BTreeMap<u32, Vec<u8>>,
+    ) -> Vec<(usize, String, usize)> {
         let Some(response) = streams.get(&STREAM_RESPONSE) else {
             return Vec::new();
         };
@@ -3767,9 +3769,14 @@ pub(crate) mod tests {
             .skip(1)
             .map(|rest| {
                 let (index, rest) = rest.split_once(",\"shown_id\":\"").unwrap();
+                let (shown_id, rest) = rest
+                    .split_once("\",\"length\":")
+                    .unwrap_or_else(|| panic!("the found subject's length: {response}"));
+                let length = &rest[..rest.find('}').unwrap()];
                 (
                     index.parse().unwrap(),
-                    rest[..rest.find('"').unwrap()].to_string(),
+                    shown_id.to_string(),
+                    length.parse().unwrap(),
                 )
             })
             .collect()
@@ -3782,12 +3789,17 @@ pub(crate) mod tests {
     // run reports it (*found*, §9) with the id that every row shows, and each other record keeps the
     // *inputs* `shown_id`: over every row of NCBI's frozen tabular outputs of LOSAT/tests/
     // db_search_manifest/*.x76.tsv that LOSAT Web runs (one query batch: no `BATCH_SIZE`), each HSP
-    // record's query and subject show the row's `qaccver` and `saccver`.
+    // record's query and subject show the row's `qaccver` and `saccver`. Decision D-53-2 (WUX-3 W1
+    // review round 3, Low-C, 2026-12-17): the response also gives the found subject's letters that
+    // every output shows for it, the found query's (`Length=960` of NCBI's
+    // db.x76.blastn.own_lcl.p2.f0 for the record lcl|kco1 of 360): in the run of the same inputs
+    // with `-outfmt "6 saccver slen"`, each row of a found subject shows its `shown_id` and `length`.
     #[test]
     fn found_subjects_are_shown_as_their_found_query() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
         let read = |path: &str| std::fs::read(format!("{root}/{path}")).unwrap();
         let (mut rows, mut found_rows, mut changed) = (0, 0, 0);
+        let (mut slen_rows, mut lengthened) = (0, 0);
         for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
             let manifest = std::fs::read_to_string(format!(
                 "{root}/tests/db_search_manifest/{program}.x76.tsv"
@@ -3813,6 +3825,13 @@ pub(crate) mod tests {
                 let split = inputs.find(",\"subject\":").unwrap();
                 let (query_ids, mut subject_ids) =
                     (shown_ids(&inputs[..split]), shown_ids(&inputs[split..]));
+                // The letters of each subject record that `register_inputs` read.
+                let subject_lengths: Vec<usize> = inputs[split..]
+                    .split("\"length\":")
+                    .skip(1)
+                    .map(|rest| rest[..rest.find(',').unwrap()].parse().unwrap())
+                    .collect();
+                assert_eq!(subject_lengths.len(), subject_ids.len(), "{id}");
                 // A record that LOSAT refuses (BLASTP's query and subject of one Seq-id) runs no
                 // search.
                 let streams = match try_registered_streams(&words, &query, &subject) {
@@ -3823,11 +3842,11 @@ pub(crate) mod tests {
                     "tests/fixtures/db_search/{id}.out"
                 )));
                 assert!(streams.get(&6) == Some(&ncbi), "{id}: stream 6");
-                let found = found_ids(&streams);
+                let found = found_subjects(&streams);
                 found_rows += usize::from(!found.is_empty());
-                for (index, shown) in found {
-                    changed += usize::from(subject_ids[index] != shown);
-                    subject_ids[index] = shown;
+                for (index, shown, _) in &found {
+                    changed += usize::from(subject_ids[*index] != *shown);
+                    subject_ids[*index] = shown.clone();
                 }
                 let hits = text(streams.get(&STREAM_HITS).map_or(&[][..], Vec::as_slice));
                 let index = |line: &str, field: &str| {
@@ -3853,6 +3872,24 @@ pub(crate) mod tests {
                         "{id}: {hit}"
                     );
                 }
+                // The same search's table of `saccver slen` (stream 4, §7), whose rows are those of
+                // stream 6: each row of a found subject shows the response's id and letters.
+                let mut fielded = words.clone();
+                *fielded.last_mut().unwrap() = "6 saccver slen";
+                let fielded = registered_streams(&fielded, &query, &subject);
+                assert_eq!(found_subjects(&fielded), found, "{id}: the found response");
+                let table = text(fielded.get(&4).map_or(&[][..], Vec::as_slice));
+                assert_eq!(table.lines().count(), hits.lines().count(), "{id}");
+                for (hit, row) in hits.lines().zip(table.lines()) {
+                    let s_idx = index(hit, "\"s_idx\":");
+                    let Some((_, shown, length)) = found.iter().find(|(at, ..)| *at == s_idx)
+                    else {
+                        continue;
+                    };
+                    assert_eq!(row, format!("{shown}\t{length}"), "{id}: {hit}");
+                    slen_rows += 1;
+                    lengthened += usize::from(*length != subject_lengths[s_idx]);
+                }
                 rows += 1;
             }
         }
@@ -3860,11 +3897,18 @@ pub(crate) mod tests {
         // refusal, and run them where the engine finds them): weak_unver (`gb|KCW91004|` shown as
         // `KCW91004.1`) and gen (`Subject_1` shown as the found query's) change the subject's shown
         // id; qeqs finds the subject by its own id.
-        eprintln!("{rows} rows, {found_rows} with finds, {changed} shown ids changed");
+        // weak_unver's found query has 960 letters, the record 360.
+        eprintln!(
+            "{rows} rows, {found_rows} with finds, {changed} shown ids changed, {slen_rows} slen rows of found subjects, {lengthened} with the found query's letters"
+        );
         assert!(rows >= 3, "{rows} rows");
         assert!(
             found_rows >= 3 && changed >= 2,
             "{found_rows} rows with finds, {changed} changed"
+        );
+        assert!(
+            slen_rows >= 3 && lengthened >= 1,
+            "{slen_rows} slen rows, {lengthened} lengthened"
         );
     }
 

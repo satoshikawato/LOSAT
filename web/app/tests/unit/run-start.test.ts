@@ -837,17 +837,18 @@ describe("the Engine worker's runtime and the files of a run", () => {
     expect(calls.slice(-5)).toEqual(['validate tblastx -query q.fa -subject s.fa -num_threads 1', 'register query', 'register subject', 'run', 'release 105']);
   });
 
-  // Decision D-53-1 (WUX-3 W1 review round 2, Medium-B, 2026-12-16): a subject that the run found as a query is shown as
-  // that query in every row; the ID that the run reports replaces the one read before the search in the run's shownIds,
-  // which the app stores with the run and names the record by.
-  it("gives a subject that a -parse_deflines run found as a query the found query's ID in the run's shownIds", async () => {
+  // Decisions D-53-1 (WUX-3 W1 review round 2, Medium-B, 2026-12-16) and D-53-2 (round 3, Low-C, 2026-12-17): a subject
+  // that the run found as a query is shown as that query in every output; the ID that the run reports replaces the one
+  // read before the search in the run's shownIds, and its letters stand beside it, which the app stores with the run and
+  // names and measures the record by.
+  it("gives a subject that a -parse_deflines run found as a query the found query's ID and letters in the run's shownIds", async () => {
     const found = workerRun(['-parse_deflines']);
-    const result = await runtimeWith(fakeAbi({ found: [{ index: 0, shownId: 'Q.1' }] }).abi).run(found.run, found.sink, () => undefined);
+    const result = await runtimeWith(fakeAbi({ found: [{ index: 0, shownId: 'Q.1', length: 960 }] }).abi).run(found.run, found.sink, () => undefined);
     found.close();
-    expect(result.shownIds).toEqual({ query: ['Q.1'], subject: ['Q.1'] });
+    expect(result.shownIds).toEqual({ query: ['Q.1'], subject: ['Q.1'], subjectLengths: { 0: 960 } });
     // Only a run that read the IDs of its inputs finds one.
     const plain = workerRun([]);
-    await expect(runtimeWith(fakeAbi({ found: [{ index: 0, shownId: 'Q.1' }] }).abi).run(plain.run, plain.sink, () => undefined)).rejects.toThrow(
+    await expect(runtimeWith(fakeAbi({ found: [{ index: 0, shownId: 'Q.1', length: 960 }] }).abi).run(plain.run, plain.sink, () => undefined)).rejects.toThrow(
       'the run reported found subjects without reading the IDs of its inputs',
     );
     plain.close();

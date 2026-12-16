@@ -428,9 +428,9 @@ export class EngineRuntime {
       }
       const runFiles = readRunFiles(archive, started.start);
       if (messages === undefined) throw new Error(`the engine did not say where the messages of the run go (stream ${MESSAGES_STREAM})`);
-      // A subject that the run found as a query is shown as that query in every row of the run: the ID that the run
-      // reported replaces the one read before the search (ABI v2 §9 *found*; decision D-53-1). Only a run that read its
-      // inputs with their IDs (-parse_deflines) finds one.
+      // A subject that the run found as a query is shown as that query in every output of the run: the ID that the run
+      // reported replaces the one read before the search, and its letters the record's (ABI v2 §9 *found*; decisions
+      // D-53-1 and D-53-2). Only a run that read its inputs with their IDs (-parse_deflines) finds one.
       if (found.length > 0 && readIds === undefined) throw new Error('the run reported found subjects without reading the IDs of its inputs');
       const shownIds = readIds === undefined ? undefined : withFoundSubjects(readIds, found);
       const linearBytesAfter = abi.memoryBytes();

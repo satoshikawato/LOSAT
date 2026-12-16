@@ -684,20 +684,23 @@ function checkFailure(run, expected, search, label) {
 }
 
 // The IDs that the outputs of `run` show for its records: those that register_inputs read (`shownIds`), each subject that
-// the run found as a query (`-parse_deflines`) with the found query's ID, which every row of the run shows for it (the
-// run's *found* response on stream 2, abi_v2.md §9; decision D-53-1). Only a run that read its inputs with their IDs
-// finds one.
+// the run found as a query (`-parse_deflines`) with the found query's ID, which every row of the run shows for it, and
+// its letters (`subjectLengths`), which every output shows for it (the run's *found* response on stream 2, abi_v2.md §9;
+// decisions D-53-1 and D-53-2). Only a run that read its inputs with their IDs finds one.
 function withFound(shownIds, run, label) {
   if (!run.streams.has(2)) return shownIds;
   assert.ok(shownIds, `${label}: a found response from a run that read no IDs of its inputs`);
   const { subjects } = JSON.parse(run.streams.get(2).toString());
   const subject = [...shownIds.subject];
-  for (const { index, shown_id } of subjects) {
+  const subjectLengths = new Map();
+  for (const { index, shown_id, length } of subjects) {
     assert.ok(Number.isInteger(index) && index >= 0 && index < subject.length, `${label}: the found subject ${index} is a record of the subject`);
     assert.equal(typeof shown_id, "string", `${label}: the found subject ${index} has its shown ID`);
+    assert.ok(Number.isInteger(length) && length >= 0, `${label}: the found subject ${index} has its letters`);
     subject[index] = shown_id;
+    subjectLengths.set(index, length);
   }
-  return { query: shownIds.query, subject };
+  return { query: shownIds.query, subject, subjectLengths };
 }
 
 function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false) {
@@ -772,6 +775,12 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
     // the bytes of html.bp.s.f0): the raw prefix is "><a ", not "> " (line RG T4a2, 2026-11-23).
     const prefix = shownIds || database ? ">" : html ? "><a " : "> ";
     assert.ok(heading.startsWith(prefix) && record.out0_subject[1] <= record.out0[0], `${label}: out0_subject of HSP ${index}`);
+    // A subject that the run found as a query has the found query's letters in its heading (`Length=`), those that its
+    // *found* response gives (`withFound`; decision D-53-2).
+    const foundLength = database ? undefined : shownIds?.subjectLengths?.get(record.s_idx);
+    if (foundLength !== undefined) {
+      assert.equal(heading.match(/\nLength=(\d+)\n/)?.[1], String(foundLength), `${label}: the found subject's Length= of HSP ${index}`);
+    }
   });
   return records.length;
 }

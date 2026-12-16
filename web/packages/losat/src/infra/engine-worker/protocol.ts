@@ -211,7 +211,10 @@ export interface WorkerRunResult {
   readonly subjectRetained: boolean;
   /** Where the run's messages go, as the engine said (stream 10; `RuntimeInfo.messages`). */
   readonly messages: MessagePlace;
-  /** The IDs that the outputs show for the records, where the engine read them from the deflines (-parse_deflines). */
+  /**
+   * The IDs that the outputs show for the records, where the engine read them from the deflines (-parse_deflines), and
+   * the letters that they show for a subject that the run found as a query.
+   */
   readonly shownIds?: ShownIds;
   /** What the run did with its WindowMasker counts file, when it had one. */
   readonly windowMasker?: CountsUse;

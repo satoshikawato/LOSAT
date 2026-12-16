@@ -16,7 +16,7 @@ import { OutputSaver } from '../application/outputs';
 import type { HspId, ResultsBrowser } from '../application/results';
 import { archiveOf, isToolRun, keptOutputOf, keptOutputsWritten } from '../application/run-kept';
 import { shellWords } from '../domain/argv';
-import { recordName } from '../domain/dataset';
+import { recordName, subjectLength } from '../domain/dataset';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
 import { isTerminal, runInputRecords } from '../domain/run';
@@ -476,7 +476,7 @@ function clearFilters(): void {
                 <dt>Subject ID</dt>
                 <dd data-testid="results-subject-id">{{ recordName(subjectRecords[0]!.id, 'subject', 0, selectedSearch.record.shownIds) }}</dd>
                 <dt>Subject Length</dt>
-                <dd data-testid="results-subject-length">{{ withUnit(formatCount(subjectRecords[0]!.length), units.subject) }}</dd>
+                <dd data-testid="results-subject-length">{{ withUnit(formatCount(subjectLength(subjectRecords[0]!.length, 0, selectedSearch.record.shownIds)), units.subject) }}</dd>
               </template>
               <template v-else>
                 <dt>Subjects</dt>

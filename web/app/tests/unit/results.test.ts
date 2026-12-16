@@ -9,7 +9,7 @@ import { noHspReason, optionGrammar, ResultsBrowser, type ResultsDeps } from '..
 import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
-import { recordName } from '../../src/domain/dataset';
+import { recordName, subjectLength } from '../../src/domain/dataset';
 import { headingTitle } from '../../src/domain/outfmt0';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
@@ -848,6 +848,26 @@ describe('ResultsBrowser', () => {
     expect(results.state.get().subjects.map((s) => s.sIdx)).toEqual([1]);
     results.setFilters({ subjectText: 'kcb3' });
     expect(results.state.get().subjects.map((s) => s.sIdx)).toEqual([2]);
+  });
+
+  // Decision D-53-2 (WUX-3 W1 review round 3, Low-C, 2026-12-17): every output shows a subject that the run found as a
+  // query with the found query's letters (outfmt 6 slen, outfmt 0 Length=: 960 for the record gb|KCW91004| of 360); the
+  // run's shownIds keep them (ABI v2 §9 *found*), and the app shows and sorts the subject by them, as the outputs do.
+  it("shows a subject that the run found as a query with the found query's letters", async () => {
+    const shownIds = { query: ['KCW91004.1', 'q1'], subject: ['kco1', 'KCW91004.1', 'kcb3'], subjectLengths: { 1: 960 } };
+    const { results, view } = setup({ record: { shownIds } });
+    await results.open('r1');
+    const lengths = () => new Map(results.state.get().subjects.map((s) => [s.sIdx, s.length]));
+    expect(lengths()).toEqual(new Map([[0, 500], [1, 960], [2, 500]]));
+    results.setSubjectSort({ key: 'length', descending: true });
+    expect(results.state.get().subjects[0]!.sIdx).toBe(1);
+    results.setSubjectSort({ key: 'length', descending: false });
+    expect(results.state.get().subjects.at(-1)!.sIdx).toBe(1);
+    // The run's header (ResultsPanel's results-subject-length) reads it with the same function.
+    expect(subjectLength(500, 1, view.record.shownIds)).toBe(960);
+    expect(subjectLength(500, 0, view.record.shownIds)).toBe(500);
+    expect(subjectLength(500, 1, { query: [], subject: [] })).toBe(500);
+    expect(subjectLength(500, 1, undefined)).toBe(500);
   });
 
   it('opens another run without view filters, and keeps them for the same run', async () => {

@@ -205,7 +205,9 @@ export interface RunRecord {
   readonly messages?: MessagePlace;
   /**
    * The IDs that the run's outputs show for its records, where the engine read them from the
-   * deflines (-parse_deflines; line WQA's sweep, D7, 2026-11-19): the names of the records in the results.
+   * deflines (-parse_deflines; line WQA's sweep, D7, 2026-11-19): the names of the records in the results; and the
+   * letters that the outputs show for a subject that the run found as a query, its length in the results (`subjectLength`,
+   * decision D-53-2).
    */
   readonly shownIds?: ShownIds;
   /** What the run did with its WindowMasker counts file. */

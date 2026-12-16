@@ -206,6 +206,11 @@ type RecordsResponse = {
   reader_error?: string;
 };
 
+/** Whether a value of an engine's JSON is an index or a count: an integer of 0 or more. */
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
 /** A registered input of a *register* or *inputs* response. */
 function registeredInput(input: RecordsResponse): RegisteredInput {
   return {
@@ -570,8 +575,9 @@ export class ReactorAbi {
 
   /**
    * Runs one search (ABI v2 §4); the output streams go to `sink` during the call. A run whose start `prints` reads no
-   * input: its handles are 0. Returns the subject records that the run found as queries, with the ID that its outputs
-   * show for each (the *found* response, ABI v2 §9; decision D-53-1), none where the engine sent no response.
+   * input: its handles are 0. Returns the subject records that the run found as queries, with the ID and the letters
+   * that its outputs show for each (the *found* response, ABI v2 §9; decisions D-53-1 and D-53-2), none where the engine
+   * sent no response.
    */
   run(argv: readonly string[], query: number, subject: number, sink: StreamSink): readonly FoundSubject[] {
     this.sink = sink;
@@ -585,11 +591,11 @@ export class ReactorAbi {
     if (!Array.isArray(subjects)) throw new EngineCallError('the engine sent a found response without subjects');
     return Object.freeze(
       subjects.map((found: unknown) => {
-        const { index, shown_id } = (found ?? {}) as { index?: unknown; shown_id?: unknown };
-        if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || typeof shown_id !== 'string') {
-          throw new EngineCallError('the engine sent a found subject without its index or ID');
+        const { index, shown_id, length } = (found ?? {}) as { index?: unknown; shown_id?: unknown; length?: unknown };
+        if (!isCount(index) || typeof shown_id !== 'string' || !isCount(length)) {
+          throw new EngineCallError('the engine sent a found subject without its index, ID or length');
         }
-        return Object.freeze({ index, shownId: shown_id });
+        return Object.freeze({ index, shownId: shown_id, length });
       }),
     );
   }

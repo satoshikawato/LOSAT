@@ -185,7 +185,8 @@ export interface RuntimeInfo {
   readonly messages: MessagePlace;
   /**
    * The IDs that the run's outputs show for its records, where the engine read them from the
-   * deflines (-parse_deflines; line WQA's sweep, D7, 2026-11-19).
+   * deflines (-parse_deflines; line WQA's sweep, D7, 2026-11-19), and the letters that they show for a subject that the
+   * run found as a query (decision D-53-2).
    */
   readonly shownIds?: ShownIds;
   /** The WindowMasker counts file of the run, when the argv has `-window_masker_db`. */

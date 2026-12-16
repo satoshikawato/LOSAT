@@ -1,11 +1,13 @@
 // A subject record that the engine finds as a query under -parse_deflines (decision D-53-1, WUX-3 W1 review round 2,
 // Medium-B, 2026-12-16): every row of the run shows it as that query, and the run reports it (ABI v2 §9 *found*), whose ID
 // replaces the one that `register_inputs` read before the search (`withFoundSubjects`, which the Engine worker applies to
-// the run's `shownIds`). `ReactorAbi.run` reads the response over a fake engine; with LOSAT_WEB_REACTORS (the folder of
-// web/adapter/tools/build_reactors.py's output, as database.test.ts) the serial reactor runs BLASTN over the x76
-// fixtures, whose outfmt 6 shows the subject `gb|KCW91004|` as the query `KCW91004.1` (NCBI's frozen row
-// db.x76.blastn.weak_unver.p2.f6), by itself and in the Engine worker's run (`EngineRuntime.run`), whose `shownIds`
-// the app stores with the run (coordinator.ts) and names the records by.
+// the run's `shownIds`). Decision D-53-2 (WUX-3 W1 review round 3, Low-C, 2026-12-17): the response also gives the
+// found subject's letters that every output shows for it, the found query's, which the run's `shownIds` keep for the
+// app in place of the record's. `ReactorAbi.run` reads the response over a fake engine; with LOSAT_WEB_REACTORS (the
+// folder of web/adapter/tools/build_reactors.py's output, as database.test.ts) the serial reactor runs BLASTN over the
+// x76 fixtures, whose outfmt 6 shows the subject `gb|KCW91004|` (360 letters) as the query `KCW91004.1` (NCBI's frozen
+// row db.x76.blastn.weak_unver.p2.f6) of 960 letters (`slen`), by itself and in the Engine worker's run
+// (`EngineRuntime.run`), whose `shownIds` the app stores with the run (coordinator.ts) and names the records by.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,21 +52,30 @@ function fakeRun(responses: readonly string[], status = 0) {
 }
 
 describe('the subjects that a run found as queries', () => {
-  it('replace the IDs read before the search, and only those', () => {
+  it('replace the IDs read before the search, and only those, and give their letters', () => {
     const read = { query: ['KCW91004.1'], subject: ['kco1', 'KCW91004', 'kcb3'] };
-    const shown = withFoundSubjects(read, [{ index: 1, shownId: 'KCW91004.1' }]);
-    expect(shown).toEqual({ query: ['KCW91004.1'], subject: ['kco1', 'KCW91004.1', 'kcb3'] });
+    const shown = withFoundSubjects(read, [{ index: 1, shownId: 'KCW91004.1', length: 960 }]);
+    expect(shown).toEqual({ query: ['KCW91004.1'], subject: ['kco1', 'KCW91004.1', 'kcb3'], subjectLengths: { 1: 960 } });
     expect(read.subject[1]).toBe('KCW91004');
+    expect(read).not.toHaveProperty('subjectLengths');
     expect(withFoundSubjects(read, [])).toBe(read);
-    expect(() => withFoundSubjects(read, [{ index: 3, shownId: 'x' }])).toThrow(/found subject 3, which is no record of its subject/);
+    expect(() => withFoundSubjects(read, [{ index: 3, shownId: 'x', length: 1 }])).toThrow(/found subject 3, which is no record of its subject/);
   });
 
   it('come from the found response of the run (ABI v2 §9), none without one', () => {
     expect(fakeRun([]).run(['blastn'], 1, 2, () => undefined)).toEqual([]);
     // A response arrives in chunks of at most 1 MiB, which the host joins.
-    const found = fakeRun(['{"subjects":[{"index":6,', '"shown_id":"KCW91004.1"}]}']).run(['blastn'], 1, 2, () => undefined);
-    expect(found).toEqual([{ index: 6, shownId: 'KCW91004.1' }]);
-    for (const malformed of ['{}', '{"subjects":[{"index":-1,"shown_id":"a"}]}', '{"subjects":[{"index":1}]}']) {
+    const found = fakeRun(['{"subjects":[{"index":6,', '"shown_id":"KCW91004.1","length":960}]}']).run(['blastn'], 1, 2, () => undefined);
+    expect(found).toEqual([{ index: 6, shownId: 'KCW91004.1', length: 960 }]);
+    for (const malformed of [
+      '{}',
+      '{"subjects":[{"index":-1,"shown_id":"a","length":1}]}',
+      '{"subjects":[{"index":1,"length":1}]}',
+      '{"subjects":[{"index":1,"shown_id":"a"}]}',
+      '{"subjects":[{"index":1,"shown_id":"a","length":-1}]}',
+      '{"subjects":[{"index":1,"shown_id":"a","length":1.5}]}',
+      '{"subjects":[{"index":1,"shown_id":"a","length":"960"}]}',
+    ]) {
       expect(() => fakeRun([malformed]).run(['blastn'], 1, 2, () => undefined), malformed).toThrow(EngineCallError);
     }
   });
@@ -84,7 +95,8 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     });
     abi.release(inputs.query!.handle);
     abi.release(inputs.subject!.handle);
-    expect(found).toEqual([{ index: 6, shownId: 'KCW91004.1' }]);
+    expect(found).toEqual([{ index: 6, shownId: 'KCW91004.1', length: 960 }]);
+    expect(inputs.subject!.records[6]!.length).toBe(360);
     const shown = withFoundSubjects(inputs.shownIds, found);
     const text = (stream: number) => Buffer.concat(streams.get(stream) ?? []).toString();
     const rows = text(6).split('\n').filter(Boolean);
@@ -99,6 +111,26 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     // The found record shows the found query's ID; a record that no query finds keeps its own.
     expect(shown.subject[6]).toBe('KCW91004.1');
     expect(shown.subject[7]).toBe('kcb3');
+    // Its letters are the found query's, which the run's table of `saccver slen` shows for it (the format's stream 4).
+    expect(shown.subjectLengths).toEqual({ 6: 960 });
+    const slenArgv = [...argv, '-outfmt', '6 saccver slen'];
+    const again = abi.registerInputs(slenArgv, fixture('tests/db_search/x76/qnn_weak_unver_2.fna'), fixture('tests/db_search/x76/kcn.fa'));
+    const table: Uint8Array[] = [];
+    expect(
+      abi.run(slenArgv, again.query!.handle, again.subject!.handle, (stream, bytes) => {
+        if (stream === 4) table.push(bytes.slice());
+      }),
+    ).toEqual(found);
+    abi.release(again.query!.handle);
+    abi.release(again.subject!.handle);
+    const slens = Buffer.concat(table).toString().split('\n').filter(Boolean);
+    expect(slens.length).toBe(rows.length);
+    for (const [index, record] of records.entries()) {
+      const [saccver, slen] = slens[index]!.split('\t');
+      expect(saccver, slens[index]).toBe(shown.subject[record.s_idx]);
+      if (record.s_idx === 6) expect(Number(slen), slens[index]).toBe(shown.subjectLengths?.[6]);
+    }
+    expect(slens).toContain('KCW91004.1\t960');
   });
 
   it("gives the found query's ID in the shownIds of the Engine worker's run, which the app stores and shows", async () => {
@@ -130,6 +162,7 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     runtime.dispose();
     expect(result.shownIds?.subject[6]).toBe('KCW91004.1');
     expect(result.shownIds?.subject[7]).toBe('kcb3');
+    expect(result.shownIds?.subjectLengths).toEqual({ 6: 960 });
     expect(result.shownIds?.query).toEqual(inputs.shownIds.query);
   });
 });

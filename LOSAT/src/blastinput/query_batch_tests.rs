@@ -2389,8 +2389,12 @@ fn a_runs_scope_with_batch_starts_knows_the_batch_of_a_find() {
     }
     // The call's queries from 2 on (`numbered_from`): its query 1 is the run's query 3.
     for (item, batch) in [(2, Earlier), (3, Reporting)] {
-        let found = Found::Query { item, weak: false };
-        assert_eq!(run.numbered_from(2).batch_of_find(1, found), batch);
+        let found = Found::Query { item, weak: true };
+        let from_2 = run.numbered_from(2);
+        assert_eq!(
+            from_2.batch_of_display_find(1, &local_keys("a"), found),
+            (found, batch)
+        );
     }
     // The run's scope finds an earlier batch's record by its own id and weakly.
     assert_eq!(

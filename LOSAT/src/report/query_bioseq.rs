@@ -2375,9 +2375,26 @@ pub(crate) fn check(
     // found query apart from the sequence itself, until the call writes each format's own finds;
     // `earlier_batch_refusal`, by the Seq-align id or the display id).
     let batch_of = |found| scopes.batch_of_find(query, found);
+    // Beside outfmt 5, a walk of formats that keep one batch's scope alone (none is outfmt 5,
+    // `FoundWriters::keeps_run_scope`) finds no later batch's query, which only outfmt 5's scope
+    // of the run holds, as their command lines alone (line RG item X7-2h, review RV2H-1 B2-1): it
+    // finds by the Seq-align id what the reporting batch's scope finds, a query that the later
+    // one hides there (`QueryScopes::batch_of_seq_align_find`, noted in that batch's span), else
+    // nothing.
+    let one_batch = matches!(named, Named::Database(_))
+        && run
+            .writers
+            .is_some_and(|writers| !writers.keeps_run_scope());
     // One lookup of the scope per reported sequence: the note and the refusal read the same find
     // (`common::database::refuse_id_of_a_query`).
-    let Some(found) = finds.found(keys) else {
+    let seq_align = finds.found(keys).and_then(|found| match batch_of(found) {
+        BatchOfFind::Later if one_batch => {
+            let (found, batch) = scopes.batch_of_seq_align_find(query, keys, found);
+            (batch != BatchOfFind::Later).then(|| (found, scopes.batch_span_of(query)))
+        }
+        _ => Some((found, scopes.span_of(query))),
+    });
+    let Some((found, span)) = seq_align else {
         // Line RG item X7-3: the pairwise report's description line looks the title up again by
         // the display id (`FoundShown::note_described`); what it does not note, the description
         // tables refuse (`common::database::refuse_display_id_of_a_query`). Only where the scope
@@ -2437,7 +2454,7 @@ pub(crate) fn check(
                 ordinal,
                 (keys, subject.alignment_id()),
                 Some(found.weak()),
-                (scopes.span_of(query), run.known.clone()),
+                (span, run.known.clone()),
                 (run.record, run.skipped),
                 run.protein,
             )

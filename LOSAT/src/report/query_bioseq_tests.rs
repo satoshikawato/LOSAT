@@ -6979,3 +6979,81 @@ fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
         );
     }
 }
+
+// Review RV2H-1 B2-1 of line RG item X7-2h (F3i): beside outfmt 5, whose scope holds the run's
+// queries, a walk of formats that keep one batch's scope finds no later batch's query by the
+// Seq-align id. A query of the reporting batch that the later one hides (`pir||KCPIR7`, weakly)
+// is noted in that batch's span, also where the caller gives every query of the run (psiblast's),
+// whose holders past the batch find the later query by the id itself. Outfmt 5's walks keep the
+// later query's refusal (`refuse_id_of_a_query`).
+#[test]
+fn check_finds_no_later_batchs_query_in_a_walk_of_one_batchs_formats() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    // The first batch: query 0 (record 0); the second: query 1 (record 1).
+    let first = read(b">pir||KCPIR7 reporting\nMKV\n");
+    let second = read(b">pir|KCPIR7| later\nMKV\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    scopes.add_batch(&first, &[false], 0).unwrap();
+    scopes.add_batch(&second, &[false], 1).unwrap();
+    let queries = [
+        (believed("pir||KCPIR7"), &b"reporting"[..], 3),
+        (believed("pir|KCPIR7|"), &b"later"[..], 4),
+    ];
+    let record = records(&queries);
+    let table = blastp_writers(vec![FoundWriter::Table(None)]);
+    let both = blastp_writers(vec![FoundWriter::Table(None), FoundWriter::Xml]);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(5);
+    // The first batch's records alone, as the callers of every program but psiblast give them.
+    let held = |query: usize| record(query).filter(|_| query < 1);
+    let checked = |id: &str, writers, record: &dyn Fn(usize) -> _, seen: &mut FoundShown| {
+        check(
+            seen,
+            &db_record(&[(id, "subject", None)]),
+            Named::Database(&oid),
+            (0, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &SeenRun {
+                shows: true,
+                known: 0..usize::MAX,
+                record,
+                skipped: &no_skipped,
+                protein: true,
+                writers,
+                taxdb: false,
+                loads_found: false,
+                load_texts: false,
+                found: NOT_COMPARED,
+            },
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string())
+    };
+    for record in [&record as &dyn Fn(usize) -> _, &held] {
+        let mut seen = FoundShown::default();
+        assert_eq!(
+            checked("pir|KCPIR7|", Some(&table), record, &mut seen),
+            Ok(())
+        );
+        assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(3));
+    }
+    for writers in [Some(&both), None] {
+        let refusal =
+            checked("pir|KCPIR7|", writers, &held, &mut FoundShown::default()).unwrap_err();
+        assert!(
+            refusal.contains("in the query batch that reports it"),
+            "{refusal}"
+        );
+    }
+}

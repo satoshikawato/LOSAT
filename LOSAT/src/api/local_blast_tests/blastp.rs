@@ -1437,6 +1437,48 @@ fn psiblasts_refusal_of_a_dropped_querys_loads_is_its_xml2_and_json_formats_alon
     }
 }
 
+// A psiblast format that failed alone is not a format beside the others, where NCBI's scope finds
+// a query for a reported database sequence, whose rows outfmt 13 to 16 and outfmt 5 show apart
+// (LOSAT refuses the call that writes both): the call writes or refuses the live format as its
+// command line alone, whichever of the two failed (line RG item X7-2h, review RV2H-1 A3; until
+// then the call failed with "-outfmt 13 to 16 with another format").
+#[test]
+fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
+    // Outfmt 15 refuses the query that NCBI drops and outfmt 5 writes (row
+    // `db.x72c.ps.qc_then_other.f15`).
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/x72c/c3p",
+        "-query",
+        "tests/db_search/x72c/qc_then_other.faa",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(&argv, &[("15", true), ("5", false)]);
+    assert_formats_as_alone(&argv, &[("5", false), ("15", true)]);
+    // Outfmt 5 refuses the find of a generated query id and fails alone as its command line (row
+    // `db.x72c.ps.gen_maker.f15`). Outfmt 15, which its command line writes, refuses the find
+    // beside outfmt 5, whose scope is the run's (as
+    // `a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_refuses_the_other_format`).
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/x72c/g2",
+        "-query",
+        "tests/db_search/x72c/g_serp_lig.faa",
+    ];
+    let alone = search_refusing(&argv, &[("5", false)]).0.err();
+    assert!(alone.is_some(), "outfmt 5 alone");
+    for formats in [[("15", true), ("5", true)], [("5", true), ("15", true)]] {
+        let (result, _, refused) = search_refusing(&argv, &formats);
+        assert_eq!(result, Ok(()), "{formats:?}");
+        let five = formats.iter().position(|&(outfmt, _)| outfmt == "5");
+        assert_eq!(refused[five.expect("outfmt 5")], alone, "{formats:?}");
+    }
+}
+
 // A query of a later query batch that finds a database sequence whose id is the generated id of
 // an earlier batch's query (`lcl|Query_1`, without `-parse_deflines`): NCBI BLAST+ 2.17.0 keeps
 // the run's scope for outfmt 5 and one batch's for the other formats, so outfmt 5 shows that

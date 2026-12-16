@@ -1,0 +1,457 @@
+use super::super::{
+    first_scan_range, scan_subject_disc_words_with_ranges, scan_subject_kmers_with_offsets,
+    scan_subject_kmers_with_ranges, select_mb_scan_kind,
+};
+use super::*;
+use crate::algorithm::blastn::disc_lookup::DiscWordType;
+use crate::algorithm::blastn::lookup::{
+    build_disc_mb_lookup, reverse_complement, DiscTemplates, TwoStageLookup,
+};
+use crate::core::blast_encoding::{encode_iupac_to_blastna, encode_subject_ncbi2na_packed};
+use crate::utils::dust::MaskedInterval;
+
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n.max(1)
+    }
+}
+
+fn random_dna(rng: &mut Lcg, len: usize) -> Vec<u8> {
+    (0..len).map(|_| b"ACGT"[rng.below(4) as usize]).collect()
+}
+
+/// A subject as the walks read it: its packed letters, length, scan ranges (NCBI's `seq_ranges`,
+/// right end exclusive) and whether it is masked.
+struct Subject {
+    packed: Vec<u8>,
+    s_len: usize,
+    seq_ranges: Vec<(i32, i32)>,
+    masked: bool,
+}
+
+/// Random ranges from `at` to the subject's end: most 30-2,029 bases long, one in ten 1-20 bases
+/// (shorter than most words: the walk skips them), with gaps of 1-120 bases, the last perhaps at
+/// the subject's end.
+fn random_ranges(rng: &mut Lcg, mut at: usize, s_len: usize, ranges: &mut Vec<(i32, i32)>) {
+    while at < s_len {
+        let len = if rng.below(10) == 0 {
+            1 + rng.below(20) as usize
+        } else {
+            30 + rng.below(2000) as usize
+        };
+        let end = (at + len).min(s_len);
+        ranges.push((at as i32, end as i32));
+        at = end + 1 + rng.below(120) as usize;
+    }
+}
+
+/// Three subjects of `s_len` random letters: unmasked; masked with random ranges; masked with
+/// ranges stored out of order (600-699 before 100-199) and short ones (3-17, 250, 900-919) before
+/// random ranges.
+fn subjects(rng: &mut Lcg, s_len: usize) -> Vec<Subject> {
+    let letters = random_dna(rng, s_len);
+    let packed = encode_subject_ncbi2na_packed(&letters);
+    let mut random = Vec::new();
+    let at = rng.below(30) as usize;
+    random_ranges(rng, at, s_len, &mut random);
+    let mut out_of_order = vec![(600, 700), (100, 200), (3, 18), (250, 251), (900, 920)];
+    random_ranges(rng, 1000, s_len, &mut out_of_order);
+    [
+        (vec![(0, s_len as i32)], false),
+        (random, true),
+        (out_of_order, true),
+    ]
+    .into_iter()
+    .map(|(seq_ranges, masked)| Subject {
+        packed: packed.clone(),
+        s_len,
+        seq_ranges,
+        masked,
+    })
+    .collect()
+}
+
+/// One word of a walk: its start, `s_range`, its index (the lookup word, or the first template's)
+/// and the second template's index.
+type Word = (usize, usize, u64, Option<u64>);
+
+/// A reference scan: the contiguous scan of a lookup table (word length, lookup width, step) or
+/// the discontiguous scan of a template table.
+#[derive(Clone, Copy)]
+enum Walk<'a> {
+    Kmers {
+        word_length: usize,
+        lut_word_length: usize,
+        scan_step: usize,
+    },
+    Disc(&'a DiscTemplates),
+}
+
+impl Walk<'_> {
+    fn step(self) -> usize {
+        match self {
+            Walk::Kmers { scan_step, .. } => scan_step,
+            Walk::Disc(_) => 1,
+        }
+    }
+
+    /// The words of the scan of `s` with `hook`, and what the scan returns.
+    fn words<H: ScanHook>(self, s: &Subject, hook: H) -> (Vec<Word>, H::Out) {
+        let mut words = Vec::new();
+        let out = match self {
+            Walk::Kmers {
+                word_length,
+                lut_word_length,
+                scan_step,
+            } => scan_subject_kmers_with_ranges(
+                &s.packed,
+                s.s_len,
+                word_length,
+                lut_word_length,
+                scan_step,
+                &s.seq_ranges,
+                s.masked,
+                select_mb_scan_kind(lut_word_length, scan_step, s.masked),
+                hook,
+                |s_off, s_range, kmer| words.push((s_off, s_range, kmer, None)),
+            ),
+            Walk::Disc(disc) => scan_subject_disc_words_with_ranges(
+                &s.packed,
+                s.s_len,
+                disc,
+                &s.seq_ranges,
+                s.masked,
+                hook,
+                |s_off, s_range, index, index2| words.push((s_off, s_range, index, index2)),
+            ),
+        };
+        (words, out)
+    }
+
+    /// The scan ranges of the walk of `s`, by ordinal: each one's first grid point and the last
+    /// point a word may start at.
+    fn ranges(self, s: &Subject) -> Vec<(usize, usize)> {
+        let (word_length, lut_word_length) = match self {
+            Walk::Kmers {
+                word_length,
+                lut_word_length,
+                ..
+            } => (word_length, lut_word_length),
+            Walk::Disc(disc) => (disc.template_length, disc.template_length),
+        };
+        let mut ranges = Vec::new();
+        let first = first_scan_range(
+            &s.seq_ranges,
+            s.s_len,
+            word_length,
+            lut_word_length,
+            s.masked,
+        );
+        scan_subject_kmers_with_offsets(
+            &s.seq_ranges,
+            word_length,
+            lut_word_length,
+            first,
+            |start, end| ranges.push((start, end)),
+        );
+        ranges
+    }
+}
+
+/// A walk that never stops, from `from`, in segments of `seg` grid points.
+fn whole_from(seg: usize, from: ScanPoint) -> SplitAt {
+    SplitAt {
+        seg,
+        at: usize::MAX,
+        from,
+        checks: 0,
+    }
+}
+
+/// A walk from `from` that stops at its check `at`.
+fn stop_at(seg: usize, at: usize, from: ScanPoint) -> SplitAt {
+    SplitAt {
+        seg,
+        at,
+        from,
+        checks: 0,
+    }
+}
+
+/// `a == b`, or a panic that names the first word that differs.
+fn same(a: &[Word], b: &[Word], what: &str) {
+    if a != b {
+        let at = a.iter().zip(b).position(|(x, y)| x != y);
+        panic!(
+            "{what}: {} words against {}, first difference at {at:?}: {:?} against {:?}",
+            a.len(),
+            b.len(),
+            at.map(|i| a[i]),
+            at.map(|i| b[i]),
+        );
+    }
+}
+
+/// The discontiguous tables of every template (word size 11 and 12, coding, optimal and both,
+/// lengths 16, 18 and 21) for a random query (the walks read only their templates).
+fn disc_tables(rng: &mut Lcg) -> Vec<TwoStageLookup> {
+    let q_len = 1200;
+    let query = random_dna(rng, q_len);
+    let minus = reverse_complement(&query);
+    let ctx_seqs = [
+        encode_iupac_to_blastna(&query),
+        encode_iupac_to_blastna(&minus),
+    ];
+    let ctx_refs: Vec<&[u8]> = ctx_seqs.iter().map(Vec::as_slice).collect();
+    let offsets = [0i32, q_len as i32 + 1];
+    let masks: [Vec<MaskedInterval>; 2] = [Vec::new(), Vec::new()];
+    let mut tables = Vec::new();
+    for word_size in [11usize, 12] {
+        for word_type in [
+            DiscWordType::Coding,
+            DiscWordType::Optimal,
+            DiscWordType::TwoTemplates,
+        ] {
+            for template_length in [16usize, 18, 21] {
+                tables.push(build_disc_mb_lookup(
+                    &ctx_refs,
+                    &offsets,
+                    word_size,
+                    template_length,
+                    word_type,
+                    &masks,
+                    2 * q_len + 1,
+                ));
+            }
+        }
+    }
+    tables
+}
+
+/// Every reference scan: the 14 contiguous tables of PAIRPAR's test (word length, lookup width;
+/// the step is their difference plus one) and blastn's (11, 8) and megablast's (28, 11), the na
+/// tables (word length = lookup width 4 to 8, step 1), and the discontiguous tables of `tables`.
+fn walks(tables: &[TwoStageLookup]) -> Vec<(String, Walk<'_>)> {
+    let contiguous: [(usize, usize); 16] = [
+        (28, 12),
+        (19, 12),
+        (11, 11),
+        (16, 11),
+        (18, 11),
+        (21, 11),
+        (9, 9),
+        (10, 9),
+        (10, 10),
+        (11, 10),
+        (12, 10),
+        (16, 8),
+        (15, 8),
+        (24, 12),
+        (11, 8),
+        (28, 11),
+    ];
+    let mut walks = Vec::new();
+    for (word_length, lut_word_length) in contiguous {
+        walks.push((
+            format!("contiguous ({word_length}, {lut_word_length})"),
+            Walk::Kmers {
+                word_length,
+                lut_word_length,
+                scan_step: word_length - lut_word_length + 1,
+            },
+        ));
+    }
+    for word_length in 4..=8 {
+        walks.push((
+            format!("na {word_length}"),
+            Walk::Kmers {
+                word_length,
+                lut_word_length: word_length,
+                scan_step: 1,
+            },
+        ));
+    }
+    for (k, table) in tables.iter().enumerate() {
+        let disc = table.disc().expect("a discontiguous table");
+        walks.push((
+            format!(
+                "disc {k} (template {}, two {})",
+                disc.template_length, disc.two_templates
+            ),
+            Walk::Disc(disc),
+        ));
+    }
+    walks
+}
+
+/// The checks of a walk from `START` in segments of `seg`: one per segment of each range.
+fn checks_of(ranges: &[(usize, usize)], step: usize, seg: usize) -> usize {
+    ranges
+        .iter()
+        .map(|&(start, end)| ((end - start) / step + 1).div_ceil(seg))
+        .sum()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+// A walk in segments that never stops gives the reference's words: for every reference scan (the
+// ten contiguous kernels, the na tables and the four discontiguous kernels), on an unmasked
+// subject and on masked ones (short ranges, ranges out of order), segments of 1, 3, 4, 64 and
+// 2^14 grid points (each segment's kernel call restarts at a grid point; 1 and 3 restart off the
+// byte boundary) give the same words, starts, `s_range`s and indexes in the same order as `()`,
+// and return no stop.
+#[test]
+fn segments_give_the_reference_words() {
+    let mut rng = Lcg(0xB2_0517_5EED);
+    let tables = disc_tables(&mut rng);
+    let walks = walks(&tables);
+    let subjects = subjects(&mut rng, 20_000);
+    for (k, s) in subjects.iter().enumerate() {
+        for (name, walk) in &walks {
+            let ranges = walk.ranges(s);
+            assert!(!ranges.is_empty(), "{name}, subject {k}: no range");
+            let (reference, ()) = walk.words(s, ());
+            assert!(!reference.is_empty(), "{name}, subject {k}: no word");
+            for seg in [1usize, 3, 4, 64, 1 << 14] {
+                let (words, stop) = walk.words(s, whole_from(seg, ScanPoint::START));
+                assert_eq!(stop, None, "{name}, subject {k}, seg {seg}");
+                same(
+                    &words,
+                    &reference,
+                    &format!("{name}, subject {k}, seg {seg}"),
+                );
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+// A stop leaves a prefix of the reference's words, and its point resumes them: for every check `j`
+// (random ones when a walk has more than 24 checks), the walk that stops at check `j` returns the
+// words before it, `W_j`, and the point `P_j`, the start of that check's segment (a grid point of
+// range `P_j.range`, a whole number of segments after the range's start); the walk from `P_j`
+// gives the rest, `R_j`, and `W_j ++ R_j` is the reference's words. A walk from `P_j` that stops
+// at its first check scans nothing and returns `P_j`. A check index past the last check returns no
+// stop and the whole walk. A chain of walks, each from the last one's stop at a random check,
+// gives the reference's words too.
+#[test]
+fn a_split_leaves_a_prefix_and_its_point_resumes_it() {
+    let mut rng = Lcg(0x5711_7A7E);
+    let tables = disc_tables(&mut rng);
+    let walks = walks(&tables);
+    let subjects = subjects(&mut rng, 3_000);
+    for (k, s) in subjects.iter().enumerate() {
+        for (name, walk) in &walks {
+            let ranges = walk.ranges(s);
+            let step = walk.step();
+            let (whole, ()) = walk.words(s, ());
+            for seg in [1usize, 64, 1 << 14] {
+                let what = format!("{name}, subject {k}, seg {seg}");
+                let checks = checks_of(&ranges, step, seg);
+                let js: Vec<usize> = if checks <= 24 {
+                    (0..=checks + 1).collect()
+                } else {
+                    let mut js = vec![0, 1, checks - 1, checks, checks + 7];
+                    js.extend((0..20).map(|_| rng.below(checks as u64) as usize));
+                    js
+                };
+                for j in js {
+                    let (prefix, stop) = walk.words(s, stop_at(seg, j, ScanPoint::START));
+                    let Some(p) = stop else {
+                        assert!(j >= checks, "{what}: no stop at check {j} of {checks}");
+                        same(&prefix, &whole, &format!("{what}, past the last check {j}"));
+                        continue;
+                    };
+                    assert!(j < checks, "{what}: a stop at check {j} of {checks}");
+                    let (start, end) = ranges[p.range];
+                    assert!(
+                        start <= p.s && p.s <= end && (p.s - start) % (seg * step) == 0,
+                        "{what}: {p:?} is not a segment's start in range {start}..={end}"
+                    );
+                    let (rest, none) = walk.words(s, whole_from(seg, p));
+                    assert_eq!(none, None, "{what}, from {p:?}");
+                    assert!(
+                        prefix.len() + rest.len() == whole.len(),
+                        "{what}: {} + {} words from check {j}, {} in all",
+                        prefix.len(),
+                        rest.len(),
+                        whole.len()
+                    );
+                    same(
+                        &prefix,
+                        &whole[..prefix.len()],
+                        &format!("{what}, before {j}"),
+                    );
+                    same(
+                        &rest,
+                        &whole[prefix.len()..],
+                        &format!("{what}, from {p:?}"),
+                    );
+                    let (nothing, again) = walk.words(s, stop_at(seg, 0, p));
+                    assert!(
+                        nothing.is_empty(),
+                        "{what}: words before {p:?}'s first check"
+                    );
+                    assert_eq!(again, Some(p), "{what}: the first check from {p:?}");
+                }
+                // a chain of stops, each walk from the last one's point
+                let mut from = ScanPoint::START;
+                let mut chain = Vec::new();
+                let mut walks_run = 0usize;
+                loop {
+                    let at = 1 + rng.below(6) as usize;
+                    let (words, stop) = walk.words(s, stop_at(seg, at, from));
+                    chain.extend(words);
+                    walks_run += 1;
+                    assert!(walks_run <= checks + 1, "{what}: the chain does not end");
+                    match stop {
+                        Some(p) => {
+                            let (start, _) = ranges[p.range];
+                            assert_eq!((p.s - start) % (seg * step), 0, "{what}: chain {p:?}");
+                            from = p;
+                        }
+                        None => break,
+                    }
+                }
+                same(&chain, &whole, &format!("{what}, chain"));
+            }
+        }
+    }
+}
+
+// What a walk from a point scans of each range: nothing of the ranges before it, its range from
+// the point (from the range's start when the point is before it; nothing when it is past the
+// range's last point), every later range whole.
+#[test]
+fn clip_skips_and_cuts() {
+    let start = ScanPoint::START;
+    assert_eq!(start.clip(0, 5, 10), Some(5));
+    assert_eq!(start.clip(0, 0, 0), Some(0));
+    assert_eq!(start.clip(3, 7, 20), Some(7));
+    let p = ScanPoint { range: 2, s: 40 };
+    assert_eq!(p.clip(0, 0, 100), None);
+    assert_eq!(p.clip(1, 0, 100), None);
+    assert_eq!(p.clip(2, 10, 100), Some(40));
+    assert_eq!(p.clip(2, 40, 100), Some(40));
+    assert_eq!(p.clip(2, 10, 40), Some(40));
+    assert_eq!(p.clip(2, 10, 39), None);
+    assert_eq!(p.clip(2, 50, 100), Some(50));
+    assert_eq!(p.clip(3, 0, 100), Some(0));
+    assert_eq!(p.clip(3, 120, 200), Some(120));
+}
+
+// The hook of every caller never splits, walks from the start and returns nothing.
+#[test]
+fn the_unit_hook_is_the_reference_walk() {
+    const { assert!(!<() as ScanHook>::SPLITS) };
+    assert_eq!(<() as ScanHook>::seg(&()), usize::MAX);
+    assert_eq!(<() as ScanHook>::from(&()), ScanPoint::START);
+    assert!(!<() as ScanHook>::split(&mut ()));
+}

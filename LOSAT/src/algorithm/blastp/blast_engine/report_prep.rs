@@ -3176,9 +3176,9 @@ fn call_title_posts<'f>(
 }
 
 /// NCBI's numbers of the `-outfmt` values `read_outfmts` (-1 for one that names no format).
-fn outfmt_numbers<'f>(
-    read_outfmts: impl IntoIterator<Item = &'f std::borrow::Cow<'f, [u8]>>,
-) -> impl Iterator<Item = i32> {
+fn outfmt_numbers<'f, I: IntoIterator<Item = &'f std::borrow::Cow<'f, [u8]>>>(
+    read_outfmts: I,
+) -> impl Iterator<Item = i32> + use<'f, I> {
     read_outfmts.into_iter().map(|outfmt| {
         crate::blastinput::app::parse_formatting_string(outfmt)
             .ok()

@@ -162,6 +162,7 @@ pub(crate) fn requests(
 }
 
 pub(crate) use crate::report::archive::error_lines;
+pub(crate) use crate::report::archive::requests::{FoundQueries, FoundRecords};
 
 /// The queries of a call's batches and what their archives read (`for_each_batch`).
 pub(crate) struct CallBatches<'a> {
@@ -174,6 +175,9 @@ pub(crate) struct CallBatches<'a> {
     /// The record that the archive lists in each subject record's place (the run's
     /// `db_subject::archive_listed`).
     pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
+    /// NCBI's scope finds as them (`FoundQueries`); none in an ordinary run.
+    pub found: FoundQueries<'a>,
     /// The SEG masks and, with `-lcase_masking`, the lower-case runs of each query that the
     /// results carry, in record coordinates (`blast_engine::result_query_masks`).
     pub masks: &'a [Vec<(i32, i32)>],
@@ -302,12 +306,14 @@ pub(crate) fn for_each_batch(
         call.spans
     };
     // The requests' queries are the call's records, or the PSSM of a PSSM search.
-    let requests = requests(
-        call.subject_records,
-        call.lcase_masking,
-        psi.and_then(|psi| psi.pssm.clone()),
-    )
-    .with_listing(call.subject_listing);
+    let requests = call.found.requests(
+        requests(
+            call.subject_records,
+            call.lcase_masking,
+            psi.and_then(|psi| psi.pssm.clone()),
+        )
+        .with_listing(call.subject_listing),
+    );
     for span in spans.iter().cloned() {
         if span.is_empty() {
             continue;

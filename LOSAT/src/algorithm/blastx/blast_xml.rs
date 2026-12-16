@@ -1278,7 +1278,7 @@ fn scan_query_stream<R: std::io::Read>(
         holds_back,
         checks_titles,
         query_scopes,
-        subject_finds,
+        (subject_finds, None),
         &mut |deliver| {
             stream.read_batches(
                 lowercase,
@@ -1318,16 +1318,23 @@ fn scan_query_stream<R: std::io::Read>(
 /// (`query_batch::BatchCount`). With `-subject` (`subject_finds`: the read's copy of the search's
 /// ids and the run's records) the read ends at the batch whose find of a `-subject` record the
 /// search refuses (`native::SubjectRecords::resolve`, line RG-XT item X7-6), before that batch's
-/// other refusals, as the search gives them.
+/// other refusals, as the search gives them; a found record that `-query_loc` skipped, whose
+/// Bioseq the archive among the formats writes, is read again (`earlier`: the library's records
+/// in memory; the command line's read writes no archive).
 pub(super) fn scan_queries(
     options: &ResolvedOptions,
     holds_back: bool,
     checks_titles: bool,
     mut query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
-    subject_finds: Option<(
-        &crate::seqid::id_scope::IdScope,
-        &super::native::SubjectRecords<'_>,
-    )>,
+    (subject_finds, earlier): (
+        Option<(
+            &crate::seqid::id_scope::IdScope,
+            &super::native::SubjectRecords<'_>,
+        )>,
+        Option<
+            &crate::blastinput::earlier_records::EarlierRecords<'_, super::held_record::HeldRecord>,
+        >,
+    ),
     read: &mut dyn FnMut(&mut dyn FnMut(&[FastaRecord]) -> Result<()>) -> Result<()>,
 ) -> Result<QueryScan> {
     let mut scan = QueryScan::default();
@@ -1358,7 +1365,7 @@ pub(super) fn scan_queries(
             );
             if let Some((ids, subjects)) = subject_finds {
                 if subjects
-                    .resolve(ids, scopes, (batch, &ordered), (written, inputs))
+                    .resolve(ids, scopes, (batch, &ordered), (written, inputs), earlier)
                     .is_err()
                 {
                     anyhow::bail!("LOSAT refuses this batch");

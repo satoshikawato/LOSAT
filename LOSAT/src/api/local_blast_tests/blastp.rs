@@ -1955,3 +1955,43 @@ fn formats_of_one_answer_write_or_refuse_as_alone() {
         assert_formats_as_alone(&argv, &[("6", false), ("0", true)]);
     }
 }
+
+// A database sequence whose Seq-align id NCBI BLAST+'s lookup gives another sequence of the
+// database first (`tests/db_search/hr2dl`, the `xh` rows of `db.hr2.dl.*`), in a call whose
+// formats NCBI ends at different places after a lookup that throws (outfmt 0 beside 6, 15 beside
+// 6): each format writes as its command line alone (line RG item X7-2h, lead answer L14; kept case
+// 3 of X7-2h PR 2 refused the call in every format, although each format writes alone).
+#[test]
+fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_psiblast() {
+    let db = "tests/db_search/hr2dl/dlpA tests/db_search/hr2dl/dlpB tests/db_search/hr2dl/dlpC";
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/hr2dl/qxh.faa",
+        "-db",
+        db,
+    ];
+    for outfmts in [["6", "15"], ["15", "6"], ["0", "6"], ["6", "0"]] {
+        super::support::assert_database_formats_as_alone(&argv, &outfmts);
+    }
+}
+
+// LOSAT Web's psiblast run of two rounds whose own format is outfmt 8 beside the Web's 0, 6, 7 and
+// 11 (`tests/db_search/multidb`: `pq_1` on `xpP vpP`, a sequence of `vpP` holding the Seq-align id
+// `ref|NP_100001|` of `xpP`'s): each format writes as its command line alone (line RG item X7-2h,
+// lead answer L14; the call was refused in every format, although each format writes alone).
+#[test]
+fn a_web_psiblast_call_of_two_rounds_writes_each_format_as_alone() {
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/multidb/pq_1.faa",
+        "-db",
+        "tests/db_search/multidb/xpP tests/db_search/multidb/vpP",
+        "-num_iterations",
+        "2",
+    ];
+    super::support::assert_database_formats_as_alone(&argv, &["8", "0", "6", "7", "11"]);
+}

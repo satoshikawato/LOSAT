@@ -1089,3 +1089,24 @@ fn hit_record_rows_show_the_lowercase_masks() {
         );
     }
 }
+
+// A database sequence whose Seq-align id NCBI BLAST+'s lookup gives another sequence of the
+// database first (`tests/db_search/hr2dl`, the `xh` rows of `db.hr2.dl.*`), in a call whose
+// formats NCBI ends at different places after a lookup that throws (outfmt 0 beside 6, 15 beside
+// 6): each format writes as its command line alone (line RG item X7-2h, lead answer L14; kept case
+// 3 of X7-2h PR 2 refused the call in every format, although each format writes alone).
+#[test]
+fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_blastn() {
+    let db = "tests/db_search/hr2dl/dlnA tests/db_search/hr2dl/dlnB tests/db_search/hr2dl/dlnC";
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        "tests/db_search/hr2dl/qxh.fna",
+        "-db",
+        db,
+    ];
+    for outfmts in [["6", "15"], ["15", "6"], ["0", "6"], ["6", "0"]] {
+        super::support::assert_database_formats_as_alone(&argv, &outfmts);
+    }
+}

@@ -414,3 +414,157 @@ fn alignment_span(section: &str, label: &str) -> (usize, usize) {
         .expect("last coordinate");
     (first, last)
 }
+
+/// A library `-db` call of the command line `argv` (blastn's, blastp's, blastx's, tblastn's,
+/// tblastx's or psiblast's; its words under `tests/` are paths of the crate's) that writes the
+/// formats `formats` (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else
+/// `FailsCall`), each to its own writer, through the program's `run_local_database`: the call's
+/// result, each format's bytes and the error of each format that failed alone. The query records
+/// are read as the library's call reads them (`api::input::read_search_inputs`).
+pub(super) fn database_refusing(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>) {
+    use crate::api::local_blast::{
+        run_local_database_blastn, run_local_database_blastp, run_local_database_blastx,
+        run_local_database_tblastn, run_local_database_tblastx, FormatRefusal,
+    };
+    use crate::api::Program;
+    use crate::blastinput::ncbi_environment::ApplicationSettings;
+    use crate::cli::Commands;
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let argv: Vec<String> = argv
+        .iter()
+        .map(|word| match word.starts_with("tests/") {
+            true => word
+                .split(' ')
+                .map(|path| manifest.join(path).display().to_string())
+                .collect::<Vec<_>>()
+                .join(" "),
+            false => (*word).to_owned(),
+        })
+        .collect();
+    let query = argv
+        .iter()
+        .position(|word| word == "-query")
+        .map(|at| std::fs::read(&argv[at + 1]).expect("-query"))
+        .unwrap_or_default();
+    let command = crate::cli::try_parse_from(&argv).expect("argv").command;
+    let program = match &command {
+        Commands::Blastn(_) => Program::Blastn,
+        Commands::Blastp(_) => Program::Blastp,
+        Commands::Blastx(_) => Program::Blastx,
+        Commands::Tblastn(_) => Program::Tblastn,
+        Commands::Tblastx(_) => Program::Tblastx,
+        Commands::Psiblast(_) => Program::Psiblast,
+        _ => unreachable!("a search program"),
+    };
+    let records = crate::api::input::read_search_inputs(program, &command, None, true, &query, &[])
+        .expect("records");
+    let (query, end) = (records.query, records.query_end);
+    let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+    let mut diagnostics: Vec<u8> = Vec::new();
+    let mut outputs = ReportOutputs {
+        other_outfmts: &[],
+        html_posts: None,
+        formats: formats
+            .iter()
+            .zip(sinks.iter_mut())
+            .map(|(&(outfmt, fails_alone), sink)| FormatOutput {
+                outfmt: outfmt.as_bytes(),
+                refusal: if fails_alone {
+                    FormatRefusal::FailsAlone
+                } else {
+                    FormatRefusal::FailsCall
+                },
+                sink: OutputSink::Writer(sink),
+            })
+            .collect(),
+        diagnostics: &mut diagnostics,
+        later_warnings: None,
+        hits: None,
+        observer: None,
+    };
+    let settings = ApplicationSettings::default();
+    let result = match command {
+        Commands::Blastn(args) => {
+            run_local_database_blastn(args, &query, &end, settings, &mut outputs)
+        }
+        Commands::Blastp(args) => {
+            run_local_database_blastp(args, &query, &end, settings, &mut outputs)
+        }
+        Commands::Psiblast(args) => run_local_database_blastp(
+            args.into_blastp_args().expect("psiblast args"),
+            &query,
+            &end,
+            settings,
+            &mut outputs,
+        ),
+        Commands::Blastx(args) => {
+            run_local_database_blastx(args, &query, &end, settings, &mut outputs)
+        }
+        Commands::Tblastn(args) => {
+            run_local_database_tblastn(args, &query, &end, settings, &mut outputs)
+        }
+        Commands::Tblastx(args) => {
+            run_local_database_tblastx(args, &query, &end, settings, &mut outputs)
+        }
+        _ => unreachable!("a search program"),
+    };
+    let refused: Vec<Option<String>> = outputs
+        .formats
+        .iter_mut()
+        .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
+        .collect();
+    drop(outputs);
+    (result.map_err(|error| error.to_string()), sinks, refused)
+}
+
+/// Each format of `outfmts` of the `-db` command line `argv` ([`database_refusing`]) is judged in
+/// one library call as its command line alone (line RG item X7-2h, lead answers L1, L14 and Q1),
+/// in the order given: the call where every format fails alone (`FailsAlone`, the Web's) holds the
+/// errors of the formats that refuse alone and writes the others' alone bytes; the call where every
+/// format fails the call (`FailsCall`, the library's) fails with the first refusing format's alone
+/// error, else writes each format's alone bytes.
+pub(super) fn assert_database_formats_as_alone(argv: &[&str], outfmts: &[&str]) {
+    let alone: Vec<Result<Vec<u8>, String>> = outfmts
+        .iter()
+        .map(|&outfmt| {
+            let (result, mut sinks, _) = database_refusing(argv, &[(outfmt, false)]);
+            result.map(|()| sinks.remove(0))
+        })
+        .collect();
+    let alone_errors: Vec<Option<String>> = alone
+        .iter()
+        .map(|alone| alone.as_ref().err().cloned())
+        .collect();
+    for fails_alone in [true, false] {
+        let formats: Vec<(&str, bool)> = outfmts
+            .iter()
+            .map(|&outfmt| (outfmt, fails_alone))
+            .collect();
+        let (result, sinks, refused) = database_refusing(argv, &formats);
+        let label = format!("{argv:?} {outfmts:?} fails alone {fails_alone}");
+        if fails_alone {
+            assert_eq!(result, Ok(()), "{label}: the call");
+            assert_eq!(
+                refused, alone_errors,
+                "{label}: the formats that failed alone"
+            );
+        } else {
+            assert_eq!(
+                result.clone().err(),
+                alone_errors.iter().flatten().next().cloned(),
+                "{label}: the call fails with the first refusing format's alone error"
+            );
+            if result.is_err() {
+                continue;
+            }
+        }
+        for ((outfmt, sink), alone) in outfmts.iter().zip(&sinks).zip(&alone) {
+            if let Ok(bytes) = alone {
+                assert!(sink == bytes, "{label}: outfmt {outfmt} as alone");
+            }
+        }
+    }
+}

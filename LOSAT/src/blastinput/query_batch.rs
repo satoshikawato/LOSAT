@@ -3229,6 +3229,14 @@ impl QueryScopes {
         })
     }
 
+    /// Whether the batches keep their starts (`with_batch_starts`): the scope is the run's, beside
+    /// formats whose scope holds one batch. Of several queries that the scope finds
+    /// (`Found::Several`), it does not tell the batches, so whether such a format finds one is not
+    /// known (`report::query_bioseq::EarlierFind::Several`).
+    pub(crate) fn keeps_batch_starts(&self) -> bool {
+        self.batch_starts.is_some()
+    }
+
     /// The searched queries of the scope of the searched query `query` (`of_query`): those of its
     /// batch, from the batch's first to the next batch's first (the last batch's to no end), or
     /// every query with `whole_run` or one scope of the run (`QueryScopeSpan::Run`). The owner of

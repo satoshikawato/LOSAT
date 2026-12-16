@@ -2666,12 +2666,15 @@ fn run_queries(
             .database()
             .filter(|_| super::report_write::scope_reset_after_batch(args))
         {
-            database.refuse_dropped_loads(
+            if let Err(refusal) = database.refuse_dropped_loads(
                 &args.dropped_queries,
                 batches.searched_span(first_query),
                 Vec::new,
                 true,
-            )?;
+            ) {
+                // The refusal of the XML2 and JSON reports alone (line RG item X7-2h).
+                crate::report::query_bioseq::refuse_xml2_formats(&mut outputs.formats, refusal)?;
+            }
             database.reset_scope();
         }
     }

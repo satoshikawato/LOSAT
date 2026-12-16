@@ -1566,6 +1566,60 @@ pub(crate) fn refuse_pairwise_formats(
     Ok(())
 }
 
+/// A refusal that the call makes once and that each format it concerns fails with, as its command
+/// line alone does: those of the reports of dropped queries ([`DroppedQueries::refuse_batch_loads`]
+/// takes the batch's loads, so it is not asked again for each format), which psiblast's and
+/// deltablast's XML2 and JSON reports make (line RG item X7-2h, review RV2H-1 A3). The first
+/// format that keeps it has the error itself ([`Self::own`]), any other a copy of its messages
+/// ([`Self::copy`]).
+#[derive(Debug)]
+pub(crate) struct SharedRefusal {
+    error: Option<anyhow::Error>,
+    /// The messages of the error's chain, the error's own first.
+    messages: Vec<String>,
+}
+
+impl SharedRefusal {
+    #[cold]
+    pub(crate) fn of(error: anyhow::Error) -> Self {
+        Self {
+            messages: error.chain().map(ToString::to_string).collect(),
+            error: Some(error),
+        }
+    }
+
+    /// The error for a format (or the call) that keeps it.
+    pub(crate) fn own(&mut self) -> anyhow::Error {
+        self.error.take().unwrap_or_else(|| self.copy())
+    }
+
+    /// An error of the same messages.
+    pub(crate) fn copy(&self) -> anyhow::Error {
+        let mut messages = self.messages.iter().rev().cloned();
+        let cause = anyhow::Error::msg(messages.next().unwrap_or_default());
+        messages.fold(cause, anyhow::Error::context)
+    }
+}
+
+/// Gives `refusal`, made after the reports of a batch's last call, to the XML2 and JSON formats
+/// of `formats` that have not failed alone, in list order (`FormatRefusal::check`): it fails the
+/// call, or those formats alone, and the others go on.
+#[cold]
+pub(crate) fn refuse_xml2_formats(
+    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+    refusal: anyhow::Error,
+) -> anyhow::Result<()> {
+    let mut refusal = SharedRefusal::of(refusal);
+    for format in formats {
+        if crate::report::db_subject::FormatThrow::is_xml2(format.outfmt)
+            && !format.refusal.refused()
+        {
+            format.refusal.check(Err(refusal.own()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Which formats of the call a walk of [`per_format`] stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FormatWalk {

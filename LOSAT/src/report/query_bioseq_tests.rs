@@ -7057,3 +7057,78 @@ fn check_finds_no_later_batchs_query_in_a_walk_of_one_batchs_formats() {
         );
     }
 }
+
+// A refusal made once for several formats (line RG item X7-2h, review RV2H-1 A3): the first keeps
+// the error itself, the others its messages, in both of anyhow's texts.
+#[test]
+fn a_shared_refusal_gives_the_error_once_and_then_its_messages() {
+    let made = || anyhow::Error::new(std::fmt::Error).context("the batch's loads");
+    let mut refusal = SharedRefusal::of(made());
+    let copy = refusal.copy();
+    assert!(!copy.is::<std::fmt::Error>());
+    let own = refusal.own();
+    assert!(own.is::<std::fmt::Error>());
+    let later = refusal.own();
+    assert!(!later.is::<std::fmt::Error>());
+    for error in [copy, own, later] {
+        assert_eq!(error.to_string(), made().to_string());
+        assert_eq!(format!("{error:#}"), format!("{:#}", made()));
+    }
+}
+
+// `refuse_xml2_formats`: the live XML2 and JSON formats alone, in list order; a format that fails
+// the call gives the call's error, and one that failed alone before keeps its first error.
+#[test]
+fn a_refusal_of_the_xml2_formats_leaves_the_others() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    let refuse = |formats: &[(&str, FormatRefusal)]| {
+        let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+        let mut outputs: Vec<FormatOutput<'_>> = formats
+            .iter()
+            .zip(&mut sinks)
+            .map(|((outfmt, refusal), sink)| FormatOutput {
+                outfmt: outfmt.as_bytes(),
+                refusal: match refusal {
+                    FormatRefusal::FailsCall => FormatRefusal::FailsCall,
+                    FormatRefusal::FailsAlone => FormatRefusal::FailsAlone,
+                    FormatRefusal::Refused(error) => {
+                        FormatRefusal::Refused(anyhow::anyhow!("{error}"))
+                    }
+                },
+                sink: OutputSink::Writer(sink),
+            })
+            .collect();
+        let result = refuse_xml2_formats(&mut outputs, anyhow::anyhow!("dropped"));
+        let refused: Vec<Option<String>> = outputs
+            .iter_mut()
+            .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
+            .collect();
+        (result.map_err(|error| error.to_string()), refused)
+    };
+    let dropped = || Some("dropped".to_owned());
+    assert_eq!(
+        refuse(&[
+            ("5", FormatRefusal::FailsCall),
+            ("13", FormatRefusal::FailsAlone),
+            ("16", FormatRefusal::FailsAlone),
+            ("15", FormatRefusal::Refused(anyhow::anyhow!("before"))),
+            ("0", FormatRefusal::FailsAlone),
+        ]),
+        (
+            Ok(()),
+            vec![None, dropped(), dropped(), Some("before".to_owned()), None]
+        )
+    );
+    assert_eq!(
+        refuse(&[
+            ("15", FormatRefusal::FailsAlone),
+            ("14", FormatRefusal::FailsCall),
+            ("16", FormatRefusal::FailsAlone),
+        ]),
+        (Err("dropped".to_owned()), vec![dropped(), None, None])
+    );
+    assert_eq!(
+        refuse(&[("6", FormatRefusal::FailsCall)]),
+        (Ok(()), vec![None])
+    );
+}

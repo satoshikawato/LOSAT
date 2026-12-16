@@ -2833,19 +2833,7 @@ pub(super) fn refuse_unreportable(
     // that pass. Its description lines are those of its pairwise and query-anchored formats
     // (every query-anchored view sorts the hits alike, `PairwiseView::report_sort`, so the
     // call's views of a kind stand for each of them).
-    // The walk whose error is the one that the call or a format keeps (a walk of one writer: the
-    // union of one live format, or a format alone, `per_format`) takes `dropped` itself, the
-    // first such walk; any other takes a copy of its messages.
-    let mut dropped = dropped;
-    let dropped_copy = |error: &anyhow::Error| {
-        let mut messages: Vec<String> = error.chain().map(ToString::to_string).collect();
-        let mut copy = anyhow::Error::msg(messages.pop().unwrap_or_default());
-        while let Some(outer) = messages.pop() {
-            copy = copy.context(outer);
-        }
-        copy
-    };
-    let dropped_kept = dropped.as_ref().map(dropped_copy);
+    let mut dropped = dropped.map(crate::report::query_bioseq::SharedRefusal::of);
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<Vec<(usize, anyhow::Error)>> {
@@ -3020,14 +3008,15 @@ pub(super) fn refuse_unreportable(
             })?;
         }
         // The refusal of the XML2 and JSON reports made after the drop (`dropped`), theirs alone.
-        if let Some(kept) = dropped_kept.as_ref().filter(|_| {
+        // `per_format` keeps the error of a walk of one writer alone (the one live format, or a
+        // format alone).
+        if let Some(refusal) = dropped.as_mut().filter(|_| {
             (writers.writers.iter()).any(|writer| matches!(writer, FoundWriter::Structured))
         }) {
-            let own = match writers.writers.len() {
-                1 => dropped.take(),
-                _ => None,
-            };
-            return Err(own.unwrap_or_else(|| dropped_copy(kept)));
+            return Err(match writers.writers.len() {
+                1 => refusal.own(),
+                _ => refusal.copy(),
+            });
         }
         Ok(after_reports)
     };

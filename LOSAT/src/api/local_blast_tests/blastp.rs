@@ -1404,25 +1404,37 @@ fn a_query_anchored_format_that_refuses_a_querys_own_section_alone_leaves_the_ot
 
 // psiblast's XML2 and JSON reports of a query that NCBI drops from its scope, where the batch's
 // prefetch loads a database sequence that holds the query's id (row `db.x72c.ps.f1c_m1b.f15`):
-// LOSAT refuses outfmt 15 and 16 alone (`refuse_dropped_loads`), and outfmt 5 writes. In one call
-// each format writes or refuses as its command line alone, in any order: the call where the
-// refused formats fail alone writes outfmt 5, and the call where every format fails the call fails
-// with the first refused format's alone error (line RG item X7-2h, review RV2H-1 A3; until then
-// that refusal failed the whole call).
+// LOSAT refuses outfmt 15 and 16 alone (`refuse_dropped_loads`: in the call of one round; with
+// more rounds at the end of the query's batch, `psi_round::run_queries`), and outfmt 5 writes. In
+// one call each format writes or refuses as its command line alone, in any order: the call where
+// the refused formats fail alone writes outfmt 5, that of a query after the refused one too, and
+// the call where every format fails the call fails with the first refused format's alone error
+// (line RG item X7-2h, review RV2H-1 A3; until then that refusal failed the whole call).
 #[test]
 fn psiblasts_refusal_of_a_dropped_querys_loads_is_its_xml2_and_json_formats_alone() {
-    let argv = [
-        "losat",
-        "psiblast",
-        "-db",
-        "tests/db_search/x72c/m1b",
-        "-query",
-        "tests/db_search/x72c/ab_lcl_q.faa",
-        "-parse_deflines",
-    ];
-    assert_formats_as_alone(&argv, &[("15", true), ("5", false)]);
-    assert_formats_as_alone(&argv, &[("5", false), ("15", true)]);
-    assert_formats_as_alone(&argv, &[("16", true), ("5", false), ("15", true)]);
+    let one = "tests/db_search/x72c/ab_lcl_q.faa";
+    let mut records =
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(one)).expect("the query");
+    records.extend_from_slice(b"\n>lcl|zz next q\nKTPAIRLLDKAKIPYELH\n");
+    let two = TempFasta(temp_path("dropped_query_then_another.fa"));
+    std::fs::write(&two.0, records).expect("write the two queries");
+    for query in [one, two.0.to_str().expect("a UTF-8 path")] {
+        for rounds in ["1", "2"] {
+            let argv = [
+                "losat",
+                "psiblast",
+                "-db",
+                "tests/db_search/x72c/m1b",
+                "-query",
+                query,
+                "-parse_deflines",
+                "-num_iterations",
+                rounds,
+            ];
+            assert_formats_as_alone(&argv, &[("15", true), ("5", false)]);
+            assert_formats_as_alone(&argv, &[("5", false), ("16", true), ("15", true)]);
+        }
+    }
 }
 
 // A query of a later query batch that finds a database sequence whose id is the generated id of

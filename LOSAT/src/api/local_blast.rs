@@ -1061,7 +1061,8 @@ pub struct ReportOutputs<'a> {
     /// hit list size, `search_groups`), which this search does not write: the refusal of a
     /// subject whose lookup throws where its batch's prefetch is off is the call's, decided over
     /// all of its formats (`report::db_subject::FormatThrow::of_search`; review 3 of line DBID
-    /// pfoff-3, N2). Empty where the call is one search (the command line, every other caller).
+    /// pfoff-3, N2). Empty where the call is one search (the command line, every other caller),
+    /// and in the rerun of a joined archive, the archive's call alone (`api::archive_rerun`).
     pub other_outfmts: &'a [&'a str],
     /// Receives the posts of the `-html` reports' reads of NCBI's formatter registries
     /// (`report::html_ids::HtmlPost`: `./.ncbirc` and `InitConfig`'s file) where `diagnostics`

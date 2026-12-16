@@ -1309,7 +1309,12 @@ fn write_run(
         },
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
-    // The first format that is still written writes the warnings of the epilogs.
+    // The first format that is still written writes the warnings of the epilogs. They are not
+    // the archive's messages where that format is another: a run of the archive alone writes no
+    // epilog warning (outfmt 7's formatter's `x_CheckTaxDB`), so the epilogs mute the archive's
+    // handle in turn as the batches' formats do (`SearchFormats`; the other programs write their
+    // epilogs within those formats).
+    let epilog_formats = archive.map(crate::report::archive::ArchiveHandle::formats);
     let first = refusals.iter().position(|refusal| !refusal.refused());
     for (index, ((writer, options), refusal)) in writers
         .iter_mut()
@@ -1319,6 +1324,9 @@ fn write_run(
     {
         if refusal.refused() {
             continue;
+        }
+        if let Some(handle) = archive {
+            handle.set_muted(options.outfmt != 11);
         }
         let mut quiet = io::sink();
         let warnings: &mut dyn Write = if Some(index) == first {
@@ -1340,6 +1348,9 @@ fn write_run(
         .and_then(|()| writer.flush().map_err(Into::into));
         // An error of the format's epilog fails the call, or this format alone (`FormatRefusal`).
         refusal.check(ended)?;
+    }
+    if let Some(formats) = epilog_formats {
+        formats.end();
     }
     run_found.sort_by_key(|subject| subject.pair);
     run_found.dedup_by_key(|subject| subject.pair);

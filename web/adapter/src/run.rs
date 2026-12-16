@@ -1768,16 +1768,26 @@ impl Failed {
 pub const SIDE_FILE_BASE: &str = "results";
 
 /// The name of the master file in the ZIP archive of outfmt `number` (13 or 14) whose side files
-/// follow the `-out` `out`: the side files' base (`<base>_<n>.json`, with its directory,
-/// `losat::web_adapter::side_file_base`) and the format's extension. `results.json` and
-/// `results.xml` for a search (`SIDE_FILE_BASE`) and for a blast_formatter tool run's
-/// `-out results` (`tool::ToolFiles`), `x.json` for its `-out x.json`.
+/// follow the `-out` `out`: the side files' base (`<base>_<n>.json`,
+/// `losat::web_adapter::side_file_base`) and the format's extension, without the folder
+/// (`entry_name`). `results.json` and `results.xml` for a search (`SIDE_FILE_BASE`) and for a
+/// blast_formatter tool run's `-out results` or `-out ./results` (`tool::ToolFiles`), `x.json` for
+/// its `-out x.json` and `-out sub/x`.
 pub fn master_name(out: &str, number: u32) -> String {
     let extension = if number == 13 { "json" } else { "xml" };
-    format!(
-        "{}.{extension}",
-        losat::web_adapter::side_file_base(out, number)
-    )
+    let base = losat::web_adapter::side_file_base(out, number);
+    let base = String::from_utf8_lossy(entry_name(base.as_bytes())).into_owned();
+    format!("{base}.{extension}")
+}
+
+/// The name in the ZIP archive of outfmt 13 or 14 of the file `path` that the command line writes:
+/// its name without its folder, which is the archive's own (`sub/x.zip` holds `x_1.json` and
+/// `x.json` for `-out sub/x`), so that the archive opened where it is gives the files where the
+/// command line writes them, and no entry is absolute or climbs out of the folder (`/tmp/x_1.json`,
+/// `../x_1.json`; line WUX's D-50-1, review A of WUX-3 W1, Low-2, 2026-12-16). The master file's
+/// `xi:include` names carry no folder either.
+pub(crate) fn entry_name(path: &[u8]) -> &[u8] {
+    path.rsplit(|&byte| byte == b'/').next().unwrap_or(path)
 }
 
 /// The end of the ZIP archive of outfmt `number` (13 or 14) that holds the side files of `-out`
@@ -1817,7 +1827,7 @@ impl losat::web_adapter::FileReceiver for ArchivedFiles {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_mut()
         {
-            Some(zip) => zip.add(name, bytes),
+            Some(zip) => zip.add(entry_name(name), bytes),
             None => Err(std::io::Error::other("the archive was closed")),
         }
     }
@@ -4789,8 +4799,9 @@ pub(crate) mod tests {
     /// with `-query_loc`, `-subject_loc` and deflines that the title does not give, SAM (17), and
     /// BLASTP's ungapped search in 8 and 11 (Dense-diag Seq-aligns, line NP item O4b) and with an HSP
     /// of length 0 in 5, 8 and 15 (`-window_size 0`, also item O4b), and BLASTN's ungapped search in
-    /// SAM (one record per subject, item O4a-2).
-    const FORMAT_ROWS: [(&str, &[&str]); 62] = [
+    /// SAM (one record per subject, item O4a-2), and outfmt 7 with the taxonomy database's names in
+    /// every program (`TAXONOMY_FIELDS`).
+    const FORMAT_ROWS: [(&str, &[&str]); 67] = [
         (
             "sm1.blastp.x16.soft.5",
             &[
@@ -5693,7 +5704,72 @@ pub(crate) mod tests {
                 "17 SQ",
             ],
         ),
+        (
+            "tab.bn.tax.7",
+            &[
+                "blastn",
+                "-query",
+                "tests/db_search/nslice_q.fna",
+                "-subject",
+                "tests/db_search/nslice.fna",
+                "-outfmt",
+                TAXONOMY_FIELDS,
+            ],
+        ),
+        (
+            "tab.bp.tax.7",
+            &[
+                "blastp",
+                "-query",
+                "tests/db_search/ids/ids_q.faa",
+                "-subject",
+                "tests/fasta/outfmt11/arch_bp_s.faa",
+                "-outfmt",
+                TAXONOMY_FIELDS,
+            ],
+        ),
+        (
+            "tab.bx.tax.7",
+            &[
+                "blastx",
+                "-query",
+                "tests/db_search/ids/ids_q.fna",
+                "-subject",
+                "tests/fasta/outfmt11/arch_bp_s.faa",
+                "-outfmt",
+                TAXONOMY_FIELDS,
+            ],
+        ),
+        (
+            "tab.tbn.tax.7",
+            &[
+                "tblastn",
+                "-query",
+                "tests/db_search/tab_tbn_q.faa",
+                "-subject",
+                "tests/db_search/tslice.fna",
+                "-outfmt",
+                TAXONOMY_FIELDS,
+            ],
+        ),
+        (
+            "tab.tbx.tax.7",
+            &[
+                "tblastx",
+                "-query",
+                "tests/db_search/tab_tbx_q.fna",
+                "-subject",
+                "tests/db_search/xslice.fna",
+                "-outfmt",
+                TAXONOMY_FIELDS,
+            ],
+        ),
     ];
+
+    /// The field list of the `tab.*.tax.7` rows: names of the taxonomy database, whose formatters warn
+    /// without `taxdb.bti` (each query's and outfmt 7's epilog's, `x_CheckTaxDB`), warnings that the
+    /// archive of the same search alone does not save (stream 13 is that of the run without -outfmt).
+    const TAXONOMY_FIELDS: &str = "7 staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus";
 
     /// Stream 3 of a run whose own -outfmt is structured: NCBI's standard error `own` of its command
     /// line, then each line of `other` (stream 3 of the run without -outfmt: outfmt 0, 6 and 7) past

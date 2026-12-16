@@ -3594,7 +3594,10 @@ fn search(
                     .after_xml_reports(xml_before.as_ref()),
             );
             match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
-                Ok(failure) => failed = Some((span, failure.error)),
+                Ok(failure) => {
+                    reads.stop_titles(&span);
+                    failed = Some((span, failure.error));
+                }
                 Err(error) => return Err(error),
             }
         }

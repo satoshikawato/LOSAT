@@ -6,8 +6,9 @@
 //! (`multidb/lda`). NCBI posts the batch's Seq-align title first, then stops with "DB contains no
 //! accession info." (exit status 2), in every format that prefetches (0, 3, 5, 6, 7, 10, 15, 18;
 //! frozen on ws in `rgxt76dev_lr/s1/*.nerr`); outfmt 8 does not prefetch and posts the title
-//! alone (exit status 0). LOSAT dropped the post in BLASTP and wrote it twice in BLASTN (its
-//! Seq-align post and the post of the prefetch's own load, which NCBI does not reach). PSIBLAST,
+//! alone (exit status 0). LOSAT dropped the post in BLASTP and TBLASTN and wrote it twice in BLASTN
+//! and TBLASTX (its Seq-align post and the post of the prefetch's own load, which NCBI does not
+//! reach). PSIBLAST,
 //! which prunes its batch after the traceback, refuses the batch: LOSAT does not know which of
 //! its traceback's titles NCBI's Seq-aligns read before the stop.
 
@@ -77,12 +78,19 @@ fn list(kind: &str) -> String {
     )
 }
 
-fn run(dir: &Path, program: &str, query: &Path, db: &str, outfmt: &str) -> Output {
+fn run(
+    dir: &Path,
+    program: &str,
+    (query, extra): (&Path, &[&str]),
+    db: &str,
+    outfmt: &str,
+) -> Output {
     losat()
         .arg(program)
         .arg("-query")
         .arg(query)
         .args(["-db", db, "-num_threads", "1", "-evalue", "1e-10"])
+        .args(extra)
         .args(["-outfmt", outfmt, "-out"])
         .arg(dir.join(format!("{program}_{outfmt}.out")))
         .output()
@@ -98,7 +106,7 @@ fn post(program: &str) -> Vec<u8> {
 
 const STOP: &[u8] = b"LOSAT database error: DB contains no accession info.\n";
 
-fn check(program: &str, query: &Path, db: &str, dir: &Path) {
+fn check(program: &str, query: (&Path, &[&str]), db: &str, dir: &Path) {
     for outfmt in ["0", "5", "6", "18", "8"] {
         let output = run(dir, program, query, db, outfmt);
         let mut want = post(program);
@@ -122,7 +130,7 @@ fn check(program: &str, query: &Path, db: &str, dir: &Path) {
 fn blastp_posts_the_stopping_batch_seq_align_title_before_the_stop() {
     let dir = temp_dir("blastp");
     let query = query(&dir, "q.faa", &["multidb/mix2_q.faa", "tchar/tc_qv5.faa"]);
-    check("blastp", &query, &list(""), &dir);
+    check("blastp", (&query, &[]), &list(""), &dir);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -130,7 +138,23 @@ fn blastp_posts_the_stopping_batch_seq_align_title_before_the_stop() {
 fn blastn_posts_the_stopping_batch_seq_align_title_once_before_the_stop() {
     let dir = temp_dir("blastn");
     let query = query(&dir, "q.fna", &["multidb/mix2_q.fna", "tchar/tc_qv5.fna"]);
-    check("blastn", &query, &list("n"), &dir);
+    check("blastn", (&query, &[]), &list("n"), &dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn tblastx_posts_the_stopping_batch_seq_align_title_once_before_the_stop() {
+    let dir = temp_dir("tblastx");
+    let query = query(&dir, "q.fna", &["multidb/mix2_q.fna", "tchar/tc_qv5.fna"]);
+    check("tblastx", (&query, &["-max_hsps", "1"]), &list("n"), &dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn tblastn_posts_the_stopping_batch_seq_align_title_before_the_stop() {
+    let dir = temp_dir("tblastn");
+    let query = query(&dir, "q.faa", &["multidb/mix2_qt.faa", "tchar/tc_qv5.faa"]);
+    check("tblastn", (&query, &[]), &list("n"), &dir);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -150,7 +174,7 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
     )
     .unwrap();
     for outfmt in ["0", "6"] {
-        let output = run(&dir, "psiblast", &query, &list(""), outfmt);
+        let output = run(&dir, "psiblast", (&query, &[]), &list(""), outfmt);
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
             "Error: database sequence 3 has a stored title with a byte outside ' ' to '~' (NCBI \

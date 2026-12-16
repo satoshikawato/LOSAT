@@ -4308,10 +4308,11 @@ fn batch_error_before_setup(
 /// `-db`: the definition lines of the batch's reported sequences (`batch`, of the queries from
 /// `start`), read where NCBI makes the batch's Seq-aligns (`database::read_titles`, in report
 /// order), and NCBI's posts of those reads, added to the posts before the batch's first report
-/// (`warnings[start]`) and to the batch's own (`batch_warnings`). A header file that NCBI cannot
-/// read fails this batch, after the reports of the batches before (`done`, taken there); LOSAT's
-/// refusals come after them too (`BatchReports::write_before_refusal`), as the batch loop's
-/// `refused!` writes them. A part of `run_batch_loop`, whose length the function size limit caps.
+/// (`warnings[start]`) and to the batch's own (`batch_warnings`, the Seq-aligns' alone, below). A
+/// header file that NCBI cannot read fails this batch, after the reports of the batches before
+/// (`done`, taken there); LOSAT's refusals come after them too
+/// (`BatchReports::write_before_refusal`), as the batch loop's `refused!` writes them. A part of
+/// `run_batch_loop`, whose length the function size limit caps.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
 fn read_batch_titles(
@@ -4368,14 +4369,18 @@ fn read_batch_titles(
                 warnings[start].append(posts);
                 batch_warnings.append(posts);
             }
-            // NCBI's posts of the titles that the batch's Seq-aligns read.
-            let titled = match database.batch_title_posts(aligned(), utf8.is_some(), title_prefetch)
+            // NCBI's posts of the titles that the batch's Seq-aligns read, then those of its
+            // prefetch's loads, except in the batch's own posts, which its failure writes: a stop
+            // of the prefetch comes before every load that posts (`shared::TitlePosts`), and the
+            // failures before it before any load.
+            let titled = match database.batch_title_parts(aligned(), utf8.is_some(), title_prefetch)
             {
                 Ok(titled) => titled,
                 Err(error) => return refused(outputs, done, warnings, error),
             };
-            warnings[start].append(&titled);
-            batch_warnings.append(&titled);
+            warnings[start].append(&titled.seq_aligns);
+            warnings[start].append(&titled.loads);
+            batch_warnings.append(&titled.seq_aligns);
             Ok(())
         }
         Err(error) => {

@@ -6746,7 +6746,7 @@ pub(crate) fn batch_title_parts(
     Ok(posts)
 }
 
-/// [`batch_title_posts`] of a batch whose title posts come before the model of the loads of the
+/// [`batch_title_parts`] of a batch whose title posts come before the model of the loads of the
 /// batches before it (TBLASTN's search reads the titles of every batch before the prefetches):
 /// the check of its prefetch loads' texts ([`TitleLoads`]) is returned unasked, for the caller to
 /// ask before the batch's prefetch.
@@ -6756,10 +6756,8 @@ pub(crate) fn batch_title_posts_before_loads(
     utf8_posted: bool,
     prefetch: bool,
     program: &str,
-) -> Result<(crate::report::diag_log::Posts, Option<TitleLoads>)> {
-    let (posts, unasked) =
-        batch_title_loads(db, reads, utf8_posted, prefetch.then_some(None), program)?;
-    Ok((posts.joined(), unasked))
+) -> Result<(TitlePosts, Option<TitleLoads>)> {
+    batch_title_loads(db, reads, utf8_posted, prefetch.then_some(None), program)
 }
 
 /// [`batch_title_posts`] and [`batch_title_posts_before_loads`]: `prefetch` where the batch's

@@ -10646,30 +10646,28 @@ fn run_in_pool(
                 }
             }
             let read = (&mut titles, &mut batch_warnings_slice!()[0]);
-            match database.batch_titles(
+            if let Err(error) = database.batch_titles(
                 batch.fetched_utf8,
                 &mut batch_hit_lists,
                 read,
+                &mut title_loads,
                 title_prefetch,
                 args.hits_only,
             ) {
-                Ok(loads) => title_loads = loads,
-                Err(error) => {
-                    let error =
-                        match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
-                            Ok(failure) => failure.error,
-                            // LOSAT's refusal: the warnings of the batches read so far, as for the
-                            // other errors of a batch (below).
-                            // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were
-                            // written with their reports, which the refusal follows (`x_rpt_stream`);
-                            // the off path writes no report here.
-                            Err(error) => {
-                                write_refusal_warnings!();
-                                return Err(error);
-                            }
-                        };
-                    fail_batch!(error);
-                }
+                let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
+                {
+                    Ok(failure) => failure.error,
+                    // LOSAT's refusal: the warnings of the batches read so far, as for the
+                    // other errors of a batch (below).
+                    // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were
+                    // written with their reports, which the refusal follows (`x_rpt_stream`);
+                    // the off path writes no report here.
+                    Err(error) => {
+                        write_refusal_warnings!();
+                        return Err(error);
+                    }
+                };
+                fail_batch!(error);
             }
         }
         // An HSP left of its query (`left_of_query_refusal`): of a subject set NCBI's search of the
@@ -11005,21 +11003,9 @@ fn run_in_pool(
             } else {
                 None
             };
-            // The posts of the batch's loads follow those of its Seq-aligns, except where its
-            // prefetch stops, before every load that posts
-            // (`common::database::TitlePosts`).
             let prefetch_error = match prefetch {
-                None => {
-                    batch_warnings_slice!()[0].append(&title_loads);
-                    None
-                }
-                Some(Ok(posts)) => {
-                    batch_warnings_slice!()[0].append(&title_loads);
-                    // The prefetch follows the first format: its posts are the first format's
-                    // own (`Posts::first_format`).
-                    batch_warnings_slice!()[0].first_format(&posts);
-                    None
-                }
+                // A stop of the prefetch comes before every load that posts
+                // (`common::database::TitlePosts`): the batch's posts are its Seq-aligns'.
                 Some(Err(error))
                     if error.is::<crate::blastinput::app::ErrorAfterBatchReports>() =>
                 {
@@ -11028,10 +11014,7 @@ fn run_in_pool(
                         .expect("the error was checked to be an ErrorAfterBatchReports");
                     fail_batch!(failure.error);
                 }
-                Some(Err(error)) => {
-                    batch_warnings_slice!()[0].append(&title_loads);
-                    Some(error)
-                }
+                prefetch => prefetch_posts(&mut batch_warnings_slice!()[0], &title_loads, prefetch),
             };
             if let Some(error) = prefetch_error {
                 write_refusal_warnings!();
@@ -11321,6 +11304,28 @@ fn run_in_pool(
         )
     })?;
     Ok(())
+}
+
+/// The batch's posts (`warnings`, after those of its Seq-aligns' titles) where its prefetch
+/// (`prefetch`, `None` where it is off) does not stop: the posts of its loads (`loads`,
+/// `BlastnDatabase::batch_titles`), then the prefetch's own, which follows the first format: they
+/// are the first format's (`Posts::first_format`). Returned: the prefetch's error. A part of
+/// `run_in_pool`, whose length the function size limit caps.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:755-772
+fn prefetch_posts(
+    warnings: &mut crate::report::diag_log::Posts,
+    loads: &crate::report::diag_log::Posts,
+    prefetch: Option<Result<crate::report::diag_log::Posts>>,
+) -> Option<anyhow::Error> {
+    warnings.append(loads);
+    match prefetch? {
+        Ok(posts) => {
+            warnings.first_format(&posts);
+            None
+        }
+        Err(error) => Some(error),
+    }
 }
 
 // No NCBI counterpart (when LOSAT reads the records only): it changes no value NCBI computes.

@@ -105,7 +105,8 @@ pub(super) struct ReportPrep<'a, 'o> {
 impl ReportPrep<'_, '_> {
     /// The call's `-outfmt` values as their writers read the subjects (`format_plans`,
     /// `BlastpReport::read_outfmt`: PHI-BLAST's archive as outfmt 0, every other format as
-    /// itself), which the rules of what a format does where a subject's load throws
+    /// itself), but those of the formats that failed alone, which read nothing (`FormatRefusal`,
+    /// line RG item X7-2h, review RV2H-1 A3), which the rules of what a format does where a subject's load throws
     /// (`db_subject::unchanged_by_load_throws_outfmts`, `db_subject::FormatThrow::of_outfmts`) and
     /// of the titles it reads (`database::TitleReads::of_outfmts`) take.
     fn read_outfmts(&self) -> Vec<std::borrow::Cow<'_, [u8]>> {
@@ -113,6 +114,7 @@ impl ReportPrep<'_, '_> {
             .formats
             .iter()
             .zip(self.format_plans)
+            .filter(|(format, _)| !format.refusal.refused())
             .map(|(format, plan)| plan.read_outfmt(format.outfmt))
             .collect()
     }

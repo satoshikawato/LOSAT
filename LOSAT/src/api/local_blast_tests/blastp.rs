@@ -1479,6 +1479,30 @@ fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
     }
 }
 
+// A psiblast call whose formats all failed alone writes no report: it does not go on to the
+// prefetch of the reported database sequences, whose load a run alone of any of its formats never
+// reaches (line RG item X7-2h, review RV2H-1 A3; until then the call failed with the prefetch's
+// error of a database sequence whose Bioseq load throws).
+#[test]
+fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
+    // Outfmt 15 and outfmt 5 alone refuse the database sequence that holds a query's Seq-id in
+    // the second round, and the first round reports a database sequence whose load throws (row
+    // `db.pdbchain.dltx.psiblast.xb.13` with two rounds).
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/pdbchain/pdbdualx",
+        "-query",
+        "tests/db_search/pdbchain/q_dualxb.faa",
+        "-parse_deflines",
+        "-num_iterations",
+        "2",
+    ];
+    assert_formats_as_alone(&argv, &[("15", true), ("5", true)]);
+    assert_formats_as_alone(&argv, &[("5", true), ("15", true)]);
+}
+
 // A query of a later query batch that finds a database sequence whose id is the generated id of
 // an earlier batch's query (`lcl|Query_1`, without `-parse_deflines`): NCBI BLAST+ 2.17.0 keeps
 // the run's scope for outfmt 5 and one batch's for the other formats, so outfmt 5 shows that

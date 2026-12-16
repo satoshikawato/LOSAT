@@ -1860,7 +1860,8 @@ fn search_delta_batch(
                     &call.reports(batches, searched_queries, scope_records, None),
                 );
                 match done {
-                    Ok((searched, done)) => domain_prefetched.push((call, searched, done)),
+                    Ok(Some((searched, done))) => domain_prefetched.push((call, searched, done)),
+                    Ok(None) => {}
                     Err(error) => return Err(domain_call_error(error, domain, outputs)?),
                 }
             }
@@ -1936,7 +1937,8 @@ fn search_delta_batch(
                 &reports,
             );
             match done {
-                Ok((searched, done)) => prefetched.push((call, searched, done)),
+                Ok(Some((searched, done))) => prefetched.push((call, searched, done)),
+                Ok(None) => {}
                 Err(error) => {
                     if error.is::<ErrorAfterBatchReports>() {
                         return Err(round_call_error(

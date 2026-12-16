@@ -238,6 +238,7 @@ fn formats_of_one_call_refuse_a_parsed_title_as_alone_in_every_program() {
     for (program, db, query) in [
         ("blastn", "tc_ps_n", "tc_q1.fna"),
         ("blastp", "tc_ps_p", "tc_q1.faa"),
+        ("blastx", "tc_ps_p", "tc_q1.fna"),
         ("tblastn", "tc_ps_n", "tc_q1.faa"),
         ("tblastx", "tc_ps_n", "tc_q1.fna"),
     ] {

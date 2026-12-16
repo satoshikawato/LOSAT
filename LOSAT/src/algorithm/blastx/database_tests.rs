@@ -189,6 +189,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             true,
             (false, Default::default()),
             Default::default(),
+            &Default::default(),
         )
         .unwrap();
         let reported = ReportedSubjects::for_batch(
@@ -277,6 +278,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             true,
             (false, Default::default()),
             Default::default(),
+            &Default::default(),
         )
         .unwrap();
         let mut reported = ReportedSubjects::for_batch(
@@ -429,8 +431,16 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
             &database,
             &batches,
             true,
-            (true, shared::TitleReads::Reports),
+            (
+                true,
+                shared::CallTitleReads {
+                    any: shared::TitleReads::Reports,
+                    every: shared::TitleReads::Reports,
+                    posts: shared::TitleReads::Reports,
+                },
+            ),
             Default::default(),
+            &Default::default(),
         )
     };
     // Multi-volume specs sort volumes by path, so locate bare_v4 (length 20) vs tc_dmg_p

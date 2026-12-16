@@ -1556,37 +1556,18 @@ pub(super) fn prefetch_reported_subjects(
             held_later,
         )
     };
-    // The failure of the formats of the throw answer `answer` whose batches' prefetch stops
-    // (`alone_stop_error`): the error of their run alone; none where a report's load ended that
-    // run before its stop (as `prefetch_stop`). The batches of an answer that prefetches by the
-    // other answer stop at `OtherCallReads::stop`, the others at the first format's `prefetch_stop`
-    // (line RG item X7-2h PR 2, lead item L2L4: that stop failed every format of the call). A call
-    // of one answer raises that stop as the call's error below (`raised_stop`), its run alone's
-    // (lead ruling of ad-RG-XT-82: no search alone).
-    let several_answers = answers.answers().len() > 1;
+    // The failure of the formats of the throw answer `answer` whose batches prefetch by the other
+    // answer and stop (`OtherCallReads::stop`, `alone_stop_error`): the error of their run alone;
+    // none where a report's load ended that run before its stop (as `prefetch_stop`). The stop of
+    // the first format's batches is that of the loads below (`stop_kind`).
     let stop_error_of = |answer: usize| {
-        let by_other = answers.answers()[answer].by_other;
-        let stop = match other_reads.as_ref().filter(|_| by_other) {
-            Some(other) => other.stop.as_ref(),
-            None => prefetch_stop.as_ref().filter(|_| several_answers),
-        };
-        let span = stop.filter(|span| walks[answer].prefetches(span.start))?;
+        let other = other_reads
+            .as_ref()
+            .filter(|_| answers.answers()[answer].by_other)?;
+        let span = (other.stop.clone()).filter(|span| walks[answer].prefetches(span.start))?;
         let formats: Vec<usize> = answer_formats(&answers, format_plans.len(), answer).collect();
-        Some(alone_stop_error(
-            prep,
-            (by_other, span.clone()),
-            formats,
-            &ranks_of,
-        ))
+        Some(alone_stop_error(prep, (true, span), formats, &ranks_of))
     };
-    // The stop of the first format's batches that ends the call (`stop_error_of`): the call's of
-    // one answer. With several, the call's loads, those of the first format's walk, end before
-    // the stopping batch, whose texts go with the error of those formats' runs alone.
-    let raised_stop = prefetch_stop.as_ref().filter(|_| !several_answers);
-    let loads_end = prefetch_stop
-        .as_ref()
-        .filter(|_| several_answers)
-        .map(|span| span.start);
     let (shown_records, answer_records) = check_call_reports(
         prep,
         (&|by_other| reads_of(by_other).1, title_reads),
@@ -1595,6 +1576,9 @@ pub(super) fn prefetch_reported_subjects(
         psiblast_pssms,
         refusals,
     )?;
+    // Whether a prefetch of the first format's batches failed and its formats' runs ended there
+    // (`stop_kind`, below).
+    let mut kind_stopped = false;
     if let (Some(titles), Some(database)) = (listed_titles.as_ref(), database) {
         // The call's first read of a UTF8String header among its batches' own reads
         // (`Utf8Read::reach`): no load of its batch or a later one posts NCBI's warning.
@@ -1607,12 +1591,26 @@ pub(super) fn prefetch_reported_subjects(
         // A batch whose prefetch fails at a subject whose lookup throws on the id writes NCBI's
         // warning, also without `taxdb.bti` (`BatchPrefetch::fails_somewhere`, line DBID pfoff-7).
         let prefetch_fails = batch_prefetch.fails_somewhere();
-        if let Some(span) = raised_stop {
+        if let Some(span) = prefetch_stop.as_ref() {
             crate::algorithm::common::database::Utf8Read::reach(utf8_read, span, db);
         }
+        // A prefetch of the first format's batches that fails ends the runs of the formats whose
+        // batches prefetch as its, which fail as their runs alone where a format of the other
+        // answer goes on (`query_bioseq::stop_kind`; line RG item X7-2h PR 2, lead item L2L4):
+        // the first format with this error, its run's, the others with their runs' alone errors
+        // (`alone_stop_error`); no load of the call's walk comes after it (`kind_stopped`).
+        let by_other = |format: usize| answers.answers()[answers.answer_of(format)].by_other;
+        let mut stop_kind = |span: std::ops::Range<usize>, error: anyhow::Error| {
+            crate::report::query_bioseq::stop_kind(
+                &mut *refusals,
+                &|format| !by_other(format),
+                error,
+                &|format| alone_stop_error(prep, (false, span.clone()), vec![format], &ranks_of),
+            )
+        };
         // Without `taxdb.bti` the prefetch of a table that reads the subjects writes nothing
         // before it stops: the stopping batch's prefetch alone (`ListedTitles::prefetch_stop`).
-        if let Some(span) = raised_stop.filter(|_| {
+        if let Some(span) = prefetch_stop.as_ref().filter(|_| {
             !(prefetch_taxids
                 || psiblast_prefetched.is_some()
                 || prefetch_only
@@ -1621,7 +1619,7 @@ pub(super) fn prefetch_reported_subjects(
         }) {
             let scope = || batch_scope(span);
             // No report's reads are modelled before it (`prefetch_taxids` is off).
-            titles.batch_prefetch(
+            let stopped = titles.batch_prefetch(
                 database,
                 loaded(span.start, false),
                 (
@@ -1637,7 +1635,11 @@ pub(super) fn prefetch_reported_subjects(
                 )
                 .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws)
                 .finding(titles.seen(), span.clone()),
-            )?;
+            );
+            if let Err(error) = stopped {
+                stop_kind(span.clone(), error)?;
+                kind_stopped = true;
+            }
         }
         // What the batches' prefetches and reports load is modelled here where it can write a
         // text (`reports_model`); psiblast's PSSM reads of a query whose batch reads one by one
@@ -1651,7 +1653,7 @@ pub(super) fn prefetch_reported_subjects(
             || scope_loads
             || prefetch_fails;
         let pssm_loads = pssm_made && database.taxdb_found();
-        if reports_model || pssm_loads {
+        if (reports_model || pssm_loads) && !kind_stopped {
             // A custom tabular report with a plural name looks every taxid of its rows up, taxid 0
             // too, and the XML2 and JSON `Hit`s each taxid that is not 0, a negative one too,
             // which the prefetch does not: the rows of a batch with hits may open the taxonomy
@@ -1689,16 +1691,19 @@ pub(super) fn prefetch_reported_subjects(
             // The batch whose loads the loop makes, whose refusal where NCBI crashes fails it
             // after the reports of the batches before (`shared::batch_loads_error`, `search`).
             let loading = std::cell::Cell::new(0);
+            // The batch whose prefetch fails, which `stop_kind` takes.
+            let prefetch_failed = std::cell::Cell::new(None);
+            let failed = |error: anyhow::Error| {
+                prefetch_failed.set(Some(loading.get()));
+                error
+            };
             let loads = (|| -> Result<()> {
                 for batch in query_batches {
                     loading.set(batch.searched.start);
                     // No batch after the run's end is prefetched, nor read one by one (a batch at
                     // whose arrival a held report ended the run is prefetched,
-                    // `HitLoads::prefetches`), nor the stopping batch of a call of several answers
-                    // (`loads_end`).
-                    if !hit_loads.prefetches(batch.searched.start)
-                        || loads_end.is_some_and(|end| batch.searched.start >= end)
-                    {
+                    // `HitLoads::prefetches`).
+                    if !hit_loads.prefetches(batch.searched.start) {
                         break;
                     }
                     crate::algorithm::common::database::Utf8Read::reach(
@@ -1752,37 +1757,45 @@ pub(super) fn prefetch_reported_subjects(
                                 // prefetch reads those of `prefetched_ranks` (review of the merge of
                                 // line DBID pfoff-9, L1).
                                 let traceback = ranks[batch.searched.clone()].concat();
-                                let prefetched = titles.prefetched_ranks(
-                                    database,
-                                    &traceback,
-                                    (prefetch_taxids, hit_loads),
-                                    &queries,
-                                )?;
-                                titles.batch_prefetch(
-                                    database,
-                                    loaded(batch.searched.start, false),
-                                    (traceback, Some(&prefetched)),
-                                    &queries,
-                                )?
+                                let prefetched = titles
+                                    .prefetched_ranks(
+                                        database,
+                                        &traceback,
+                                        (prefetch_taxids, hit_loads),
+                                        &queries,
+                                    )
+                                    .map_err(&failed)?;
+                                titles
+                                    .batch_prefetch(
+                                        database,
+                                        loaded(batch.searched.start, false),
+                                        (traceback, Some(&prefetched)),
+                                        &queries,
+                                    )
+                                    .map_err(&failed)?
                             }
                             None => {
                                 // With or without `taxdb.bti`: `batch_prefetch` writes the texts
                                 // of the subject's own lookup, never those of a holder that NCBI's
                                 // places give (`ListedTitles::check_prefetched`).
                                 if prefetch_only {
-                                    titles.check_prefetched(
-                                        database,
-                                        batch.searched.start,
-                                        lists,
-                                        (number, hit_loads),
-                                    )?;
+                                    titles
+                                        .check_prefetched(
+                                            database,
+                                            batch.searched.start,
+                                            lists,
+                                            (number, hit_loads),
+                                        )
+                                        .map_err(&failed)?;
                                 }
-                                titles.batch_prefetch(
-                                    database,
-                                    loaded(batch.searched.start, false),
-                                    (database::ListedTitles::reported_ranks(lists), None),
-                                    &queries,
-                                )?
+                                titles
+                                    .batch_prefetch(
+                                        database,
+                                        loaded(batch.searched.start, false),
+                                        (database::ListedTitles::reported_ranks(lists), None),
+                                        &queries,
+                                    )
+                                    .map_err(&failed)?
                             }
                         };
                         // The rows of a batch whose reports load one by one open it with each query's
@@ -1925,15 +1938,29 @@ pub(super) fn prefetch_reported_subjects(
                 }
                 Ok(())
             })();
-            loads.map_err(|error| {
-                crate::algorithm::common::database::batch_loads_error(loading.get(), error)
-            })?;
+            if let Err(error) = loads {
+                let error =
+                    crate::algorithm::common::database::batch_loads_error(loading.get(), error);
+                let Some(start) = prefetch_failed.get() else {
+                    return Err(error);
+                };
+                let span = query_batches
+                    .iter()
+                    .map(|batch| batch.searched.clone())
+                    .find(|searched| searched.start == start)
+                    .unwrap_or(start..start + 1);
+                stop_kind(span, error)?;
+                kind_stopped = true;
+            }
         }
     }
     // The held reports that the batch loop did not make: at the call's epilog (after the last
-    // PSSM's reads), and those of a call without listed subjects or whose loads write no text.
-    for made in hit_loads.made() {
-        arrive(made, made.at >= reported_lists.len())?;
+    // PSSM's reads), and those of a call without listed subjects or whose loads write no text;
+    // none after a stop of the first format's batches (`stop_kind`).
+    if !kind_stopped {
+        for made in hit_loads.made() {
+            arrive(made, made.at >= reported_lists.len())?;
+        }
     }
     // The run's records of the call's loads, on psiblast's and deltablast's calls, each answer's
     // walk in its answer's record (`record_answer_loads`).
@@ -3014,9 +3041,8 @@ pub(super) fn subject_reads(
 /// that format failing alone (`refusals`), an answer none of whose formats stays having no
 /// records. The formats of the answers whose batches prefetch by the other answer
 /// (`db_subject::FormatAnswer::by_other`) fail as their runs alone where those batches' prefetch
-/// stops, and in a call of several answers those of the others where the first format's batches'
-/// prefetch stops (lead item L2L4), in the order of that run (line RG item X7-2h PR 2 step b2,
-/// lead decision L2-ORDER of ad-RG-XT-78): the checks of their reports of the batches before the stop, the reports that run
+/// stops, in the order of that run (line RG item X7-2h PR 2 step b2, lead decision L2-ORDER of
+/// ad-RG-XT-78): the checks of their reports of the batches before the stop, the reports that run
 /// makes (`lists_of`, by `by_other`: `OtherCallReads::reported_lists`), then the stop's error
 /// (`stop_error_of` an answer; none where its run does not reach a stop: where a report's load
 /// ended it before, the writer ends those formats at that report). The PSSM's refusal comes after

@@ -1656,6 +1656,37 @@ where
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// The failure `error` of the prefetch of a batch of the call's first format (position 0), which
+/// ends the runs of the formats of `kind` (those whose batches prefetch as the first's) and not
+/// the others, which never prefetch there (line RG item X7-2h PR 2, lead item L2L4; one form for
+/// every program, PORT_DESIGN Case R): where no format outside `kind` is live, the call's error,
+/// as before; else each live format of `kind` fails as its run alone, through its
+/// `FormatRefusal::check` in position order: the first format with `error` (the call's walk is
+/// its run), each other with `alone_stop` of it (the error of its run alone, made by its search
+/// alone), so that under `FailsCall` the call fails with that of the format of lowest position,
+/// and the formats outside `kind` go on.
+pub(crate) fn stop_kind<R: FormatRefusals + ?Sized>(
+    refusals: &mut R,
+    kind: &dyn Fn(usize) -> bool,
+    error: anyhow::Error,
+    alone_stop: &dyn Fn(usize) -> anyhow::Error,
+) -> anyhow::Result<()> {
+    if (0..refusals.len()).all(|format| kind(format) || refusals.refused(format)) {
+        return Err(error);
+    }
+    let mut first = Some(error);
+    for format in (0..refusals.len()).filter(|&format| kind(format)) {
+        let own = first.take().filter(|_| format == 0);
+        if refusals.refused(format) {
+            continue;
+        }
+        let stop = own.unwrap_or_else(|| alone_stop(format));
+        refusals.check(format, Err(stop))?;
+    }
+    Ok(())
+}
+
 /// [`per_format`] of the `-subject` finds that BLASTX resolves where its loop takes a batch and
 /// TBLASTN at its first batch (`query_batch::SubjectFinds::resolve`), whose refusal may be no
 /// writer's (line RG item X7-2h, lead answer L12): a record that the remap's mapper takes for its

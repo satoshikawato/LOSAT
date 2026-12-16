@@ -3457,9 +3457,10 @@ fn check_splits_an_earlier_batchs_query_beside_outfmt_5_as_each_scope_alone() {
     // A find by a generated id is given the found query's record, as every caller gives it
     // (`GeneratedQueries::with_records`): outfmt 5 alone then notes that query and writes it.
     let noted = |id: &str, query: usize, writers, generated: bool, can_show: bool| {
+        let found_record = |item: usize| record(item);
         let queries = if generated {
             BatchQueries::Generated(
-                GeneratedQueries::new(&make, None, 6..7).with_records(&record, false),
+                GeneratedQueries::new(&make, None, 6..7).with_records(&found_record, false),
             )
         } else {
             BatchQueries::Shown(&scopes)

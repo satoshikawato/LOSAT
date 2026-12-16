@@ -62,7 +62,9 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   the traceback's `ALIGN_EX`, `Blast_SemiGappedAlign` and reads past a block in the preliminary search). A row is
   `ncbi-valgrind` when memcheck (`valgrind -q`) reports an error in NCBI's run of it and valgrind's stdout is the
   frozen bytes; a row whose memcheck run is clean stays native, even where valgrind's stdout differs (valgrind's
-  floating point can change the last digit of a real number). `freeze` runs such a row only with `--valgrind CMD`
+  floating point can change the last digit of a real number). A row with a memcheck error whose valgrind stdout is
+  not its frozen bytes (valgrind's run crashes there, or its floating point changes the bytes) stays native until its
+  cause is read; it is not frozen under valgrind. `freeze` runs such a row only with `--valgrind CMD`
   (for example `--valgrind "valgrind -q --log-file=/dev/null"`) and otherwise keeps its columns and files.
 - `kind ncbi` with `ncbi-stack: unlimited` in covers: `freeze` runs NCBI with no stack limit, where its default 8 MiB
   stack overflows on a PSSM's values nested thousands of levels deep (PD-LOSAT-NCBI-DEFECTS exception 15); `check`

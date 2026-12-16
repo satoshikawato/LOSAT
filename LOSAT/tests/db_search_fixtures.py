@@ -105,7 +105,9 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   bytes that the heap's layout decides, which the environment moves, so that its output may change from run to run;
   valgrind reports the reads and goes on. A row is `ncbi-valgrind` when memcheck (`valgrind -q`) reports an error in
   NCBI's run of it and valgrind's stdout is the frozen bytes; a row whose memcheck run is clean stays native, even
-  where valgrind's stdout differs (valgrind's floating point can change the last digit of a real number).
+  where valgrind's stdout differs (valgrind's floating point can change the last digit of a real number). A row
+  with a memcheck error whose valgrind stdout is not its frozen bytes (valgrind's run crashes there, or its floating
+  point changes the bytes) stays native until its cause is read; it is not frozen under valgrind.
   `freeze` runs such a row only with `--valgrind CMD` (the command line put before
   NCBI's, for example `valgrind -q --log-file=/dev/null`, so that NCBI's stderr stays its own; a stderr with
   valgrind's `==PID==` lines stops the freeze) and otherwise leaves its columns and files as they are
@@ -942,7 +944,8 @@ def losat_end(row: dict[str, str], rc: int, out: bytes, err: bytes) -> tuple[int
 
 def under_valgrind(row: dict[str, str]) -> bool:
     """Whether the frozen bytes of `row` are NCBI's run under valgrind (a ` | ncbi-valgrind` part of its covers
-    cell): rows where NCBI's native run reads past its buffers (PD-LOSAT-NCBI-DEFECTS exception 3)."""
+    cell): rows where NCBI's native run reads past its buffers or uses uninitialised memory (the module's docstring,
+    `ncbi-valgrind`)."""
     return any(part.strip() == "ncbi-valgrind" for part in row["covers"].split(" | ")[1:])
 
 

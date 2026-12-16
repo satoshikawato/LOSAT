@@ -3226,8 +3226,8 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
     let weak = checked("gb|AAQ00001|", 3, Some(&both), false).unwrap_err();
     assert!(
         weak.contains(
-            "has the Seq-align id gb|AAQ00001|, which NCBI BLAST+'s scope matches weakly to the \
-             id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ keeps"
+            "has the Seq-align id gb|AAQ00001|, which NCBI BLAST+'s scope can match weakly to \
+             the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ keeps"
         ),
         "{weak}"
     );

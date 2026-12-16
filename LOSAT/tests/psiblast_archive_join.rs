@@ -536,7 +536,9 @@ fn rounds_call(dir: &Path, case: &Rounds) {
         // error, without the reports.
         let (archive, _, _) = reports_of(&["11"]);
         write("alone", &archive[0]);
-        let error = collected.err().expect("run_collect fails where run does");
+        let Err(error) = collected else {
+            panic!("{}: run_collect fails where run does", case.name)
+        };
         write("collect-error", error.to_string().as_bytes());
     } else {
         // `run_collect` gathers the same call with its own rerun, and the records of the search.

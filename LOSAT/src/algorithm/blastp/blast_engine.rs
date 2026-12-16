@@ -11811,6 +11811,15 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
     args.delta.is_some() || args.domain_formatter.is_some()
 }
 
+/// Whether every format of a call has failed alone (`FormatRefusal::refused` of each output), at
+/// this call or an earlier one: the call writes no report and does not prefetch (`prefetch_call`),
+/// and psiblast's rounds end after it (`psi_round::run_queries`), where each format's run alone
+/// ended with its refusal (line RG item X7-2h, review RV2H-1 A3). A call without formats (a
+/// library call of hits only) is not one.
+fn formats_all_failed(outputs: &[crate::api::local_blast::FormatOutput<'_>]) -> bool {
+    !outputs.is_empty() && outputs.iter().all(|output| output.refusal.refused())
+}
+
 /// Whether a live XML2 or JSON report (outfmt 13 to 16) is among the call's formats
 /// `requested_formats`, and whether a live report of another format is: a format that failed alone
 /// (`FormatRefusal::refused` of its output in `outputs`, 1:1) writes nothing, so it is not beside
@@ -13193,7 +13202,8 @@ fn pass_subjects(
 /// values that the reports read, and LOSAT's checks of what the reports would write differently,
 /// before any of them writes (`CallPrefetch`). Where the call's reader messages came before it
 /// (`posts_as_made`), the posts of the prefetch are written here. `None` where every format of
-/// the call has failed alone by its checks: the call writes no report (`live_reports`).
+/// the call has failed alone, by its checks or before: the call writes no report
+/// (`formats_all_failed`).
 #[allow(clippy::too_many_arguments)]
 fn prefetch_call<'a>(
     searched: SearchedCall<'a>,
@@ -13542,10 +13552,9 @@ fn prefetch_call<'a>(
     };
     // A call whose formats all failed alone, here or at an earlier call, writes no report: none
     // of their runs alone reaches this prefetch, whose loads could fail the call (line RG item
-    // X7-2h, review RV2H-1 A3). The round values above are made, so the rounds go on as before.
-    if !outputs.formats.is_empty()
-        && live_reports(&requested_formats, &outputs.formats) == (false, false)
-    {
+    // X7-2h, review RV2H-1 A3). The round's outcome above is made without its next PSSM, which
+    // the walk of the loads would answer: psiblast's rounds end after this call.
+    if formats_all_failed(&outputs.formats) {
         return Ok(None);
     }
     let prep = report_prep::ReportPrep {

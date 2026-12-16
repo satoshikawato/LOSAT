@@ -1097,11 +1097,11 @@ fn write_delta_batch_archive(
     );
     let first_placement = query_input.placements.get(batch_queries.start);
     let batch_slice = &searched_queries[batch_queries];
-    for format in outputs.formats.iter_mut() {
+    for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() || !super::blastp_is_archive(format.outfmt) {
             continue;
         }
-        handle.set_muted(false);
+        handle.set_format(format_index, true);
         let written = requests.with_batch(batch_slice, first_placement, |request| {
             let batch = crate::report::archive::BatchArchive {
                 request: *request,

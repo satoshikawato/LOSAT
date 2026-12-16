@@ -10,3 +10,6 @@
   another format of the same search (at one round too, and after `-outfmt 18`) now holds the messages of the
   sequence reads in its first round, as the archive written alone does. A call that asks for the archive twice
   beside a table writes the table whole.
+- Fixed: a library call of any search program that asks for the BLAST archive (`-outfmt 11`) more than once now
+  writes every archive as the archive written alone. The second one lacked the saved messages (warnings on the
+  queries, PSI-BLAST's notes of its rounds), and an error archive was written to the first only.

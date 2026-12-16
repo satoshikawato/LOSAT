@@ -2696,7 +2696,10 @@ fn write_tblastx_outputs(
         // that the first format writes and a run of the archive alone writes too, which the
         // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = &run.args.archive {
-            handle.set_muted(output_format != report::TblastxOutputFormat::Archive);
+            handle.set_format(
+                format_index,
+                output_format == report::TblastxOutputFormat::Archive,
+            );
         }
         let mut probe = observer
             .as_deref_mut()

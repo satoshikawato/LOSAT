@@ -1143,13 +1143,22 @@ impl<'a> ReportOutputs<'a> {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:913-916
     /// `handle` with the `-outfmt` text of the requested archive format: an error archive
-    /// follows that text (`ArchiveHandle::with_outfmt_text`).
+    /// follows that text (`ArchiveHandle::with_outfmt_text`). Each archive format of the call
+    /// takes the messages of a run of it alone (`ArchiveHandle::with_archives`).
     pub(crate) fn with_archive_outfmt(
         &self,
         handle: crate::report::archive::ArchiveHandle,
     ) -> crate::report::archive::ArchiveHandle {
+        let archives = self
+            .formats
+            .iter()
+            .enumerate()
+            .filter(|(_, format)| format.is_archive())
+            .map(|(index, _)| index);
         match self.formats.iter().find(|format| format.is_archive()) {
-            Some(format) => handle.with_outfmt_text(format.outfmt),
+            Some(format) => handle
+                .with_outfmt_text(format.outfmt)
+                .with_archives(archives),
             None => handle,
         }
     }
@@ -1174,31 +1183,40 @@ impl<'a> ReportOutputs<'a> {
     ) -> anyhow::Result<()> {
         let mut result = self.finish_out(result);
         let _ = self.diagnostics.flush();
-        // The error that failed the archive alone (`FormatRefusal::FailsAlone`: the joined archive
-        // of psiblast's rounds, `api::archive_rerun`) ended the archive's own run there: the error
-        // archive is that run's, whatever `result` is (another format's, or a later query's). An
-        // archive that the round driver stopped writes none (`ArchiveDiverged` is no error of a run,
-        // so it has no lines): its own run does.
-        let refused = self
+        // Each archive format ends as a run of it alone (`ArchiveHandle::with_archives`), in the
+        // order of the formats; a failed write of an error archive is the call's error where the
+        // call ended whole, the first in that order.
+        let archives: Vec<usize> = self
             .formats
             .iter()
-            .find(|format| format.is_archive())
-            .and_then(|format| format.refusal.refused_error());
-        let failed_alone = refused.is_some();
-        let lines = match (refused, &result) {
-            // The errors of `Run`, the files' among them (`run_local_database` opens no file
-            // that the argument handling opens).
-            (Some(error), _) | (None, Err(error)) => {
-                crate::report::archive::error_lines(error, true)
-                    .or_else(|| crate::report::archive::silent_end_lines(handle, error))
-            }
-            (None, Ok(())) if no_query => None,
-            (None, Ok(())) => handle.has_messages().then(Vec::new),
-        };
-        if let (Some(lines), Some(format)) = (
-            lines,
-            self.formats.iter_mut().find(|format| format.is_archive()),
-        ) {
+            .enumerate()
+            .filter(|(_, format)| format.is_archive())
+            .map(|(index, _)| index)
+            .collect();
+        let mut write_error = None;
+        for index in archives {
+            handle.set_format(index, true);
+            let format = &mut self.formats[index];
+            // The error that failed the archive alone (`FormatRefusal::FailsAlone`: the joined
+            // archive of psiblast's rounds, `api::archive_rerun`) ended the archive's own run
+            // there: the error archive is that run's, whatever `result` is (another format's, or a
+            // later query's). An archive that the round driver stopped writes none
+            // (`ArchiveDiverged` is no error of a run, so it has no lines): its own run does.
+            let refused = format.refusal.refused_error();
+            let failed_alone = refused.is_some();
+            let lines = match (refused, &result) {
+                // The errors of `Run`, the files' among them (`run_local_database` opens no file
+                // that the argument handling opens).
+                (Some(error), _) | (None, Err(error)) => {
+                    crate::report::archive::error_lines(error, true)
+                        .or_else(|| crate::report::archive::silent_end_lines(handle, error))
+                }
+                (None, Ok(())) if no_query => None,
+                (None, Ok(())) => handle.has_messages().then(Vec::new),
+            };
+            let Some(lines) = lines else {
+                continue;
+            };
             // `PrintErrorArchive` opens `-out` before the archive's encoding is read
             // (`ARCHIVE_FORMAT`, which can write nothing), and ignores a file it cannot open: the
             // file of `run_to_file` is made here when the search ended before making it.
@@ -1220,8 +1238,13 @@ impl<'a> ReportOutputs<'a> {
             // The archive that failed alone ends with its own error (the caller takes it from the
             // refusal), not with a failed write after it.
             if result.is_ok() && !failed_alone {
-                written?;
+                if let Err(error) = written {
+                    write_error.get_or_insert(error);
+                }
             }
+        }
+        if let Some(error) = write_error {
+            return Err(error);
         }
         result
     }

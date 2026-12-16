@@ -854,12 +854,15 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                     "{context}: -outfmt {outfmt}"
                 );
             }
-            // The archive of a call that ends whole or with the archive's error is that of a call
-            // of outfmt 11 alone, also where `=0` shares the search (`prefetch_posts_organisms`).
-            // (Only the first: a second archive of one search lacks the rounds' messages, at
-            // either setting.)
-            let first_archive = case.formats.iter().position(|f| *f == "11");
-            for index in first_archive.filter(|_| !matches!(case.end, End::SearchFails(_))) {
+            // Every archive of a call that ends whole or with the archive's error is that of a
+            // call of outfmt 11 alone, also where `=0` shares the search
+            // (`prefetch_posts_organisms`) and where several archives share one search (each
+            // has the rounds' messages and its own error archive).
+            let archives =
+                case.formats.iter().enumerate().filter(|&(_, outfmt)| {
+                    *outfmt == "11" && !matches!(case.end, End::SearchFails(_))
+                });
+            for (index, _) in archives {
                 for (child, setting) in [(&joined, "joined"), (&own, "own")] {
                     assert!(
                         child.file(&format!("{}-alone", case.name))

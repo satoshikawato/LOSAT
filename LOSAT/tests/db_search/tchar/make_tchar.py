@@ -2,7 +2,7 @@
 """Line RG-KB item 9(b): databases whose stored definition-line titles hold bytes outside ' '..'~'.
 
 Writes, from LOSAT/ (`python3 tests/db_search/tchar/make_tchar.py NCBI_BIN`, NCBI_BIN the directory of
-NCBI BLAST+ 2.17.0's makeblastdb), the version 4 databases of `tests/db_search/tchar/` (README.md of
+NCBI BLAST+ 2.17.0's makeblastdb), the databases of `tests/db_search/tchar/`, version 4 but `tc_v5_*` (README.md of
 `tests/db_search`, section "Titles with bytes outside the visible ASCII range"):
 
 - `tc_p` / `tc_n`: SUBJECTS (seven proteins, or their back-translations), five of whose titles hold
@@ -20,6 +20,9 @@ NCBI BLAST+ 2.17.0's makeblastdb), the version 4 databases of `tests/db_search/t
 - `tc_dmg_p` / `tc_dmg_n`: DMG (OID 0 has such a byte, OID 1's title is stored with the tag of a
   GeneralString, 0x1B, which NCBI cannot read: a query that hits both fails after OID 0's posts);
 - `tc_ps_p` / `tc_ps_n`: PS (`-parse_seqids`, `lcl|` ids; the title of one has such a byte);
+- `tc_v5_p` / `tc_v5_n`: V5, version 5 (`-blastdb_version 5`, `-parse_seqids`, an `lcl|` id; its one
+  title has such a byte), a volume beside the version 5 databases of `tests/db_search/multidb` (the
+  query `tc_qv5`, its letters);
 - `tc_u8_p` / `tc_u8_n`: U8 (OID 0 a clean title stored as a UTF8String, tag 0x0C, for which NCBI
   warns once; OID 1 such a byte; OID 2 a UTF8String with such a byte);
 - `tc_tax_p` / `tc_tax_n`: the subjects of `tc` with `-taxid 9606` (the loads' taxonomy lookups);
@@ -136,6 +139,10 @@ DMG = [(b"d0 fam#one", [b"\xe9"], PROT), (b"d1 damaged title", [], mut(PROT, 10)
 # The FASTA ids of PS, which makeblastdb parses: the stored titles are the rest of the line.
 PS = [(b"fam#one", [b"\xe9"], PROT), (b"clean two", [], lcg(80, 306))]
 PS_IDS = [b"lcl|ps1", b"lcl|ps2"]
+# V5: one title with such a byte in a version 5 database with a parsed id (beside multidb's version 5 volumes).
+V5 = [(b"w1 fam#one", [b"\xe9"], lcg(70, 601))]
+V5_IDS = [b"lcl|v5w1"]
+IDS = {"tc_ps": PS_IDS, "tc_v5": V5_IDS}
 U8 = [(b"u0 utf8 clean", [], E), (b"u1 fam#one", [b"\xe9"], PROT),
       (b"u2 utf8 fam#bee", [b"\xe9"], mut(PROT, 10))]
 QUERIES = [(b"q1 query one", PROT), (b"q2 query two", mut(PROT, 2))]
@@ -165,7 +172,7 @@ H2 = [(b"k2 clean other volume", [], H2_CLEAN)]
 H3 = [(b"x0 slot taxid", [], lcg(64, 404)), (b"x1 slot taxid other", [], lcg(66, 405))]
 DATABASES = {"tc": SUBJECTS, "tc_b": DBB, "tc_big": BIG, "tc_big2": BIG2, "tc_x": DBX, "tc_dmg": DMG,
              "tc_ps": PS, "tc_u8": U8, "tc_tax": SUBJECTS, "tc_fam": FAM, "tc_du": DU, "tc_h1": H1, "tc_h2": H2,
-             "tc_h3": H3}
+             "tc_h3": H3, "tc_v5": V5}
 TAXID_99990 = b"\x02\x03\x01\x86\x96"
 TAXID_100246 = b"\x02\x03\x01\x87\x96"
 # More queries: one of the letters of BIG's OIDs 0 to 259 (a batch of 260 Seq-align ids, NCBI's prefetch in
@@ -190,6 +197,7 @@ MORE_QUERIES = {
     "tc_qacb": [FAM_QUERIES[c] for c in "ACB"],
     "tc_qaba": [FAM_QUERIES[c] for c in "ABA"],
     "tc_qdu": [(b"qdu utf8 then fam", EU + PROT)],
+    "tc_qv5": [(b"qv5 w1", V5[0][2])],
 }
 
 
@@ -266,12 +274,13 @@ def main():
         for mol, dbtype, encode in (("p", "prot", lambda p: p), ("n", "nucl", nuc)):
             name = f"{stem}_{mol}"
             source = os.path.join(HERE, name + ".in")
-            titles = [b"%s %s" % (i, t) for i, (t, _, _) in zip(PS_IDS, subjects)] if stem == "tc_ps" else \
+            titles = [b"%s %s" % (i, t) for i, (t, _, _) in zip(IDS[stem], subjects)] if stem in IDS else \
                 [t for t, _, _ in subjects]
             open(source, "wb").write(fasta([(t, encode(s)) for t, (_, _, s) in zip(titles, subjects)]))
             subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", source, "-dbtype", dbtype,
-                            "-blastdb_version", "4", "-title", name, "-out", os.path.join(HERE, name)]
-                           + (["-parse_seqids"] if stem == "tc_ps" else [])
+                            "-blastdb_version", "5" if stem == "tc_v5" else "4", "-title", name, "-out",
+                            os.path.join(HERE, name)]
+                           + (["-parse_seqids"] if stem in IDS else [])
                            + (["-taxid", "9606"] if stem == "tc_tax" else [])
                            + (["-taxid", "99990"] if stem in ("tc_h1", "tc_h2", "tc_h3") else []),
                            check=True, stdout=subprocess.DEVNULL)

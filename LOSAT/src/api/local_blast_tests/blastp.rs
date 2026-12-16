@@ -13,6 +13,9 @@ use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, Report
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
 use crate::cli::{try_parse_from, Cli, Commands};
 
+#[path = "../../../tests/lib_child_support/mod.rs"]
+mod lib_child_support;
+
 const CUSTOM: &str =
     "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore qseq sseq btop";
 const FORMATS: [&str; 11] = ["0", "6", "7", CUSTOM, "8", "9", "12", "5", "15", "16", "11"];
@@ -1548,6 +1551,20 @@ fn multidb_argv<'a>(program: &'a str, database: &'a str, options: &[&'a str]) ->
     .concat()
 }
 
+/// The letters of the record of `tests/db_search/multidb/<file>` whose definition line starts with
+/// `id`.
+fn multidb_letters(file: &str, id: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/db_search/multidb")
+        .join(file);
+    let text = std::fs::read_to_string(path).expect(file);
+    let record = text
+        .split('>')
+        .find(|record| record.starts_with(id))
+        .expect(id);
+    record.lines().skip(1).flat_map(str::bytes).collect()
+}
+
 /// The volumes `names` of `tests/db_search/multidb` as one `-db` value.
 fn multidb_volumes(names: &[&str]) -> String {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/multidb");
@@ -1638,20 +1655,11 @@ fn a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on() 
 // error instead.
 #[test]
 fn a_format_whose_own_batches_stop_refuses_first_where_its_reports_before_the_stop_refuse() {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/multidb");
-    let letters = |file: &str, id: &str| -> Vec<u8> {
-        let text = std::fs::read_to_string(directory.join(file)).expect(file);
-        let record = text
-            .split('>')
-            .find(|record| record.starts_with(id))
-            .expect(id);
-        record.lines().skip(1).flat_map(str::bytes).collect()
-    };
     let query = TempFasta::new(
         "psiblast_stop_after_refusal.faa",
         &[
-            ("ldo_s", &letters("ldo_short.faa", "ldo_s ")),
-            ("np900", &letters("ldp.fa", "ref|NP_000900.1| ")),
+            ("ldo_s", &multidb_letters("ldo_short.faa", "ldo_s ")),
+            ("np900", &multidb_letters("ldp.fa", "ref|NP_000900.1| ")),
         ],
     );
     let query = query.0.display().to_string();
@@ -1693,4 +1701,100 @@ fn a_format_whose_own_batches_stop_refuses_first_where_its_reports_before_the_st
         Err(alone),
         "the call where formats fail the call"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-813
+// A format whose batches prefetch by the other answer than the call's first format's, and whose
+// run alone ends at a load of a reported sequence in a batch whose prefetch is off before a later
+// batch's prefetch would stop, fails with that load's error, as its run alone does (line RG item
+// X7-2h PR 2 step b2, L2-ORDER-2 (a) of ad-RG-XT-78): the stop of a batch counts only where that
+// format's prefetch of the batch runs. `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1` (each query a
+// batch; psiblast's batch is one query anyway), queries np900 (ldp's `ref|NP_000900.1|`) then
+// ldo_g on `lda ldp`: the first batch holds more than one Seq-align, so outfmt 6 reads its reported
+// sequences one by one, and the lookup of `ref|NP_000002.1|` beside lda, which has no accession
+// table, throws there (NCBI BLAST+ 2.17.0 alone, blastp and psiblast: a null pointer exception,
+// exit status 255, after 3 bytes; LOSAT's refusal); the second batch's prefetch would stop at the
+// same lookup. Outfmt 8 never prefetches and writes its alone bytes (NCBI's, byte for byte). The
+// call gave the second batch's stop error.
+#[test]
+fn a_format_whose_run_ends_at_a_load_before_its_batches_stop_fails_with_that_loads_error() {
+    let test =
+        "a_format_whose_run_ends_at_a_load_before_its_batches_stop_fails_with_that_loads_error";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let query = TempFasta::new(
+        "load_before_stop.faa",
+        &[
+            ("np900", &multidb_letters("ldp.fa", "ref|NP_000900.1| ")),
+            ("ldo_g", &multidb_letters("ldo_short.faa", "ldo_g ")),
+        ],
+    );
+    let query = query.0.display().to_string();
+    let database = multidb_volumes(&["lda", "ldp"]);
+    for program in ["blastp", "psiblast"] {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            query.as_str(),
+            "-db",
+            database.as_str(),
+        ];
+        let alone = search_refusing(&argv, &[("6", false)])
+            .0
+            .expect_err("outfmt 6 alone ends at a load");
+        assert!(
+            alone.contains("reads the reported sequences one by one"),
+            "{program}: outfmt 6 alone: {alone}"
+        );
+        assert_formats_as_alone(&argv, &[("8", false), ("6", true)]);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// A format whose batches prefetch by the other answer than the call's first format's checks the
+// reports of the batches before its stop over the subjects that its own run read there, not over
+// those of the batches after its stop, which its run alone never reads (line RG item X7-2h PR 2
+// step b2, L2-ORDER-2 (b) of ad-RG-XT-78). `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1`, blastp,
+// queries ldo_c then ldo_g on `lda ldp ldv`: outfmt 5 alone stops at the first batch's prefetch
+// with LOSAT's refusal of a stop that NCBI's prefetch may not reach (NCBI BLAST+ 2.17.0 alone
+// writes 7,949 bytes; one of LOSAT's refusals of its run alone); outfmt 8 never prefetches and
+// writes its alone bytes (NCBI's, byte for byte). The call checked the first batch with the
+// subjects that the walk read in the second, and gave LOSAT's refusal of `ref|NP_000002.1|` that
+// ldv's sequence also holds.
+#[test]
+fn a_format_whose_batches_stop_checks_its_reports_over_its_own_runs_subjects() {
+    let test = "a_format_whose_batches_stop_checks_its_reports_over_its_own_runs_subjects";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let query = TempFasta::new(
+        "check_over_own_subjects.faa",
+        &[
+            ("ldo_c", &multidb_letters("ldo_qc.faa", "ldo_c ")),
+            ("ldo_g", &multidb_letters("ldo_short.faa", "ldo_g ")),
+        ],
+    );
+    let query = query.0.display().to_string();
+    let database = multidb_volumes(&["lda", "ldp", "ldv"]);
+    let argv = [
+        "losat",
+        "blastp",
+        "-query",
+        query.as_str(),
+        "-db",
+        database.as_str(),
+    ];
+    let alone = search_refusing(&argv, &[("5", false)])
+        .0
+        .expect_err("outfmt 5 alone stops");
+    assert!(
+        alone.contains("but which NCBI's prefetch may not look up"),
+        "outfmt 5 alone: {alone}"
+    );
+    assert_formats_as_alone(&argv, &[("8", false), ("5", true)]);
 }

@@ -134,8 +134,10 @@ impl BlastpApp {
     /// (`report_prep::report_values`). The first of them is the search's first format, which
     /// decides its reads of the subjects, so an archive that comes first keeps its own search;
     /// and the archive does not join where the organism report (outfmt 18) is asked, whose search
-    /// keeps the lists as the archive's does (the two stay one search, which keeps no copy).
-    /// `joins` false gives each format's `list_cut`.
+    /// keeps the lists as the archive's does (the two stay one search, which keeps no copy; at
+    /// rounds where the rule refuses, the library gives the archive after the report a search of
+    /// its own, `BlastpArgs::archive_leaves_report`). `joins` false gives each format's
+    /// `list_cut`.
     pub fn search_cuts(self, numbers: &[i32], joins: impl FnOnce() -> bool) -> Vec<ListCut> {
         use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TAX_FORMAT};
         let organism_report = numbers.contains(&TAX_FORMAT);
@@ -1089,12 +1091,31 @@ impl BlastpArgs {
     ///
     /// Records the side taken while the switch is on (`x_reach!`).
     pub fn archive_joins(&self) -> bool {
+        self.archive_join() == Some(true)
+    }
+
+    /// The decision of `archive_joins` while the switch is on (psiblast): `Some(true)` where the
+    /// archive may share a search whose first format is another, `Some(false)` where it keeps a
+    /// search of its own; `None` with the switch off and for the other apps, whose archive keeps
+    /// the search of its cut (`BlastpApp::list_cut`). Records the side taken (`x_reach!`).
+    pub fn archive_join(&self) -> Option<bool> {
         if self.app != BlastpApp::Psiblast || !crate::utils::xswitch::on("LOSAT_X_PSIARCH") {
-            return false;
+            return None;
         }
         let joins = self.archive_join_rule();
         crate::utils::xreach::x_reach!("LOSAT_X_PSIARCH", joins);
-        joins
+        Some(joins)
+    }
+
+    /// Whether the archive (outfmt 11) leaves the search of the organism report (outfmt 18)
+    /// before it, which keeps the lists as the archive's does (`BlastpApp::search_cuts` keeps the
+    /// two in one search), for a search of its own: at rounds (`archive_has_rounds`), where the
+    /// rule of `archive_joins` refuses it a search that another format's reads decide. That search
+    /// makes each next round's PSSM of the report's reads, which can differ from the archive's own
+    /// run, and the check at the round boundaries runs only under the rule
+    /// (`api::run::joined_archives`). With the switch off the archive shares the report's search.
+    pub fn archive_leaves_report(&self) -> bool {
+        self.archive_has_rounds() && self.archive_join() == Some(false)
     }
 
     /// Whether the search runs rounds after the first (`-num_iterations` other than 1, with

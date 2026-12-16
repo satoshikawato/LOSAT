@@ -180,6 +180,49 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
         &["-num_iterations", "2", "-out_pssm", "p.asn"],
     );
     assert_eq!(search_groups(&pssm_file, &[6, 11]), vec![vec![0], vec![1]]);
+    // The organism report (outfmt 18) keeps the lists as the archive does: at rounds the archive
+    // after it shares its search under the rule and keeps a search of its own where the rule
+    // refuses (`archive_leaves_report`; `=0` shares it); an archive first, and one round, share.
+    let organisms = [
+        (&rounds, &[18, 11][..], vec![vec![0, 1]], vec![vec![0, 1]]),
+        (
+            &pssm_file,
+            &[18, 11],
+            vec![vec![0], vec![1]],
+            vec![vec![0, 1]],
+        ),
+        (
+            &pssm_file,
+            &[18, 11, 11],
+            vec![vec![0], vec![1, 2]],
+            vec![vec![0, 1, 2]],
+        ),
+        (
+            &pssm_file,
+            &[7, 18, 11],
+            vec![vec![0], vec![1], vec![2]],
+            vec![vec![0], vec![1, 2]],
+        ),
+        (&pssm_file, &[11, 18], vec![vec![0, 1]], vec![vec![0, 1]]),
+        (
+            &pssm_file,
+            &[11, 18, 11],
+            vec![vec![0, 1, 2]],
+            vec![vec![0, 1, 2]],
+        ),
+    ];
+    for (command, numbers, on, off) in organisms {
+        assert_eq!(
+            search_groups(command, numbers),
+            joined(on, off),
+            "{numbers:?}"
+        );
+    }
+    let one_round = command(
+        Program::Psiblast,
+        &["-num_iterations", "1", "-out_pssm", "p.asn"],
+    );
+    assert_eq!(search_groups(&one_round, &[18, 11]), vec![vec![0, 1]]);
     let line_length = command(Program::Psiblast, &["-line_length", "80"]);
     for first in [0, 6] {
         assert_eq!(

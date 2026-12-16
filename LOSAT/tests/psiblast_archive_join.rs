@@ -25,7 +25,9 @@
 use std::path::Path;
 use std::process::Command;
 
-use losat::api::{read_inputs, run, run_collect, validate, Inputs, Outcome, Program};
+use losat::api::{
+    read_fasta, read_inputs, run, run_collect, validate, Inputs, Outcome, Program, Role, Search,
+};
 use losat::web_adapter::{psiblast_search_cuts, try_parse_cli, Commands};
 
 mod reach_support;
@@ -37,6 +39,9 @@ const SWITCH: &str = "LOSAT_X_PSIARCH";
 const CHILD: &str = "PSIARCH_JOIN_CHILD";
 /// The call that `child_reach` makes (`REACH_CALLS`).
 const REACH_CALL: &str = "PSIARCH_REACH_CALL";
+/// The entry point of a reach call of `ROUNDS` (`run` or `run_collect`): one per child, so that the
+/// sides of each are its own.
+const REACH_ENTRY: &str = "PSIARCH_REACH_ENTRY";
 /// The label of the environment that `child_rounds` runs in (`ROUNDS_ENVS`): it runs the cases
 /// of `ROUNDS` that list it.
 const ROUNDS_ENV: &str = "PSIARCH_ROUNDS_ENV";
@@ -98,6 +103,9 @@ struct Rounds {
     last_query: &'static str,
     /// The PHI-BLAST pattern file (`Inputs::phi_pattern`).
     pattern: Option<&'static str>,
+    /// The alignment file searched against the subject file in place of the query files
+    /// (`Inputs::msa`).
+    msa: Option<&'static str>,
     options: &'static [&'static str],
     formats: &'static [&'static str],
     end: End,
@@ -124,6 +132,7 @@ const SHARED: Rounds = Rounds {
     query: &[],
     last_query: "",
     pattern: None,
+    msa: None,
     options: &["-num_iterations", "2"],
     formats: &["6", "11"],
     end: End::Whole,
@@ -143,6 +152,19 @@ const WEAK: Rounds = Rounds {
     options: &["-num_iterations", "2", "-max_target_seqs", "1"],
     envs: &["pf0", "pf1000"],
     reach: (true, true),
+    ..SHARED
+};
+
+/// The organism report and the archive at two rounds, where the taxonomy database's message comes
+/// from the reads of the first format.
+const ORGANISMS_COUNT_LARGER: Rounds = Rounds {
+    name: "organisms_count_larger",
+    database: Some("tests/db_search/ids/prd_ax"),
+    query: &["tests/db_search/ids/prd_q.faa"],
+    formats: &["18", "11"],
+    envs: &["taxdb_count_larger"],
+    reach: (true, true),
+    own_shares: true,
     ..SHARED
 };
 
@@ -185,7 +207,7 @@ const UTF8_LATER: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 39] = [
+const ROUNDS: [Rounds; 42] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -463,16 +485,7 @@ const ROUNDS: [Rounds; 39] = [
         own_shares: true,
         ..WEAK
     },
-    Rounds {
-        name: "organisms_count_larger",
-        database: Some("tests/db_search/ids/prd_ax"),
-        query: &["tests/db_search/ids/prd_q.faa"],
-        formats: &["18", "11"],
-        envs: &["taxdb_count_larger"],
-        reach: (true, true),
-        own_shares: true,
-        ..SHARED
-    },
+    ORGANISMS_COUNT_LARGER,
     // Where the archive's own run reads as the report's search does, it goes on in that search.
     Rounds {
         name: "organisms_taxids",
@@ -493,6 +506,33 @@ const ROUNDS: [Rounds; 39] = [
         options: &["-num_iterations", "1", "-max_target_seqs", "1"],
         reach: (false, false),
         ..WEAK
+    },
+    // Where the rule refuses the archive a search that another format's reads decide (PHI-BLAST;
+    // `-subject` with `-in_msa`), the archive after the organism report keeps a search of its own
+    // at rounds: the report's reads of the taxonomy database take its message from the archive,
+    // and the archive's error at round 2 does not cut the report.
+    Rounds {
+        name: "organisms_phi",
+        pattern: Some("tests/fixtures/phi/cx12c.pat"),
+        reach: (false, true),
+        ..ORGANISMS_COUNT_LARGER
+    },
+    Rounds {
+        name: "organisms_phi_after_7",
+        formats: &["7", "18", "11"],
+        pattern: Some("tests/fixtures/phi/cx12c.pat"),
+        reach: (false, true),
+        ..ORGANISMS_COUNT_LARGER
+    },
+    Rounds {
+        name: "organisms_subject_msa",
+        subject: Some("tests/fasta/PajaWSV.faa"),
+        msa: Some("tests/fixtures/msa/ps6_b_db_0.aln"),
+        formats: &["18", "11"],
+        end: End::ArchiveFails,
+        reach: (false, true),
+        own_shares: true,
+        ..SHARED
     },
     // The once-per-run post of a header's UTF8String (`UTF8_LATER`) stays where the archive's
     // own run makes it: after outfmt 6 and 7 at one round, and at two rounds, where the first
@@ -649,6 +689,7 @@ impl Child {
                 || matches!(&*text, "PRE_FETCH_SEQS_LIMIT" | "BATCH_SIZE" | "BLASTDB")
                 || name == CHILD
                 || name == REACH_CALL
+                || name == REACH_ENTRY
                 || name == ROUNDS_ENV
             {
                 command.env_remove(name);
@@ -739,10 +780,8 @@ fn child_outcomes() {
 /// hold), the diagnostics, the error text (`<name>-error`, empty without one), of a call that
 /// succeeds the rest of the outcome (`<name>-rest`), and the archive of a call of outfmt 11 alone
 /// (`<name>-alone`).
-fn rounds_call(dir: &Path, case: &Rounds) {
-    let write = |name: &str, bytes: &[u8]| {
-        std::fs::write(dir.join(format!("{}-{name}", case.name)), bytes).expect(name)
-    };
+/// Calls `call` with the search and the inputs of `case`.
+fn with_inputs<R>(case: &Rounds, call: impl FnOnce(&Search, Inputs<'_>) -> R) -> R {
     let search = validate(Program::Psiblast, case.options).unwrap();
     let subject = case
         .subject
@@ -754,74 +793,102 @@ fn rounds_call(dir: &Path, case: &Rounds) {
         .flat_map(|path| std::fs::read(path).unwrap())
         .chain(case.last_query.bytes())
         .collect();
-    let (records, subjects) = read_inputs(&search, &query, &subject).unwrap();
+    let (records, subjects) = match case.msa {
+        Some(_) => (
+            Vec::new(),
+            read_fasta(Program::Psiblast, Role::Subject, &subject).unwrap(),
+        ),
+        None => read_inputs(&search, &query, &subject).unwrap(),
+    };
     let pattern = case.pattern.map(|path| std::fs::read(path).unwrap());
-    let inputs = match case.database {
-        Some(database) => Inputs::database(&records, database).named(case.query[0], "ignored"),
-        None => Inputs::new(&records, &subjects).named(case.query[0], case.subject.unwrap()),
+    let inputs = match (case.database, case.msa) {
+        (Some(database), _) => Inputs::database(&records, database).named(case.query[0], "ignored"),
+        (None, Some(msa)) => {
+            Inputs::msa(Path::new(msa), &subjects).named("ignored", case.subject.unwrap())
+        }
+        (None, None) => {
+            Inputs::new(&records, &subjects).named(case.query[0], case.subject.unwrap())
+        }
     };
     let inputs = match &pattern {
         Some(pattern) => inputs.phi_pattern(pattern),
         None => inputs,
     };
-    // `run` with `Vec` writers keeps the bytes of a call that fails.
-    let reports_of = |formats: &[&str]| {
-        let mut writers: Vec<Vec<u8>> = formats.iter().map(|_| Vec::new()).collect();
-        let mut diagnostics = Vec::new();
-        let result = {
-            let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = formats
-                .iter()
-                .copied()
-                .zip(writers.iter_mut())
-                .map(|(outfmt, writer)| (outfmt, writer as &mut (dyn std::io::Write + Send)))
-                .collect();
-            run(&search, inputs, &mut reports, &mut diagnostics)
-        };
-        (writers, diagnostics, result)
+    call(&search, inputs)
+}
+
+/// The reports of `formats` of a call of `run` (with `Vec` writers, which keep the bytes of a call
+/// that fails), its diagnostics and its result.
+fn reports_of(
+    search: &Search,
+    inputs: Inputs<'_>,
+    formats: &[&str],
+) -> (Vec<Vec<u8>>, Vec<u8>, Result<(), losat::api::Error>) {
+    let mut writers: Vec<Vec<u8>> = formats.iter().map(|_| Vec::new()).collect();
+    let mut diagnostics = Vec::new();
+    let result = {
+        let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = formats
+            .iter()
+            .copied()
+            .zip(writers.iter_mut())
+            .map(|(outfmt, writer)| (outfmt, writer as &mut (dyn std::io::Write + Send)))
+            .collect();
+        run(search, inputs, &mut reports, &mut diagnostics)
     };
-    let (writers, diagnostics, result) = reports_of(case.formats);
-    match (&result, case.end) {
-        (Err(error), End::ArchiveFails | End::SearchFails(_)) => {
-            write("error", error.to_string().as_bytes())
+    (writers, diagnostics, result)
+}
+
+/// The calls of `case` (`run`, `run_collect`, and each format alone), their bytes into `dir`.
+fn rounds_call(dir: &Path, case: &Rounds) {
+    let write = |name: &str, bytes: &[u8]| {
+        std::fs::write(dir.join(format!("{}-{name}", case.name)), bytes).expect(name)
+    };
+    with_inputs(case, |search, inputs| {
+        let reports_of = |formats: &[&str]| reports_of(search, inputs, formats);
+        let (writers, diagnostics, result) = reports_of(case.formats);
+        match (&result, case.end) {
+            (Err(error), End::ArchiveFails | End::SearchFails(_)) => {
+                write("error", error.to_string().as_bytes())
+            }
+            (Ok(()), End::Whole) => write("error", b""),
+            _ => panic!("{}: {result:?}", case.name),
         }
-        (Ok(()), End::Whole) => write("error", b""),
-        _ => panic!("{}: {result:?}", case.name),
-    }
-    for (index, bytes) in writers.iter().enumerate() {
-        write(&format!("report{index}"), bytes);
-    }
-    write("diagnostics", &diagnostics);
-    let collected = run_collect(&search, inputs, case.formats);
-    // The archive of a call of outfmt 11 alone.
-    let (archive, _, _) = reports_of(&["11"]);
-    write("alone", &archive[0]);
-    if case.own_shares {
-        // Each format of a call of it alone.
-        for (index, outfmt) in case.formats.iter().enumerate() {
-            let (alone, _, _) = reports_of(&[outfmt]);
-            write(&format!("alone{index}"), &alone[0]);
+        for (index, bytes) in writers.iter().enumerate() {
+            write(&format!("report{index}"), bytes);
         }
-    }
-    if case.end != End::Whole {
-        // `run_collect` gives a call that fails as its error, without the reports.
-        let Err(error) = collected else {
-            panic!("{}: run_collect fails where run does", case.name)
-        };
-        write("collect-error", error.to_string().as_bytes());
-    } else {
-        // `run_collect` gathers the same call with its own rerun, and the records of the search.
-        let outcome = collected.unwrap_or_else(|error| panic!("{}: {error}", case.name));
-        assert_eq!(outcome.reports.len(), case.formats.len());
-        for (index, report) in outcome.reports.iter().enumerate() {
-            write(&format!("collect-report{index}"), &report.bytes);
+        write("diagnostics", &diagnostics);
+        let collected = run_collect(search, inputs, case.formats);
+        // The archive of a call of outfmt 11 alone.
+        let (archive, _, _) = reports_of(&["11"]);
+        write("alone", &archive[0]);
+        if case.own_shares {
+            // Each format of a call of it alone.
+            for (index, outfmt) in case.formats.iter().enumerate() {
+                let (alone, _, _) = reports_of(&[outfmt]);
+                write(&format!("alone{index}"), &alone[0]);
+            }
         }
-        write("collect-diagnostics", &outcome.diagnostics);
-        let rest = format!(
-            "{:?}\n{:?}\n{:?}\n",
-            outcome.hsps, outcome.rounds, outcome.query_stats
-        );
-        write("rest", rest.as_bytes());
-    }
+        if case.end != End::Whole {
+            // `run_collect` gives a call that fails as its error, without the reports.
+            let Err(error) = collected else {
+                panic!("{}: run_collect fails where run does", case.name)
+            };
+            write("collect-error", error.to_string().as_bytes());
+        } else {
+            // `run_collect` gathers the same call with its own rerun, and the records of the search.
+            let outcome = collected.unwrap_or_else(|error| panic!("{}: {error}", case.name));
+            assert_eq!(outcome.reports.len(), case.formats.len());
+            for (index, report) in outcome.reports.iter().enumerate() {
+                write(&format!("collect-report{index}"), &report.bytes);
+            }
+            write("collect-diagnostics", &outcome.diagnostics);
+            let rest = format!(
+                "{:?}\n{:?}\n{:?}\n",
+                outcome.hsps, outcome.rounds, outcome.query_stats
+            );
+            write("rest", rest.as_bytes());
+        }
+    });
 }
 
 /// The calls of `ROUNDS` in one child process (`CHILD` holds the directory to write to); without
@@ -841,17 +908,23 @@ fn child_rounds() {
     std::fs::write(Path::new(&dir).join("done"), b"").expect("done");
 }
 
-/// The call of `REACH_CALL` (one of `REACH_CALLS`: outfmt 6 and the archive at its rounds), then
-/// the sides that the conditional switches took, into `LOSAT_X_REACH`'s directory
-/// (`losat::write_reach_report`, as the command line writes them at its end); without `CHILD` and
-/// `REACH_CALL` it does nothing.
+/// The call of `REACH_CALL` (one of `REACH_CALLS`: outfmt 6 and the archive at its rounds; or a
+/// case of `ROUNDS` through the entry point `REACH_ENTRY` alone), then the sides that the
+/// conditional switches took, into `LOSAT_X_REACH`'s directory (`losat::write_reach_report`, as
+/// the command line writes them at its end); without `CHILD` and `REACH_CALL` it does nothing.
 #[test]
 fn child_reach() {
     let (Some(dir), Some(call)) = (std::env::var_os(CHILD), std::env::var_os(REACH_CALL)) else {
         return;
     };
     if let Some(case) = ROUNDS.iter().find(|case| *case.name == *call) {
-        rounds_call(Path::new(&dir), case);
+        let entry = std::env::var(REACH_ENTRY).expect("the entry point");
+        // The call's end is checked by `the_archive_of_rounds_writes_the_bytes_of_its_own_run`.
+        with_inputs(case, |search, inputs| match entry.as_str() {
+            "run" => drop(reports_of(search, inputs, case.formats)),
+            "run_collect" => drop(run_collect(search, inputs, case.formats)),
+            _ => panic!("{REACH_ENTRY}={entry}"),
+        });
         losat::write_reach_report();
         std::fs::write(Path::new(&dir).join("done"), b"").expect("done");
         return;
@@ -962,9 +1035,9 @@ fn the_archive_joining_a_search_changes_no_output() {
 // make these calls, and `the_archive_of_rounds_writes_the_bytes_of_its_own_run`).
 #[test]
 fn the_join_runs_where_the_rule_holds() {
-    let mut calls: Vec<(String, (bool, bool), &str, Vec<(&str, &str)>)> = Vec::new();
+    let mut calls: Vec<(String, (bool, bool), &str, Vec<(&str, &str)>, &str)> = Vec::new();
     for (call, _, sides) in REACH_CALLS {
-        calls.push((call.to_string(), sides, "", Vec::new()));
+        calls.push((call.to_string(), sides, "", Vec::new(), ""));
     }
     for case in &ROUNDS {
         let label = case.envs[0];
@@ -973,18 +1046,28 @@ fn the_join_runs_where_the_rule_holds() {
             .find(|(name, _)| *name == label)
             .unwrap()
             .1;
-        calls.push((case.name.to_string(), case.reach, label, vars.to_vec()));
+        // Each entry point records its own sides: `run`'s and `run_collect`'s reruns.
+        for entry in ["run", "run_collect"] {
+            calls.push((
+                case.name.to_string(),
+                case.reach,
+                label,
+                vars.to_vec(),
+                entry,
+            ));
+        }
     }
-    for (call, sides, label, vars) in &calls {
+    for (call, sides, label, vars, entry) in &calls {
         for switch in [None, Some("0")] {
-            let reach = Reach::new(&format!("psiarch-{call}"));
+            let reach = Reach::new(&format!("psiarch-{call}{entry}"));
             let mut env = vars.clone();
             env.extend([
                 reach.var(),
                 (REACH_CALL, call.as_str()),
                 (ROUNDS_ENV, label),
+                (REACH_ENTRY, entry),
             ]);
-            Child::run(&format!("reach_{call}"), "child_reach", switch, &env);
+            Child::run(&format!("reach_{call}{entry}"), "child_reach", switch, &env);
             assert_eq!(
                 reach.sides(SWITCH),
                 if switch.is_some() {
@@ -992,7 +1075,7 @@ fn the_join_runs_where_the_rule_holds() {
                 } else {
                     *sides
                 },
-                "{call}, LOSAT_X_PSIARCH={switch:?}"
+                "{call} ({entry}), LOSAT_X_PSIARCH={switch:?}"
             );
         }
     }

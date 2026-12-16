@@ -3425,7 +3425,8 @@ Rebuilding less:
   `api::run` (`run_collect`), which asks several formats of a search at once; speed; in the strict set from the pull
   request that added it, 2026-12-07; `=0` runs the previous path: the archive has a search of its own, so the call
   runs two psiblast searches with all their rounds; conditional: it acts where a format that cuts after the PSSM comes
-  before the archive and outfmt 18 is not asked, in a search, at any number of rounds since #2097 (the Owner's answer of
+  before the archive and outfmt 18 is not asked, and at rounds where outfmt 18 comes before the archive, in a search,
+  at any number of rounds since #2097 (the Owner's answer of
   2026-12-15, Q-PSIARCH-ROUNDS=A; it was one round, `-num_iterations 1`, before), that writes no PSSM
   file (`-out_pssm` and `-out_ascii_pssm` write one at one round only with `-save_pssm_after_last_round`, `-in_pssm`
   or `-in_msa`) and has no `-phi_pattern`, not of `-subject` with `-in_pssm` or `-in_msa`, and also after formats 0 to
@@ -3444,7 +3445,12 @@ Rebuilding less:
   what it writes: where it is the call's first format; with a PSSM file; with `-phi_pattern` (the PHI-BLAST round is written of the lists
   that the first format reads); with `-subject` and `-in_pssm` or `-in_msa` (that archive is an error, which in the
   joined search would stop the other formats); and where the organism report (outfmt 18) is asked (that search keeps
-  the lists whole already). The first format also decides the formatting handler's warnings, which differ by format
+  the lists whole already). At more than one round (#2097) an archive after outfmt 18 in its search is treated as a
+  joined archive: the next rounds' PSSMs are made of the report's reads, so it takes the same check at each round
+  boundary under the rule, and where the rule refuses (a PSSM file, `-phi_pattern`, `-subject` with `-in_pssm` or
+  `-in_msa`) it has a search of its own (`BlastpArgs::archive_leaves_report`, `api::run::search_groups`): the report
+  is written whole before the archive's error of a `-subject` search, and a call that writes a PSSM file is then one
+  of two searches, refused as the others are. `=0` keeps it in the report's search, written of the report's reads. The first format also decides the formatting handler's warnings, which differ by format
   with `-num_descriptions`, `-line_length`, `-sorthits` and `-sorthsps`, but the archive saves those of `-outfmt 11`
   alone whichever format comes first (`blastinput::report_counts::HandlerLines`, #2014), so they are not a term of the
   rule; nor is the hit list size of formats 0 to 4, which the formats of one search share (`api::run::search_groups`
@@ -3465,7 +3471,9 @@ Rebuilding less:
   order. With `-subject` the archive shares round 1 and fails alone at round 2 with the archive's own error
   (`Empty reference for CSearchDatabase.`): the other formats go on, and the call ends with that error where `=0` runs
   the archive's own search, after the searches of the formats before it (a search of psiblast's XML, XML2 or JSON
-  between them still runs; `api::run::archive_end_group`); the archive's run alone after a boundary goes there too. A PSSM file written, `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search
+  between them still runs; `api::run::archive_end_group`); the archive's run alone after a boundary goes there too.
+  Where several joined archives of a search fail, the call's error is the first to fail, as with `=0`, whose
+  archives' own search stops there (`FormatRefusal::take_refusal`, `api::run::joined_ends`). A PSSM file written, `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search
   as before. The CLI writes one format per run and does not change. The holders' recount of the walk is not run again on the copy: the archive reads only
   the identities and positives of the first recount, which a second one never overwrites. The same bytes in every
   report: `tests/psiblast_archive_join.rs` (a member of the blastp suite) runs `run_collect` with the formats [6, 11],

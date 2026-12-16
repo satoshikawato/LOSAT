@@ -1955,9 +1955,11 @@ impl BlastnDatabase {
     /// first read of such a header goes to the posts of `reads` (the batch's reader messages and
     /// request posts, before its prefetch), also where the read fails after it
     /// (`shared::Utf8Read::of_read`), then NCBI's posts of the titles that its Seq-aligns read
-    /// and, where its prefetch loads the subjects (`prefetch`: `shared::TitleReads::Prefetched`),
-    /// those of the loads (`shared::batch_title_posts`, or those before a failed read,
-    /// `blastinput::app::ErrorAfterBatchReports::title_posts`). The error is `read_titles`'.
+    /// (`shared::batch_title_parts`, or those before a failed read,
+    /// `blastinput::app::ErrorAfterBatchReports::title_posts`); returned: where its prefetch loads
+    /// the subjects (`prefetch`: `shared::TitleReads::Prefetched`), the posts of those loads, which
+    /// follow those posts where the prefetch does not stop (`shared::TitlePosts`). The error is
+    /// `read_titles`'.
     pub(super) fn batch_titles(
         &self,
         fetched: Option<crate::seqdb::SeqLocation>,
@@ -1965,7 +1967,7 @@ impl BlastnDatabase {
         (titles, posts): (&mut DatabaseTitles, &mut crate::report::diag_log::Posts),
         prefetch: bool,
         hits_only: bool,
-    ) -> Result<()> {
+    ) -> Result<crate::report::diag_log::Posts> {
         let aligned = drop_unaligned(self, hit_lists);
         let earlier = shared::EarlierUtf8::of_batch(0, fetched, aligned);
         let read = read_titles(self, hit_lists, earlier, titles, hits_only);
@@ -1995,14 +1997,15 @@ impl BlastnDatabase {
             return Err(error);
         }
         // Asked before the batch's prefetch: the run's record as it is.
-        posts.append(&shared::batch_title_posts(
+        let parts = shared::batch_title_parts(
             &self.db,
             aligned,
             warning.is_some(),
             prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
             self.program,
-        )?);
-        Ok(())
+        )?;
+        posts.append(&parts.seq_aligns);
+        Ok(parts.loads)
     }
 }
 

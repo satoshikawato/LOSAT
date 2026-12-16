@@ -187,6 +187,8 @@ mod outfmt5_tblastx;
 mod pairwise_par;
 #[path = "../parse_deflines_subject.rs"]
 mod parse_deflines_subject;
+#[path = "../prefetch_stop_title_posts.rs"]
+mod prefetch_stop_title_posts;
 #[path = "../protein_db_32bit_lengths.rs"]
 mod protein_db_32bit_lengths;
 #[path = "../protein_db_hard_long.rs"]

@@ -3652,6 +3652,40 @@ impl ListedTitles<'_> {
         self.replaced_title_bytes[rank]
     }
 
+    /// The failure `error` of a batch's prefetch (`batch_prefetch`), which NCBI runs after the
+    /// Seq-aligns of the batch's final hit lists `lists`: where it is its stop
+    /// (`ErrorAfterBatchReports`), with the reads of those Seq-aligns, whose title posts NCBI
+    /// writes before the stop error (`ErrorAfterBatchReports::of_seq_aligns`). `traceback`: the
+    /// ranks of the traceback hit lists of an app that prunes its lists after the traceback
+    /// (psiblast, deltablast, rpsblast), of which LOSAT does not model the Seq-aligns that NCBI
+    /// makes before the stop: LOSAT's refusal of the first with a title that posts, as where its
+    /// reports read it (`shared::TitleReads::Reports`).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn prefetch_failure(
+        &self,
+        database: &BlastpDatabase,
+        error: anyhow::Error,
+        lists: &[Option<BlastpHitList>],
+        traceback: Option<&[usize]>,
+    ) -> anyhow::Error {
+        let Some(traceback) = traceback else {
+            return ErrorAfterBatchReports::of_seq_aligns(
+                error,
+                self.listed.seq_align_reads(lists),
+            );
+        };
+        if error.is::<ErrorAfterBatchReports>() {
+            if let Some(refusal) = traceback.iter().find_map(|&rank| {
+                self.check_rank_title(database, rank, shared::TitleReads::Reports)
+                    .err()
+            }) {
+                return refusal;
+            }
+        }
+        error
+    }
+
     /// NCBI's posts of the titles that each batch of `batches` (the queries of each, with the
     /// batch's number in the run's record of its loads, `shared::BatchPrefetch::report_read`)
     /// reads where it makes the Seq-aligns of its final hit lists `hit_lists` (`read_titles`' order;

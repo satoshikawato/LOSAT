@@ -10624,6 +10624,9 @@ fn run_in_pool(
         // The taxonomy database's messages of each query's own fetches, where the batch's
         // prefetch is off (below), by query of the batch.
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
+        // The posts of the batch's prefetch loads (`BlastnDatabase::batch_titles`), which follow
+        // its Seq-aligns' posts where the prefetch does not stop (below).
+        let mut title_loads = crate::report::diag_log::Posts::default();
         if let SubjectSource::Database(database) = source {
             let hitlist_size = args.report_counts.hitlist_size;
             for (q_idx, hit_list) in batch_hit_lists.iter_mut().enumerate() {
@@ -10643,27 +10646,30 @@ fn run_in_pool(
                 }
             }
             let read = (&mut titles, &mut batch_warnings_slice!()[0]);
-            if let Err(error) = database.batch_titles(
+            match database.batch_titles(
                 batch.fetched_utf8,
                 &mut batch_hit_lists,
                 read,
                 title_prefetch,
                 args.hits_only,
             ) {
-                let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
-                {
-                    Ok(failure) => failure.error,
-                    // LOSAT's refusal: the warnings of the batches read so far, as for the
-                    // other errors of a batch (below).
-                    // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were
-                    // written with their reports, which the refusal follows (`x_rpt_stream`);
-                    // the off path writes no report here.
-                    Err(error) => {
-                        write_refusal_warnings!();
-                        return Err(error);
-                    }
-                };
-                fail_batch!(error);
+                Ok(loads) => title_loads = loads,
+                Err(error) => {
+                    let error =
+                        match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
+                            Ok(failure) => failure.error,
+                            // LOSAT's refusal: the warnings of the batches read so far, as for the
+                            // other errors of a batch (below).
+                            // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were
+                            // written with their reports, which the refusal follows (`x_rpt_stream`);
+                            // the off path writes no report here.
+                            Err(error) => {
+                                write_refusal_warnings!();
+                                return Err(error);
+                            }
+                        };
+                    fail_batch!(error);
+                }
             }
         }
         // An HSP left of its query (`left_of_query_refusal`): of a subject set NCBI's search of the
@@ -10999,9 +11005,16 @@ fn run_in_pool(
             } else {
                 None
             };
+            // The posts of the batch's loads follow those of its Seq-aligns, except where its
+            // prefetch stops, before every load that posts
+            // (`common::database::TitlePosts`).
             let prefetch_error = match prefetch {
-                None => None,
+                None => {
+                    batch_warnings_slice!()[0].append(&title_loads);
+                    None
+                }
                 Some(Ok(posts)) => {
+                    batch_warnings_slice!()[0].append(&title_loads);
                     // The prefetch follows the first format: its posts are the first format's
                     // own (`Posts::first_format`).
                     batch_warnings_slice!()[0].first_format(&posts);
@@ -11015,7 +11028,10 @@ fn run_in_pool(
                         .expect("the error was checked to be an ErrorAfterBatchReports");
                     fail_batch!(failure.error);
                 }
-                Some(Err(error)) => Some(error),
+                Some(Err(error)) => {
+                    batch_warnings_slice!()[0].append(&title_loads);
+                    Some(error)
+                }
             };
             if let Some(error) = prefetch_error {
                 write_refusal_warnings!();

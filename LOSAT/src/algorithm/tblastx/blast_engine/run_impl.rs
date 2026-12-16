@@ -2594,8 +2594,9 @@ fn write_tblastx_outputs(
     };
     // The pairwise formats (outfmt 0 to 4): their refusals before any format of the call is
     // written (`anchored::refuse_pairwise_reports`: the description lines', and the query-anchored
-    // formats' of line RG T3c), each such format's (`FormatRefusal`); then the sequences of the
-    // query-anchored sections, made once.
+    // formats' of line RG T3c), each such format's (`FormatRefusal`,
+    // `query_bioseq::refuse_pairwise_formats`, as BLASTN's and TBLASTN's); then the sequences of
+    // the query-anchored sections, made once.
     let anchored_view = |format: &report::TblastxOutputFormat| match format {
         report::TblastxOutputFormat::Pairwise(view)
             if *view != crate::report::pairwise::PairwiseView::Pairwise =>
@@ -2604,20 +2605,23 @@ fn write_tblastx_outputs(
         }
         _ => None,
     };
-    for (format, output_format) in outputs.formats.iter_mut().zip(&output_formats) {
-        if let report::TblastxOutputFormat::Pairwise(view) = output_format {
-            format
-                .refusal
-                .check(super::super::anchored::refuse_pairwise_reports(
-                    run,
-                    &hits,
-                    seqalign_identities.as_deref(),
-                    view.report_sort(args.formatting.report_sort()),
-                    args.report_counts.num_descriptions,
-                    &records_parsed,
-                ))?;
-        }
-    }
+    crate::report::query_bioseq::refuse_pairwise_formats(
+        &mut outputs.formats,
+        output_formats.iter().map(|format| match format {
+            report::TblastxOutputFormat::Pairwise(view) => Some(*view),
+            _ => None,
+        }),
+        |view| {
+            super::super::anchored::refuse_pairwise_reports(
+                run,
+                &hits,
+                seqalign_identities.as_deref(),
+                view.report_sort(args.formatting.report_sort()),
+                args.report_counts.num_descriptions,
+                &records_parsed,
+            )
+        },
+    )?;
     let anchored = output_formats
         .iter()
         .any(|format| anchored_view(format).is_some())

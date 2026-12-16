@@ -371,7 +371,7 @@ impl Rows<'_> {
     /// (`algorithm::blastn::anchored`) read in the sequence's place (line RG item X7-3), with
     /// whether it is the query `q_idx`'s own (`report::query_bioseq::FoundFrom::of_with_own`):
     /// its query-anchored section has that one Bioseq on both rows, and NCBI BLAST+ may abort on
-    /// it (`blast_engine::report_write::refuse_anchored_reports`).
+    /// it (`blast_engine::report_write::refuse_pairwise_reports`).
     pub(crate) fn found_at(
         &self,
         q_idx: usize,

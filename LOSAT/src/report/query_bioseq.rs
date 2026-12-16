@@ -1521,6 +1521,30 @@ pub(crate) fn apply_alone(
     Ok(())
 }
 
+/// The refusals that the writers of a call's pairwise formats (outfmt 0 to 4) make before any
+/// format of the call is written (the description lines' and the query-anchored sections' of
+/// BLASTN, TBLASTN and TBLASTX), each format's (line RG item X7-2h, review RV2H-1 A-F5): `refuse`
+/// of each format of `formats` whose pairwise view `views` gives (by position, `None` for another
+/// format) and that has not failed alone, in the order of the list, makes that format's refusals
+/// in the order of its command line alone and is given to its `FormatRefusal::check`. A format
+/// refuses only where its command line alone refuses, the call's error (`FailsCall`) is the first
+/// refused format's alone error (lead answer Q1), and a format that fails alone (`FailsAlone`,
+/// LOSAT Web's) leaves the others to write. BLASTX makes these refusals in each format's report
+/// of a batch (`blastx::report::render_queries_with`), whose error its `FormatRefusal` takes.
+pub(crate) fn refuse_pairwise_formats(
+    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+    views: impl IntoIterator<Item = Option<crate::report::pairwise::PairwiseView>>,
+    mut refuse: impl FnMut(crate::report::pairwise::PairwiseView) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    for (format, view) in formats.iter_mut().zip(views) {
+        let Some(view) = view.filter(|_| !format.refusal.refused()) else {
+            continue;
+        };
+        format.refusal.check(refuse(view))?;
+    }
+    Ok(())
+}
+
 /// Which formats of the call a walk of [`per_format`] stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FormatWalk {

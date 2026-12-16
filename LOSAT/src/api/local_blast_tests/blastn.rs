@@ -1137,7 +1137,7 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 }
 
 // The refusals of outfmt 0 to 4 that BLASTN's writers make before any format of a `-db` call is
-// written (`report_write::refuse_anchored_reports`) are each format's (line RG item X7-2h, review
+// written (`report_write::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review
 // RV2H-1 A-F5): a database sequence gi|91008|lcl|kcd8 whose display id two queries lcl|kcd8 of
 // its batch hold, where NCBI's description line writes the title of the query its scope finds
 // (`common::database::refuse_display_ids_in_run_scopes`; the `-db` form of row

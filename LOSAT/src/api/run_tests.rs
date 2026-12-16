@@ -241,6 +241,66 @@ fn psiblast_formats_of_other_cuts_are_each_the_command_lines() {
     }
 }
 
+// The archive of a psiblast search of rounds that joins the search of the format before it
+// (Q-PSIARCH-ROUNDS=A) writes NCBI BLAST+ 2.17.0's bytes, on the cases of the rows
+// `db.html.ps.plain.f11` (NCBI ignores its `-html`: the bytes of the plain run),
+// `db.ps15b.ploop.it3.11` (two queries: two rounds of the first, one of the second) and
+// `db.sw.r2.fmt11`, after outfmt 6 and after format 0; the other report is its format's alone.
+// The groups follow the switch's state, so the test holds with `LOSAT_X_PSIARCH=0` too.
+#[test]
+fn psiblast_archive_joined_over_rounds_is_ncbis() {
+    let joined = if crate::utils::xswitch::on("LOSAT_X_PSIARCH") {
+        vec![vec![0, 1]]
+    } else {
+        vec![vec![0], vec![1]]
+    };
+    let tk = "tests/fasta/psiblast/tk.faa";
+    for (row, query_name, options) in [
+        ("db.html.ps.plain.f11", tk, &["-num_iterations", "2"][..]),
+        (
+            "db.ps15b.ploop.it3.11",
+            "tests/fasta/psiblast/ps15b_ploop_rnd.faa",
+            &[
+                "-num_iterations",
+                "3",
+                "-inclusion_ethresh",
+                "0.005",
+                "-evalue",
+                "1",
+            ],
+        ),
+        (
+            "db.sw.r2.fmt11",
+            tk,
+            &["-num_iterations", "2", "-use_sw_tback"],
+        ),
+    ] {
+        let search = validate(Program::Psiblast, options).unwrap();
+        let (records, _) =
+            crate::api::read_inputs(&search, &std::fs::read(query_name).unwrap(), b"").unwrap();
+        let inputs =
+            Inputs::database(&records, "tests/db_search/paja").named(query_name, "ignored");
+        let ncbi = std::fs::read(format!("tests/fixtures/db_search/{row}.out")).unwrap();
+        let ncbi = crate::wording::losat_output_bytes(&ncbi);
+        let command = search.command_alone(inputs).unwrap();
+        for (first, number) in [("6", 6), ("0", 0)] {
+            let case = format!("{row}, [{first}, 11]");
+            assert_eq!(search_groups(&command, &[number, 11]), joined, "{case}");
+            let outcome = run_collect(&search, inputs, &[first, "11"]).unwrap();
+            let alone = run_collect(&search, inputs, &[first])
+                .unwrap()
+                .reports
+                .remove(0)
+                .bytes;
+            assert!(outcome.reports[0].bytes == alone, "{case}: -outfmt {first}");
+            assert!(
+                outcome.reports[1].bytes == ncbi.as_ref(),
+                "{case}: the archive"
+            );
+        }
+    }
+}
+
 // Review 3 of line DBID's a11 + s7dl merge, S1: blastn, tblastn and tblastx check each format of a
 // call by its own command line's prefetch (`common::database::FormatBatches`), as blastp's
 // formats are checked. The archive (outfmt 11), which NCBI writes in place of the prefetch, came
@@ -506,6 +566,96 @@ fn psiblast_archive_that_fails_leaves_the_other_formats_whole() {
     assert!(
         archive == archive_alone,
         "the archive holds the bytes of its own run's round 1"
+    );
+}
+
+// The archive of a `-subject` search at two rounds shares the search of the other formats
+// (Q-PSIARCH-ROUNDS=A). With two subjects (the row `db.ps15b.subj.tk.it2.11`, NCBI's exit status
+// 3) it fails alone at round 2: the call's error is the archive's (NCBI's, in LOSAT's words), the
+// other formats are whole, and the archive holds the bytes of its own run, NCBI's archive of
+// round 1. Where round 1 finds nothing there is no round 2: the call ends without an error, and
+// each report is its format's alone.
+#[test]
+fn psiblast_archive_joined_against_subjects_at_two_rounds() {
+    let search = validate(Program::Psiblast, &["-num_iterations", "2"]).unwrap();
+    let (query_name, subject_name) = (
+        "tests/fasta/psiblast/tk.faa",
+        "tests/fasta/psiblast/ps5_subj_two.faa",
+    );
+    let (queries, subjects) = crate::api::read_inputs(
+        &search,
+        &std::fs::read(query_name).unwrap(),
+        &std::fs::read(subject_name).unwrap(),
+    )
+    .unwrap();
+    let inputs = Inputs::new(&queries, &subjects).named(query_name, subject_name);
+    let (mut archive_alone, mut diagnostics) = (Vec::new(), Vec::new());
+    let error = run(
+        &search,
+        inputs,
+        &mut [("11", &mut archive_alone)],
+        &mut diagnostics,
+    )
+    .unwrap_err()
+    .to_string();
+    let row = "tests/fixtures/db_search/db.ps15b.subj.tk.it2.11";
+    let ncbi_error = std::fs::read_to_string(format!("{row}.err")).unwrap();
+    assert_eq!(
+        error,
+        crate::wording::losat_text(&ncbi_error),
+        "NCBI's error, in LOSAT's words"
+    );
+    let ncbi = std::fs::read(format!("{row}.out")).unwrap();
+    assert!(
+        archive_alone == crate::wording::losat_output_bytes(&ncbi).as_ref(),
+        "the archive alone: NCBI's archive of round 1"
+    );
+    for formats in [&["6", "11"][..], &["0", "6", "7", "11"]] {
+        let mut writers: Vec<Vec<u8>> = formats.iter().map(|_| Vec::new()).collect();
+        let joined_error = {
+            let mut reports: Vec<(&str, &mut (dyn Write + Send))> = formats
+                .iter()
+                .copied()
+                .zip(writers.iter_mut())
+                .map(|(outfmt, writer)| (outfmt, writer as &mut (dyn Write + Send)))
+                .collect();
+            run(&search, inputs, &mut reports, &mut Vec::new()).unwrap_err()
+        };
+        assert_eq!(joined_error.to_string(), error, "{formats:?}");
+        for (bytes, &outfmt) in writers.iter().zip(formats) {
+            let own = match outfmt {
+                "11" => archive_alone.clone(),
+                _ => {
+                    run_collect(&search, inputs, &[outfmt])
+                        .unwrap()
+                        .reports
+                        .remove(0)
+                        .bytes
+                }
+            };
+            assert!(*bytes == own, "{formats:?}: -outfmt {outfmt}");
+        }
+    }
+    let search = validate(
+        Program::Psiblast,
+        &["-num_iterations", "2", "-evalue", "1e-50"],
+    )
+    .unwrap();
+    let (query_name, subject_name) = ("tests/fasta/psiblast/rnd.faa", "tests/fasta/PajaWSV.faa");
+    let (queries, subjects) = crate::api::read_inputs(
+        &search,
+        &std::fs::read(query_name).unwrap(),
+        &std::fs::read(subject_name).unwrap(),
+    )
+    .unwrap();
+    let inputs = Inputs::new(&queries, &subjects).named(query_name, subject_name);
+    let outcome = run_collect(&search, inputs, &["6"]).unwrap();
+    assert!(outcome.hsps.is_empty(), "round 1 finds nothing");
+    each_report_is_its_formats_alone(
+        &search,
+        inputs,
+        &[&["6", "11"], &["7", "11"]],
+        "round 1 finds nothing",
     );
 }
 

@@ -14,7 +14,7 @@
 //! The properties under test: the grouping follows the rule (so the joined search runs where it
 //! holds, `LOSAT_X_REACH` records its side), and every part of the call's outcome (the reports,
 //! the hit records, the rounds, the statistics, the diagnostics) is the same under both settings,
-//! at one round and at three, with `-line_length` after formats 0 and 6,
+//! at one, two and three rounds, with `-line_length` after formats 0 and 6,
 //! `-sorthits` after format 2 and `-sorthsps` after format 4, where the cut drops subjects
 //! (`-max_target_seqs 2`: the archive holds more alignments than the table), and with a query
 //! whose reader posts the first format writes. The switch is read at each call,
@@ -46,20 +46,26 @@ const DATABASE: &str = "tests/db_search/paja";
 const CASE_OPTIONS: [(&[&str], &[&[&str]]); 4] = [
     (
         &[],
-        &[&["6", "11"], &["0", "6", "7", "11"], &["7", "11", "0"]],
+        &[
+            &["6", "11"],
+            &["0", "11"],
+            &["0", "6", "7", "11"],
+            &["7", "11", "0"],
+        ],
     ),
     (&["-line_length", "80"], &[&["0", "11"], &["6", "11"]]),
     (&["-sorthits", "1"], &[&["2", "11"]]),
     (&["-sorthsps", "1"], &[&["4", "6", "11"]]),
 ];
-const ITERATIONS: [&str; 2] = ["1", "3"];
+const ITERATIONS: [&str; 3] = ["1", "2", "3"];
 /// The options whose grouping each child writes, with `CUT_LISTS` (`cuts<o>-<n>`).
 const CUT_OPTIONS: [&[&str]; 3] = [&[], &["-num_iterations", "3"], &["-line_length", "80"]];
 const CUT_LISTS: [&[i32]; 4] = [&[6, 11], &[11, 6], &[6, 11, 18], &[0, 11]];
-/// The calls of `child_reach`: a call where the rule holds and one where it does not.
-/// With the sides (`LOSAT_X_REACH`) of the switch's decision that each takes: the joined search,
-/// and whether the archive's own search runs besides it. A database without parsed Seq-ids, whose
-/// PSSM reads each subject from its own blob (`archive_reads`, (a)).
+/// The calls of `child_reach`: outfmt 6 and the archive at one round and at three, where the rule
+/// holds at both. With the sides (`LOSAT_X_REACH`) of the switch's decision that each takes: the
+/// joined search, and whether the archive's own search runs besides it. A database without parsed
+/// Seq-ids, whose PSSM reads each subject from its own blob (`archive_reads`, (a)): one search at
+/// three rounds too.
 const REACH_CALLS: [(&str, &str, (bool, bool)); 2] = [
     ("joined", "1", (true, false)),
     ("rounds", "3", (true, false)),
@@ -160,14 +166,15 @@ const UTF8_LATER: Rounds = Rounds {
 };
 
 /// The cases of the rounds after the first: the archive's own run differs from the shared search
-/// at round 1's boundary (`f1_*`, `WEAK`); a `-subject` search, whose archive fails in round 2 (no
-/// read to check); a search that fails after the archive ended (`*_then_search_fails`); posts after
-/// the last round that are not the archive's (`*epilog_posts`); the forms of databases that stay one search (parsed ids without and with
+/// at round 1's boundary (`f1_*`, `WEAK`); `-subject` searches, whose archive fails in round 2 (no
+/// read to check) or is whole where round 1 finds nothing; a search that fails after the archive
+/// ended (`*_then_search_fails`); posts after the last round that are not the archive's
+/// (`*epilog_posts`); the forms of databases that stay one search (parsed ids without and with
 /// taxids, the taxonomy database present or absent, a seqid list); the inputs that run the archive
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 26] = [
+const ROUNDS: [Rounds; 29] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -248,6 +255,45 @@ const ROUNDS: [Rounds; 26] = [
         end: End::SearchFails("Could not calculate ungapped Karlin-Altschul parameters"),
         reach: (true, false),
         ..WEAK
+    },
+    // A first query that finds nothing (its archive is whole after round 1), then `WEAK`'s: the
+    // archive's own run starts again after the first query's whole archive and the second
+    // query's first round.
+    Rounds {
+        name: "f1_after_no_hits",
+        query: &[
+            "tests/fasta/psiblast/rnd.faa",
+            "tests/db_search/ids/pweak_r_q3.faa",
+        ],
+        options: &[
+            "-num_iterations",
+            "2",
+            "-max_target_seqs",
+            "1",
+            "-evalue",
+            "1e-5",
+        ],
+        ..WEAK
+    },
+    // Two subjects at two rounds (the case of the row `db.ps15b.subj.tk.it2.11`): the archive fails
+    // alone at round 2, after the other formats are whole.
+    Rounds {
+        name: "subject2",
+        subject: Some("tests/fasta/psiblast/ps5_subj_two.faa"),
+        query: &["tests/fasta/psiblast/tk.faa"],
+        formats: &["0", "6", "7", "11"],
+        end: End::ArchiveFails,
+        ..SHARED
+    },
+    // A `-subject` search whose first round finds nothing: no round 2, so the archive is whole.
+    // Outfmt 7, whose comment lines are written without hits (outfmt 6 writes nothing here).
+    Rounds {
+        name: "subject_no_hits",
+        subject: Some("tests/fasta/PajaWSV.faa"),
+        query: &["tests/fasta/psiblast/rnd.faa"],
+        options: &["-num_iterations", "2", "-evalue", "1e-50"],
+        formats: &["7", "11"],
+        ..SHARED
     },
     // `-parse_seqids` without taxids.
     Rounds {
@@ -777,7 +823,7 @@ fn the_archive_joining_a_search_changes_no_output() {
         // The cut drops subjects: the archive (its lists before the cut) holds more alignments
         // than the table of outfmt 6 (its rows after the cut), so a joined archive written from
         // the cut lists would differ from its own search's.
-        if case.iterations == "1" && case.formats == ["6", "11"] {
+        if case.formats == ["6", "11"] {
             let table = joined.file(&format!("case{index}-report0"));
             let archive = String::from_utf8_lossy(&joined.file(&format!("case{index}-report1")))
                 .matches("denseg")
@@ -799,9 +845,9 @@ fn the_archive_joining_a_search_changes_no_output() {
 // round's boundary says "may differ" (`ArchiveReads::boundary`); `=0` records nothing.
 // The databases of which the check says "same" (without parsed Seq-ids, `-parse_seqids` with and
 // without taxids, the taxonomy database present and absent, a list of seqids) are searched once,
-// and so are the `-subject` searches whose archive fails alone; `WEAK` and the cases of another
-// holder and of a load that posts take the archive's own search besides; PHI-BLAST takes its own
-// search only.
+// and so are the `-subject` searches, whose archive fails alone or is whole after one round;
+// `WEAK` and the cases of another holder and of a load that posts take the archive's own search
+// besides; PHI-BLAST takes its own search only.
 // Their reports are those of `=0` (`the_archive_joining_a_search_changes_no_output`, whose cases
 // make these calls, and `the_archive_of_rounds_writes_the_bytes_of_its_own_run`).
 #[test]

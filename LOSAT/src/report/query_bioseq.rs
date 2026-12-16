@@ -1601,9 +1601,10 @@ impl SharedRefusal {
     }
 }
 
-/// Gives `refusal`, made after the reports of a batch's last call, to the XML2 and JSON formats
-/// of `formats` that have not failed alone, in list order (`FormatRefusal::check`): it fails the
-/// call, or those formats alone, and the others go on.
+/// Gives `refusal` of the XML2 and JSON reports, made outside a call's walk of its formats
+/// ([`per_format`]: before the search, at the end of a batch of rounds or at the rounds' epilog),
+/// to the XML2 and JSON formats of `formats` that have not failed alone, in list order
+/// (`FormatRefusal::check`): it fails the call, or those formats alone, and the others go on.
 #[cold]
 pub(crate) fn refuse_xml2_formats(
     formats: &mut [crate::api::local_blast::FormatOutput<'_>],

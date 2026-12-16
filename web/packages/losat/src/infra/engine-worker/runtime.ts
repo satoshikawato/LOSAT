@@ -20,7 +20,7 @@
 // run (line WQA's sweep, D3, 2026-11-19). A run's files (`files`: the database of -db, the lists of its
 // filters) are the files of the instance's working directory for that run (run-directory.ts), which the
 // engine opens by name and reads in place; a run of -db takes no subject (line WQA D12a, 2026-11-20).
-import { recordMismatch, type RecordKey } from '../../domain/dataset.js';
+import { recordMismatch, withFoundSubjects, type FoundSubject, type RecordKey } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
@@ -395,7 +395,7 @@ export class EngineRuntime {
         readQuery === undefined && readSubject === undefined
           ? undefined
           : { ...(readQuery === undefined ? {} : { query: readQuery }), ...(readSubject === undefined ? {} : { subject: readSubject }) };
-      const shownIds = together?.shownIds;
+      const readIds = together?.shownIds;
 
       const writer = new RunOutputWriter(output);
       const linearBytesBefore = abi.memoryBytes();
@@ -407,8 +407,9 @@ export class EngineRuntime {
       const archive: Uint8Array[] = [];
       const printed: Uint8Array[] = [];
       let messages: MessagePlace | undefined;
+      let found: readonly FoundSubject[];
       try {
-        abi.run(argv, ...handles, (stream, bytes) => {
+        found = abi.run(argv, ...handles, (stream, bytes) => {
           this.options.beforeOutput?.();
           if (stream === RUN_FILES_STREAM) archive.push(bytes.slice());
           else if (stream === PRINTED_STREAM) printed.push(bytes.slice());
@@ -427,6 +428,11 @@ export class EngineRuntime {
       }
       const runFiles = readRunFiles(archive, started.start);
       if (messages === undefined) throw new Error(`the engine did not say where the messages of the run go (stream ${MESSAGES_STREAM})`);
+      // A subject that the run found as a query is shown as that query in every row of the run: the ID that the run
+      // reported replaces the one read before the search (ABI v2 §9 *found*; decision D-53-1). Only a run that read its
+      // inputs with their IDs (-parse_deflines) finds one.
+      if (found.length > 0 && readIds === undefined) throw new Error('the run reported found subjects without reading the IDs of its inputs');
+      const shownIds = readIds === undefined ? undefined : withFoundSubjects(readIds, found);
       const linearBytesAfter = abi.memoryBytes();
       loaded.runs++;
       loaded.ran.add(request.argv.join('\0'));

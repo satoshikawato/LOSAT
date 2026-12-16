@@ -52,14 +52,41 @@ export interface RecordKey {
  * The IDs that the outputs of a run show for the records of its query and its subject, in the
  * order of the records, where the engine read them from the deflines (`-parse_deflines`: ABI v2 §9
  * *inputs*, `shown_id`): `AB000001.1` of `>gb|AB000001.1| ...`, the first two columns of outfmt 6
- * and 7. A subject that NCBI finds as a query of the hit's batch is shown as that query there: the ID of a
- * hit is the one in its outfmt 6 row. A run without them shows each record's ID (`RecordKey.id`). A run of `-db` has no subject records:
+ * and 7. A subject that the engine finds as a query is shown as that query in every row of the run: the run reports
+ * it (ABI v2 §9 *found*; decision D-53-1), and its ID replaces the one read before the search (`withFoundSubjects`). A
+ * run without them shows each record's ID (`RecordKey.id`). A run of `-db` has no subject records:
  * `subject` is empty, and a hit's `s_idx` is its subject's OID in the database, whose IDs the outputs show
  * (ABI v2 §8).
  */
 export interface ShownIds {
   readonly query: readonly string[];
   readonly subject: readonly string[];
+}
+
+/**
+ * A subject record that a run found as a query (ABI v2 §9 *found*; decision D-53-1): its index among the subject's
+ * records and the ID that every output of the run shows for it, the found query's.
+ */
+export interface FoundSubject {
+  readonly index: number;
+  readonly shownId: string;
+}
+
+/**
+ * The IDs that a run's outputs show for its records: those read before the search (`shown`), each subject that the run
+ * found as a query (`found`) with the ID that the run reported for it. A found subject that is no record of the run's
+ * subject is the engine's error.
+ */
+export function withFoundSubjects(shown: ShownIds, found: readonly FoundSubject[]): ShownIds {
+  if (found.length === 0) return shown;
+  const subject = [...shown.subject];
+  for (const { index, shownId } of found) {
+    if (!Number.isInteger(index) || index < 0 || index >= subject.length) {
+      throw new Error(`the run reported the found subject ${index}, which is no record of its subject`);
+    }
+    subject[index] = shownId;
+  }
+  return Object.freeze({ query: shown.query, subject: Object.freeze(subject) });
 }
 
 /**

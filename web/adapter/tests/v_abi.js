@@ -683,11 +683,21 @@ function checkFailure(run, expected, search, label) {
   }
 }
 
-// The IDs that a subject found as a query of the FASTA file `query` can be shown with: each query's shown ID and the first
-// word of its title after the ID.
-function foundIds(query, shown) {
-  const titles = fs.readFileSync(query, "latin1").split("\n").filter((line) => line.startsWith(">"));
-  return new Set([...shown, ...titles.map((line) => line.trimEnd().split(/\s+/)[1]).filter((word) => word !== undefined)]);
+// The IDs that the outputs of `run` show for its records: those that register_inputs read (`shownIds`), each subject that
+// the run found as a query (`-parse_deflines`) with the found query's ID, which every row of the run shows for it (the
+// run's *found* response on stream 2, abi_v2.md §9; decision D-53-1). Only a run that read its inputs with their IDs
+// finds one.
+function withFound(shownIds, run, label) {
+  if (!run.streams.has(2)) return shownIds;
+  assert.ok(shownIds, `${label}: a found response from a run that read no IDs of its inputs`);
+  const { subjects } = JSON.parse(run.streams.get(2).toString());
+  const subject = [...shownIds.subject];
+  for (const { index, shown_id } of subjects) {
+    assert.ok(Number.isInteger(index) && index >= 0 && index < subject.length, `${label}: the found subject ${index} is a record of the subject`);
+    assert.equal(typeof shown_id, "string", `${label}: the found subject ${index} has its shown ID`);
+    subject[index] = shown_id;
+  }
+  return { query: shownIds.query, subject };
 }
 
 function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false) {
@@ -732,11 +742,9 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
       const shown = subjectOf.get(record.s_idx) ?? fields[1];
       assert.equal(fields[1], shown, `${label}: the subject ID of OID ${record.s_idx} at HSP ${index}`);
       subjectOf.set(record.s_idx, shown);
-    } else if (shownIds && fields[1] !== shownIds.subject[record.s_idx]) {
-      // A subject that NCBI's scope finds as a query of the hit's batch (`-parse_deflines`) is shown as that query
-      // (abi_v2.md §9, `shown_id`; decision D-52-1): its ID, or the first word of its title where the subject has a
-      // generated id (`Subject_1` found as the query `>Subject_1 a` is `a`, db.x76.blastn.gen). Nothing else stands here.
-      assert.ok(shownIds.found?.has(fields[1]), `${label}: the shown subject ID of HSP ${index}: ${fields[1]} is neither the record's (${shownIds.subject[record.s_idx]}) nor a query's`);
+    } else if (shownIds) {
+      // Every row of a subject record shows the run's one ID for it (`withFound`; decision D-53-1).
+      assert.equal(fields[1], shownIds.subject[record.s_idx], `${label}: the shown subject ID of HSP ${index}`);
     }
     // A subject beyond the alignments that outfmt 0 shows (for example BLASTN's 250) has
     // no section and no heading.
@@ -2378,7 +2386,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         for (let i = 0; i < sentFiles.length; i++) {
           assert.equal(sha256(sentFiles[i][1]), sha256(cliPssmFiles[i][1]), `${label}: PSSM file ${sentFiles[i][0]}`);
         }
-        checkHits(run.streams, c.program, label, qIds, shownIds, Boolean(c.db), false);
+        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false);
         if (releasePerThread) {
           if (runQHandle > 0) assert.equal(reactor.call("losat_web2_release", runQHandle).status, 0);
           if (runSHandle > 0) assert.equal(reactor.call("losat_web2_release", runSHandle).status, 0);
@@ -2535,7 +2543,6 @@ async function main() {
           handles = [response.query.handle, response.subject === null ? 0 : response.subject.handle];
           queryIds = response.query.records.map((record) => record.id);
           shownIds = { query: response.query.records.map((record) => record.shown_id), subject: (response.subject?.records ?? []).map((record) => record.shown_id) };
-          if (search.argv.includes("-parse_deflines")) shownIds.found = foundIds(query, shownIds.query);
         }
         const run = reactor.call("losat_web2_run", argv, ...handles);
         if (instance.waitForWorkers) await instance.waitForWorkers();
@@ -2616,7 +2623,7 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, shownIds, search.database, search.argv.includes("-html")) : null;
+        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html")) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);
         console.log(`ok ${label}`);

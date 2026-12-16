@@ -6,7 +6,7 @@
 // Pointers and lengths are unsigned 32-bit values (ABI v2 §6). JavaScript receives a Wasm
 // i32 as a signed number, so a pointer of 2 GiB or more arrives negative: every pointer
 // and length is converted with `>>> 0` before it is used as an offset into the memory.
-import type { FastaReader, RecordKey, ShownIds } from '../../domain/dataset.js';
+import type { FastaReader, FoundSubject, RecordKey, ShownIds } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { isPrintedKind } from '../../domain/run-files.js';
 import { parseToolFrame, type ToolFrame } from '../../domain/tool-frames.js';
@@ -570,15 +570,28 @@ export class ReactorAbi {
 
   /**
    * Runs one search (ABI v2 §4); the output streams go to `sink` during the call. A run whose start `prints` reads no
-   * input: its handles are 0.
+   * input: its handles are 0. Returns the subject records that the run found as queries, with the ID that its outputs
+   * show for each (the *found* response, ABI v2 §9; decision D-53-1), none where the engine sent no response.
    */
-  run(argv: readonly string[], query: number, subject: number, sink: StreamSink): void {
+  run(argv: readonly string[], query: number, subject: number, sink: StreamSink): readonly FoundSubject[] {
     this.sink = sink;
     try {
       this.check(this.call(this.exports.losat_web2_run, [encodeArgv(argv), query, subject]));
     } finally {
       this.sink = undefined;
     }
+    if (this.responses.length === 0) return [];
+    const { subjects } = (this.response() ?? {}) as { subjects?: unknown };
+    if (!Array.isArray(subjects)) throw new EngineCallError('the engine sent a found response without subjects');
+    return Object.freeze(
+      subjects.map((found: unknown) => {
+        const { index, shown_id } = (found ?? {}) as { index?: unknown; shown_id?: unknown };
+        if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || typeof shown_id !== 'string') {
+          throw new EngineCallError('the engine sent a found subject without its index or ID');
+        }
+        return Object.freeze({ index, shownId: shown_id });
+      }),
+    );
   }
 
   /**

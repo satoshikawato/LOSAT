@@ -9,6 +9,7 @@ import { noHspReason, optionGrammar, ResultsBrowser, type ResultsDeps } from '..
 import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
+import { recordName } from '../../src/domain/dataset';
 import { headingTitle } from '../../src/domain/outfmt0';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
@@ -833,6 +834,20 @@ describe('ResultsBrowser', () => {
     expect(results.state.get().queries.map((q) => q.id)).toEqual(['AB000002.1']);
     results.setFilters({ queryText: 'AB000001', subjectText: 'np_1.1' });
     expect(results.state.get().subjects.map((s) => s.sIdx)).toEqual([0]);
+  });
+
+  // Decision D-53-1 (WUX-3 W1 review round 2, Medium-B, 2026-12-16): a subject that the run found as a query is shown as
+  // that query in every row; the Engine worker puts the found query's ID into the run's shownIds (ABI v2 §9 *found*), and
+  // the app names the subject by it, as the rows do.
+  it('names a subject that the run found as a query by the found query\'s ID', async () => {
+    const shownIds = { query: ['KCW91004.1'], subject: ['kco1', 'KCW91004.1', 'kcb3'] };
+    const { results, view } = setup({ record: { shownIds } });
+    await results.open('r1');
+    expect(recordName('KCW91004', 'subject', 1, view.record.shownIds)).toBe('KCW91004.1');
+    results.setFilters({ subjectText: 'kcw91004.1' });
+    expect(results.state.get().subjects.map((s) => s.sIdx)).toEqual([1]);
+    results.setFilters({ subjectText: 'kcb3' });
+    expect(results.state.get().subjects.map((s) => s.sIdx)).toEqual([2]);
   });
 
   it('opens another run without view filters, and keeps them for the same run', async () => {

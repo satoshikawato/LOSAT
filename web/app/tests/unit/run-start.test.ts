@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { instantiateSerial, reactorControl, reopening, RunDirectory, RunOutputReceiver, WasmEngine } from 'losat';
-import { ARCHIVE_STREAM, readStoredZip, type OutputPlace, type RegistryFile, type RunFile } from 'losat/domain';
+import { ARCHIVE_STREAM, readStoredZip, type FoundSubject, type OutputPlace, type RegistryFile, type RunFile } from 'losat/domain';
 import {
   DIAGNOSTICS_STREAM,
   FileReadError,
@@ -581,6 +581,8 @@ function fakeAbi(
     logFileName?: string | null;
     /** The data loaders that `validate` finds in the argv's registry (on when not given). */
     dataLoaders?: () => boolean;
+    /** The subjects that the run found as queries (the *found* response, ABI v2 §9; decision D-53-1). */
+    found?: readonly FoundSubject[];
   } = {},
 ) {
   const calls: string[] = [];
@@ -644,7 +646,7 @@ function fakeAbi(
         const half = options.printed.length >> 1;
         sink(PRINTED_STREAM, options.printed.subarray(0, half));
         sink(PRINTED_STREAM, options.printed.subarray(half));
-        return;
+        return [];
       }
       sink(6, encode('q\ts\n'));
       for (const chunk of options.warnings ?? []) sink(3, chunk);
@@ -663,6 +665,7 @@ function fakeAbi(
         throw stopped;
       }
       if (options.fail !== undefined) throw new EngineCallError(options.fail);
+      return options.found ?? [];
     },
   };
   return { abi: abi as unknown as ReactorAbi, calls };
@@ -832,6 +835,22 @@ describe("the Engine worker's runtime and the files of a run", () => {
     expect((await runtime.run(again.run, again.sink, () => undefined)).subjectRetained).toBe(false);
     again.close();
     expect(calls.slice(-5)).toEqual(['validate tblastx -query q.fa -subject s.fa -num_threads 1', 'register query', 'register subject', 'run', 'release 105']);
+  });
+
+  // Decision D-53-1 (WUX-3 W1 review round 2, Medium-B, 2026-12-16): a subject that the run found as a query is shown as
+  // that query in every row; the ID that the run reports replaces the one read before the search in the run's shownIds,
+  // which the app stores with the run and names the record by.
+  it("gives a subject that a -parse_deflines run found as a query the found query's ID in the run's shownIds", async () => {
+    const found = workerRun(['-parse_deflines']);
+    const result = await runtimeWith(fakeAbi({ found: [{ index: 0, shownId: 'Q.1' }] }).abi).run(found.run, found.sink, () => undefined);
+    found.close();
+    expect(result.shownIds).toEqual({ query: ['Q.1'], subject: ['Q.1'] });
+    // Only a run that read the IDs of its inputs finds one.
+    const plain = workerRun([]);
+    await expect(runtimeWith(fakeAbi({ found: [{ index: 0, shownId: 'Q.1' }] }).abi).run(plain.run, plain.sink, () => undefined)).rejects.toThrow(
+      'the run reported found subjects without reading the IDs of its inputs',
+    );
+    plain.close();
   });
 
   // line WQA's D13 round 2, L1, 2026-11-20: the instance keeps a subject for the next run of the same subject only when

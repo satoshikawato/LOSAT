@@ -353,10 +353,11 @@ fn write_records(
 /// `>gb|AB000001.1| ...`) and the `saccver` of a subject (`FastaRecord::subject_tabular_id`), the
 /// first two columns of the CLI's default fields. Where the engine gives no `saccver` (a record
 /// whose title NCBI cannot decode, or whose ids LOSAT refuses, which a report of it shows or refuses
-/// as the CLI does), the subject's `shown_id`. A subject that NCBI's scope finds as a query is shown as
-/// that query in the hits of that query's batch only, which no ID of a record can say: this is the
-/// record's own, and the hit's row has the other (decision D-52-1). Bytes that are not UTF-8 become
-/// U+FFFD.
+/// as the CLI does), the subject's `shown_id`. A subject that the engine finds as a query under
+/// `-parse_deflines` is shown as that query in every row of the run, which the engine resolves in the
+/// search from the run's first query batch: this reading, before the search, gives the record's own
+/// id, and the run reports the other (*found*, `run::found_response`; decision D-53-1). Bytes that
+/// are not UTF-8 become U+FFFD.
 fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
     let saccver = match role {
         ROLE_SUBJECT => record.subject_tabular_id(protein).ok().flatten(),

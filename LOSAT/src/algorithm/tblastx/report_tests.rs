@@ -858,6 +858,48 @@ fn the_tables_that_read_the_rows() {
     }
 }
 
+/// Line RG item X7-2h, review RV2H-1 F2: each format's writer answers alone whether it translates
+/// the found query's rows (`translates_found_rows`): the tables that read the rows and BLAST XML,
+/// XML2 and JSON; not the pairwise and query-anchored reports, a table without a row field, the
+/// organism report, the Seq-annots, the archive (of a `-db` or a `-subject` search) or SAM.
+#[test]
+fn each_formats_writer_says_whether_it_translates_the_found_querys_rows() {
+    for (outfmt, translates) in [
+        ("6", true),
+        ("7", true),
+        ("10", true),
+        ("6 qseqid sseqid sseq", true),
+        ("6 qseqid sseqid pident", true),
+        ("5", true),
+        ("13", true),
+        ("14", true),
+        ("15", true),
+        ("16", true),
+        ("6 qseqid sseqid qstart qend sstart send", false),
+        ("18", false),
+        ("0", false),
+        ("1", false),
+        ("8", false),
+        ("9", false),
+        ("11", false),
+        ("17", false),
+    ] {
+        let format = output_format(outfmt);
+        for subject_records in [false, true] {
+            assert_eq!(
+                translates_found_rows(&format.found_writer(subject_records)),
+                translates,
+                "{outfmt} (-subject {subject_records})"
+            );
+        }
+        assert_eq!(
+            format.reads_rows() || format.is_structured_xml(),
+            translates,
+            "{outfmt}: the format's own predicates"
+        );
+    }
+}
+
 /// Line RG-XT item X7-6: a `-subject` search's finds are read by the subject index, a `-db`
 /// search's by the reported sequence's ordinal id (`FoundIds::of_pair`); none where none is noted.
 #[test]

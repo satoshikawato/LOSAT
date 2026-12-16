@@ -5784,7 +5784,6 @@ pub(super) type PssmHeld = std::collections::BTreeMap<(usize, usize), Option<Vec
 /// (`PssmReads::loads`): `kept`, that list's length, which `pssm_load_texts` checks; `beyond`, the
 /// ranks of the included subjects that the cut drops, in their order (NCBI's PSSM reads them too;
 /// empty unless the traceback list is longer than `-max_target_seqs`).
-#[derive(Clone)]
 struct QueryLoads {
     kept: usize,
     beyond: Vec<u32>,
@@ -5915,21 +5914,6 @@ impl PssmReads {
     /// (`ListedTitles::pssm_holds`; `None` before).
     pub(super) fn held(&self) -> Option<&PssmHeld> {
         self.held.get()
-    }
-
-    /// These reads with those that another sequence holds answered by `held` (another throw
-    /// answer's walk, `ListedTitles::pssm_held`), for that answer's PSSM.
-    pub(super) fn with_held(&self, held: PssmHeld) -> Self {
-        Self {
-            read: self.read.clone(),
-            refused: self.refused.clone(),
-            loads: self.loads.clone(),
-            other_blobs: self.other_blobs.clone(),
-            one_by_one: self.one_by_one.clone(),
-            order: self.order.clone(),
-            unparsed: self.unparsed.clone(),
-            held: held.into(),
-        }
     }
 
     /// Whether the PSSM of the call's query `query` reads the subject of rank `rank` from another

@@ -1,0 +1,91 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set (Input:
+tests/fasta/outfmt0/punct_hits_subject.faa).
+           3 sequences; 175 total letters
+
+
+
+Query= pep frame +1 of the many query
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+,                                                                     88.6    6e-31
+x1 ok                                                                 86.7    4e-30
+;~;                                                                   84.0    5e-29
+
+
+> , 
+Length=58
+
+ Score = 88.6 bits (218),  Expect = 6e-31, Method: Compositional matrix adjust.
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+
+Query  1   WCDMTMSVIQVGGQFKPRTASAYFPYCISLCGKNQIVEHV  40
+           WCDMTMSVIQVGGQFKPRTASAYFPYCISLCGKNQIVEHV
+Sbjct  11  WCDMTMSVIQVGGQFKPRTASAYFPYCISLCGKNQIVEHV  50
+
+
+> x1 ok
+Length=58
+
+ Score = 86.7 bits (213),  Expect = 4e-30, Method: Compositional matrix adjust.
+ Identities = 39/40 (98%), Positives = 39/40 (98%), Gaps = 0/40 (0%)
+
+Query  1   WCDMTMSVIQVGGQFKPRTASAYFPYCISLCGKNQIVEHV  40
+           WCDMTMSVIQVGGQFKPRTASAYFPYCIS CGKNQIVEHV
+Sbjct  10  WCDMTMSVIQVGGQFKPRTASAYFPYCISSCGKNQIVEHV  49
+
+
+> ;~;
+Length=59
+
+ Score = 84.0 bits (206),  Expect = 5e-29, Method: Compositional matrix adjust.
+ Identities = 38/40 (95%), Positives = 39/40 (98%), Gaps = 0/40 (0%)
+
+Query  1   WCDMTMSVIQVGGQFKPRTASAYFPYCISLCGKNQIVEHV  40
+           WCDMT SVIQVGGQFKPRTASA+FPYCISLCGKNQIVEHV
+Sbjct  11  WCDMTPSVIQVGGQFKPRTASAWFPYCISLCGKNQIVEHV  50
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.138    0.474    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 5082
+
+
+  Database: User specified sequence set (Input:
+tests/fasta/outfmt0/punct_hits_subject.faa).
+    Posted date:  Unknown
+  Number of letters in database: 175
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

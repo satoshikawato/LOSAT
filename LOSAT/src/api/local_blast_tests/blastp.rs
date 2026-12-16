@@ -1608,7 +1608,8 @@ fn each_format_loads_its_subjects_as_its_own_runs_batches() {
 // prefetch stops, and only it: outfmt 8 never prefetches, and its run of ldo_qc.faa on `lda ldp`
 // goes on, where the prefetch of outfmt 6, and of a table that reads nothing of the subject, stops
 // at the lookup of `ref|NP_000002.1|` in a list with a database that has no accession table (NCBI
-// BLAST+ 2.17.0 alone: `BLAST Database error: DB contains no accession info.`, exit status 2).
+// BLAST+ 2.17.0 alone, blastp and psiblast: `BLAST Database error: DB contains no accession
+// info.`, exit status 2).
 // Under `FailsAlone` that format fails alone with that error and writes nothing, and outfmt 8
 // writes its alone bytes; under `FailsCall` the call fails with that error, the error of the
 // refused format of lowest position (line RG item X7-2h PR 2 step b2, lead decision L19 (1) and
@@ -1618,36 +1619,82 @@ fn each_format_loads_its_subjects_as_its_own_runs_batches() {
 fn a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on() {
     let database = multidb_volumes(&["lda", "ldp"]);
     let query = "tests/db_search/multidb/ldo_qc.faa";
-    let argv = ["losat", "blastp", "-query", query, "-db", database.as_str()];
-    let (eight, eight_alone, ..) = search_refusing(&argv, &[("8", false)]);
-    assert_eq!(eight, Ok(()), "outfmt 8 alone");
+    // psiblast, whose prefetch reads its whole traceback hit lists, the same (lead item
+    // L2-STOPTEXT of ad-RG-XT-78: the call gave LOSAT's refusal of the stop).
+    for program in ["blastp", "psiblast"] {
+        let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+        assert_later_format_fails_as_alone(&argv, program);
+    }
+}
+
+/// [`a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on`]'s checks of the
+/// call `argv` (ldo_qc.faa on `lda ldp`): outfmt 8 goes on with its alone bytes, and outfmt 6
+/// fails with the error of its run alone, `DB contains no accession info.`, alone under
+/// `FailsAlone` and the call's under `FailsCall`.
+fn assert_later_format_fails_as_alone(argv: &[&str], what: &str) {
+    let (eight, eight_alone, ..) = search_refusing(argv, &[("8", false)]);
+    assert_eq!(eight, Ok(()), "{what}: outfmt 8 alone");
     for later in ["6 qseqid evalue", "6"] {
-        let alone = search_refusing(&argv, &[(later, false)])
+        let alone = search_refusing(argv, &[(later, false)])
             .0
             .expect_err("the later format alone stops at its prefetch");
         assert_eq!(
             alone.trim_end(),
             "LOSAT database error: DB contains no accession info.",
-            "outfmt {later} alone"
+            "{what}: outfmt {later} alone"
         );
-        let (result, sinks, refused, _) = search_refusing(&argv, &[("8", true), (later, true)]);
-        assert_eq!(result, Ok(()), "{later}: the call where formats fail alone");
-        assert!(sinks[0] == eight_alone[0], "{later}: outfmt 8 as alone");
-        assert_eq!(refused[0], None, "{later}: outfmt 8 goes on");
+        let (result, sinks, refused, _) = search_refusing(argv, &[("8", true), (later, true)]);
+        assert_eq!(
+            result,
+            Ok(()),
+            "{what}, {later}: the call where formats fail alone"
+        );
+        assert!(
+            sinks[0] == eight_alone[0],
+            "{what}, {later}: outfmt 8 as alone"
+        );
+        assert_eq!(refused[0], None, "{what}, {later}: outfmt 8 goes on");
         assert_eq!(
             refused[1].as_ref(),
             Some(&alone),
-            "{later}: its alone error"
+            "{what}, {later}: its alone error"
         );
         assert!(
             sinks[1].is_empty(),
-            "{later}: the refused format writes nothing"
+            "{what}, {later}: the refused format writes nothing"
         );
         assert_eq!(
-            search_refusing(&argv, &[("8", false), (later, false)]).0,
+            search_refusing(argv, &[("8", false), (later, false)]).0,
             Err(alone),
-            "{later}: the call where formats fail the call"
+            "{what}, {later}: the call where formats fail the call"
         );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// A format whose batches prefetch by the other answer than the call's first format's, and whose run
+// alone writes texts before its stop that the call models for its first format only, fails with
+// the error of its run alone, as where it writes none
+// (`a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on`): ldo_qc.faa on
+// `lda ldp` with `taxdb.bti` on the search path (`BLASTDB=tests/seqdb/taxdb/good`), blastp, and
+// psiblast, whose prefetch reads its whole traceback hit lists (NCBI BLAST+ 2.17.0 alone, each:
+// `BLAST Database error: DB contains no accession info.`, exit status 2). The call gave LOSAT's
+// refusal "in a call whose first format reads no subject before its report" (line RG item X7-2h
+// PR 2 step b2, lead item L2-STOPTEXT of ad-RG-XT-78).
+#[test]
+fn a_format_whose_batches_stop_after_texts_fails_with_its_alone_error() {
+    let test = "a_format_whose_batches_stop_after_texts_fails_with_its_alone_error";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good");
+    let taxdb = taxdb.display().to_string();
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
+        return;
+    }
+    let database = multidb_volumes(&["lda", "ldp"]);
+    let query = "tests/db_search/multidb/ldo_qc.faa";
+    for program in ["blastp", "psiblast"] {
+        let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+        assert_later_format_fails_as_alone(&argv, program);
     }
 }
 

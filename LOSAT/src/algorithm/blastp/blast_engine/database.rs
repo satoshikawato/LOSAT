@@ -3820,8 +3820,10 @@ impl ListedTitles<'_> {
     /// of the subjects of ranks `ranks` (`ListedTitles::prefetch_stop`), where the call's first
     /// format prefetches nothing and goes on (`report_prep::other_call_reads`), where that run
     /// writes texts before its stop that LOSAT models for the call's first format only (otherwise
-    /// the format fails with the error of its run alone, `report_prep::other_stop_error`): that
-    /// format's error, alone under `FailsAlone` (`report_prep::check_call_reports`).
+    /// the format fails with the error of its run alone, `report_prep::other_stop_error`): the
+    /// text of `report_prep::AloneStop`, whose error the library's entry makes by the search of
+    /// that format alone, and which stays where that search writes its report
+    /// (`blast_engine::alone_stop_errors`).
     pub(super) fn stop_refusal(&self, ranks: Vec<usize>) -> anyhow::Error {
         let (rank, words) = ranks
             .into_iter()

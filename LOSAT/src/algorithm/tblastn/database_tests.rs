@@ -192,6 +192,7 @@ fn the_reported_sequences_are_read_only_for_reports_of_letters() {
             reading(),
             &[],
             false,
+            &Default::default(),
         )
         .unwrap()
     };
@@ -251,6 +252,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             reading(),
             &[],
             false,
+            &Default::default(),
         )
         .unwrap();
         let messages = database.prefetch_messages(&reported, &hitlists, SubjectFetch::Every);
@@ -496,6 +498,7 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
             },
             &[],
             false,
+            &Default::default(),
         )
         .map(|reported| reported.lengths)
     };

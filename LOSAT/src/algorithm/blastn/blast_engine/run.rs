@@ -9867,7 +9867,7 @@ fn run_in_pool(
     // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
     // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
     let title_prefetch =
-        parsed_shown.title_posts == crate::algorithm::common::database::TitleReads::Prefetched;
+        parsed_shown.titles.posts == crate::algorithm::common::database::TitleReads::Prefetched;
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`), added as the
     // loop cuts the batches.
     // With outfmt 5 against a database, every query's ids from the start (`with_whole_run_of`):
@@ -11699,8 +11699,10 @@ fn write_reports_untimed(
                     .filter_map(|format| format.tabular_spec())
                     .any(|spec| spec.needs().rows);
             // `results.batches`: the batches of this call, or one, whose prefetch decides the
-            // subjects that only the prefetch reads.
-            Some(database::reported_subjects(
+            // subjects that only the prefetch reads. A title that some formats refuse alone and
+            // others write is refused for those formats (`TitleNotes::refuse`).
+            let notes = crate::algorithm::common::database::TitleNotes::default();
+            let made = database::reported_subjects(
                 database,
                 subjects.titles,
                 &mut hit_lists,
@@ -11728,7 +11730,9 @@ fn write_reports_untimed(
                 !args.ungapped,
                 subjects.seen.numbered_from(written.queries),
                 x_pool,
-            )?)
+                &notes,
+            );
+            Some(database.refuse_titles(notes, made, output_formats, &mut outputs.formats[..])?)
         }
     };
     // The library's records name a database's sequences through this event.

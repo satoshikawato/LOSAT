@@ -5689,7 +5689,10 @@ impl BatchReports<'_> {
                     (self.prefetch_limit, first_format_rows(outputs)),
                     self.writes.get() != report_stream::Writes::Whole,
                 );
-                reported_subjects = super::super::database::reported_subjects(
+                // A title that some formats refuse alone and others write is refused for those
+                // formats (`TitleNotes::refuse`).
+                let notes = crate::algorithm::common::database::TitleNotes::default();
+                let made = super::super::database::reported_subjects(
                     database,
                     &self.titles.borrow(),
                     &mut hits,
@@ -5725,6 +5728,13 @@ impl BatchReports<'_> {
                     &done.spans,
                     seen.numbered_from(first),
                     before,
+                    &notes,
+                );
+                reported_subjects = database.refuse_titles(
+                    notes,
+                    made,
+                    (&formats, self.prefetch_limit),
+                    &mut outputs.formats[..],
                 )?;
                 // The texts of the reads, made before the hits named the subjects by rank, by
                 // rank as the writers name them.

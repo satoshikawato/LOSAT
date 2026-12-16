@@ -3286,8 +3286,11 @@ fn search(
         // before the reports.
         let has_nullb = pssm.is_some() && super::nullb_report::hitlists_have_nullb(&results);
         let reported = match database {
-            Some(database) => Some(
-                super::database::reported_subjects(
+            Some(database) => Some({
+                // A title that some formats refuse alone and others write is refused for those
+                // formats (`TitleNotes::refuse`).
+                let notes = crate::algorithm::common::database::TitleNotes::default();
+                let made = super::database::reported_subjects(
                     database,
                     &titles,
                     &mut results,
@@ -3303,11 +3306,14 @@ fn search(
                     reading,
                     &batch_spans,
                     has_nullb,
-                )
-                // A read of a reported sequence that
-                // failed: the run's error, as the check's error would be.
-                .map_err(|error| batch_failure(error).unwrap_or_else(|error| error))?,
-            ),
+                    &notes,
+                );
+                database
+                    .refuse_titles(notes, made, &mut outputs.formats[..])
+                    // A read of a reported sequence that
+                    // failed: the run's error, as the check's error would be.
+                    .map_err(|error| batch_failure(error).unwrap_or_else(|error| error))?
+            }),
             None => None,
         };
         // The library's records name a database's sequences through this event.

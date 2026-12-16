@@ -1054,6 +1054,7 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
         true,
         Default::default(),
         None,
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(reported.ordinals, [5, 9]);
@@ -1113,6 +1114,7 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
         true,
         Default::default(),
         None,
+        &Default::default(),
     )
     .unwrap();
     assert!(reported.records[0].seq().is_empty());
@@ -1155,6 +1157,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         true,
         Default::default(),
         None,
+        &Default::default(),
     )
     .unwrap();
     let mut bad = vec![hit_list(vec![(1, 1e-9)], 1)];
@@ -1173,6 +1176,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         true,
         Default::default(),
         None,
+        &Default::default(),
     )
     .err()
     .expect("the bad byte");
@@ -1216,13 +1220,14 @@ fn reported_records_on_a_pool_are_the_serial_ones() {
     crate::utils::threading::with_search_pool(4, "BLASTN", |pool| {
         let parallel = x_reported_records(&ordinals[..300], Some(pool), &record).unwrap();
         assert_eq!(ids(parallel), ids(serial));
-        let error = x_reported_records(&ordinals, Some(pool), &record).expect_err("refused");
-        assert_eq!(format!("{error}"), "refused 300");
+        let (index, error) =
+            x_reported_records(&ordinals, Some(pool), &record).expect_err("refused");
+        assert_eq!((index, format!("{error}")), (300, "refused 300".to_string()));
         Ok(())
     })
     .unwrap();
-    let error = x_reported_records(&ordinals, None, &record).expect_err("refused");
-    assert_eq!(format!("{error}"), "refused 300");
+    let (index, error) = x_reported_records(&ordinals, None, &record).expect_err("refused");
+    assert_eq!((index, format!("{error}")), (300, "refused 300".to_string()));
 }
 
 /// The fixture database `name` of `tests/db_search`, with the taxonomy database variant

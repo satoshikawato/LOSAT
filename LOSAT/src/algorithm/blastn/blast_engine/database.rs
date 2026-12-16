@@ -1948,6 +1948,31 @@ impl BlastnDatabase {
         self.taxdb.loads_write_texts(&self.db)
     }
 
+    /// `made`, a call's check of its reported sequences (`reported_subjects`), given to the
+    /// formats `output_formats` of the call (`refusals`, 1:1) as each one's run alone gives it
+    /// (`shared::TitleNotes::refuse` of its `notes`).
+    pub(super) fn refuse_titles<T>(
+        &self,
+        notes: shared::TitleNotes,
+        made: Result<T>,
+        output_formats: &[BlastnOutputFormat],
+        refusals: &mut [crate::api::local_blast::FormatOutput<'_>],
+    ) -> Result<T> {
+        notes.refuse(
+            &self.db,
+            made,
+            |_, format| {
+                shared::TitleReads::of_outfmt(
+                    crate::report::archive::options::RequestKind::Blastn,
+                    output_formats[format].report_format() as i32,
+                    shared::prefetch_seqs_limit(),
+                )
+            },
+            refusals,
+            self.program,
+        )
+    }
+
     /// The titles of the sequences that the final hit lists `hit_lists` of a query batch name,
     /// read where NCBI makes the batch's Seq-aligns ([`read_titles`], into the titles of `reads`),
     /// after those of no Seq-align leave the lists ([`drop_unaligned`]) and after the batch's
@@ -2082,9 +2107,9 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
     let pairwise = output_formats.iter().any(|format| format.is_pairwise());
     let limit = shared::prefetch_seqs_limit();
     let prefetch = prefetch_format(output_formats);
-    // What LOSAT refuses of the titles (each format's as alone) and what the call's own posts
-    // read (its first format's): `TitleReads::of_call`.
-    let (titles, title_posts) = shared::TitleReads::of_call(
+    // What LOSAT refuses of the titles for some format and for every format (each format's as
+    // alone) and what the call's own posts read (its first format's): `TitleReads::of_call`.
+    let titles = shared::TitleReads::of_call(
         crate::report::archive::options::RequestKind::Blastn,
         output_formats
             .iter()
@@ -2133,7 +2158,6 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
             && shared::prefetches_subjects_at(Some(prefetch), limit)
             && !shared::prefetch_always_off_at(prefetch, limit),
         titles,
-        title_posts,
     }
 }
 
@@ -2707,6 +2731,7 @@ pub(super) fn reported_subjects(
     gapped: bool,
     seen: crate::report::query_bioseq::FoundFrom<'_>,
     pool: Option<&SearchPool<'_>>,
+    notes: &shared::TitleNotes,
 ) -> Result<ReportedSubjects> {
     let mut ordinals: Vec<u32> = hit_lists
         .iter()
@@ -2842,11 +2867,12 @@ pub(super) fn reported_subjects(
             .with_context(|| format!("database sequence {} has no title read", db.oid(ordinal)))?;
         let (title, subject, source, read) = match header {
             ReportedHeader::Stored(stored) => {
-                shared::check_reported_title(
+                shared::check_call_title(
                     db,
-                    ordinal,
+                    (ordinal, ordinal),
                     stored.replaced_bytes,
                     shown.titles,
+                    notes,
                     database.program,
                 )?;
                 if shown.pairwise {
@@ -2884,6 +2910,7 @@ pub(super) fn reported_subjects(
                         loads.prefetched_batches(ordinal as usize),
                     ),
                     written.seen_by_scope(seen_by_scope),
+                    (ordinal, notes),
                     database.program,
                 )?;
                 (
@@ -2923,7 +2950,12 @@ pub(super) fn reported_subjects(
         };
         Ok((record, store, subject, source))
     };
-    let made = x_reported_records(&ordinals, pool, &record)?;
+    // The notes of the titles that some formats refuse alone end at the sequence whose check
+    // failed (`shared::TitleNotes::refuse`).
+    let made = x_reported_records(&ordinals, pool, &record).map_err(|(rank, error)| {
+        notes.cut_after(ordinals[rank]);
+        error
+    })?;
     let mut records = Vec::with_capacity(ordinals.len());
     let mut stores = letters.then(|| Vec::with_capacity(ordinals.len()));
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
@@ -3107,12 +3139,12 @@ const X_REPORTED_RECORDS_MIN: usize = 64;
 
 /// `record` of each of `ordinals`, in their order, on `pool` while the search's threads wait
 /// between the query batches (each batch's report reads its own reported sequences with
-/// LOSAT_X_RPTSTREAM); the error of the first one in that order that has one.
+/// LOSAT_X_RPTSTREAM); the error of the first one in that order that has one, with its index.
 fn x_reported_records(
     ordinals: &[u32],
     pool: Option<&SearchPool<'_>>,
     record: &(dyn Fn(&u32) -> Result<Reported> + Sync),
-) -> Result<Vec<Reported>> {
+) -> std::result::Result<Vec<Reported>, (usize, anyhow::Error)> {
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -3133,16 +3165,17 @@ fn x_reported_records(
 }
 
 /// The records of `made` (`len` of them, one for each reported sequence) in one allocation of
-/// their number, or the first error: a collect into `Result<Vec<_>>` grows its vector by doubling
-/// (its iterator's size hint has no lower bound) and leaves each smaller copy behind in the heap
-/// (line DBID ord-hold D-13: 6.8 MB of records for 20,000 subjects went there in four copies).
+/// their number, or the first error with its index: a collect into `Result<Vec<_>>` grows its
+/// vector by doubling (its iterator's size hint has no lower bound) and leaves each smaller copy
+/// behind in the heap (line DBID ord-hold D-13: 6.8 MB of records for 20,000 subjects went there
+/// in four copies).
 fn collect_exact(
     made: impl Iterator<Item = Result<Reported>>,
     len: usize,
-) -> Result<Vec<Reported>> {
+) -> std::result::Result<Vec<Reported>, (usize, anyhow::Error)> {
     let mut records = Vec::with_capacity(len);
     for record in made {
-        records.push(record?);
+        records.push(record.map_err(|error| (records.len(), error))?);
     }
     Ok(records)
 }

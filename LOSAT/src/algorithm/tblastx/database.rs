@@ -66,6 +66,33 @@ pub(crate) struct TblastxDatabase {
 }
 
 impl TblastxDatabase {
+    /// `made`, a call's check of its reported sequences (`reported_subjects`), given to the
+    /// formats `formats` of the call (`refusals`, 1:1) as each one's run alone gives it, with the
+    /// run's `PRE_FETCH_SEQS_LIMIT` `limit` (`shared::TitleNotes::refuse` of its `notes`).
+    pub(crate) fn refuse_titles<T>(
+        &self,
+        notes: shared::TitleNotes,
+        made: Result<T>,
+        (formats, limit): (&[super::report::TblastxOutputFormat], Option<i32>),
+        refusals: &mut [crate::api::local_blast::FormatOutput<'_>],
+    ) -> Result<T> {
+        notes.refuse(
+            &self.db,
+            made,
+            |_, format| {
+                shared::TitleReads::of_outfmt(
+                    crate::report::archive::options::RequestKind::Tblastx,
+                    formats[format]
+                        .report_format()
+                        .map_or(-1, |format| format as i32),
+                    limit,
+                )
+            },
+            refusals,
+            self.program,
+        )
+    }
+
     /// The OIDs of the database's ordinal ids, which name the reported sequences without
     /// parsed Seq-ids (`gnl|BL_ORD_ID|n`).
     pub(crate) fn oid_map(&self) -> crate::seqdb::OidMap<'_> {
@@ -1242,7 +1269,9 @@ pub(crate) fn titles_prefetched(
         .iter()
         .map(|format| super::report::output_format(format.outfmt))
         .collect();
-    parsed_shown(&shown, prefetch_format(formats), limit).title_posts
+    parsed_shown(&shown, prefetch_format(formats), limit)
+        .titles
+        .posts
         == shared::TitleReads::Prefetched
 }
 
@@ -1289,9 +1318,9 @@ pub(crate) fn parsed_shown(
     limit: Option<i32>,
 ) -> ParsedShown {
     let pairwise = formats.iter().any(|format| format.is_pairwise());
-    // What LOSAT refuses of the titles (each format's as alone) and what the call's own posts
-    // read (its first format's): `TitleReads::of_call`.
-    let (titles, title_posts) = shared::TitleReads::of_call(
+    // What LOSAT refuses of the titles for some format and for every format (each format's as
+    // alone) and what the call's own posts read (its first format's): `TitleReads::of_call`.
+    let titles = shared::TitleReads::of_call(
         crate::report::archive::options::RequestKind::Tblastx,
         formats
             .iter()
@@ -1326,7 +1355,6 @@ pub(crate) fn parsed_shown(
             .is_some_and(|format| format.prefetches_subjects(limit))
             && !shared::prefetch_always_off_at(prefetch_format, limit),
         titles,
-        title_posts,
     }
 }
 
@@ -1461,6 +1489,7 @@ pub(crate) fn reported_subjects(
     spans: &[std::ops::Range<usize>],
     seen: crate::report::query_bioseq::FoundFrom<'_>,
     before: BatchBefore,
+    notes: &shared::TitleNotes,
 ) -> Result<ReportedSubjects> {
     let mut ordinals: Vec<u32> = ordered.iter().map(|hsp| hsp.hit.s_idx).collect();
     ordinals.sort_unstable();
@@ -1558,11 +1587,12 @@ pub(crate) fn reported_subjects(
         })?;
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                shared::check_reported_title(
+                shared::check_call_title(
                     &database.db,
-                    ordinal,
+                    (ordinal, ordinal),
                     stored.replaced_bytes,
                     shown.titles,
+                    notes,
                     database.program,
                 )?;
                 if shown.pairwise {
@@ -1615,6 +1645,7 @@ pub(crate) fn reported_subjects(
                         loads.prefetched_batches(ordinal as usize),
                     ),
                     written.seen_by_scope(seen_by_scope),
+                    (ordinal, notes),
                     database.program,
                 )?;
                 if parsed.is_empty() {

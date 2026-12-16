@@ -5632,11 +5632,10 @@ pub(crate) struct ParsedShown {
     /// a batch whose Seq-aligns outnumber a positive limit reads nothing).
     pub(crate) prefetched: bool,
     /// What the reports read of a definition line besides the Seq-aligns ([`TitleReads`],
-    /// [`check_reported_title`]; by default the batches' prefetch or a formatter): what LOSAT
-    /// refuses of them, each format's as alone ([`TitleReads::of_outfmts`]).
-    pub(crate) titles: TitleReads,
-    /// What the call's own posts of the titles read: its first format's ([`TitleReads::of_posts`]).
-    pub(crate) title_posts: TitleReads,
+    /// [`check_call_title`]; by default the batches' prefetch or a formatter): what LOSAT refuses
+    /// of them for some format and for every format, each format's as alone, and what the call's
+    /// own posts of them read (its first format's; [`TitleReads::of_call`]).
+    pub(crate) titles: CallTitleReads,
     /// What the tables read of a holder besides its record ([`HolderTables`]).
     pub(crate) holder_tables: HolderTables,
 }
@@ -5783,7 +5782,9 @@ impl ParsedShown {
 /// ([`PrefetchLookups`]), and `answers`, what each batch's prefetch gave for the subject
 /// (`report::db_subject::HitLoads::prefetched_batches`): where `load` is another sequence, the
 /// prefetch check runs for each batch's another sequence with that batch's lookups
-/// ([`PrefetchLookups::each_shown`]; RG-D pf-batch D2).
+/// ([`PrefetchLookups::each_shown`]; RG-D pf-batch D2). The title is checked for the call's
+/// formats ([`check_call_title`]): `key` is the reported sequence's ordinal id, `notes` the call's
+/// notes of the titles that some of its formats alone refuse.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_reported_parsed(
     db: &SeqDb,
@@ -5798,13 +5799,15 @@ pub(crate) fn check_reported_parsed(
         &[crate::report::db_subject::PrefetchAnswer],
     ),
     seen_by_scope: bool,
+    (key, notes): (u32, &TitleNotes),
     program: &str,
 ) -> Result<()> {
-    check_reported_title(
+    check_call_title(
         db,
-        ordinal,
+        (key, ordinal),
         subject.replaced_title_bytes(),
         shown.titles,
+        notes,
         program,
     )?;
     if shown.reads_bioseq() {
@@ -6563,22 +6566,26 @@ impl TitleReads {
     }
 
     /// [`TitleReads::of_outfmts`] and [`TitleReads::of_posts`] of the formats `outfmts` (NCBI's
-    /// numbers, the first format first), read once: what LOSAT refuses of the titles, and what
-    /// the call's own posts read.
+    /// numbers, the first format first), read once: what LOSAT refuses of the titles for some
+    /// format (`ParsedShown::titles`), what it refuses for every format (the first of their
+    /// readings, `ParsedShown::titles_every`: [`check_call_title`]), and what the call's own
+    /// posts read.
     pub(crate) fn of_call(
         app: crate::report::archive::options::RequestKind,
         outfmts: impl IntoIterator<Item = i32>,
         limit: Option<i32>,
-    ) -> (Self, Self) {
+    ) -> CallTitleReads {
         let mut outfmts = outfmts.into_iter();
         let Some(first) = outfmts.next() else {
-            return (TitleReads::Reports, TitleReads::Reports);
+            return CallTitleReads::default();
         };
         let posts = Self::of_outfmt(app, first, limit);
-        let refused = outfmts
+        let (any, every) = outfmts
             .map(|outfmt| Self::of_outfmt(app, outfmt, limit))
-            .fold(posts, Self::max);
-        (refused, posts)
+            .fold((posts, posts), |(any, every), reads| {
+                (any.max(reads), every.min(reads))
+            });
+        CallTitleReads { any, every, posts }
     }
 
     /// What the reports of the format `outfmt` (NCBI's number) of a run of the application `app`
@@ -6649,6 +6656,16 @@ impl TitleReads {
     }
 }
 
+/// The readings of the titles of a call's formats ([`TitleReads::of_call`]): `any` refuses what
+/// one format alone refuses (the last of their readings), `every` what each format alone refuses
+/// (the first of them), and `posts` is the first format's, which the call's own posts read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CallTitleReads {
+    pub(crate) any: TitleReads,
+    pub(crate) every: TitleReads,
+    pub(crate) posts: TitleReads,
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:809-842
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1231-1268
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:375-385
@@ -6709,18 +6726,188 @@ pub(crate) fn check_reported_title(
 /// [`check_reported_title`] of a stored title that held such a byte.
 #[cold]
 fn refuse_reported_title(db: &SeqDb, ordinal: u32, reads: TitleReads, program: &str) -> Result<()> {
-    if reads == TitleReads::Reports
-        || db
-            .location_of(ordinal)
-            .is_none_or(|at| db.filters_header_sets(at))
-        || (reads == TitleReads::Prefetched && !prefetch_title_posts_known(db))
-    {
-        bail!(
-            "database sequence {} has a stored title with a byte outside ' ' to '~' (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the definition line); this is not supported by LOSAT's {program}",
-            db.oid(ordinal)
-        );
+    if reads >= title_refused_from(db, ordinal) {
+        return Err(title_refusal(db, ordinal, program));
     }
     Ok(())
+}
+
+/// The first reading ([`TitleReads`]) that refuses the stored title of the reported database
+/// sequence `ordinal` of `db` that held a byte outside ' ' ..= '~' ([`check_reported_title`]):
+/// every reading where its volume filters the header records it reads, the prefetch's where
+/// LOSAT does not model what its loads post ([`prefetch_title_posts_known`]), else
+/// [`TitleReads::Reports`] alone.
+#[cold]
+fn title_refused_from(db: &SeqDb, ordinal: u32) -> TitleReads {
+    if db
+        .location_of(ordinal)
+        .is_none_or(|at| db.filters_header_sets(at))
+    {
+        TitleReads::SeqAligns
+    } else if !prefetch_title_posts_known(db) {
+        TitleReads::Prefetched
+    } else {
+        TitleReads::Reports
+    }
+}
+
+/// LOSAT's refusal of the stored title of the reported database sequence `ordinal` of `db`
+/// ([`check_reported_title`]); its text names the sequence and `program` alone.
+#[cold]
+fn title_refusal(db: &SeqDb, ordinal: u32, program: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "database sequence {} has a stored title with a byte outside ' ' to '~' (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the definition line); this is not supported by LOSAT's {program}",
+        db.oid(ordinal)
+    )
+}
+
+/// [`check_reported_title`] of a call whose formats alone read the titles as `reads`
+/// ([`CallTitleReads`]; BLASTN's, TBLASTN's and TBLASTX's reported sequences, which they check in
+/// the order of their ordinal ids): the refusal where every format alone refuses the title (the
+/// call's check stops there, as each format's run alone stops there or before), and the note in
+/// `notes` of a title that some formats alone refuse and others write, which
+/// [`TitleNotes::refuse`] gives to the formats that refuse it after the check. `key` is the
+/// reported sequence's ordinal id, `ordinal` the sequence whose title the reports write (a
+/// holder's, `report::shown_bioseq::Written`). A title without such a byte costs the test alone,
+/// as [`check_reported_title`]'s.
+#[inline]
+pub(crate) fn check_call_title(
+    db: &SeqDb,
+    (key, ordinal): (u32, u32),
+    replaced_bytes: bool,
+    reads: CallTitleReads,
+    notes: &TitleNotes,
+    program: &str,
+) -> Result<()> {
+    if replaced_bytes {
+        note_call_title(db, (key, ordinal), reads, notes, program)
+    } else {
+        Ok(())
+    }
+}
+
+/// [`check_call_title`] of a stored title that held such a byte.
+#[cold]
+fn note_call_title(
+    db: &SeqDb,
+    (key, ordinal): (u32, u32),
+    reads: CallTitleReads,
+    notes: &TitleNotes,
+    program: &str,
+) -> Result<()> {
+    let from = title_refused_from(db, ordinal);
+    let refused = match &notes.0 {
+        Some(_) => reads.every,
+        None => reads.any,
+    };
+    if refused >= from {
+        return Err(title_refusal(db, ordinal, program));
+    }
+    if let Some(noted) = notes.0.as_ref().filter(|_| reads.any >= from) {
+        noted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(TitleNote { key, ordinal, from });
+    }
+    Ok(())
+}
+
+/// A stored title that some formats of a call alone refuse and others write
+/// ([`check_call_title`]).
+#[derive(Clone, Copy, Debug)]
+struct TitleNote {
+    /// The reported sequence's ordinal id: its place in the call's check.
+    key: u32,
+    /// The sequence whose title the reports write.
+    ordinal: u32,
+    /// The first reading that refuses it ([`title_refused_from`]).
+    from: TitleReads,
+}
+
+/// The stored titles that some formats of a call alone refuse and others write, noted by the
+/// call's check of its reported sequences ([`check_call_title`]; the checks of a pool's threads
+/// note them in any order). Empty, it allocates nothing: a call without such a title (every call
+/// whose formats read the titles alike) notes none. `None` ([`TitleNotes::whole`]): the check
+/// refuses such a title for the call.
+#[derive(Debug)]
+pub(crate) struct TitleNotes(Option<std::sync::Mutex<Vec<TitleNote>>>);
+
+impl Default for TitleNotes {
+    fn default() -> Self {
+        Self(Some(std::sync::Mutex::new(Vec::new())))
+    }
+}
+
+impl TitleNotes {
+    /// The check of a model of the call's run that a title which some of its formats refuse
+    /// alone refuses whole (TBLASTN's `title_stop` and `held_batch`, which model the run of the
+    /// union of the call's formats).
+    pub(crate) fn whole() -> Self {
+        Self(None)
+    }
+
+    /// Drops the notes of the sequences after the ordinal id `key` (those of a pool's threads
+    /// past the sequence whose check failed).
+    pub(crate) fn cut_after(&self, key: u32) {
+        if let Some(noted) = &self.0 {
+            noted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|note| note.key <= key);
+        }
+    }
+
+    /// Line RG item X7-2h PR 2, L2-TITLE (lead ruling of ad-RG-XT-81, Owner-delegated
+    /// 2026-12-16): `made`, the call's check of its reported sequences (`Err`: the error that
+    /// stopped it, after the notes of the sequences up to the one that failed), given to the
+    /// formats of the call as each one's run alone gives it. `reads` is each format's reading
+    /// alone, by position ([`TitleReads::of_outfmt`]; asked only where a title is noted);
+    /// `refusals` are the call's formats. Without
+    /// a note, `made` is returned as it is (each format alone stops at the same title, or none
+    /// refuses one). Else each live format, in position order, gets its own first noted title
+    /// that its reading refuses (the sequences are checked in the order of their ordinal ids;
+    /// the title comes first in a sequence's checks), or where it refuses none of them the error
+    /// of `made`: `FormatRefusal::check`, which fails the call (`FailsCall`, the lowest-position
+    /// format's error, Q1) or the format alone (`FailsAlone`). A call whose check failed made no
+    /// records: where every format failed alone, its error is returned.
+    pub(crate) fn refuse<T, R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
+        self,
+        db: &SeqDb,
+        made: Result<T>,
+        reads: impl Fn(&R, usize) -> TitleReads,
+        refusals: &mut R,
+        program: &str,
+    ) -> Result<T> {
+        let mut notes = self
+            .0
+            .map(|noted| {
+                noted
+                    .into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            })
+            .unwrap_or_default();
+        if notes.is_empty() {
+            return made;
+        }
+        notes.sort_by_key(|note| note.key);
+        for format in 0..refusals.len() {
+            if refusals.refused(format) {
+                continue;
+            }
+            let reads = reads(refusals, format);
+            let (error, titled) = match (notes.iter().find(|note| reads >= note.from), &made) {
+                (Some(note), _) => (title_refusal(db, note.ordinal, program), true),
+                (None, Ok(_)) => continue,
+                // A copy of the stop's error for a format that fails alone; the error itself
+                // where it fails the call.
+                (None, Err(error)) => (anyhow::anyhow!("{error:#}"), false),
+            };
+            if let Err(error) = refusals.check(format, Err(error)) {
+                return if titled { Err(error) } else { made };
+            }
+        }
+        made
+    }
 }
 
 /// Whether LOSAT models what the loads of NCBI's prefetch of the subjects of `db` post

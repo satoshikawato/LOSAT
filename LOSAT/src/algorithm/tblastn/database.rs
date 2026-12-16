@@ -60,6 +60,30 @@ pub(super) struct TblastnDatabase {
 }
 
 impl TblastnDatabase {
+    /// `made`, a call's check of its reported sequences (`reported_subjects`), given to the
+    /// formats of the call (`refusals`) as each one's run alone gives it
+    /// (`shared::TitleNotes::refuse` of its `notes`).
+    pub(super) fn refuse_titles<T>(
+        &self,
+        notes: shared::TitleNotes,
+        made: Result<T>,
+        refusals: &mut [crate::api::local_blast::FormatOutput<'_>],
+    ) -> Result<T> {
+        notes.refuse(
+            &self.db,
+            made,
+            |formats, format| {
+                shared::TitleReads::of_outfmt(
+                    crate::report::archive::options::RequestKind::Tblastn,
+                    super::stage_e_report::format_number(formats[format].outfmt),
+                    shared::prefetch_seqs_limit(),
+                )
+            },
+            refusals,
+            PROGRAM,
+        )
+    }
+
     /// The OIDs of the database's ordinal ids, which name the reported sequences without
     /// parsed Seq-ids (`gnl|BL_ORD_ID|n`).
     pub(super) fn oid_map(&self) -> crate::seqdb::OidMap<'_> {
@@ -699,7 +723,7 @@ impl<'a> CallReads<'a> {
             utf8: shared::CallUtf8::default(),
             titled: Default::default(),
             failed_titled: Default::default(),
-            title_prefetch: prefetch.shown.title_posts == shared::TitleReads::Prefetched,
+            title_prefetch: prefetch.shown.titles.posts == shared::TitleReads::Prefetched,
             title_loads: Default::default(),
         }
     }
@@ -1296,7 +1320,8 @@ fn cut_check(
     // (`ShownHolders::shown` in `reported_subjects`).
     let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || load);
     let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
-    let refusal = check_parsed(database, written, (shown, lookups), &reads, facts).err();
+    let whole = shared::TitleNotes::whole();
+    let refusal = check_parsed(database, written, (shown, lookups), &reads, facts, &whole).err();
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
 }
 
@@ -1347,8 +1372,9 @@ pub(super) fn held_batch(
         .collect();
     let nullb = pssm && super::nullb_report::hitlists_have_nullb(&cut);
     let letters = (stores, false);
+    let whole = shared::TitleNotes::whole();
     let reported = reported_subjects(
-        database, titles, &mut cut, letters, reading, &batches, nullb,
+        database, titles, &mut cut, letters, reading, &batches, nullb, &whole,
     )
     .ok()?;
     Some(HeldBatch {
@@ -1438,9 +1464,9 @@ fn parsed_shown(
         })
         .map(|format| super::tabular::tabular_spec(format.outfmt))
         .collect();
-    // What LOSAT refuses of the titles (each format's as alone) and what the call's own posts
-    // read (its first format's): `TitleReads::of_call`.
-    let (titles, title_posts) = shared::TitleReads::of_call(
+    // What LOSAT refuses of the titles for some format and for every format (each format's as
+    // alone) and what the call's own posts read (its first format's): `TitleReads::of_call`.
+    let titles = shared::TitleReads::of_call(
         crate::report::archive::options::RequestKind::Tblastn,
         formats
             .iter()
@@ -1500,7 +1526,6 @@ fn parsed_shown(
         prefetched: shared::prefetches_subjects_at(Some(format), limit)
             && !shared::prefetch_always_off_at(format, limit),
         titles,
-        title_posts,
     }
 }
 
@@ -1704,6 +1729,7 @@ pub(super) fn reported_subjects(
     reading: ReportReading<'_, '_>,
     batches: &[std::ops::Range<usize>],
     has_nullb: bool,
+    notes: &shared::TitleNotes,
 ) -> Result<ReportedSubjects> {
     use super::x_subject_store::SubjectLetters;
     let gapped = reading.gapped;
@@ -1769,11 +1795,12 @@ pub(super) fn reported_subjects(
         })?;
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                shared::check_reported_title(
+                shared::check_call_title(
                     &database.db,
-                    ordinal,
+                    (ordinal, ordinal),
                     stored.replaced_bytes,
                     shown.titles,
+                    notes,
                     PROGRAM,
                 )?;
                 if shown.pairwise {
@@ -1822,7 +1849,7 @@ pub(super) fn reported_subjects(
                 }
                 let facts = (ordinal, taxdb, seen_by_scope);
                 let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
-                check_parsed(database, written, (shown, lookups), &reads, facts)?;
+                check_parsed(database, written, (shown, lookups), &reads, facts, notes)?;
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
                 }
@@ -2311,13 +2338,16 @@ type PrefetchAnswerLookups<'r, 'a> = (
 /// `taxdb.bti` is found where outfmt 0 shows it (`taxdb`), whether the scopes of the queries
 /// that report it find a query for it (`seen`, `scope_finds`) and the run's lookups that the
 /// batches' loads meet with what each batch's prefetch gave for the subject (`lookups`,
-/// `HitLoads::prefetched_batches`). The one check of `reported_subjects` and `title_stop`.
+/// `HitLoads::prefetched_batches`), and the call's notes of the titles that some of its formats
+/// refuse alone (`notes`, `shared::check_call_title`). The one check of `reported_subjects` and
+/// `title_stop`.
 fn check_parsed(
     database: &TblastnDatabase,
     written: crate::report::shown_bioseq::Written<'_>,
     (shown, (lookups, answers)): (shared::ParsedShown, PrefetchAnswerLookups<'_, '_>),
     reads: &shared::BatchReads,
     (ordinal, taxdb, seen): (u32, bool, bool),
+    notes: &shared::TitleNotes,
 ) -> Result<()> {
     shared::check_reported_parsed(
         &database.db,
@@ -2328,6 +2358,7 @@ fn check_parsed(
         taxdb,
         (written.ordinal, lookups, answers),
         written.seen_by_scope(seen),
+        (ordinal, notes),
         PROGRAM,
     )
 }

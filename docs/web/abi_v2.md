@@ -327,15 +327,18 @@ the WASI imports.
   argv's own format fails the run, as the CLI fails (`-outfmt 6` or `7` with such a subject: the
   CLI's exit status 1; outfmt 0 with `Row is empty`: NCBI's exception; outfmt 0, or no `-outfmt`,
   with such a record: the CLI's exit status 1).
-  A `-subject` record that NCBI BLAST+ finds as a query under `-parse_deflines` and that is not the same record
-  is decided by each format on its own, regardless of how the run is split into searches; a format that can write
-  it is not refused because another stream cannot or because the run mixes formats. It is one more case of the
-  rule above: a stream that is not the argv's own (stream 0, 6 or 7) fails alone when its format refuses the
-  record (empty stream, error on stream 3, signal on stream 9, while the other streams are written), and a refusal
-  of the argv's own `-outfmt` (`-outfmt 0`, stream 0, where the argv gives none) fails the run. Refused in every
-  format, as on the CLI, these cases fail the run whatever the argv's `-outfmt`: in `blastx` and `tblastn`, a
-  subject that NCBI BLAST+ maps as one sequence with the query; and a subject found as a query that is not in the
-  run's first query batch.
+  A `-subject` record that NCBI BLAST+ finds as a query under `-parse_deflines` and that is not the same record is
+  decided by each format on its own, regardless of how the run is split into searches; a format that can write it
+  is not refused because another stream cannot or because the run mixes formats. It is one more case of the rule
+  above: a stream that is not the argv's own (stream 0, 6 or 7) fails alone when its format refuses the record, and
+  a refusal of the argv's own `-outfmt` (`-outfmt 0`, stream 0, where the argv gives none) fails the run. Refused
+  in every format, as on the CLI, these cases fail the run whatever the argv's `-outfmt`: in `blastx` and
+  `tblastn`, a subject that NCBI BLAST+ maps as one sequence with the query; and a subject found as a query that is
+  not in the run's first query batch.
+  With `-db`, two more cases refuse a stream that its CLI run alone writes: where the argv's `-outfmt` is 5, a stream
+  0, 6 or 7 fails alone where a reported sequence has the id of a query of an earlier query batch and that stream
+  would show the query apart from the sequence; and the run fails where a reported sequence has an id that another
+  sequence of the database also holds and NCBI's lookup gives that other sequence first.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
   (`blast_args.cpp:2894-2973`): format 0 keeps the larger of `-num_descriptions` (500) and `-num_alignments` (250) where

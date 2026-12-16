@@ -3210,11 +3210,27 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
         )
         .map_err(|refusal| refusal.to_string())
     };
-    // The first batch's query by its own id and weakly, from the second batch's query.
+    // The first batch's query by its own id and weakly, from the second batch's query: one text
+    // with the generated id's (`earlier_batch_refusal`), which says that the found query is of
+    // an earlier batch, which only outfmt 5's scope holds.
     let own = checked("gb|AAQ00001.1|", 3, Some(&both), false).unwrap_err();
-    assert!(own.contains("in the query batch that reports it"), "{own}");
+    assert!(
+        own.contains(
+            "has the Seq-align id gb|AAQ00001.1|, the id of an earlier query batch's query read \
+             with -parse_deflines: NCBI BLAST+ keeps the run's scope, which holds that query, \
+             only for outfmt 5, and shows the sequence itself in the formats whose scope holds \
+             one batch"
+        ),
+        "{own}"
+    );
     let weak = checked("gb|AAQ00001|", 3, Some(&both), false).unwrap_err();
-    assert!(weak.contains("can match weakly"), "{weak}");
+    assert!(
+        weak.contains(
+            "has the Seq-align id gb|AAQ00001|, which NCBI BLAST+'s scope matches weakly to the \
+             id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ keeps"
+        ),
+        "{weak}"
+    );
     for id in ["gb|AAQ00001.1|", "gb|AAQ00001|"] {
         assert_eq!(checked(id, 3, Some(&xml), false), Ok(()), "{id}");
         assert_eq!(checked(id, 3, None, false), Ok(()), "{id}");
@@ -3231,7 +3247,13 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
     // first record `3`), not of the batch's own (`Query_4`).
     for id in ["lcl|Query_1", "lcl|Query_3"] {
         let refusal = checked(id, 3, Some(&both), true).unwrap_err();
-        assert!(refusal.contains(EARLIER_BATCH_EFFECT), "{id}: {refusal}");
+        assert!(
+            refusal.contains(&format!(
+                "has the Seq-align id {id}, the generated id of an earlier query batch's query: \
+                 NCBI BLAST+ {EARLIER_BATCH_EFFECT}"
+            )),
+            "{id}: {refusal}"
+        );
         // Outfmt 5 alone: what its report does with the find (`generated_effect`).
         let alone = checked(id, 3, Some(&xml), true);
         assert!(
@@ -3347,7 +3369,15 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     // Weakly (`saccver` shows the query's version), weakly by the weak keys alone (superset-only:
     // `pir|AB12|` for the query `pir||AB12`, a `pir` accession that packs, which
     // `relation::weak_match_holds` does not take), or by several queries.
-    for id in ["gb|AY000001|", "pir|AB12|", "gb|AY000002|"] {
+    let weak = checked(&mut FoundShown::default(), "gb|AY000001|", &table, false).unwrap_err();
+    assert!(
+        weak.contains(
+            "which NCBI BLAST+'s scope matches weakly to the id of an earlier query batch's query \
+             read with -parse_deflines: NCBI BLAST+ keeps the run's scope"
+        ),
+        "{weak}"
+    );
+    for id in ["pir|AB12|", "gb|AY000002|"] {
         let weak = checked(&mut FoundShown::default(), id, &table, false).unwrap_err();
         assert!(weak.contains("can match weakly"), "{id}: {weak}");
     }
@@ -3368,8 +3398,15 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         false,
     )
     .unwrap_err();
-    assert!(own.contains("in the query batch that reports it"), "{own}");
-    // By the display id alone (`gi|779|lcl|qd1`, whose Seq-align id finds no query).
+    assert!(
+        own.contains(&format!(
+            "has the Seq-align id gb|AY000001.1|, the id of an earlier query batch's query read \
+             with -parse_deflines: NCBI BLAST+ {EARLIER_BATCH_EFFECT}"
+        )),
+        "{own}"
+    );
+    // By the display id alone (`gi|779|lcl|qd1`, whose Seq-align id finds no query): the same
+    // text, which names the display id.
     let display = checked(
         &mut FoundShown::default(),
         "gi|779|lcl|qd1",
@@ -3377,7 +3414,13 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         false,
     )
     .unwrap_err();
-    assert!(display.contains("has the display id"), "{display}");
+    assert!(
+        display.contains(&format!(
+            "has the display id lcl|qd1 (the id of its description line), the id of an earlier \
+             query batch's query read with -parse_deflines: NCBI BLAST+ {EARLIER_BATCH_EFFECT}"
+        )),
+        "{display}"
+    );
     let mut undescribed = FoundShown::default();
     assert_eq!(
         checked(&mut undescribed, "gi|779|lcl|qd1", &table, false),

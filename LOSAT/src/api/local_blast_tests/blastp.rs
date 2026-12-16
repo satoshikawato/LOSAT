@@ -1423,7 +1423,13 @@ fn a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_refuses_the_ot
         "0.1",
     ];
     for formats in [["5", "6"], ["0", "5"]] {
-        assert_refused_beside_outfmt_5(&argv, &formats, "keeps the scope of outfmt 5 for the run");
+        assert_refused_beside_outfmt_5(
+            &argv,
+            &formats,
+            "the generated id of an earlier query batch's query: NCBI BLAST+ keeps the run's \
+             scope, which holds that query, only for outfmt 5, and shows the sequence itself in \
+             the formats whose scope holds one batch",
+        );
     }
 }
 

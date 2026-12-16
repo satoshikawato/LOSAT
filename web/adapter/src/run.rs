@@ -3528,7 +3528,7 @@ pub(crate) mod tests {
             .filter(|(_, argv)| argv.last().is_some_and(|outfmt| outfmt == "0"))
             .map(|(id, argv)| (&argv[..argv.len() - 2], id.as_str()))
             .collect();
-        let (mut shown, mut gaps, mut zero, mut self_zero) = (0, 0, 0, 0);
+        let (mut shown, mut gaps, mut zero, mut self_zero, mut ranged) = (0, 0, 0, 0, 0);
         for (id, argv) in &rows {
             let words: Vec<&str> = argv.iter().map(String::as_str).collect();
             let at = |flag: &str| words[words.iter().position(|w| *w == flag).unwrap() + 1];
@@ -3558,18 +3558,43 @@ pub(crate) mod tests {
                 &std::fs::read(format!("{root}/tests/fixtures/outfmt0/{id}.err"))
                     .unwrap_or_default(),
             );
-            // The run's archive (stream 13, line WUX's WUX-3 W1): psiblast's rounds after the first
-            // with `-subject` are PSSM searches, whose `-outfmt 11` NCBI ends with its engine error
-            // (`ARCHIVE_ROUND_2_ERR`), so the archive is discarded and stream 3 adds its error after
-            // the CLI's standard error of the argv, as it adds that of 6 and 7 (WUX-3 DESIGN §5.2).
+            // The run's archive (stream 13, line WUX's WUX-3 W1) is the argv's own `-outfmt 11`:
+            // where that ends with an error, the archive alone is discarded and stream 3 adds its
+            // error after the CLI's standard error of the argv, as it adds that of 6 and 7 (WUX-3
+            // DESIGN §5.2).
+            let mut own_11 = words.clone();
+            let at = own_11.iter().position(|word| *word == "-outfmt").unwrap();
+            own_11[at + 1] = "11";
+            let own_11 = try_registered_streams(&own_11, &query, &subject);
+            // psiblast's rounds after the first with `-subject` are PSSM searches, whose
+            // `-outfmt 11` NCBI ends with its engine error (`ARCHIVE_ROUND_2_ERR`).
             let rounds = words[0] == "psiblast"
                 && words
                     .iter()
                     .position(|word| *word == "-num_iterations")
                     .is_some_and(|at| words[at + 1] != "1");
-            if rounds {
+            // A first word with a range, whose record LOSAT's archive does not write
+            // (`archive_records_refusal`, before the search).
+            let range = own_11.as_ref().err().filter(|error| {
+                error.contains("Seq-id with a range under -parse_deflines in the BLAST archive")
+            });
+            ranged += usize::from(range.is_some());
+            if let Some(error) = range {
+                stderr.extend_from_slice(format!("Error: {error}\n").as_bytes());
+            } else if rounds {
                 stderr.extend_from_slice(ncbi_in_losat_words(ARCHIVE_ROUND_2_ERR).as_bytes());
             }
+            assert_eq!(
+                own_11.is_err(),
+                rounds || range.is_some(),
+                "{id}: -outfmt 11: {:?}",
+                own_11.as_ref().err()
+            );
+            assert_eq!(
+                discarded(&streams).contains(&STREAM_ARCHIVE),
+                own_11.is_err(),
+                "{id}: the archive discarded"
+            );
             // A title with a byte that is not ASCII: NCBI's archive writes it and posts its
             // `Bad char`, which the archive adds to stream 3 (line WUX D-42-2): the standard error
             // of the CLI's `-outfmt 11` of the argv, whose 0, 6 and 7 add nothing here (no frozen
@@ -3580,11 +3605,7 @@ pub(crate) mod tests {
                     .any(|line| line.starts_with(b">") && !line.is_ascii())
             });
             if undecodable {
-                let mut own_11 = words.clone();
-                let at = own_11.iter().position(|word| *word == "-outfmt").unwrap();
-                own_11[at + 1] = "11";
-                let own_11 = try_registered_streams(&own_11, &query, &subject)
-                    .unwrap_or_else(|error| panic!("{id}: -outfmt 11: {error}"));
+                let own_11 = own_11.unwrap_or_else(|error| panic!("{id}: -outfmt 11: {error}"));
                 let post = own_11.get(&STREAM_DIAGNOSTICS).cloned().unwrap_or_default();
                 assert!(
                     post.starts_with(b"Error: (803.7) ["),
@@ -3593,11 +3614,6 @@ pub(crate) mod tests {
                 );
                 stderr.extend_from_slice(&post);
             }
-            assert_eq!(
-                discarded(&streams).contains(&STREAM_ARCHIVE),
-                rounds,
-                "{id}: the archive discarded"
-            );
             let diagnostics = streams
                 .get(&STREAM_DIAGNOSTICS)
                 .cloned()
@@ -3662,6 +3678,7 @@ pub(crate) mod tests {
         }
         assert!(shown > 0);
         assert!(gaps > 0, "the rows of a gap line run");
+        assert!(ranged > 0, "the rows of a ranged first word run");
         assert_eq!(
             self_zero, 33,
             "the pd.self rows of another format, each with its frozen outfmt 0"

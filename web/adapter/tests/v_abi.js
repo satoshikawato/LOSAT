@@ -2243,16 +2243,14 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         ...(c.db ? ["-db", c.db] : ["-subject", c.subject]),
         ...c.extra,
       ];
+      // The CLI writes the argv's files in its own folder.
+      const cliArgv = baseArgv.map((w, i, arr) => (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile", "-export_search_strategy"].includes(arr[i - 1]) ? path.join(cliDir, w) : w));
       const formats = FORMATS[c.program];
       const cliOut = new Map();
       let cliStderr = null;
       let cliPssmFiles = [];
       for (const format of formats) {
         const out = path.join(cliDir, `out.${format}`);
-        const cliArgv = baseArgv.map((w, i, arr) => {
-          if (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile", "-export_search_strategy"].includes(arr[i - 1])) return path.join(cliDir, w);
-          return w;
-        });
         const res = require("node:child_process").spawnSync(native, [...cliArgv, "-outfmt", String(format), "-num_threads", "1", "-out", out], {
           cwd: losatDir,
           maxBuffer: 1 << 28,
@@ -2265,6 +2263,20 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
           cliPssmFiles = fs.readdirSync(cliDir).sort().map((name) => [name, fs.readFileSync(path.join(cliDir, name))]);
         }
         for (const name of fs.readdirSync(cliDir)) fs.rmSync(path.join(cliDir, name), { force: true });
+      }
+      // The run's archive (stream 13, version 19) is the CLI's -outfmt 11 of the argv. Where the CLI's run of it fails
+      // (NCBI's error of a -subject PSSM search, psiblast's rounds after the first; LOSAT's refusals), the archive
+      // fails alone: it is discarded, and its error follows the CLI's standard error of the argv on stream 3.
+      const archiveOut = path.join(cliDir, "out.11");
+      const own11 = require("node:child_process").spawnSync(native, [...cliArgv, "-outfmt", "11", "-num_threads", "1", "-out", archiveOut], {
+        cwd: losatDir,
+        maxBuffer: 1 << 28,
+      });
+      const cliArchive = own11.status === 0 ? fs.readFileSync(archiveOut) : null;
+      if (cliArchive === null) {
+        const shared = own11.stderr.subarray(0, cliStderr.length).equals(cliStderr) ? cliStderr.length : 0;
+        assert.ok(own11.stderr.length > shared, `${c.id} native outfmt 11: status ${own11.status} without an error`);
+        cliStderr = Buffer.concat([cliStderr, own11.stderr.subarray(shared)]);
       }
       fs.rmSync(cliDir, { recursive: true, force: true });
       const started = reactor.call("losat_web2_start", argvOf(baseArgv));
@@ -2322,7 +2334,9 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         for (const fmt of formats) {
           assert.equal(sha256(run.streams.get(fmt) || Buffer.alloc(0)), sha256(cliOut.get(fmt)), `${label}: outfmt ${fmt}`);
         }
-        assert.equal(sha256(run.streams.get(3) || Buffer.alloc(0)), sha256(cliStderr), `${label}: diagnostics`);
+        assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString("latin1"), cliStderr.toString("latin1"), `${label}: diagnostics`);
+        if (cliArchive === null) assert.ok(!run.streams.has(ARCHIVE_STREAM), `${label}: the refused archive is discarded`);
+        else assert.equal(sha256(run.streams.get(ARCHIVE_STREAM) || Buffer.alloc(0)), sha256(cliArchive), `${label}: the archive is the CLI's -outfmt 11`);
         const sentFiles = run.streams.has(8) ? storedZipEntries(run.streams.get(8)).sort((a, b) => a[0].localeCompare(b[0])) : [];
         assert.deepEqual(sentFiles.map(([n]) => n), cliPssmFiles.map(([n]) => n), `${label}: stream 8 PSSM files`);
         // Each file's option, the comment of its entry: the option whose name the file has (`F` or `F.<round>`).

@@ -1447,7 +1447,7 @@ pub(crate) struct QueryScopes {
     batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
     /// With `QueryScopeSpan::Run` in a database search whose call also writes formats of the
     /// batch's span beside outfmt 5 (`with_batch_starts`): each batch's first searched query and
-    /// the number of its first record in the scope (`earlier_batch`).
+    /// the number of its first record in the scope (`batch_of_find`).
     batch_starts: Option<Vec<(usize, usize)>>,
     /// The ids of every query of the run, for the reported database sequences where they come
     /// before the batches add theirs (`with_whole_run`).
@@ -2686,7 +2686,7 @@ impl QueryScopes {
     /// the run, beside a format whose scope holds one batch, `report::query_bioseq::FoundWriters::
     /// span_of`) and the run's span: each batch keeps its first searched query and the number of
     /// its first record in the scope, for the formats of one batch, which do not find an earlier
-    /// batch's query (`earlier_batch`; line RG item X7-2h, lead answer L17). Other calls keep none.
+    /// batch's query (`batch_of_find`; line RG item X7-2h, lead answer L17). Other calls keep none.
     pub(crate) fn with_batch_starts(mut self, both_spans: bool) -> Self {
         if both_spans && self.span == QueryScopeSpan::Run {
             self.batch_starts = Some(Vec::new());
@@ -3217,24 +3217,34 @@ impl QueryScopes {
         }
     }
 
-    /// Whether the query `item` that the scope of the searched query `query` finds (`of_query`,
-    /// `Found::Query`) is of a batch before `query`'s, where the batches keep their starts
-    /// (`with_batch_starts`; `false` else): a format whose scope holds one batch does not find it.
-    pub(crate) fn earlier_batch(&self, query: usize, item: usize) -> bool {
-        self.batch_starts.as_ref().is_some_and(|batches| {
-            let after = batches.partition_point(|&(start, _)| start <= query);
-            after
-                .checked_sub(1)
-                .is_some_and(|batch| item < batches[batch].1)
-        })
-    }
-
-    /// Whether the batches keep their starts (`with_batch_starts`): the scope is the run's, beside
-    /// formats whose scope holds one batch. Of several queries that the scope finds
-    /// (`Found::Several`), it does not tell the batches, so whether such a format finds one is not
-    /// known (`report::query_bioseq::EarlierFind::Several`).
-    pub(crate) fn keeps_batch_starts(&self) -> bool {
-        self.batch_starts.is_some()
+    /// Which batch holds what the scope of the searched query `query` finds (`of_query`):
+    /// `BatchOfFind::Reporting` of every find where the batches keep no starts
+    /// (`with_batch_starts`), as each format's scope is then the one asked.
+    pub(crate) fn batch_of_find(
+        &self,
+        query: usize,
+        found: crate::seqid::relation::Found,
+    ) -> BatchOfFind {
+        use crate::seqid::relation::Found;
+        let Some(batches) = &self.batch_starts else {
+            return BatchOfFind::Reporting;
+        };
+        let after = batches.partition_point(|&(start, _)| start <= query);
+        let Some(&(_, first)) = after.checked_sub(1).and_then(|batch| batches.get(batch)) else {
+            return BatchOfFind::Reporting;
+        };
+        // The records of `query`'s batch: to the next batch's first, or of the last batch added
+        // to the scope's last (a later one's records are only in `whole_run`).
+        let end = batches
+            .get(after)
+            .map_or(self.adding.records, |&(_, next)| next);
+        match found {
+            Found::Query { item, .. } if item < first => BatchOfFind::Earlier,
+            Found::Query { item, .. } if item >= end => BatchOfFind::Later,
+            Found::Query { .. } | Found::Unnumbered { .. } => BatchOfFind::Reporting,
+            Found::Later => BatchOfFind::Later,
+            Found::Several { .. } => BatchOfFind::Untold,
+        }
     }
 
     /// The searched queries of the scope of the searched query `query` (`of_query`): those of its
@@ -3284,6 +3294,22 @@ fn query_messages_in_cold(
     )
 }
 
+/// The batch of a query that the run's scope finds for a database sequence that a searched query
+/// reports, where the call also writes formats whose scope holds that query's batch alone
+/// (`QueryScopes::batch_of_find`; line RG item X7-2h): such a format finds a query of its batch
+/// only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BatchOfFind {
+    /// The batch that reports the sequence.
+    Reporting,
+    /// A batch before it.
+    Earlier,
+    /// A batch after it.
+    Later,
+    /// Not told: several queries (`Found::Several`), each of any batch.
+    Untold,
+}
+
 /// `QueryScopes` of the searched queries from `first` (`QueryScopes::numbered_from`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct QueryScopesFrom<'a> {
@@ -3295,6 +3321,15 @@ impl<'a> QueryScopesFrom<'a> {
     /// The scope of the call's query `query`.
     pub(crate) fn of_query(&self, query: usize) -> crate::seqid::relation::QueryFinds<'a> {
         self.scopes.of_query(self.first + query)
+    }
+
+    /// `QueryScopes::batch_of_find` of the call's query `query`.
+    pub(crate) fn batch_of_find(
+        &self,
+        query: usize,
+        found: crate::seqid::relation::Found,
+    ) -> BatchOfFind {
+        self.scopes.batch_of_find(self.first + query, found)
     }
 
     /// The run's scopes, whose queries are the run's (`QueryScopes::xml_failing_query`).

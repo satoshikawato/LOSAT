@@ -2310,13 +2310,16 @@ fn a_call_has_both_spans_where_outfmt_5_is_beside_another_format() {
     }
 }
 
-// Line RG item X7-2h (lead answer L17): with both spans, a run's scope keeps each batch's first
-// searched query and first record (`with_batch_starts`), and `earlier_batch` says whether a
-// record that the scope finds (its number in the scope, which counts the records that a
-// `-query_loc` range skips) is of a batch before the searched query's. A run's scope without
-// the starts and a scope of one batch keep none.
+// Line RG item X7-2h (lead answer L17, review RV2H-1 B2-1): with both spans, a run's scope keeps
+// each batch's first searched query and first record (`with_batch_starts`), and `batch_of_find`
+// says of which batch a record that the scope finds is (its number in the scope, which counts the
+// records that a `-query_loc` range skips): the searched query's, one before or one after it,
+// where the scope's records or the run's (`with_whole_run_of`) hold it; of several records it
+// tells none. A run's scope without the starts and a scope of one batch keep none: every find is
+// of the batch that reports.
 #[test]
-fn a_runs_scope_with_batch_starts_knows_an_earlier_batchs_record() {
+fn a_runs_scope_with_batch_starts_knows_the_batch_of_a_find() {
+    use super::BatchOfFind::{self, Earlier, Later, Reporting, Untold};
     use super::{QueryScopeSpan, QueryScopes};
     use crate::seqid::relation::Found;
     // Records a, b | c | d, e; the searched queries 0 to 4.
@@ -2338,21 +2341,41 @@ fn a_runs_scope_with_batch_starts_knows_an_earlier_batchs_record() {
         }
         scopes
     };
+    let of = |scopes: &QueryScopes, query: usize, item: usize| -> BatchOfFind {
+        [false, true]
+            .map(|weak| scopes.batch_of_find(query, Found::Query { item, weak }))
+            .into_iter()
+            .reduce(|own, weak| {
+                assert_eq!(own, weak, "{query} {item}");
+                own
+            })
+            .unwrap()
+    };
     let run = scopes_of(QueryScopeSpan::Run, true, false);
-    for (query, item, earlier) in [
-        (0, 0, false),
-        (0, 1, false),
-        (1, 0, false),
-        (2, 0, true),
-        (2, 1, true),
-        (2, 2, false),
-        (3, 2, true),
-        (4, 2, true),
-        (3, 3, false),
-        (3, 4, false),
-        (4, 3, false),
+    for (query, batches) in [
+        (0, [Reporting, Reporting, Later, Later, Later, Later]),
+        (1, [Reporting, Reporting, Later, Later, Later, Later]),
+        (2, [Earlier, Earlier, Reporting, Later, Later, Later]),
+        // Record 5 is of a batch that the search has not added (`with_whole_run_of`).
+        (3, [Earlier, Earlier, Earlier, Reporting, Reporting, Later]),
+        (4, [Earlier, Earlier, Earlier, Reporting, Reporting, Later]),
     ] {
-        assert_eq!(run.earlier_batch(query, item), earlier, "{query} {item}");
+        for (item, batch) in batches.into_iter().enumerate() {
+            assert_eq!(of(&run, query, item), batch, "{query} {item}");
+        }
+        for weak in [false, true] {
+            let several = Found::Several { weak };
+            assert_eq!(run.batch_of_find(query, several), Untold, "{query}");
+            // The keys of one batch's scope do not number its queries.
+            let unnumbered = Found::Unnumbered { weak };
+            assert_eq!(run.batch_of_find(query, unnumbered), Reporting, "{query}");
+        }
+        assert_eq!(run.batch_of_find(query, Found::Later), Later, "{query}");
+    }
+    // The call's queries from 2 on (`numbered_from`): its query 1 is the run's query 3.
+    for (item, batch) in [(2, Earlier), (3, Reporting)] {
+        let found = Found::Query { item, weak: false };
+        assert_eq!(run.numbered_from(2).batch_of_find(1, found), batch);
     }
     // The run's scope finds an earlier batch's record by its own id and weakly.
     assert_eq!(
@@ -2365,20 +2388,14 @@ fn a_runs_scope_with_batch_starts_knows_an_earlier_batchs_record() {
     // The first record skipped (`-query_loc`): b is query 0, c query 1; the records keep their
     // numbers in the scope.
     let skipping = scopes_of(QueryScopeSpan::Run, true, true);
-    for (query, item, earlier) in [
-        (0, 0, false),
-        (0, 1, false),
-        (1, 0, true),
-        (1, 1, true),
-        (1, 2, false),
-        (2, 2, true),
-        (2, 3, false),
+    for (query, batches) in [
+        (0, [Reporting, Reporting, Later, Later, Later]),
+        (1, [Earlier, Earlier, Reporting, Later, Later]),
+        (2, [Earlier, Earlier, Earlier, Reporting, Reporting]),
     ] {
-        assert_eq!(
-            skipping.earlier_batch(query, item),
-            earlier,
-            "skipped {query} {item}"
-        );
+        for (item, batch) in batches.into_iter().enumerate() {
+            assert_eq!(of(&skipping, query, item), batch, "skipped {query} {item}");
+        }
     }
     for (name, scopes) in [
         ("run", scopes_of(QueryScopeSpan::Run, false, false)),
@@ -2390,8 +2407,11 @@ fn a_runs_scope_with_batch_starts_knows_an_earlier_batchs_record() {
     ] {
         for query in 0..5 {
             for item in 0..5 {
-                assert!(!scopes.earlier_batch(query, item), "{name} {query} {item}");
+                let batch = of(&scopes, query, item);
+                assert_eq!(batch, Reporting, "{name} {query} {item}");
             }
+            let several = scopes.batch_of_find(query, Found::Several { weak: false });
+            assert_eq!(several, Reporting, "{name} {query}");
         }
     }
 }

@@ -1,9 +1,14 @@
-//! Every program's `run_local` refuses `-db` with one text (`RUN_LOCAL_DB_REFUSAL`) before it
-//! writes anything: `run_local` searches the caller's subject records, and a `-db` search runs
-//! through the program's `run_local_database`.
-//!
-//! No NCBI counterpart: the caller contract of LOSAT's entries.
+//! Refusals of `-db` library calls that every program makes alike:
+//! - `run_local` refuses `-db` with one text (`RUN_LOCAL_DB_REFUSAL`) before it writes anything:
+//!   it searches the caller's subject records, and a `-db` search runs through the program's
+//!   `run_local_database`. No NCBI counterpart: the caller contract of LOSAT's entries.
+//! - the description tables' refusal of a database sequence whose display id finds a query, beside
+//!   outfmt 5, whose scope holds the queries of every batch (line RG item X7-2h).
 
+use super::blastp::drawn_protein;
+use super::support::{
+    assert_formats_as_alone, assert_refused_beside_outfmt_5, temp_path, TempFasta,
+};
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
     OutputSink, ReportOutputs,
@@ -44,6 +49,236 @@ fn every_program_refuses_db_in_run_local_with_one_text() {
                 "{label}"
             );
             assert!(sink.is_empty() && diagnostics.is_empty(), "{label}");
+        }
+    }
+}
+
+/// A `-db` search of each program whose query of the sequence `hit` finds one database sequence,
+/// whose only other id than its GI is its display id (`gi|91|<id>`): a protein, or its codons
+/// (`codons`), as the program's query and database are.
+struct DisplayIdSearch {
+    program: &'static str,
+    /// Whether the query and the database sequence are nucleotide sequences.
+    nucleotide: (bool, bool),
+    /// The letters that fill the program's first query batch after a first record's sequence
+    /// (`with_padded_first_record`).
+    pad: (u8, usize),
+}
+
+const DISPLAY_ID_SEARCHES: [DisplayIdSearch; 5] = [
+    DisplayIdSearch {
+        program: "blastp",
+        nucleotide: (false, false),
+        pad: (b'X', 10_000),
+    },
+    DisplayIdSearch {
+        program: "blastn",
+        nucleotide: (true, true),
+        pad: (b'N', 5_000),
+    },
+    DisplayIdSearch {
+        program: "blastx",
+        nucleotide: (true, false),
+        pad: (b'N', 10_002),
+    },
+    DisplayIdSearch {
+        program: "tblastn",
+        nucleotide: (false, true),
+        pad: (b'X', 20_000),
+    },
+    DisplayIdSearch {
+        program: "tblastx",
+        nucleotide: (true, true),
+        pad: (b'N', 10_002),
+    },
+];
+
+/// A codon of each letter of `protein` (of `drawn_protein`'s 20 amino acids, standard code).
+fn codons(protein: &[u8]) -> Vec<u8> {
+    let codon = |letter: &u8| match letter {
+        b'A' => b"GCT",
+        b'C' => b"TGC",
+        b'D' => b"GAT",
+        b'E' => b"GAA",
+        b'F' => b"TTC",
+        b'G' => b"GGT",
+        b'H' => b"CAC",
+        b'I' => b"ATC",
+        b'K' => b"AAG",
+        b'L' => b"CTG",
+        b'M' => b"ATG",
+        b'N' => b"AAC",
+        b'P' => b"CCG",
+        b'Q' => b"CAG",
+        b'R' => b"CGT",
+        b'S' => b"TCA",
+        b'T' => b"ACC",
+        b'V' => b"GTT",
+        b'W' => b"TGG",
+        b'Y' => b"TAC",
+        letter => unreachable!("amino acid {letter}"),
+    };
+    protein.iter().flat_map(codon).copied().collect()
+}
+
+impl DisplayIdSearch {
+    /// Gives `judge` the command line of the search, with the options `options`, of the queries
+    /// `queries` against a database of the one sequence `gi|91|<display_id>`. A query is its id,
+    /// whether its sequence is the database sequence's (`true`) or one that finds nothing, and
+    /// whether it ends its query batch (the first batch's last query: `pad`).
+    fn judged(
+        &self,
+        display_id: &str,
+        queries: &[(&str, bool, bool)],
+        options: &[&str],
+        judge: impl FnOnce(&[&str]),
+    ) {
+        let of = |nucleotide: bool, seed: u64| match nucleotide {
+            true => codons(&drawn_protein(seed, 120)),
+            false => drawn_protein(seed, 120),
+        };
+        let (query_nucleotide, subject_nucleotide) = self.nucleotide;
+        let records: Vec<(&str, Vec<u8>)> = queries
+            .iter()
+            .zip(41..)
+            .map(|(&(id, hits, ends_batch), other)| {
+                let mut sequence = of(query_nucleotide, if hits { 11 } else { other });
+                let (letter, pad) = self.pad;
+                sequence.extend(std::iter::repeat_n(
+                    letter,
+                    if ends_batch { pad } else { 0 },
+                ));
+                (id, sequence)
+            })
+            .collect();
+        let records: Vec<(&str, &[u8])> = records
+            .iter()
+            .map(|(id, sequence)| (*id, &sequence[..]))
+            .collect();
+        let queries = TempFasta::new("display_id_queries.fa", &records);
+        let subject = TempFasta::new(
+            "display_id_subject.fa",
+            &[(
+                &format!("gi|91|{display_id} database sequence"),
+                &of(subject_nucleotide, 11),
+            )],
+        );
+        let folder = temp_path("display_id_db");
+        std::fs::create_dir_all(&folder).expect("database folder");
+        let database = folder.join("db").display().to_string();
+        let (query, subject) = (
+            queries.0.display().to_string(),
+            subject.0.display().to_string(),
+        );
+        crate::api::run_makeblastdb(
+            &[
+                "-in",
+                &subject,
+                "-dbtype",
+                if subject_nucleotide { "nucl" } else { "prot" },
+                "-parse_seqids",
+                "-out",
+                &database,
+            ],
+            &mut std::io::empty(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+        let mut argv = vec!["losat", self.program, "-query", &query, "-db", &database];
+        argv.extend(["-evalue", "1e-10"]);
+        argv.extend(options);
+        judge(&argv);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}
+
+// A database sequence `gi|91|<id>` whose display id, the id of its description line (outfmt 0 to
+// 4), is the id of a query of another query batch than the one that reports it, read with
+// `-parse_deflines`: NCBI BLAST+ 2.17.0 keeps the run's scope for outfmt 5 alone and one batch's
+// for the description lines, so outfmt 0 and 5 both write alone, each with the sequence's own
+// title (line RG item X7-2h, review RV2H-1 B2-1). One call of both, in every program:
+// - of a later batch's query: each format as its command line alone;
+// - of an earlier batch's query, and of several queries, whose batches the run's scope does not
+//   tell: outfmt 0 refuses it (kept case 2 of that item) with words that say so, not those of a
+//   query of the batch that reports it.
+#[test]
+fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
+    const PARSE: &[&str] = &["-parse_deflines"];
+    for search in &DISPLAY_ID_SEARCHES {
+        eprintln!("{}", search.program);
+        search.judged(
+            "lcl|qz",
+            &[("lcl|qh", true, true), ("lcl|qz later", false, false)],
+            PARSE,
+            |argv| {
+                for formats in [["0", "5"], ["5", "0"]] {
+                    assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+                }
+            },
+        );
+        search.judged(
+            "lcl|qz",
+            &[("lcl|qz earlier", false, true), ("lcl|qh", true, false)],
+            PARSE,
+            |argv| {
+                assert_refused_beside_outfmt_5(
+                    argv,
+                    &["0", "5"],
+                    "has the display id lcl|qz (the id of its description line), the id of an \
+                     earlier query batch's query read with -parse_deflines: NCBI BLAST+ keeps the \
+                     run's scope, which holds that query, only for outfmt 5, and shows the \
+                     sequence itself in the formats whose scope holds one batch",
+                );
+            },
+        );
+        search.judged(
+            "gb|AAQ00001|",
+            &[
+                ("gb|AAQ00001.1| earlier", false, false),
+                ("gb|AAQ00001.2| earlier too", false, true),
+                ("lcl|qh", true, false),
+            ],
+            PARSE,
+            |argv| {
+                assert_refused_beside_outfmt_5(
+                    argv,
+                    &["0", "5"],
+                    "has the display id gb|AAQ00001| (the id of its description line), which NCBI \
+                     BLAST+'s scope can match weakly to the ids of several queries of the run read \
+                     with -parse_deflines: NCBI BLAST+ keeps the run's scope, which holds them, \
+                     only for outfmt 5, and in the description lines (outfmt 0 to 4), whose scope \
+                     holds one batch, can show the title of one of them where the query batch that \
+                     reports it holds one, else shows the sequence's own title",
+                );
+            },
+        );
+    }
+}
+
+// The test above without `-parse_deflines`, whose queries have the generated ids `lcl|Query_N`:
+// every program's description lines ask them of the batch that reports the sequence alone
+// (`common::database::refuse_display_ids_of_queries`, `generated`), so a display id that is the
+// generated id of an earlier or of a later batch's query leaves each format as alone.
+#[test]
+fn a_display_id_of_another_batchs_generated_query_id_beside_outfmt_5() {
+    for search in &DISPLAY_ID_SEARCHES {
+        eprintln!("{}", search.program);
+        for (display_id, queries) in [
+            (
+                "lcl|Query_1",
+                [("earlier", false, true), ("hit", true, false)],
+            ),
+            (
+                "lcl|Query_2",
+                [("hit", true, true), ("later", false, false)],
+            ),
+        ] {
+            search.judged(display_id, &queries, &[], |argv| {
+                for formats in [["0", "5"], ["5", "0"]] {
+                    assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+                }
+            });
         }
     }
 }

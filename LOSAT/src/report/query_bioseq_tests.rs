@@ -3296,16 +3296,18 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
 
 // Line RG item X7-2h (lead decision ad-RG-XT-78, 2026-12-16): the refusal of a find of several
 // queries beside outfmt 5 (`EarlierFind::Several`) names both outcomes of a report whose scope
-// holds one batch, by the id itself or weakly: the scope does not tell the queries' batches.
+// holds one batch, by the id itself or weakly: the scope does not tell the queries' batches. By
+// the display id (review RV2H-1 B2-1) it names that id and what the description lines show.
 #[test]
 fn earlier_batch_refusal_of_several_queries_names_both_outcomes() {
     let subject = db_record(&[("lcl|Dup", "subject", None)]);
     let oid = crate::seqdb::Oid::of_unrestricted(5);
-    let words = |weak| {
-        earlier_batch_refusal(&subject, oid, "BLASTP", EarlierFind::Several { weak }).to_string()
+    let words = |display, weak| {
+        let find = EarlierFind::Several { display, weak };
+        earlier_batch_refusal(&subject, oid, "BLASTP", find).to_string()
     };
     assert_eq!(
-        words(false),
+        words(false, false),
         format!(
             "database sequence {oid} has the Seq-align id lcl|Dup, the id of several queries of \
              the run read with -parse_deflines: NCBI BLAST+ keeps the run's scope, which holds \
@@ -3314,7 +3316,7 @@ fn earlier_batch_refusal_of_several_queries_names_both_outcomes() {
              sequence itself; this is not supported by LOSAT's BLASTP"
         )
     );
-    let weak = words(true);
+    let weak = words(false, true);
     assert!(
         weak.contains(&format!(
             "has the Seq-align id lcl|Dup, which NCBI BLAST+'s scope can match weakly to the ids \
@@ -3323,6 +3325,26 @@ fn earlier_batch_refusal_of_several_queries_names_both_outcomes() {
         )),
         "{weak}"
     );
+    for (weak, queries) in [
+        (
+            false,
+            "the id of several queries of the run read with -parse_deflines",
+        ),
+        (
+            true,
+            "which NCBI BLAST+'s scope can match weakly to the ids of several queries of the run \
+             read with -parse_deflines",
+        ),
+    ] {
+        let display = words(true, weak);
+        assert!(
+            display.contains(&format!(
+                "has the display id lcl|Dup (the id of its description line), {queries}: NCBI \
+                 BLAST+ {SEVERAL_DISPLAY_EFFECT}; this"
+            )),
+            "{display}"
+        );
+    }
 }
 
 // Line RG item X7-2h (lead answer L18): the refusal of an earlier batch's query beside outfmt 5

@@ -1448,7 +1448,7 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 
 /// `length` letters of a protein drawn from `seed` (a 64-bit LCG over the 20 amino acids): two
 /// seeds give sequences that no search of `-evalue 1e-10` aligns.
-fn drawn_protein(seed: u64, length: usize) -> Vec<u8> {
+pub(super) fn drawn_protein(seed: u64, length: usize) -> Vec<u8> {
     const AMINO_ACIDS: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
     let mut state = seed;
     (0..length)

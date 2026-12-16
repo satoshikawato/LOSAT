@@ -2921,13 +2921,30 @@ pub(super) fn refuse_unreportable(
                         // local display id), as the Seq-align check makes it, not for every batch
                         // (XT-X7-1y).
                         let none = crate::seqid::relation::QueryIndex::default();
+                        // Beside outfmt 5, whose scope holds the run's queries, the description
+                        // lines' holds the batch's alone (line RG item X7-2h).
+                        let scopes = prep.batch_scopes();
+                        let own = std::cell::OnceCell::new();
                         let batch_scope = |_: usize| {
-                            crate::seqid::relation::QueryFinds::Index(match queries {
-                                crate::blastinput::query_batch::BatchQueries::Generated(
-                                    generated,
-                                ) => generated.scope(),
-                                crate::blastinput::query_batch::BatchQueries::Shown(_) => &none,
-                            })
+                            crate::algorithm::common::database::DisplayIdScope::of_batch(
+                                match queries {
+                                    crate::blastinput::query_batch::BatchQueries::Generated(_)
+                                        if scopes.xml =>
+                                    {
+                                        own.get_or_init(|| {
+                                            BatchScopes {
+                                                xml: false,
+                                                ..scopes
+                                            }
+                                            .batch_scope(&batch.searched, true)
+                                        })
+                                    }
+                                    crate::blastinput::query_batch::BatchQueries::Generated(
+                                        generated,
+                                    ) => generated.scope(),
+                                    crate::blastinput::query_batch::BatchQueries::Shown(_) => &none,
+                                },
+                            )
                         };
                         held_records(held, scoped).try_for_each(|held| {
                             check.titles.refuse_display_ids(

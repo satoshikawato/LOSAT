@@ -317,10 +317,10 @@ pub(crate) struct PsiRoundIo {
     /// PHI-BLAST's round 1 left in the options handle of the archive (`RoundOutcome::phi_handle`);
     /// `None` for the other rounds.
     pub(crate) phi_handle: Option<crate::report::archive::SearchedContext0>,
-    /// psiblast's call whose archive shares the search with a format that cuts a copy of the
-    /// lists after the round's PSSM (`LOSAT_X_PSIARCH`): the reads of the call's rounds so far,
-    /// of which each round's PSSM tells whether the archive's own run would make the same
-    /// (`RoundOutcome::archive_may_differ`); `None` for every other call.
+    /// psiblast's call whose archive shares the search of the formats before it at rounds and
+    /// fails alone (`LOSAT_X_PSIARCH`, `api::run::joined_archives`): the reads of the call's
+    /// rounds so far, of which each round's PSSM tells whether the archive's own run would make
+    /// the same (`RoundOutcome::archive_may_differ`); `None` for every other call.
     pub(crate) archive_reads: Option<
         std::sync::Arc<
             std::sync::Mutex<crate::algorithm::blastp::blast_engine::archive_reads::ArchiveReads>,

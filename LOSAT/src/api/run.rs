@@ -682,16 +682,18 @@ fn grouped(command: &Commands, numbers: &[i32], may_join: bool) -> Vec<Vec<usize
 
 /// The positions in `formats` of the archives (`-outfmt 11`) that share the search of `group` (a
 /// group of `search_groups`) with the formats before them, where the search has rounds:
-/// psiblast's search of `-num_iterations` other than 1 (`BlastpArgs::archive_has_rounds`) in which
-/// the archives join a format that cuts a copy of the lists after the round's PSSM
-/// (`BlastpArgs::archive_joins`). Each archive of such a search stops where its own run may differ
-/// from the shared search (`archive_rerun::ArchiveDiverged`) or fails on its own (`-subject`'s
-/// second round), so each fails alone: the other formats of the search are written whole. Every
-/// archive of the group is treated alike: a repeated archive is one more run of `-outfmt 11`
-/// alone. The archive of a search of one round keeps its failing the call
-/// (`FormatRefusal::FailsCall`).
+/// psiblast's search of `-num_iterations` other than 1 (`BlastpArgs::archive_has_rounds`) whose
+/// first format, which decides the search's reads of the subjects, is not an archive, under the
+/// rule of `BlastpArgs::archive_joins` (LOSAT_X_PSIARCH): the archives that joined a format that
+/// cuts a copy of the lists after the round's PSSM, and those after the organism report (outfmt
+/// 18), whose search they share at any setting (`BlastpApp::search_cuts`; `=0` keeps that search,
+/// writing them of the report's reads). Each such archive stops where its own run may differ
+/// from the shared search (`archive_rerun::ArchiveDiverged`, the round driver's check of the
+/// archive that fails alone) or fails on its own (`-subject`'s second round), so each fails
+/// alone: the other formats of the search are written whole. Every archive of the group is
+/// treated alike: a repeated archive is one more run of `-outfmt 11` alone. The archive of a
+/// search of one round keeps its failing the call (`FormatRefusal::FailsCall`).
 fn joined_archives(command: &Commands, formats: &[&str], group: &[usize]) -> Vec<usize> {
-    use crate::algorithm::blastp::args::{BlastpApp, ListCut};
     use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let Commands::Psiblast(args) = command else {
         return Vec::new();
@@ -701,22 +703,21 @@ fn joined_archives(command: &Commands, formats: &[&str], group: &[usize]) -> Vec
             .ok()
             .map(|choice| choice.number)
     };
-    // The archive's own cut is none, so it is in a group with a format of the cut after the PSSM
-    // only where it joined that search (`search_groups`).
     let archives: Vec<usize> = group
         .iter()
         .copied()
         .filter(|&position| number(position) == Some(ARCHIVE_FORMAT))
         .collect();
+    let follows = group
+        .first()
+        .is_some_and(|&first| number(first) != Some(ARCHIVE_FORMAT));
+    // The rounds before the rule, which records its side (`x_reach!`) only where it decides.
     let joins = !archives.is_empty()
-        && group.iter().any(|&position| {
-            number(position)
-                .is_some_and(|number| BlastpApp::Psiblast.list_cut(number) == ListCut::AfterPssm)
-        })
+        && follows
         && args
             .clone()
             .into_blastp_args()
-            .is_ok_and(|args| args.archive_has_rounds());
+            .is_ok_and(|args| args.archive_has_rounds() && args.archive_joins());
     match joins {
         true => archives,
         false => Vec::new(),
@@ -724,22 +725,28 @@ fn joined_archives(command: &Commands, formats: &[&str], group: &[usize]) -> Vec
 }
 
 /// The ends of the joined archives of a search (`joined_archives`, by their positions, with the
-/// error each failed alone with and the bytes each wrote): the call's error, where one failed on
-/// its own (the first, in the order of the formats), else the archives that stopped where their
-/// own run may differ, each with the bytes that the shared search wrote of it, for one search of
-/// them alone (the grouping of `LOSAT_X_PSIARCH=0`, where the archives share their own search).
+/// refusal each failed alone with, in the order of the refusals (`FormatRefusal::take_refusal`),
+/// and the bytes each wrote): the call's error, where one failed on its own (the first to fail,
+/// at which the archives' own search of `LOSAT_X_PSIARCH=0`, writing them round by round in the
+/// same order, stops), else the archives that stopped where their own run may differ, each with
+/// the bytes that the shared search wrote of it, for one search of them alone (the grouping of
+/// `LOSAT_X_PSIARCH=0`, where the archives share their own search).
 fn joined_ends(
-    ends: impl IntoIterator<Item = (usize, Option<anyhow::Error>, u64)>,
+    ends: impl IntoIterator<Item = (usize, Option<(u64, anyhow::Error)>, u64)>,
 ) -> Result<Vec<(usize, u64)>, anyhow::Error> {
-    let mut diverged = Vec::new();
+    let (mut diverged, mut failed) = (Vec::new(), Vec::new());
     for (position, refused, written) in ends {
+        let (order, refused) = refused.unzip();
         match archive_rerun::archive_end(refused, written) {
             ArchiveEnd::Whole => {}
-            ArchiveEnd::Failed(error) => return Err(error),
+            ArchiveEnd::Failed(error) => failed.push((order, error)),
             ArchiveEnd::Diverged { written } => diverged.push((position, written)),
         }
     }
-    Ok(diverged)
+    match failed.into_iter().min_by_key(|(order, _)| *order) {
+        Some((_, error)) => Err(error),
+        None => Ok(diverged),
+    }
 }
 
 /// The group of `groups` (the call's searches, `search_groups` of the `-outfmt` numbers
@@ -1318,11 +1325,11 @@ pub fn run(
                     observer: None,
                 };
                 let result = run_local(command, inputs, &mut outputs, &mut start);
-                let refused: Vec<Option<anyhow::Error>> = group
+                let refused: Vec<Option<(u64, anyhow::Error)>> = group
                     .iter()
                     .zip(outputs.formats.iter_mut())
                     .filter(|(position, _)| joined.contains(position))
-                    .map(|(_, format)| format.refusal.take_refused())
+                    .map(|(_, format)| format.refusal.take_refusal())
                     .collect();
                 (result, refused)
             };
@@ -1497,8 +1504,8 @@ struct Searched {
     query_range: Option<SequenceRange>,
     ordinals: Option<Vec<usize>>,
     /// Of each archive that shared the search (`joined_archives`, in its order), the error it
-    /// failed alone with.
-    refused: Vec<Option<anyhow::Error>>,
+    /// failed alone with, with its place in the order of the refusals (`joined_ends`).
+    refused: Vec<Option<(u64, anyhow::Error)>>,
 }
 
 /// One search of `run_collect`: the formats at `positions` of `formats`; `html_posts` receives the
@@ -1545,11 +1552,11 @@ fn collect_one(
             observer: Some(&mut recorder),
         };
         let result = run_local(command, inputs, &mut outputs, start);
-        let refused: Vec<Option<anyhow::Error>> = positions
+        let refused: Vec<Option<(u64, anyhow::Error)>> = positions
             .iter()
             .zip(outputs.formats.iter_mut())
             .filter(|(position, _)| joined.contains(position))
-            .map(|(_, format)| format.refusal.take_refused())
+            .map(|(_, format)| format.refusal.take_refusal())
             .collect();
         (result, refused)
     };
@@ -1791,7 +1798,7 @@ pub fn run_collect(
             later_html_posts(&mut log, &mut diagnostics, &later_posts)?;
             let mut collected = collected?;
             if let Some(&archive) = joined.first() {
-                let ends: Vec<(usize, Option<anyhow::Error>, u64)> = joined
+                let ends: Vec<(usize, Option<(u64, anyhow::Error)>, u64)> = joined
                     .iter()
                     .zip(std::mem::take(&mut collected.refused))
                     .map(|(&position, refused)| {

@@ -2153,16 +2153,22 @@ fn run_queries(
     // run prints a later batch's with the first batch's data (or those of the last PSSM that the
     // batch before saved).
     let mut carried_ascii: Option<Vec<(&'static str, KarlinBlk)>> = None;
-    // LOSAT_X_PSIARCH: a call whose archive shares the search of a format that cuts a copy of the
-    // lists after the round's PSSM (`search_cut_of`: the search keeps the uncut lists for it)
-    // keeps the reads of its rounds, over its queries, which decide at each boundary whether the
-    // archive's own run would make the same PSSM (`ArchiveReads`). The CLI asks one format and
-    // never builds it.
-    let archive_reads = (outputs
+    // LOSAT_X_PSIARCH: a call whose archive shares the search of the formats before it at rounds
+    // (after a format that cuts a copy of the lists after the round's PSSM, or after the organism
+    // report), whose caller lets it fail alone (`api::run::joined_archives`), keeps the reads of
+    // its rounds, over its queries, which decide at each boundary whether the archive's own run
+    // would make the same PSSM (`ArchiveReads`): where it may not, the archive stops alone. The
+    // CLI asks one format, which fails the call, and never builds it.
+    let archive_reads = outputs
         .formats
         .iter()
-        .any(|format| super::blastp_is_archive(format.outfmt))
-        && super::report_prep::search_cut_of(args.app, &outputs.formats).1)
+        .any(|format| {
+            super::blastp_is_archive(format.outfmt)
+                && matches!(
+                    format.refusal,
+                    crate::api::local_blast::FormatRefusal::FailsAlone
+                )
+        })
         .then(|| {
             std::sync::Arc::new(std::sync::Mutex::new(
                 super::archive_reads::ArchiveReads::new(),

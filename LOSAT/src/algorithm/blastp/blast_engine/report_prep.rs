@@ -3888,9 +3888,7 @@ fn search_cut(
     (cut, uncut && cut != ListCut::Uncut)
 }
 
-/// `search_cut` of the formats that a call writes (`ReportOutputs::formats`): the one reading of
-/// the call's formats, for `run_call` and for the round driver's archive that shares the search
-/// (`psi_round::run_queries`).
+/// `search_cut` of the formats that a call writes (`ReportOutputs::formats`), for `run_call`.
 pub(super) fn search_cut_of(
     app: crate::algorithm::blastp::args::BlastpApp,
     formats: &[crate::api::local_blast::FormatOutput<'_>],

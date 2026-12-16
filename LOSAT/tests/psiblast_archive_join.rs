@@ -110,6 +110,10 @@ struct Rounds {
     /// search, and whether the archive's own search runs besides it (the check of `archive_reads`
     /// says "may differ").
     reach: (bool, bool),
+    /// With `LOSAT_X_PSIARCH=0` the archive shares the search of the organism report (outfmt 18)
+    /// before it at every round, which writes it of the report's reads (the path of dev, review
+    /// r1b2 F-B1): each format is compared with a call of that format alone, not with `=0`.
+    own_shares: bool,
 }
 
 /// What most cases of `ROUNDS` share: outfmt 6 and the archive at two rounds in one search.
@@ -126,6 +130,7 @@ const SHARED: Rounds = Rounds {
     unwritten: &[],
     envs: &["plain"],
     reach: (true, false),
+    own_shares: false,
 };
 
 /// The database and the query whose PSSM the archive's own run makes of other reads (`f1_*`): the
@@ -180,7 +185,7 @@ const UTF8_LATER: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 32] = [
+const ROUNDS: [Rounds; 39] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -429,8 +434,65 @@ const ROUNDS: [Rounds; 32] = [
         query: &["tests/db_search/ids/prd_q.faa"],
         formats: &["18", "11"],
         envs: &["taxdb_offset_error_pfmax"],
-        reach: (false, false),
+        reach: (true, true),
         ..SHARED
+    },
+    // The archive after the organism report (outfmt 18), whose search it shares at any setting: at
+    // rounds it stops where its own run may differ, as after a format that cuts a copy of the
+    // lists after the PSSM (`=0` writes it of the report's reads, review r1b2 F-B1). Round 2's
+    // PSSM reads OID 6 with the report's prefetch (`WEAK`), and the report's reads of the taxonomy
+    // database take its message from the archive (`organisms_count_larger`).
+    Rounds {
+        name: "organisms_weak",
+        formats: &["18", "11"],
+        envs: &["pf1000", "plain"],
+        own_shares: true,
+        ..WEAK
+    },
+    Rounds {
+        name: "organisms_weak_6_between",
+        formats: &["18", "6", "11"],
+        envs: &["pf1000"],
+        own_shares: true,
+        ..WEAK
+    },
+    Rounds {
+        name: "organisms_weak_after_7",
+        formats: &["7", "18", "11"],
+        envs: &["pf1000"],
+        own_shares: true,
+        ..WEAK
+    },
+    Rounds {
+        name: "organisms_count_larger",
+        database: Some("tests/db_search/ids/prd_ax"),
+        query: &["tests/db_search/ids/prd_q.faa"],
+        formats: &["18", "11"],
+        envs: &["taxdb_count_larger"],
+        reach: (true, true),
+        own_shares: true,
+        ..SHARED
+    },
+    // Where the archive's own run reads as the report's search does, it goes on in that search.
+    Rounds {
+        name: "organisms_taxids",
+        formats: &["18", "11"],
+        ..TAXIDS
+    },
+    // Unchanged: the archive before the organism report (the search reads as its own run does),
+    // and one round (no PSSM after it).
+    Rounds {
+        name: "organisms_after_archive",
+        formats: &["11", "18"],
+        reach: (false, false),
+        ..WEAK
+    },
+    Rounds {
+        name: "organisms_one_round",
+        formats: &["18", "11"],
+        options: &["-num_iterations", "1", "-max_target_seqs", "1"],
+        reach: (false, false),
+        ..WEAK
     },
     // The once-per-run post of a header's UTF8String (`UTF8_LATER`) stays where the archive's
     // own run makes it: after outfmt 6 and 7 at one round, and at two rounds, where the first
@@ -464,7 +526,7 @@ const ROUNDS: [Rounds; 32] = [
 /// `WEAK` set (`db.id.wkb.ps.r.i2.m1.pf0.6` and `.pf1000.6`; with it unset LOSAT refuses that
 /// input, as it cannot order NCBI's loads): one-by-one reads, and the prefetch of every report; and
 /// the environments of the taxonomy database's cases.
-const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 7] = [
+const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 8] = [
     ("pf0", &[("PRE_FETCH_SEQS_LIMIT", "0")]),
     ("pf1000", &[("PRE_FETCH_SEQS_LIMIT", "1000")]),
     ("plain", &[]),
@@ -482,6 +544,10 @@ const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 7] = [
             ("PRE_FETCH_SEQS_LIMIT", "2147483647"),
             ("BLASTDB", "tests/seqdb/taxdb/offset_last_past_end"),
         ],
+    ),
+    (
+        "taxdb_count_larger",
+        &[("BLASTDB", "tests/seqdb/taxdb/count_larger")],
     ),
     (
         "taxdb_count_larger_pfmax",
@@ -729,6 +795,13 @@ fn rounds_call(dir: &Path, case: &Rounds) {
     // The archive of a call of outfmt 11 alone.
     let (archive, _, _) = reports_of(&["11"]);
     write("alone", &archive[0]);
+    if case.own_shares {
+        // Each format of a call of it alone.
+        for (index, outfmt) in case.formats.iter().enumerate() {
+            let (alone, _, _) = reports_of(&[outfmt]);
+            write(&format!("alone{index}"), &alone[0]);
+        }
+    }
     if case.end != End::Whole {
         // `run_collect` gives a call that fails as its error, without the reports.
         let Err(error) = collected else {
@@ -949,6 +1022,7 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                 let name = format!("{}-report{index}", case.name);
                 let joined_bytes = joined.file(&name);
                 let own_bytes = match (case.end, *outfmt) {
+                    _ if case.own_shares => joined.file(&format!("{}-alone{index}", case.name)),
                     (End::SearchFails(_), "11") => {
                         assert!(
                             own.file(&name).is_empty(),
@@ -986,8 +1060,12 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                 case.formats.iter().enumerate().filter(|&(_, outfmt)| {
                     *outfmt == "11" && !matches!(case.end, End::SearchFails(_))
                 });
+            let settings: &[_] = match case.own_shares {
+                true => &[(&joined, "joined")],
+                false => &[(&joined, "joined"), (&own, "own")],
+            };
             for (index, _) in archives {
-                for (child, setting) in [(&joined, "joined"), (&own, "own")] {
+                for &(child, setting) in settings {
                     assert!(
                         child.file(&format!("{}-alone", case.name))
                             == child.file(&format!("{}-report{index}", case.name)),
@@ -1003,7 +1081,7 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                 for (index, outfmt) in case.formats.iter().enumerate() {
                     let name = format!("{}-collect-report{index}", case.name);
                     assert!(
-                        joined.file(&name) == own.file(&name),
+                        case.own_shares || joined.file(&name) == own.file(&name),
                         "{context}: -outfmt {outfmt} collected"
                     );
                     // `run` and `run_collect` write the same bytes.
@@ -1084,7 +1162,9 @@ fn a_failed_write_of_the_error_archive_keeps_the_archives_error() {
 }
 
 // Two archives of one search end each as its own run: `11 <spec>` has no error archive (NCBI's
-// `PrintErrorArchive`), whichever comes first, and the one whose writer fails stops alone.
+// `PrintErrorArchive`), whichever comes first, and the one whose writer fails stops alone. The
+// call's error is the first in the order of `LOSAT_X_PSIARCH=0`, whose archives' own search stops
+// at the writer's failure in round 1, before either archive's error of round 2 (review r1b2 F-B3).
 #[test]
 fn each_archive_of_a_search_ends_as_its_own_run() {
     let case = ROUNDS.iter().find(|case| case.name == "subject3").unwrap();
@@ -1094,7 +1174,9 @@ fn each_archive_of_a_search_ends_as_its_own_run() {
     let (records, subjects) = read_inputs(&search, &query, &subject).unwrap();
     let inputs = Inputs::new(&records, &subjects);
     let run_all = |reports: &mut [(&str, &mut (dyn std::io::Write + Send))]| {
-        run(&search, inputs, reports, &mut std::io::sink()).expect_err("the archives fail");
+        run(&search, inputs, reports, &mut std::io::sink())
+            .expect_err("the archives fail")
+            .to_string()
     };
     let alone = |outfmt: &str| {
         let mut bytes = Vec::new();
@@ -1111,10 +1193,21 @@ fn each_archive_of_a_search_ends_as_its_own_run() {
         assert!(&two == own(second), "[6, {first}, {second}]: archive 2");
         let (mut table, mut one) = (Vec::new(), Vec::new());
         let mut full = Failing { left: 100 };
-        run_all(&mut [("6", &mut table), (first, &mut one), (second, &mut full)]);
+        let error = run_all(&mut [("6", &mut table), (first, &mut one), (second, &mut full)]);
         assert!(
             &one == own(first),
             "[6, {first}, {second}]: the second's writer fails"
+        );
+        assert!(
+            error.contains("the writer is full"),
+            "[6, {first}, {second}]: the second's writer fails: {error}"
+        );
+        let (mut table, mut two) = (Vec::new(), Vec::new());
+        let mut full = Failing { left: 0 };
+        let error = run_all(&mut [("6", &mut table), (first, &mut full), (second, &mut two)]);
+        assert!(
+            error.contains("the writer is full"),
+            "[6, {first}, {second}]: the first's writer fails: {error}"
         );
     }
 }

@@ -596,9 +596,16 @@ pub enum FormatRefusal {
     /// What the call wrote of it before (outfmt 0's prolog to a writer before the search, the
     /// rows before the error, those of BLASTX's earlier query batches) is the caller's to drop.
     FailsAlone,
-    /// The error of a format that failed alone.
-    Refused(anyhow::Error),
+    /// The error of a format that failed alone, and the place of its refusal in the order of the
+    /// process's refusals (`REFUSALS`).
+    Refused(anyhow::Error, u64),
 }
+
+/// The count of the formats that failed alone so far in the process (`FormatRefusal::check`): the
+/// order of the refusals, by which a caller of several formats that fail alone takes the error
+/// that the first of them failed with (`take_refusal`; the joined archives of `api::run`, whose
+/// own search, under `LOSAT_X_PSIARCH=0`, stops at the first).
+static REFUSALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl FormatRefusal {
     /// `checked`, a check of the format's report before its rows or the result of (a query batch
@@ -607,11 +614,12 @@ impl FormatRefusal {
     /// keeps the first error), and the error itself where it fails the call.
     pub(crate) fn check(&mut self, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
         match (checked, &*self) {
-            (_, FormatRefusal::Refused(_)) => Ok(false),
+            (_, FormatRefusal::Refused(..)) => Ok(false),
             (Ok(()), _) => Ok(true),
             (Err(error), FormatRefusal::FailsCall) => Err(error),
             (Err(error), FormatRefusal::FailsAlone) => {
-                *self = FormatRefusal::Refused(error);
+                let order = REFUSALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                *self = FormatRefusal::Refused(error, order);
                 Ok(false)
             }
         }
@@ -619,21 +627,27 @@ impl FormatRefusal {
 
     /// Whether the format failed alone (`Refused`): the call writes no more of it.
     pub(crate) fn refused(&self) -> bool {
-        matches!(self, FormatRefusal::Refused(_))
+        matches!(self, FormatRefusal::Refused(..))
     }
 
     /// The error of a format that failed alone (`Refused`), before the caller takes it.
     pub(crate) fn refused_error(&self) -> Option<&anyhow::Error> {
         match self {
-            FormatRefusal::Refused(error) => Some(error),
+            FormatRefusal::Refused(error, _) => Some(error),
             _ => None,
         }
     }
 
     /// The refusal of a format that failed alone, taken by the caller after the call.
     pub fn take_refused(&mut self) -> Option<anyhow::Error> {
+        self.take_refusal().map(|(_, error)| error)
+    }
+
+    /// `take_refused` with the place of the refusal in the order of the process's refusals: of
+    /// several formats of a call that failed alone, the first failed with the error of the least.
+    pub(crate) fn take_refusal(&mut self) -> Option<(u64, anyhow::Error)> {
         match std::mem::take(self) {
-            FormatRefusal::Refused(error) => Some(error),
+            FormatRefusal::Refused(error, order) => Some((order, error)),
             other => {
                 *self = other;
                 None

@@ -1175,7 +1175,8 @@ impl DeltaCall<'_> {
 /// NCBI's prefetch, also where its query has no hit) where a subject of the batch has parsed
 /// Seq-ids, and the subjects of the calls after it that its walk loads with its own
 /// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
-/// of the run is XML), and, for each call, what the other calls give the prefetch
+/// of the run is XML; `formats`: the run's formats, whose refusals the calls' own steps read),
+/// and, for each call, what the other calls give the prefetch
 /// (`BlastpReports::batch_others`): whether a subject of theirs fails it (a lookup that throws on
 /// the id): NCBI decides once for the batch, and writes the warning of its failed prefetch once,
 /// which the batch's first call with a subject of parsed Seq-ids does
@@ -1187,7 +1188,7 @@ fn batch_pass(
     run: &RoundsRun<'_>,
     scope_records: super::ScopeRecords<'_>,
     held: &mut [(DeltaCall<'_>, super::SearchedCall<'_>)],
-    xml: bool,
+    (xml, formats): (bool, &[crate::api::local_blast::FormatOutput<'_>]),
 ) -> (
     usize,
     Vec<crate::report::db_subject::PassSubject>,
@@ -1265,6 +1266,7 @@ fn batch_pass(
             std::slice::from_ref(&run.searched_queries[call.query]),
             (database, xml),
             (&call.ranges(run.query_records), &reports),
+            formats,
             &mut skip,
         ));
     }
@@ -1867,7 +1869,8 @@ fn search_delta_batch(
         let xml = crate::blastinput::query_batch::outfmts_have_xml(
             outputs.formats.iter().map(|format| format.outfmt),
         );
-        let (pass_call, pass, others) = batch_pass(run, scope_records, &mut held, xml);
+        let (pass_call, pass, others) =
+            batch_pass(run, scope_records, &mut held, (xml, &outputs.formats));
         let last = held.len().saturating_sub(1);
         for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);

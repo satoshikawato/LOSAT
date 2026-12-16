@@ -109,8 +109,10 @@ fn the_report_does_not_depend_on_when_subjects_reach_the_hit_lists() {
 // `LOSAT_X_BNHANDANY` (no owner: the thread that finishes the subject next in OID order hands it
 // over, and a thread with no subject left leaves) changes no report: the default and `=0` at 1, 2
 // and 4 threads give one thread's report, with the 300 subjects and with two of them (subjects 7
-// and 150: one subject for each of two threads). Its own side runs at 2 threads and more; one
-// thread hands each subject over itself (its reference side).
+// and 150: one subject for each of two threads). Its own side runs at 2 threads and more when the
+// subjects go to the pool; one thread hands each subject over itself (its reference side), and so
+// does a search that `LOSAT_X_BNFEWSUBJ` gives the one-subject shape (the subjects one at a time:
+// the two subjects of dc-megablast at 4 threads), which the run's own reach of that switch shows.
 #[test]
 fn the_report_does_not_depend_on_which_thread_hands_subjects_over() {
     let (query, subjects) = inputs("which");
@@ -124,6 +126,7 @@ fn the_report_does_not_depend_on_which_thread_hands_subjects_over() {
         }
     }
     std::fs::write(&two, kept).expect("write two subjects");
+    let mut handed_by_any = 0usize;
     for subjects in [&subjects, &two] {
         for task in ["megablast", "dc-megablast"] {
             let what = format!("{} {task}", subjects.display());
@@ -136,18 +139,22 @@ fn the_report_does_not_depend_on_which_thread_hands_subjects_over() {
                 let reach = reach_support::Reach::new("bnhandany-subject");
                 let (report, _log) = blastn(&query, subjects, task, threads, &[], &[reach.var()]);
                 assert_eq!(report, expected, "{what} threads {threads}");
-                let sides = if threads == 1 {
+                let one_at_a_time = reach.sides("LOSAT_X_BNFEWSUBJ").0;
+                let sides = if threads == 1 || one_at_a_time {
                     (false, true)
                 } else {
+                    handed_by_any += 1;
                     (true, false)
                 };
                 assert_eq!(
                     reach.sides("LOSAT_X_BNHANDANY"),
                     sides,
-                    "{what} threads {threads}"
+                    "{what} threads {threads} (subjects one at a time: {one_at_a_time})"
                 );
             }
         }
     }
+    // The switch's own side ran (the 300 subjects at 2 and 4 threads go to the pool).
+    assert!(handed_by_any >= 4, "own side ran {handed_by_any} times");
     let _ = std::fs::remove_dir_all(query.parent().expect("a directory"));
 }

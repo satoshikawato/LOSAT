@@ -3425,7 +3425,8 @@ Rebuilding less:
   `api::run` (`run_collect`), which asks several formats of a search at once; speed; in the strict set from the pull
   request that added it, 2026-12-07; `=0` runs the previous path: the archive has a search of its own, so the call
   runs two psiblast searches with all their rounds; conditional: it acts where a format that cuts after the PSSM comes
-  before the archive and outfmt 18 is not asked, in a search of one round (`-num_iterations 1`) that writes no PSSM
+  before the archive and outfmt 18 is not asked, in a search, at any number of rounds since #2097 (the Owner's answer of
+  2026-12-15, Q-PSIARCH-ROUNDS=A; it was one round, `-num_iterations 1`, before), that writes no PSSM
   file (`-out_pssm` and `-out_ascii_pssm` write one at one round only with `-save_pssm_after_last_round`, `-in_pssm`
   or `-in_msa`) and has no `-phi_pattern`, not of `-subject` with `-in_pssm` or `-in_msa`, and also after formats 0 to
   4 with `-num_descriptions`, `-line_length`, `-sorthits` or `-sorthsps` (#2014 removed the clause that kept the
@@ -3440,9 +3441,7 @@ Rebuilding less:
   recounts and shifts it as it does the cut lists, and the archive writes the copy; the copy is dropped when the
   round's reports are written. The search's first format decides its reads of the subjects (the prefetch, the reads
   of the PSSM), so the archive keeps a search of its own where they can change
-  what it writes: where it is the call's first format; at rounds after the first and with a PSSM file (the PSSM is
-  made of the subjects' reads that the first format's prefetch and reports leave, as NCBI's own run of each format
-  makes it, so the next round's lists can differ); with `-phi_pattern` (the PHI-BLAST round is written of the lists
+  what it writes: where it is the call's first format; with a PSSM file; with `-phi_pattern` (the PHI-BLAST round is written of the lists
   that the first format reads); with `-subject` and `-in_pssm` or `-in_msa` (that archive is an error, which in the
   joined search would stop the other formats); and where the organism report (outfmt 18) is asked (that search keeps
   the lists whole already). The first format also decides the formatting handler's warnings, which differ by format
@@ -3453,7 +3452,18 @@ Rebuilding less:
   cut before the PSSM and so change the next round, stay apart as before. The Web adapter groups its formats by the
   same rule (`web_adapter::psiblast_search_cuts`), but it writes the archive only as the format that the argv asks,
   which comes first in its search, so no Web run joins until the Web writes the archive beside every search (wux3
-  DESIGN 5.1, STREAM_ARCHIVE). The holders' recount of the walk is not run again on the copy: the archive reads only
+  DESIGN 5.1, STREAM_ARCHIVE). At more than one round (#2097) the archive shares round 1 always. At each round
+  boundary a reads-independence check, made from the reads the PSSM makes and without a search, decides whether the
+  archive-alone run would read the same subjects and make the same PSSM; it says "same" only where that is proven
+  (it errs towards "may differ"), and it does for the common databases (with and without `-parse_seqids`, with taxids,
+  nr, swissprot). When it says "may differ" the joined archive stops at that boundary (`ArchiveDiverged`, a refusal of
+  that format alone: the other formats go on), and the caller (`api::run`, `run_collect`, `api/archive_rerun.rs`)
+  runs the archive alone as one more search and skips the bytes the joined archive already wrote (they are those of
+  the archive-alone run), so its bytes always equal those of `=0`; that call costs what the call of two searches
+  cost. With `-subject` the archive shares round 1 and fails alone at round 2 with the archive's own error
+  (`Empty reference for CSearchDatabase.`): the other formats go on, and the call ends with that error after their
+  group. A PSSM file written, `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search
+  as before. The CLI writes one format per run and does not change. The holders' recount of the walk is not run again on the copy: the archive reads only
   the identities and positives of the first recount, which a second one never overwrites. The same bytes in every
   report: `tests/psiblast_archive_join.rs` (a member of the blastp suite) runs `run_collect` with the formats [6, 11],
   [0, 6, 7, 11] and [7, 11, 0], with `-line_length 80` [0, 11] and [6, 11], `-sorthits 1` [2, 11] and `-sorthsps 1`
@@ -3474,9 +3484,10 @@ Rebuilding less:
   of the batches before it, where `=0` leaves it empty (its search never starts); the error is the same, and
   `run_collect` returns no report on either side. With a PSSM file the archive joins no search, so a call of two
   searches that writes one is refused, as before (`api::run`, `pssm_file_option`).
-  Gain: a call at one round that asks the archive after format 0, 6 or 7 runs one search instead of two: about half
-  the instructions and wall time; the calls that do not join (more rounds, no archive) take dev's instructions:u (within
-  0.005 %) and wall time (within 1 %). Memory: the copy of one round's lists, from its cut to the end of its reports;
+  Gain at the pull request that added the switch (one round only then): a call at one round that asks the archive
+  after format 0, 6 or 7 runs one search instead of two: about half the instructions and wall time; the calls that did
+  not join (more rounds, no archive) took dev's instructions:u (within 0.005 %) and wall time (within 1 %); the
+  numbers of #2097 for more rounds are in its pull request. Memory: the copy of one round's lists, from its cut to the end of its reports;
   max RSS 100 % (1/1.0) of dev in every case measured (medians of 21 runs), the joined ones included, up to 995
   subjects (pdbaa with `-evalue 1000 -max_target_seqs 20000`): the copy does not raise the peak there; larger lists
   were not measured. Evidence: line WUX-3a M2, release builds of the native Web adapter harness (formats from
@@ -3484,7 +3495,7 @@ Rebuilding less:
   in one tree path; psiblast with the formats 0, 6, 7 and 11, 1 thread; arms dev / head / head with `=0`. Every
   stream, stderr, exit code and written file equal in 39 cases of the serial build and 13 of the parallel build at 4
   threads. Callgrind Ir at one round: `prot_q.fa -db protdb` 1,626.9 M -> 864.5 M (x0.531), pdbaa 4,533.2 M ->
-  2,288.6 M (x0.505); at three rounds (no join) 15,103.9 / 15,104.0 M and 17,658.1 / 17,657.8 M (x1.000); `=0` within 0.04 % of dev.
+  2,288.6 M (x0.505); at three rounds (no join then) 15,103.9 / 15,104.0 M and 17,658.1 / 17,657.8 M (x1.000); `=0` within 0.04 % of dev.
   Wall time on ws (one pinned core of node 0, median of 5 interleaved runs): 0.220 / 0.110 / 0.220 s and 0.450 / 0.230
   / 0.450 s; three rounds 1.680 / 1.670 / 1.680 s and 1.690 / 1.690 / 1.690 s. Max RSS: 19,456 / 19,456 / 19,456 KiB
   and 17,408 / 17,408 / 17,408 KiB; the 995 subjects 21,504 / 21,504 / 22,528 KiB at 1.460 / 0.740 / 1.450 s (one

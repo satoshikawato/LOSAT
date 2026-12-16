@@ -417,8 +417,7 @@ fn a_display_id_of_another_batchs_generated_query_id_beside_outfmt_5() {
 // format as its run alone (line RG item X7-2h, review RV2H-1 B2-1, F3i). Psiblast reads one query
 // a batch, and searches outfmt 0 and 6 apart from outfmt 5 (`api::run::search_groups`): its other
 // formats here are 15 and 16, whose reports keep one batch's scope; where its reporting query is
-// found weakly (`pir||KCPIR7`), the call whose formats fail alone stays refused as a whole
-// ([`assert_kept_case_4`], line RG-XT PR 2's).
+// found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well.
 #[test]
 fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
     const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
@@ -457,10 +456,7 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
                 for other in others {
                     let other = (other, refuses(other));
                     for formats in [[other, ("5", true)], [("5", true), other]] {
-                        match search.program {
-                            "psiblast" => assert_kept_case_4(argv, &formats),
-                            _ => assert_formats_as_alone(argv, &formats),
-                        }
+                        assert_formats_as_alone(argv, &formats);
                     }
                 }
             },
@@ -473,7 +469,7 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
 // one query a batch) against the database g2, whose sequence `lcl|Query_2`, reported by the first
 // query, has the generated id of the later batch's query. Outfmt 15 alone writes the record of the
 // query that the report's later making finds (line PS item PS15b-7), outfmt 5 alone refuses the
-// find; a call of both is kept case 4 ([`assert_kept_case_4`], line RG-XT PR 2's).
+// find; a call of both writes or refuses each format as its run alone.
 #[test]
 fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
     let argv = [
@@ -485,47 +481,6 @@ fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
         "tests/db_search/x72c/g2",
     ];
     for formats in [[("15", false), ("5", true)], [("5", true), ("15", false)]] {
-        assert_kept_case_4(&argv, &formats);
+        assert_formats_as_alone(&argv, &formats);
     }
-}
-
-/// Kept case 4 of line RG item X7-2h (PR 1, #2098), as before this item: a psiblast call of
-/// outfmt 5 beside 13 to 16 where the scope finds a query for a reported database sequence (the
-/// reporting query `pir||KCPIR7` for `pir|KCPIR7|`, the later batch's generated id `lcl|Query_2`)
-/// and outfmt 5 refuses alone. Each format of `formats` (outfmt, whether it refuses alone) is
-/// checked alone; the call where the marked formats fail alone (LOSAT Web's setting) holds their
-/// alone errors and then fails as a whole with one text (`blast_engine::prefetch_call`, "-outfmt
-/// 13 to 16 with another format"), writing none of the formats that write alone; the call where
-/// every format fails the call fails with the first refused format's alone error, as its formats
-/// alone. Line RG-XT PR 2 (branch `feature/rg-xt-x76-2l`) owns the case: it writes each format as
-/// its run alone and flips this assertion to [`assert_formats_as_alone`].
-fn assert_kept_case_4(argv: &[&str], formats: &[(&str, bool)]) {
-    let alone_errors: Vec<Option<String>> = formats
-        .iter()
-        .map(|&(outfmt, _)| search_refusing(argv, &[(outfmt, false)]).0.err())
-        .collect();
-    for (&(outfmt, refuses), alone) in formats.iter().zip(&alone_errors) {
-        assert_eq!(alone.is_some(), refuses, "outfmt {outfmt} alone: {alone:?}");
-    }
-    let (result, sinks, refused) = search_refusing(argv, formats);
-    let error = result.expect_err("kept case 4: the call where the formats fail alone");
-    assert!(
-        sinks.iter().all(Vec::is_empty),
-        "kept case 4: no format written"
-    );
-    assert!(
-        error.starts_with("-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope"),
-        "kept case 4: {error}"
-    );
-    assert_eq!(
-        refused, alone_errors,
-        "kept case 4: the formats that failed alone"
-    );
-    let fails_call: Vec<(&str, bool)> =
-        formats.iter().map(|&(outfmt, _)| (outfmt, false)).collect();
-    assert_eq!(
-        search_refusing(argv, &fails_call).0.err(),
-        alone_errors.into_iter().flatten().next(),
-        "kept case 4: the call that fails with the first refused format's alone error"
-    );
 }

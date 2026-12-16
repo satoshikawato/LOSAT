@@ -3024,11 +3024,14 @@ pub(super) fn subject_reads(
 /// those of the first answer that has some, and with more than one answer each answer's
 /// (`ReportedPrefetch::answer_records`).
 /// The checks read the walk of an answer, the reports of its run and its formats (line RG item
-/// X7-2h, lead answer L14): with one answer, the call's, whose refusal fails the call; with more,
-/// each answer's formats are checked as their command lines alone, with the title reads of those
-/// formats (`call_title_reads`; `query_bioseq::per_answer`: under `FailsCall` the error of the format of lowest position,
-/// under `FailsAlone` that format fails alone, `refusals`), an answer none of whose formats stays
-/// having no records. The formats of the answers whose batches prefetch by the other answer
+/// X7-2h, lead answer L14), each answer's formats checked as their command lines alone, with one
+/// answer too (`query_bioseq::per_answer`; L2-ONEANSWER of X7-2h PR 2: one answer's refusal of
+/// one format failed every format): the formats that have not failed alone with the call's plans
+/// and title reads where they are every format (the one check of the ordinary path), else with
+/// those formats' plans and title reads (`call_title_reads`); where that check refuses, each
+/// format alone, under `FailsCall` the error of the format of lowest position, under `FailsAlone`
+/// that format failing alone (`refusals`), an answer none of whose formats stays having no
+/// records. The formats of the answers whose batches prefetch by the other answer
 /// (`db_subject::FormatAnswer::by_other`) fail as their runs alone where those batches' prefetch
 /// stops, in the order of that run (line RG item X7-2h PR 2 step b2, lead decision L2-ORDER of
 /// ad-RG-XT-78): the checks of their reports of the batches before the stop, the reports that run
@@ -3070,54 +3073,58 @@ fn check_call_reports<'r>(
     if listed_titles.is_none() {
         return Ok(Default::default());
     }
-    let (shown, stays) = if answers.answers().len() == 1 {
-        let lists = (lists_of(answers.answers()[0].by_other), title_reads);
-        let walk = (first, domain, scope_next);
-        (
-            (
-                check_answer_reports(prep, format_plans, lists, walk)?,
-                Vec::new(),
-            ),
-            true,
-        )
-    } else {
-        use crate::report::query_bioseq::FormatRefusals;
-        let mut shown: Vec<Option<database::ShownRecords>> = std::iter::repeat_with(|| None)
-            .take(answers.answers().len())
-            .collect();
-        let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
-        let read_outfmts = prep.read_outfmts();
-        let walked = crate::report::query_bioseq::per_answer(
-            &writers,
-            answers,
-            &mut *refusals,
-            |_, _, (answer, kept)| -> Result<Vec<(usize, database::ShownRecords)>> {
-                let plans: Vec<BlastpReport> = (format_plans.iter().enumerate())
+    use crate::report::query_bioseq::FormatRefusals;
+    let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
+    // The `-outfmt` values of the call's formats, read where a check is of some of them only.
+    let mut read_outfmts = None;
+    let walked = crate::report::query_bioseq::per_answer(
+        &writers,
+        answers,
+        &mut *refusals,
+        |_, _, (answer, kept)| -> Result<Vec<(usize, database::ShownRecords)>> {
+            let own_plans: Vec<BlastpReport>;
+            let (plans, title_reads) = if (0..format_plans.len()).all(kept) {
+                (format_plans, title_reads)
+            } else {
+                own_plans = (format_plans.iter().enumerate())
                     .filter(|&(format, _)| kept(format))
                     .map(|(_, plan)| *plan)
                     .collect();
-                if plans.is_empty() {
+                if own_plans.is_empty() {
                     return Ok(Vec::new());
                 }
+                let read_outfmts = read_outfmts.get_or_insert_with(|| prep.read_outfmts());
                 let own_outfmts = (read_outfmts.iter().enumerate())
                     .filter(|&(format, _)| kept(format))
                     .map(|(_, outfmt)| outfmt);
-                let title_reads = call_title_reads(args, own_outfmts, prep.batch_prefetch.limit());
-                let lists = (lists_of(answers.answers()[answer].by_other), title_reads);
-                let walk = (&walks[answer], domain, scope_next);
-                let records = check_answer_reports(prep, &plans, lists, walk)?;
-                match stop_error_of(answer) {
-                    Some(error) => Err(error),
-                    None => Ok(vec![(answer, records)]),
-                }
-            },
-        )?;
+                let limit = prep.batch_prefetch.limit();
+                (&own_plans[..], call_title_reads(args, own_outfmts, limit))
+            };
+            let lists = (lists_of(answers.answers()[answer].by_other), title_reads);
+            let walk = (&walks[answer], domain, scope_next);
+            let records = check_answer_reports(prep, plans, lists, walk)?;
+            match stop_error_of(answer) {
+                Some(error) => Err(error),
+                None => Ok(vec![(answer, records)]),
+            }
+        },
+    )?;
+    // A call of no format has none that fails alone: the refusal of its PSSM stands.
+    let stays =
+        format_plans.is_empty() || (0..refusals.len()).any(|format| !refusals.refused(format));
+    let shown = if answers.answers().len() == 1 {
+        // One answer's records are the call's (`ReportedPrefetch::answer_records` empty).
+        let records = walked.into_iter().next().map(|(_, records)| records);
+        (records.unwrap_or_default(), Vec::new())
+    } else {
+        let mut shown: Vec<Option<database::ShownRecords>> = std::iter::repeat_with(|| None)
+            .take(answers.answers().len())
+            .collect();
         for (answer, records) in walked {
             shown[answer] = Some(records);
         }
         let first = shown.iter().flatten().next().cloned().unwrap_or_default();
-        let stays = (0..refusals.len()).any(|format| !refusals.refused(format));
-        ((first, shown), stays)
+        (first, shown)
     };
     // A PSSM read that another sequence answers where LOSAT does not know which, or whose
     // load's texts it does not model (`ListedTitles::pssm_holds`): after the reports'

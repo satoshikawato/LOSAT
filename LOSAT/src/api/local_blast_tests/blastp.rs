@@ -1922,3 +1922,36 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
         "the call where outfmt 0 fails alone posts outfmt 8's alone posts"
     );
 }
+
+// Two tabular formats that one answer writes (one throw and both prefetching: the same columns
+// with and without qcovs) where one of them refuses alone: database sequences 6 and 7 of
+// pfound_v5 (gb|DDD00004| and gb|DDD00004.1|) follow each other in query 1's hits with Seq-align
+// ids that the columns with qcovs count as one sequence (`refuse_joined_hits`; manifest row
+// db.id.blastp.joined.qcovs.6.reject), and the columns without it write them. Each format writes
+// or refuses as alone, in both orders, as the pair of two answers (outfmt 6 and 0) does (line RG
+// item X7-2h, L2-ONEANSWER; until then the one-answer path of `check_call_reports` failed the
+// whole call).
+#[test]
+fn formats_of_one_answer_write_or_refuse_as_alone() {
+    for program in ["blastp", "psiblast"] {
+        let argv = [
+            "losat",
+            program,
+            "-db",
+            "tests/db_search/ids/pfound_v5",
+            "-query",
+            "tests/db_search/ids/pfound_q4.faa",
+            "-evalue",
+            "1e-20",
+        ];
+        assert_formats_as_alone(
+            &argv,
+            &[("6 qseqid evalue", false), ("6 qseqid evalue qcovs", true)],
+        );
+        assert_formats_as_alone(
+            &argv,
+            &[("6 qseqid evalue qcovs", true), ("6 qseqid evalue", false)],
+        );
+        assert_formats_as_alone(&argv, &[("6", false), ("0", true)]);
+    }
+}

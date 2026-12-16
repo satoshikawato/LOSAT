@@ -958,3 +958,39 @@ fn a_failed_write_of_the_error_archive_keeps_the_archives_error() {
     let left = last.filter(|&at| at > 0).expect("an error archive");
     assert_eq!(error_of(&mut Failing { left }), error);
 }
+
+// Two archives of one search end each as its own run: `11 <spec>` has no error archive (NCBI's
+// `PrintErrorArchive`), whichever comes first, and the one whose writer fails stops alone.
+#[test]
+fn each_archive_of_a_search_ends_as_its_own_run() {
+    let case = ROUNDS.iter().find(|case| case.name == "subject3").unwrap();
+    let search = validate(Program::Psiblast, case.options).unwrap();
+    let query = std::fs::read(case.query[0]).unwrap();
+    let subject = std::fs::read(case.subject.unwrap()).unwrap();
+    let (records, subjects) = read_inputs(&search, &query, &subject).unwrap();
+    let inputs = Inputs::new(&records, &subjects);
+    let run_all = |reports: &mut [(&str, &mut (dyn std::io::Write + Send))]| {
+        run(&search, inputs, reports, &mut std::io::sink()).expect_err("the archives fail");
+    };
+    let alone = |outfmt: &str| {
+        let mut bytes = Vec::new();
+        run_all(&mut [(outfmt, &mut bytes)]);
+        bytes
+    };
+    let (plain, spec) = (alone("11"), alone("11 qseqid"));
+    assert!(plain.len() > spec.len() && plain.starts_with(&spec));
+    for [first, second] in [["11", "11 qseqid"], ["11 qseqid", "11"], ["11", "11"]] {
+        let own = |outfmt: &str| if outfmt == "11" { &plain } else { &spec };
+        let (mut table, mut one, mut two) = (Vec::new(), Vec::new(), Vec::new());
+        run_all(&mut [("6", &mut table), (first, &mut one), (second, &mut two)]);
+        assert!(&one == own(first), "[6, {first}, {second}]: archive 1");
+        assert!(&two == own(second), "[6, {first}, {second}]: archive 2");
+        let (mut table, mut one) = (Vec::new(), Vec::new());
+        let mut full = Failing { left: 100 };
+        run_all(&mut [("6", &mut table), (first, &mut one), (second, &mut full)]);
+        assert!(
+            &one == own(first),
+            "[6, {first}, {second}]: the second's writer fails"
+        );
+    }
+}

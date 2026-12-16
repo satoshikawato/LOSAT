@@ -1197,6 +1197,8 @@ impl<'a> ReportOutputs<'a> {
         for index in archives {
             handle.set_format(index, true);
             let format = &mut self.formats[index];
+            // `PrintErrorArchive` reads this archive's `-outfmt` text.
+            let handle = &handle.clone().with_outfmt_text(format.outfmt);
             // The error that failed the archive alone (`FormatRefusal::FailsAlone`: the joined
             // archive of psiblast's rounds, `api::archive_rerun`) ended the archive's own run
             // there: the error archive is that run's, whatever `result` is (another format's, or a

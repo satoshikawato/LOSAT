@@ -6129,10 +6129,10 @@ fn run_local_formats(
 /// command line's is `run`). `settings` are the NCBI application settings, which find the
 /// database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
 /// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
-/// ends as the command line's does (`ReportOutputs::finish_archive`). A later format whose
-/// batches' prefetch stops where the call's first format goes on (`report_prep::AloneStop`) gets
-/// the error of its run alone, made by its search alone (`alone_stop_errors`) before the archive
-/// ends, so that the error archive of a call that fails with it is that error's.
+/// ends as the command line's does (`ReportOutputs::finish_archive`). A format whose batches'
+/// prefetch stops where another answer's formats go on (`report_prep::AloneStop`) gets the error
+/// of its run alone, made by its search alone (`alone_stop_errors`) before the archive ends, so
+/// that the error archive of a call that fails with it is that error's.
 pub fn run_local_database(
     args: BlastpArgs,
     query_records: &[FastaRecord],
@@ -6140,8 +6140,8 @@ pub fn run_local_database(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
-    // Only a call of several formats has a later format whose batches prefetch by another answer
-    // than the first's (`report_prep::OtherBatches`). The search alone of such a format makes no
+    // Only a call of several formats has formats of several answers, of which one may stop where
+    // another goes on (`report_prep::AloneStop`). The search alone of such a format makes no
     // strategy file: the call's is the call's (`run_records`).
     let alone = (outputs.formats.len() > 1).then(|| {
         let mut alone = args.clone();
@@ -6153,8 +6153,8 @@ pub fn run_local_database(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 /// The result `called` of the search of a call of several formats whose outputs are `outputs`,
-/// with each error of a later format whose run alone stops at its batches' prefetch where the
-/// call's first format goes on (`report_prep::AloneStop`) replaced by the error of that run, the
+/// with each error of a format whose run alone stops at its batches' prefetch where another
+/// answer's formats go on (`report_prep::AloneStop`) replaced by the error of that run, the
 /// search of that format alone of the call's arguments and settings `alone` and its queries (lead
 /// items L2-STOPTEXT of line RG item X7-2h PR 2, ad-RG-XT-78, and Left 2 of ad-RG-XT-80; P2: each
 /// format refuses as its run alone does, with every text that run writes before its stop): under

@@ -1277,15 +1277,19 @@ pub(super) fn prefetch_reported_subjects(
         later_finds(prep, &call_reads, (listed_titles.as_ref(), reported_lists));
     // The reads and the reports of the answers whose batches prefetch by the other answer, up to
     // their batch whose prefetch stops (`other_call_reads`), whose formats fail as their runs
-    // alone (`check_call_reports`).
+    // alone (`check_call_reports`). Their runs go on past the stop of the first format's batches,
+    // whose formats fail as their runs alone (`stop_error_of`): their reads there are of the
+    // call's lists, which the first's reads do not reach (`past_first_stop`).
     let other_reads = answers
         .answers()
         .iter()
         .any(|answer| answer.by_other)
         .then(|| {
+            let past = (reported_lists.len() < hit_lists.len())
+                .then(|| past_first_stop(prep, &call_reads, held));
             other_call_reads(
                 prep,
-                (reported_lists, &call_reads),
+                (hit_lists, past.as_ref().unwrap_or(&call_reads)),
                 &|traceback, span| ranks_of(traceback, span),
                 &batch_scope,
             )
@@ -1553,16 +1557,36 @@ pub(super) fn prefetch_reported_subjects(
         )
     };
     // The failure of the formats of the throw answer `answer` whose batches' prefetch stops
-    // (`OtherCallReads::stop`, `other_stop_error`): the error of their run alone; none where a
-    // report's load ended that run before its stop (as `prefetch_stop`).
+    // (`alone_stop_error`): the error of their run alone; none where a report's load ended that
+    // run before its stop (as `prefetch_stop`). The batches of an answer that prefetches by the
+    // other answer stop at `OtherCallReads::stop`, the others at the first format's `prefetch_stop`
+    // (line RG item X7-2h PR 2, lead item L2L4: that stop failed every format of the call). A call
+    // of one answer raises that stop as the call's error below (`raised_stop`), its run alone's
+    // (lead ruling of ad-RG-XT-82: no search alone).
+    let several_answers = answers.answers().len() > 1;
     let stop_error_of = |answer: usize| {
-        let other = other_reads
-            .as_ref()
-            .filter(|_| answers.answers()[answer].by_other)?;
-        let span = (other.stop.clone()).filter(|span| walks[answer].prefetches(span.start))?;
+        let by_other = answers.answers()[answer].by_other;
+        let stop = match other_reads.as_ref().filter(|_| by_other) {
+            Some(other) => other.stop.as_ref(),
+            None => prefetch_stop.as_ref().filter(|_| several_answers),
+        };
+        let span = stop.filter(|span| walks[answer].prefetches(span.start))?;
         let formats: Vec<usize> = answer_formats(&answers, format_plans.len(), answer).collect();
-        Some(other_stop_error(prep, span, formats, &ranks_of))
+        Some(alone_stop_error(
+            prep,
+            (by_other, span.clone()),
+            formats,
+            &ranks_of,
+        ))
     };
+    // The stop of the first format's batches that ends the call (`stop_error_of`): the call's of
+    // one answer. With several, the call's loads, those of the first format's walk, end before
+    // the stopping batch, whose texts go with the error of those formats' runs alone.
+    let raised_stop = prefetch_stop.as_ref().filter(|_| !several_answers);
+    let loads_end = prefetch_stop
+        .as_ref()
+        .filter(|_| several_answers)
+        .map(|span| span.start);
     let (shown_records, answer_records) = check_call_reports(
         prep,
         (&|by_other| reads_of(by_other).1, title_reads),
@@ -1583,12 +1607,12 @@ pub(super) fn prefetch_reported_subjects(
         // A batch whose prefetch fails at a subject whose lookup throws on the id writes NCBI's
         // warning, also without `taxdb.bti` (`BatchPrefetch::fails_somewhere`, line DBID pfoff-7).
         let prefetch_fails = batch_prefetch.fails_somewhere();
-        if let Some(span) = prefetch_stop.as_ref() {
+        if let Some(span) = raised_stop {
             crate::algorithm::common::database::Utf8Read::reach(utf8_read, span, db);
         }
         // Without `taxdb.bti` the prefetch of a table that reads the subjects writes nothing
         // before it stops: the stopping batch's prefetch alone (`ListedTitles::prefetch_stop`).
-        if let Some(span) = prefetch_stop.as_ref().filter(|_| {
+        if let Some(span) = raised_stop.filter(|_| {
             !(prefetch_taxids
                 || psiblast_prefetched.is_some()
                 || prefetch_only
@@ -1670,8 +1694,11 @@ pub(super) fn prefetch_reported_subjects(
                     loading.set(batch.searched.start);
                     // No batch after the run's end is prefetched, nor read one by one (a batch at
                     // whose arrival a held report ended the run is prefetched,
-                    // `HitLoads::prefetches`).
-                    if !hit_loads.prefetches(batch.searched.start) {
+                    // `HitLoads::prefetches`), nor the stopping batch of a call of several answers
+                    // (`loads_end`).
+                    if !hit_loads.prefetches(batch.searched.start)
+                        || loads_end.is_some_and(|end| batch.searched.start >= end)
+                    {
                         break;
                     }
                     crate::algorithm::common::database::Utf8Read::reach(
@@ -2280,10 +2307,11 @@ fn batch_scope_posts(
     (search_posts, scope_posts)
 }
 
-/// The failure of the formats `formats` (positions in the call, ascending) of a throw answer
-/// whose batches prefetch by the other answer and stop at the batch of the searched queries
-/// `span` (`OtherCallReads::stop`) where the call's first format goes on (lead decision
-/// ad-RG-XT-78 of line RG item X7-2h PR 2 step b2): an [`AloneStop`], whose error the library's
+/// The failure of the formats `formats` (positions in the call, ascending) of a throw answer of a
+/// call of several answers whose batches stop at the batch of the searched queries `span`, those
+/// that prefetch by the other answer where `by_other` (`OtherCallReads::stop`), else the first
+/// format's (`prefetch_stop`), where another answer's formats go on (lead decision ad-RG-XT-78 of
+/// line RG item X7-2h PR 2 step b2, lead item L2L4): an [`AloneStop`], whose error the library's
 /// entry makes by the run of such a format alone, the search of the format alone
 /// (`blast_engine::alone_stop_errors`; lead items L2-STOPTEXT of ad-RG-XT-78 and Left 2 of
 /// ad-RG-XT-80): that run's error is the error with which it ends, as that run makes it, every
@@ -2296,13 +2324,13 @@ fn batch_scope_posts(
 /// refusal path reaches it.
 #[cold]
 #[inline(never)]
-fn other_stop_error(
+fn alone_stop_error(
     prep: &ReportPrep<'_, '_>,
-    span: Range<usize>,
+    (by_other, span): (bool, Range<usize>),
     formats: Vec<usize>,
     ranks_of: &dyn Fn(Option<&[Vec<usize>]>, Range<usize>) -> Vec<usize>,
 ) -> anyhow::Error {
-    let ranks = ranks_of(prep.answer_batches(true).psiblast_prefetched, span);
+    let ranks = ranks_of(prep.answer_batches(by_other).psiblast_prefetched, span);
     let Some(titles) = prep.listed_titles.as_ref() else {
         unreachable!("a prefetch's stop is a database's")
     };
@@ -2313,9 +2341,9 @@ fn other_stop_error(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// The failure of the formats `formats` (positions in the call, ascending) of a throw answer whose
-/// batches prefetch by the other answer and whose run alone stops at a batch's prefetch where the
-/// call's first format goes on (`other_stop_error`): the library's entry runs such a format alone
+/// The failure of the formats `formats` (positions in the call, ascending) of a throw answer of a
+/// call of several answers whose run alone stops at a batch's prefetch where another answer's
+/// formats go on (`alone_stop_error`): the library's entry runs such a format alone
 /// for its error (`blast_engine::alone_stop_errors`), before the call's archive ends. It reads as
 /// `refusal`, LOSAT's refusal of that stop (`ListedTitles::stop_refusal`), which stays where that
 /// run writes its report.
@@ -2344,14 +2372,15 @@ struct OtherCallReads<'p> {
     stop: Option<Range<usize>>,
 }
 
-/// The call's reads `call_reads` (of the lists `reported_lists`) as the run alone of the formats
-/// whose batches prefetch by the other answer makes them (`OtherBatches`), as
+/// The call's reads `call_reads` (of the call's lists `reported_lists`; past the stop of the first
+/// format's batches where they stop, `past_first_stop`) as the run alone of the formats whose
+/// batches prefetch by the other answer makes them (`OtherBatches`), as
 /// `prefetch_reported_subjects` makes those of the call's first format: psiblast's prefetched
 /// subjects beyond the cut, and where the prefetch of one of their batches stops, the reports, the
 /// reads and the joins of the batches before it, then that prefetch. No call of those formats'
 /// runs reads a batch after it: NCBI's run of such a format ends at that prefetch, with a `BLAST
-/// Database error`, where the call's first format goes on, and those formats fail with the error
-/// of their runs alone (`other_stop_error`): alone under `FailsAlone`, the call under `FailsCall`
+/// Database error`, where the call's other formats go on, and those formats fail with the error
+/// of their runs alone (`alone_stop_error`): alone under `FailsAlone`, the call under `FailsCall`
 /// by the format of lowest position (`check_call_reports`, `query_bioseq::per_answer`). The
 /// PSSM's reads after the reports are the same. `ranks_of`: what the prefetch of a batch's queries
 /// reads, by the traceback lists; `batch_scope`, the batch's scope, as for the call's own stop
@@ -2402,6 +2431,31 @@ fn other_call_reads<'p>(
         reads,
         reported_lists,
         stop,
+    }
+}
+
+/// The call's reads `call_reads`, of the reports before the stop of the first format's batches
+/// (`prefetch_stop`), extended to the call's lists for the runs alone of the formats whose batches
+/// prefetch by the other answer, which go on past that stop (`other_call_reads`; line RG item
+/// X7-2h PR 2, lead item L2L4): psiblast's PSSM reads after each query's report
+/// (`PssmReads::after_reads`) and the joins of the held reports (`held_joins`, by `held`) of every
+/// query. Only a call whose first format's batches stop reaches it.
+#[cold]
+#[inline(never)]
+fn past_first_stop(
+    prep: &ReportPrep<'_, '_>,
+    call_reads: &crate::report::db_subject::CallReads,
+    held: bool,
+) -> crate::report::db_subject::CallReads {
+    let lists = prep.hit_lists.len();
+    crate::report::db_subject::CallReads {
+        after: if prep.pssm_making.made {
+            prep.pssm_reads.after_reads(lists)
+        } else {
+            Vec::new()
+        },
+        joins: held_joins(held, prep.reports, lists),
+        ..call_reads.clone()
     }
 }
 
@@ -2960,8 +3014,9 @@ pub(super) fn subject_reads(
 /// that format failing alone (`refusals`), an answer none of whose formats stays having no
 /// records. The formats of the answers whose batches prefetch by the other answer
 /// (`db_subject::FormatAnswer::by_other`) fail as their runs alone where those batches' prefetch
-/// stops, in the order of that run (line RG item X7-2h PR 2 step b2, lead decision L2-ORDER of
-/// ad-RG-XT-78): the checks of their reports of the batches before the stop, the reports that run
+/// stops, and in a call of several answers those of the others where the first format's batches'
+/// prefetch stops (lead item L2L4), in the order of that run (line RG item X7-2h PR 2 step b2,
+/// lead decision L2-ORDER of ad-RG-XT-78): the checks of their reports of the batches before the stop, the reports that run
 /// makes (`lists_of`, by `by_other`: `OtherCallReads::reported_lists`), then the stop's error
 /// (`stop_error_of` an answer; none where its run does not reach a stop: where a report's load
 /// ended it before, the writer ends those formats at that report). The PSSM's refusal comes after

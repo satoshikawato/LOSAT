@@ -1002,7 +1002,6 @@ fn write_phi_xml(
 ) -> Result<()> {
     use crate::report::pairwise::psiblast_round::phi_round::PhiFooter;
     let ReportView {
-        reports,
         ranges,
         query_records,
         query_frames,

@@ -756,7 +756,7 @@ pub fn ncbi_frame(plus: bool, start1: i64, bioseq_len: usize) -> i32 {
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:970-986
 /// Whether TBLASTX's table that reads the alignment's rows (`qseq`, `sseq`, the counts of the
-/// default fields, `tblastx::report::TblastxOutputFormat::reads_rows`) throws
+/// default fields: `tblastx::report::translates_found_rows`) throws
 /// `CAlnException::eTranslateFailure` when `GetWholeAlnSeqString` translates the subject row's
 /// alignment slice (`[start0, end)` in 0-based nucleotide coordinates, strand `plus`) of a found
 /// query Bioseq of length `seen_len`: `CSeqVector` clips at `seen_len` (empty when

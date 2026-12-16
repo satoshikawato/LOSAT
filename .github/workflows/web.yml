@@ -276,14 +276,23 @@ jobs:
         with:
           toolchain: 1.92.0
           targets: wasm32-wasip1, wasm32-wasip1-threads
+          components: clippy, rustfmt
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
       - name: Build identity (plan TD-6)
         run: python3 web/adapter/tools/check_build_identity.py
+      # The adapter crate's own format and lint: ci.yml's `rust lint` and dev-quick.yml run them on
+      # LOSAT/ only, and the clippy steps of `engine-web-api` lint the engine's wasm targets.
+      - name: Adapter format
+        working-directory: web/adapter
+        run: cargo fmt --check
       - name: Adapter tests
         working-directory: web/adapter
         run: cargo test --locked
+      - name: Adapter lint
+        working-directory: web/adapter
+        run: cargo clippy --locked --all-targets -- -D warnings
 
   reactors:
     needs: [changes]

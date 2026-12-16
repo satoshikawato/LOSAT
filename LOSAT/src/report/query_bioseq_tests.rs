@@ -3268,20 +3268,75 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     let mut seen = FoundShown::default();
     assert_eq!(checked(&mut seen, "gb|AY000001.1|", &table, false), Ok(()));
     assert!(seen.of(6, 1).is_some());
-    // Weakly (`saccver` shows the query's version), weakly by the weak keys alone (superset-only:
-    // `pir|AB12|` for the query `pir||AB12`, a `pir` accession that packs, which
-    // `relation::weak_match_holds` does not take), or by several queries.
-    let weak = checked(&mut FoundShown::default(), "gb|AY000001|", &table, false).unwrap_err();
-    assert!(
-        weak.contains(
-            "which NCBI BLAST+'s scope matches weakly to the id of an earlier query batch's query \
-             read with -parse_deflines: NCBI BLAST+ keeps the run's scope"
-        ),
-        "{weak}"
-    );
-    for id in ["pir|AB12|", "gb|AY000002|"] {
+    // Weakly (`saccver` shows the query's version), or weakly by the weak keys alone
+    // (superset-only: `pir|AB12|` for the query `pir||AB12`, a `pir` accession that packs, which
+    // `relation::weak_match_holds` does not take; not noted, still refused): one text, as the
+    // table of one batch's scope shows the sequence itself whatever NCBI's weak rule takes.
+    for id in ["gb|AY000001|", "pir|AB12|"] {
         let weak = checked(&mut FoundShown::default(), id, &table, false).unwrap_err();
-        assert!(weak.contains("can match weakly"), "{id}: {weak}");
+        assert!(
+            weak.contains(&format!(
+                "has the Seq-align id {id}, which NCBI BLAST+'s scope can match weakly to the id of \
+                 an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
+                 {EARLIER_BATCH_EFFECT}"
+            )),
+            "{id}: {weak}"
+        );
+    }
+    // By several queries (`gb|AY000002.1|` and `gb|AY000002.2|`): the scope does not tell their
+    // batches, so the refusal of the batch's scope stays (`refuse_id_of_a_query`).
+    let several = checked(&mut FoundShown::default(), "gb|AY000002|", &table, false).unwrap_err();
+    assert!(
+        several.contains("can match weakly to the id of a query read with -parse_deflines")
+            && !several.contains(EARLIER_BATCH_EFFECT),
+        "{several}"
+    );
+    // An own find that is not noted (the run's reports do not show a found query, `shows`):
+    // the same text. A superset-only find of the reporting batch's query (`pir|AB12|` from the
+    // first batch's query 0) and the call's outfmt 5 alone, whose scope holds that query: the
+    // batch's scope's refusal.
+    let alone_5 = blastn(vec![FoundWriter::Xml]);
+    for (id, writers, query, shows, earlier) in [
+        ("gb|AY000001.1|", &table, 6, false, true),
+        ("pir|AB12|", &table, 0, true, false),
+        ("pir|AB12|", &alone_5, 6, true, false),
+    ] {
+        let run = SeenRun {
+            shows,
+            known: 0..usize::MAX,
+            record: &record,
+            skipped: &no_skipped,
+            protein: false,
+            writers: Some(writers),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: NOT_COMPARED,
+        };
+        let refusal = check(
+            &mut FoundShown::default(),
+            &db_record(&[(id, "subject", None)]),
+            Named::Database(&oid),
+            (query, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTN",
+        )
+        .unwrap_err()
+        .to_string();
+        let words = if earlier {
+            format!(
+                "has the Seq-align id {id}, the id of an earlier query batch's query read with \
+                 -parse_deflines: NCBI BLAST+ {EARLIER_BATCH_EFFECT}"
+            )
+        } else {
+            "in the query batch that reports it".to_owned()
+        };
+        assert!(
+            refusal.contains(&words) && refusal.contains(EARLIER_BATCH_EFFECT) == earlier,
+            "{id} {query}: {refusal}"
+        );
     }
     // No find: the weak keys of an id with a version take no query without one
     // (`relation::weak_keys`: `gb|AY000003.1|` for the query `gb|AY000003|`), so the table writes

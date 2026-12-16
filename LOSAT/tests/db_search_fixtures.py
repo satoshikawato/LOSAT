@@ -98,9 +98,17 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   `pssm-both`, a file over 64 KB is its `side_sha256` item alone). ROW_ID is an `ncbi` row of the same outfmt without
   a near row of its own, and an `ncbi` row takes all of its bytes.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-valgrind`: the frozen bytes are NCBI's run under valgrind
-  memcheck, where NCBI's native run reads past its buffers (PD-LOSAT-NCBI-DEFECTS exception 3: the window of a one-hit
-  gapped start of negative length; natively NCBI may crash there or read bytes that differ from run to run, valgrind
-  reports the reads and goes on). `freeze` runs such a row only with `--valgrind CMD` (the command line put before
+  memcheck, where NCBI's native run reads past its buffers or uses uninitialised memory (for example
+  PD-LOSAT-NCBI-DEFECTS exception 3, the window of a one-hit gapped start of negative length in
+  `BlastGetStartForGappedAlignment`; with `-db_hard_mask`, `Blast_HSPListsMerge`, the traceback's `ALIGN_EX`,
+  `Blast_SemiGappedAlign` and reads past a block in the preliminary search). Natively NCBI may crash there or read
+  bytes that the heap's layout decides, which the environment moves, so that its output may change from run to run;
+  valgrind reports the reads and goes on. A row is `ncbi-valgrind` when memcheck (`valgrind -q`) reports an error in
+  NCBI's run of it and valgrind's stdout is the frozen bytes; a row whose memcheck run is clean stays native, even
+  where valgrind's stdout differs (valgrind's floating point can change the last digit of a real number). A row
+  with a memcheck error whose valgrind stdout is not its frozen bytes (valgrind's run crashes there, or its floating
+  point changes the bytes) stays native until its cause is read; it is not frozen under valgrind.
+  `freeze` runs such a row only with `--valgrind CMD` (the command line put before
   NCBI's, for example `valgrind -q --log-file=/dev/null`, so that NCBI's stderr stays its own; a stderr with
   valgrind's `==PID==` lines stops the freeze) and otherwise leaves its columns and files as they are
   (`under_valgrind`).
@@ -389,7 +397,8 @@ def read_manifest() -> tuple[dict[str, list[str]], list[dict[str, str]]]:
     """The comment lines of each file (by file name) and all rows: the programs in the order of
     `PROGRAMS`, each program's file first, then its family files (`family_files`), each file's rows
     in its order. A row in the file of another program, or in another file of its program than its
-    own (`row_file`), is an error."""
+    own (`row_file`), is an error, and so is a comment line after the header line: `write_manifest`
+    writes every comment line before the header, so any freeze would move it."""
     comments: dict[str, list[str]] = {}
     rows: list[dict[str, str]] = []
     for program in PROGRAMS:
@@ -401,7 +410,10 @@ def read_manifest() -> tuple[dict[str, list[str]], list[dict[str, str]]]:
         for path in program_files(program):
             comments[path.name] = []
             header: list[str] = []
-            for line in path.read_text().split("\n"):
+            for number, line in enumerate(path.read_text().split("\n"), 1):
+                if line.startswith("#") and header:
+                    raise SystemExit(f"{path.name}:{number}: a comment line after the header line (comment lines go "
+                                     "before the header, where write_manifest writes them)")
                 if line.startswith("#"):
                     comments[path.name].append(line)
                 elif line and not header:
@@ -932,7 +944,8 @@ def losat_end(row: dict[str, str], rc: int, out: bytes, err: bytes) -> tuple[int
 
 def under_valgrind(row: dict[str, str]) -> bool:
     """Whether the frozen bytes of `row` are NCBI's run under valgrind (a ` | ncbi-valgrind` part of its covers
-    cell): rows where NCBI's native run reads past its buffers (PD-LOSAT-NCBI-DEFECTS exception 3)."""
+    cell): rows where NCBI's native run reads past its buffers or uses uninitialised memory (the module's docstring,
+    `ncbi-valgrind`)."""
     return any(part.strip() == "ncbi-valgrind" for part in row["covers"].split(" | ")[1:])
 
 

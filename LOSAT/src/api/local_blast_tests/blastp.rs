@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_formats_as_alone, assert_later_batch_find_as_alone, assert_observer_ranges,
-    assert_refused_beside_outfmt_5, assert_tabular_ranges, field, read_records, reader_records,
+    assert_each_format_as_alone, assert_formats_as_alone, assert_later_batch_find_as_alone,
+    assert_observer_ranges, assert_tabular_ranges, field, read_records, reader_records,
     run_formats, run_formats_with, search_refusing, temp_path, with_padded_first_record, Run,
     TempFasta,
 };
@@ -1460,7 +1460,7 @@ fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
     // Outfmt 5 refuses the find of a generated query id and fails alone as its command line (row
     // `db.x72c.ps.gen_maker.f15`). Outfmt 15, which its command line writes, refuses the find
     // beside outfmt 5, whose scope is the run's (as
-    // `a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_refuses_the_other_format`).
+    // `a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone`).
     let argv = [
         "losat",
         "psiblast",
@@ -1506,11 +1506,11 @@ fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
 // A query of a later query batch that finds a database sequence whose id is the generated id of
 // an earlier batch's query (`lcl|Query_1`, without `-parse_deflines`): NCBI BLAST+ 2.17.0 keeps
 // the run's scope for outfmt 5 and one batch's for the other formats, so outfmt 5 shows that
-// query for it and the others the sequence. Until each format writes with its own scope, the
-// other formats refuse the find beside outfmt 5 and each format alone writes (line RG item X7-2h
-// step 6a, lead answer L17).
+// query for it and the others the sequence. Each format of a call writes its bytes alone (line RG
+// item X7-2h PR 2, kept case 2; until then the other formats refused the find beside outfmt 5,
+// lead answer L17).
 #[test]
-fn a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_refuses_the_other_format() {
+fn a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone() {
     let fasta = with_padded_first_record("tests/db_search/x7r/two_rev.fa", b'X', 10_000);
     let query = fasta.0.display().to_string();
     let argv = [
@@ -1523,14 +1523,8 @@ fn a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_refuses_the_ot
         "-evalue",
         "0.1",
     ];
-    for formats in [["5", "6"], ["0", "5"]] {
-        assert_refused_beside_outfmt_5(
-            &argv,
-            &formats,
-            "the generated id of an earlier query batch's query: NCBI BLAST+ keeps the run's \
-             scope, which holds that query, only for outfmt 5, and shows the sequence itself in \
-             the formats whose scope holds one batch",
-        );
+    for formats in [[("5", false), ("6", false)], [("0", false), ("5", false)]] {
+        assert_each_format_as_alone(&argv, &formats);
     }
 }
 
@@ -1624,27 +1618,9 @@ fn a_later_batchs_query_met_by_a_display_id_leaves_outfmt_5_as_alone() {
         "-evalue",
         "1e-10",
     ];
-    // Outfmt 0 refuses database sequence 1 (`lcl|qa`, found as the earlier batch's query).
-    let refusal = "database sequence 1 ";
-    // Outfmt 0 fails alone and outfmt 5 fails the call: the call writes outfmt 5 as alone.
-    let (result, mut alone, _) = search_refusing(&argv, &[("5", false)]);
-    assert_eq!(result, Ok(()), "outfmt 5 alone");
-    let (result, sinks, refused) = search_refusing(&argv, &[("0", true), ("5", false)]);
-    assert_eq!(
-        result,
-        Ok(()),
-        "the call of outfmt 0 failing alone and outfmt 5"
-    );
-    assert!(
-        refused[0]
-            .as_ref()
-            .is_some_and(|error| error.contains(refusal)),
-        "outfmt 0: {:?}",
-        refused[0]
-    );
-    assert_eq!(refused[1], None, "outfmt 5");
-    assert!(sinks[1] == alone.remove(0), "outfmt 5 as alone");
-    // Both fail alone, or both fail the call.
-    assert_refused_beside_outfmt_5(&argv, &["0", "5"], refusal);
+    // Database sequence 1 (`lcl|qa`) is the earlier batch's query in outfmt 5's scope only: each
+    // format writes its bytes alone, where both fail alone and where both fail the call (line RG
+    // item X7-2h PR 2, kept case 2; until then outfmt 0 refused it beside outfmt 5).
+    assert_each_format_as_alone(&argv, &[("0", false), ("5", false)]);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -4,8 +4,7 @@
 
 use super::support::{
     assert_formats_as_alone, assert_later_batch_find_as_alone, assert_observer_ranges,
-    assert_refused_beside_outfmt_5, fixture_sequence, reader_records, run_formats,
-    with_padded_first_record, Run, TempFasta,
+    fixture_sequence, reader_records, run_formats, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastn::BlastnArgs;
 use crate::api::local_blast::{
@@ -1095,12 +1094,11 @@ fn hit_record_rows_show_the_lowercase_masks() {
 // A query of a later query batch that finds a database sequence by the Seq-id of an earlier
 // batch's query under `-parse_deflines` (`gb|KCW91005.1|KCNAMEE`): NCBI BLAST+ 2.17.0 keeps the
 // run's scope for outfmt 5 and one batch's for the other formats, so outfmt 5 shows that query
-// for it and the others the database sequence. Until each format writes with its own scope, the
-// other formats refuse the find beside outfmt 5 with the text that says so (the found query is
-// of an earlier batch; the formats of one batch's scope show the sequence itself), and each
-// format alone writes (line RG item X7-2h step 6a, lead answer L17).
+// for it and the others the database sequence. Each format of a call writes its bytes alone (line
+// RG item X7-2h PR 2, kept case 2; until then the other formats refused the find beside outfmt 5,
+// lead answer L17).
 #[test]
-fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_format() {
+fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_leaves_each_format_as_alone() {
     let fasta = with_padded_first_record("tests/db_search/x72sq/dup_q2.fna", b'N', 5_000);
     let query = fasta.0.display().to_string();
     let argv = [
@@ -1112,14 +1110,8 @@ fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_fo
         "tests/db_search/x72sq/dupdb",
         "-parse_deflines",
     ];
-    for formats in [["5", "6"], ["0", "5"]] {
-        assert_refused_beside_outfmt_5(
-            &argv,
-            &formats,
-            "the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
-             keeps the run's scope, which holds that query, only for outfmt 5, and shows the \
-             sequence itself in the formats whose scope holds one batch",
-        );
+    for formats in [[("5", false), ("6", false)], [("0", false), ("5", false)]] {
+        super::support::assert_each_format_as_alone(&argv, &formats);
     }
 }
 

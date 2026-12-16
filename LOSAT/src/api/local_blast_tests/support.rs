@@ -588,46 +588,34 @@ pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
     );
 }
 
-/// [`assert_refused_beside_outfmt_5`] in a program whose outfmt 5 refuses the find alone (BLASTX
-/// and TBLASTN, whose rows do not read the found query's letters): the other format writes alone
-/// and refuses it beside outfmt 5 (`refusal`), and outfmt 5 fails with its alone error. Where the
-/// formats fail alone, each holds its refusal; where every format fails the call, the call fails
-/// with the refusal of the first format of the list (lead answer Q1).
-pub(super) fn assert_refused_beside_refused_outfmt_5(
-    argv: &[&str],
-    formats: &[&str],
-    refusal: &str,
-) {
-    let xml_error = search_refusing(argv, &[("5", false)])
-        .0
-        .expect_err("outfmt 5 alone");
-    assert!(
-        !xml_error.contains(refusal),
-        "outfmt 5 alone refuses the query that it finds: {xml_error}"
-    );
-    let assert_error = |outfmt: &str, error: &str| match outfmt {
-        "5" => assert_eq!(error, xml_error, "outfmt 5 as the call of outfmt 5 alone"),
-        _ => assert!(
-            error.contains(refusal),
-            "outfmt {outfmt} beside outfmt 5: {error}"
-        ),
-    };
-    for &outfmt in formats.iter().filter(|&&outfmt| outfmt != "5") {
-        let (result, ..) = search_refusing(argv, &[(outfmt, false)]);
-        assert_eq!(result, Ok(()), "outfmt {outfmt} alone");
+/// [`assert_formats_as_alone`], and the call where every format fails alone (`FailsAlone`, LOSAT
+/// Web's setting) holds each refused format's alone error and writes each other format's alone
+/// bytes (line RG item X7-2h PR 2, kept case 2: outfmt 5 beside a format whose scope holds one
+/// batch, a find of an earlier batch's query).
+pub(super) fn assert_each_format_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
+    assert_formats_as_alone(argv, formats);
+    let alone: Vec<Result<Vec<u8>, String>> = formats
+        .iter()
+        .map(|&(outfmt, _)| {
+            let (result, mut sinks, _) = search_refusing(argv, &[(outfmt, false)]);
+            result.map(|()| sinks.remove(0))
+        })
+        .collect();
+    let fails_alone: Vec<(&str, bool)> =
+        formats.iter().map(|&(outfmt, _)| (outfmt, true)).collect();
+    let (result, sinks, refused) = search_refusing(argv, &fails_alone);
+    assert_eq!(result, Ok(()), "the call where every format fails alone");
+    for (((&(outfmt, _), sink), alone), refused) in
+        formats.iter().zip(&sinks).zip(&alone).zip(&refused)
+    {
+        match alone {
+            Ok(bytes) => {
+                assert_eq!(refused, &None, "outfmt {outfmt} beside {formats:?}");
+                assert!(sink == bytes, "outfmt {outfmt} as its call alone");
+            }
+            Err(error) => assert_eq!(refused.as_ref(), Some(error), "outfmt {outfmt}"),
+        }
     }
-    let fails_alone: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
-    let (result, _, refused) = search_refusing(argv, &fails_alone);
-    assert_eq!(result, Ok(()), "the call where the formats fail alone");
-    for (&outfmt, refused) in formats.iter().zip(&refused) {
-        let error = refused.as_deref().unwrap_or("no refusal");
-        assert_error(outfmt, error);
-    }
-    let fails_call: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
-    let error = search_refusing(argv, &fails_call)
-        .0
-        .expect_err("the call fails");
-    assert_error(formats[0], &error);
 }
 
 /// The FASTA file `fixture` (under `LOSAT/tests/`) with `pad` letters `letter` after its first

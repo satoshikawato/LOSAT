@@ -589,12 +589,11 @@ fn hit_records_keep_the_query_masks_in_lower_case() {
 // lcl|qa of the second batch finds the database sequence lcl|kco1. NCBI BLAST+ 2.17.0 writes the
 // database sequence in outfmt 0 and 6 alone, whose scope holds one batch ("kc12c own_lcl
 // subject", `Length=360`), and lcl|kco1's record in outfmt 5 (`Hit_def` "q first", `Hit_len`
-// 20160), which LOSAT's TBLASTN refuses alone (`FoundWriters::writes_one`). Beside outfmt 5 the
-// other formats refuse the find too, until each format writes with its own scope
-// (`QueryScopes::with_batch_starts` in `tblastn_app::tblastn_query_scopes`; line RG item X7-2h
-// step 6a, lead answer L17; review RV2H-1 B2-2).
+// 20160), which LOSAT's TBLASTN refuses alone (`FoundWriters::writes_one`). Beside outfmt 5 it fails
+// alone and the other formats write their bytes alone (line RG item X7-2h PR 2, kept case 2)
+// (`QueryScopes::with_batch_starts` in `tblastn_app::tblastn_query_scopes`; review RV2H-1 B2-2).
 #[test]
-fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_format() {
+fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_leaves_each_format_as_alone() {
     let fasta = super::support::with_padded_first_record(
         "tests/db_search/x76/qnp_batch_rev.faa",
         b'X',
@@ -612,14 +611,8 @@ fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_fo
         "-evalue",
         "1e-10",
     ];
-    for formats in [["5", "6"], ["0", "5"]] {
-        super::support::assert_refused_beside_refused_outfmt_5(
-            &argv,
-            &formats,
-            "the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
-             keeps the run's scope, which holds that query, only for outfmt 5, and shows the \
-             sequence itself in the formats whose scope holds one batch",
-        );
+    for formats in [[("5", true), ("6", false)], [("0", false), ("5", true)]] {
+        super::support::assert_each_format_as_alone(&argv, &formats);
     }
 }
 

@@ -1327,13 +1327,18 @@ fn deltablasts_round_1_archive_of_subjects_is_checked() {
 /// A library call of BLASTP's engine with the command line `argv` (blastp's or psiblast's, with
 /// `-subject` or `-db`; paths under `tests/` are the crate's) that writes the formats `formats`
 /// (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`), each to its
-/// own writer: the call's result, each format's bytes and the error of each format that failed
-/// alone. The records are read as the library's call reads them (`api::input::read_search_inputs`,
+/// own writer: the call's result, each format's bytes, the error of each format that failed
+/// alone and the call's posts (`ReportOutputs::diagnostics`). The records are read as the library's call reads them (`api::input::read_search_inputs`,
 /// whose ids under `-parse_deflines` the search keeps: `api::input::set_id_scope`).
 fn search_refusing(
     argv: &[&str],
     formats: &[(&str, bool)],
-) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>) {
+) -> (
+    Result<(), String>,
+    Vec<Vec<u8>>,
+    Vec<Option<String>>,
+    Vec<u8>,
+) {
     use crate::api::local_blast::{run_local_database_blastp, FormatRefusal};
     use crate::blastinput::ncbi_environment::ApplicationSettings;
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1374,7 +1379,7 @@ fn search_refusing(
         _ => unreachable!("blastp's or psiblast's arguments"),
     };
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
-    let mut diagnostics = Vec::new();
+    let mut diagnostics: Vec<u8> = Vec::new();
     let mut outputs = ReportOutputs {
         other_outfmts: &[],
         html_posts: None,
@@ -1412,7 +1417,12 @@ fn search_refusing(
         .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
         .collect();
     drop(outputs);
-    (result.map_err(|error| error.to_string()), sinks, refused)
+    (
+        result.map_err(|error| error.to_string()),
+        sinks,
+        refused,
+        diagnostics,
+    )
 }
 
 /// Each format of `formats` (outfmt, whether its command line alone refuses) of the command line
@@ -1425,7 +1435,7 @@ fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
     let alone: Vec<Result<Vec<u8>, String>> = formats
         .iter()
         .map(|&(outfmt, _)| {
-            let (result, mut sinks, _) = search_refusing(argv, &[(outfmt, false)]);
+            let (result, mut sinks, ..) = search_refusing(argv, &[(outfmt, false)]);
             result.map(|()| sinks.remove(0))
         })
         .collect();
@@ -1441,7 +1451,7 @@ fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
         .iter()
         .map(|alone| alone.as_ref().err().cloned())
         .collect();
-    let (result, sinks, refused) = search_refusing(argv, formats);
+    let (result, sinks, refused, _) = search_refusing(argv, formats);
     assert_eq!(result, Ok(()), "the call");
     assert_eq!(refused, alone_errors, "the formats that failed alone");
     for ((&(outfmt, _), sink), alone) in formats.iter().zip(&sinks).zip(&alone) {
@@ -1609,7 +1619,7 @@ fn a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on() 
     let database = multidb_volumes(&["lda", "ldp"]);
     let query = "tests/db_search/multidb/ldo_qc.faa";
     let argv = ["losat", "blastp", "-query", query, "-db", database.as_str()];
-    let (eight, eight_alone, _) = search_refusing(&argv, &[("8", false)]);
+    let (eight, eight_alone, ..) = search_refusing(&argv, &[("8", false)]);
     assert_eq!(eight, Ok(()), "outfmt 8 alone");
     for later in ["6 qseqid evalue", "6"] {
         let alone = search_refusing(&argv, &[(later, false)])
@@ -1620,7 +1630,7 @@ fn a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on() 
             "LOSAT database error: DB contains no accession info.",
             "outfmt {later} alone"
         );
-        let (result, sinks, refused) = search_refusing(&argv, &[("8", true), (later, true)]);
+        let (result, sinks, refused, _) = search_refusing(&argv, &[("8", true), (later, true)]);
         assert_eq!(result, Ok(()), "{later}: the call where formats fail alone");
         assert!(sinks[0] == eight_alone[0], "{later}: outfmt 8 as alone");
         assert_eq!(refused[0], None, "{later}: outfmt 8 goes on");
@@ -1672,15 +1682,15 @@ fn a_format_whose_own_batches_stop_refuses_first_where_its_reports_before_the_st
         "-db",
         database.as_str(),
     ];
-    let (eight, eight_alone, _) = search_refusing(&argv, &[("8", false)]);
+    let (eight, eight_alone, ..) = search_refusing(&argv, &[("8", false)]);
     assert_eq!(eight, Ok(()), "outfmt 8 alone");
-    let (zero, zero_alone, _) = search_refusing(&argv, &[("0", false)]);
+    let (zero, zero_alone, ..) = search_refusing(&argv, &[("0", false)]);
     let alone = zero.expect_err("outfmt 0 alone refuses its first batch's reports");
     assert!(
         alone.contains("has the display id ref|NP_000002.1|"),
         "outfmt 0 alone: {alone}"
     );
-    let (result, sinks, refused) = search_refusing(&argv, &[("8", true), ("0", true)]);
+    let (result, sinks, refused, _) = search_refusing(&argv, &[("8", true), ("0", true)]);
     assert_eq!(result, Ok(()), "the call where formats fail alone");
     assert!(sinks[0] == eight_alone[0], "outfmt 8 as alone");
     assert_eq!(refused[0], None, "outfmt 8 goes on");
@@ -1797,4 +1807,71 @@ fn a_format_whose_batches_stop_checks_its_reports_over_its_own_runs_subjects() {
         "outfmt 5 alone: {alone}"
     );
     assert_formats_as_alone(&argv, &[("8", false), ("5", true)]);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// A format whose batches stop before a later batch reports a subject whose stored title holds a
+// byte outside ' '..'~' checks the titles of its own run's reports only, as its run alone does
+// (line RG item X7-2h PR 2 step b2, L2-ORDER-2 (c) of ad-RG-XT-78). `BATCH_SIZE=1`, blastp,
+// queries ldo_c then `tc_qv5` on `lda ldp tc_v5_p` (`tests/db_search/tchar/tc_v5_p`: version 5,
+// the parsed id `lcl|v5w1`, a title with 0xE9): outfmt 0 alone stops at the first batch's
+// prefetch, which looks an id up beside lda, which has no accession table, and never reads that
+// title (NCBI BLAST+ 2.17.0 alone: "BLAST Database error: DB contains no accession info.", exit
+// status 2); outfmt 8 never prefetches, reads the title in the second batch and writes, with
+// NCBI's post 803.7 (NCBI's alone, exit status 0). The call checked the titles of both batches by
+// the reading of every format, outfmt 0's too, and was refused whole.
+#[test]
+fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
+    let test = "a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports";
+    let vars = [("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let tchar = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar");
+    let qv5 = std::fs::read_to_string(tchar.join("tc_qv5.faa")).expect("tc_qv5.faa");
+    let qv5: Vec<u8> = qv5.lines().skip(1).flat_map(str::bytes).collect();
+    let query = TempFasta::new(
+        "titles_of_own_reports.faa",
+        &[
+            ("ldo_c", &multidb_letters("ldo_qc.faa", "ldo_c ")),
+            ("qv5", &qv5),
+        ],
+    );
+    let query = query.0.display().to_string();
+    let database = format!(
+        "{} {}",
+        multidb_volumes(&["lda", "ldp"]),
+        tchar.join("tc_v5_p").display()
+    );
+    let argv = [
+        "losat",
+        "blastp",
+        "-query",
+        query.as_str(),
+        "-db",
+        database.as_str(),
+    ];
+    let (eight, _, _, eight_posts) = search_refusing(&argv, &[("8", false)]);
+    assert_eq!(eight, Ok(()), "outfmt 8 alone");
+    assert_eq!(
+        String::from_utf8_lossy(&eight_posts),
+        String::from_utf8_lossy(
+            b"Error: (803.7) [blastp] Blast-def-line-set.E.title\n\
+              Bad char [0xE9] in string at byte 18\nw1 fam\xe9one\n"
+        ),
+        "outfmt 8 alone posts NCBI's error"
+    );
+    let (zero, _, _, zero_posts) = search_refusing(&argv, &[("0", false)]);
+    let zero = zero.expect_err("outfmt 0 alone stops");
+    assert!(
+        zero.contains("DB contains no accession info."),
+        "outfmt 0 alone: {zero}"
+    );
+    assert!(zero_posts.is_empty(), "outfmt 0 alone reads no title");
+    assert_formats_as_alone(&argv, &[("8", false), ("0", true)]);
+    let (_, _, _, posts) = search_refusing(&argv, &[("8", true), ("0", true)]);
+    assert!(
+        posts == eight_posts,
+        "the call where outfmt 0 fails alone posts outfmt 8's alone posts"
+    );
 }

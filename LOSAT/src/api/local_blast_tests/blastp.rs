@@ -1601,6 +1601,62 @@ fn each_format_loads_its_subjects_as_its_own_runs_batches() {
     }
 }
 
+/// The calls of [`each_format_searches_its_later_rounds_with_its_own_runs_pssm`]: outfmt 8, whose
+/// run loads one by one, beside formats whose runs prefetch, in both orders.
+const PSSM_SPLIT_CALLS: [[&str; 2]; 6] = [
+    ["8", "6"],
+    ["8", "0"],
+    ["6", "8"],
+    ["0", "8"],
+    ["8", "6 qseqid sseqid evalue score"],
+    ["6 qseqid sseqid evalue score", "8"],
+];
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451
+// psiblast makes the next round's PSSM after the round's reports, reading each included subject by
+// its Seq-align id in the scope that those reports left: in outfmt 8's run, which loads one by
+// one, gi|5201|ref|NP_100001.1| of xpP answers vpP's ref|NP_100001| weakly, where the prefetch of
+// outfmt 6's and 0's runs gives each its own sequence, so round 2 of qp1 on `xpP vpP` searches
+// another PSSM in each (NCBI BLAST+ 2.17.0 alone, -num_iterations 2: outfmt 8's sha256 starts
+// 2ce5fac680ad, outfmt 6's b1fb89d13f31). Each format of a library call searches its later rounds
+// with its own run's PSSM: the round runs once per distinct PSSM, each with its formats only (line
+// RG item X7-2h PR 2, lead item b2p, option B1). The call made one PSSM, of the first format's
+// walk, and the second format wrote round 2 of the other PSSM.
+#[test]
+fn each_format_searches_its_later_rounds_with_its_own_runs_pssm() {
+    let database = multidb_volumes(&["xpP", "vpP"]);
+    let argv = multidb_argv("psiblast", &database, &["-num_iterations", "2"]);
+    for formats in PSSM_SPLIT_CALLS {
+        let alone: Vec<Vec<u8>> = formats
+            .iter()
+            .map(|&outfmt| {
+                let (result, mut sinks, ..) = search_refusing(&argv, &[(outfmt, false)]);
+                assert_eq!(result, Ok(()), "outfmt {outfmt} alone");
+                sinks.remove(0)
+            })
+            .collect();
+        let (result, sinks, refused, _) =
+            search_refusing(&argv, &formats.map(|outfmt| (outfmt, true)));
+        assert_eq!(result, Ok(()), "{formats:?} where formats fail alone");
+        assert!(
+            sinks[0] == alone[0],
+            "{formats:?}: the first format as alone"
+        );
+        assert_eq!(refused[0], None, "{formats:?}: the first format goes on");
+        let refusal = refused[1]
+            .as_deref()
+            .expect("the second format fails alone");
+        assert!(refusal.contains("other letters"), "{formats:?}: {refusal}");
+        let call = search_refusing(&argv, &formats.map(|outfmt| (outfmt, false))).0;
+        assert_eq!(
+            call.as_deref().err(),
+            Some(refusal),
+            "{formats:?}: the call"
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // A format whose batches prefetch by the other answer than the call's first format's

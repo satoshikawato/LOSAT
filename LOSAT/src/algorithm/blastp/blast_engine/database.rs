@@ -4374,9 +4374,28 @@ impl ListedTitles<'_> {
         &self,
         database: &BlastpDatabase,
         reads: &PssmReads,
-        (hit_loads, domain): (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
+        walk: (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
         prefetch: &shared::BatchPrefetch,
     ) -> Result<Option<anyhow::Error>> {
+        let (held, refusal) = self.pssm_held(database, reads, walk, prefetch)?;
+        if reads.held.set(held).is_err() {
+            bail!("internal error of LOSAT's PSIBLAST: the PSSM's reads were answered twice");
+        }
+        Ok(refusal)
+    }
+
+    /// [`Self::pssm_holds`]'s answers of the reads `reads` by the walk `hit_loads` of a throw
+    /// answer of the call whose batches load as `prefetch` says, without keeping them: the
+    /// letters by query and rank (`PssmReads::held`) and LOSAT's refusal. The call's first
+    /// format's walk keeps them (`pssm_holds`); a library call compares those of its other throw
+    /// answers with them (`report_prep::PssmApart`).
+    pub(super) fn pssm_held(
+        &self,
+        database: &BlastpDatabase,
+        reads: &PssmReads,
+        (hit_loads, domain): (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
+        prefetch: &shared::BatchPrefetch,
+    ) -> Result<(PssmHeld, Option<anyhow::Error>)> {
         let mut held = std::collections::BTreeMap::new();
         let mut refusal = None;
         for (query, order) in &reads.order {
@@ -4476,10 +4495,7 @@ impl ListedTitles<'_> {
                 }
             }
         }
-        if reads.held.set(held).is_err() {
-            bail!("internal error of LOSAT's PSIBLAST: the PSSM's reads were answered twice");
-        }
-        Ok(refusal)
+        Ok((held, refusal))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1129-1140
@@ -5757,13 +5773,18 @@ pub(super) struct PssmReads {
     /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, between two
     /// sentinels as `read`'s, or `None` for no sequence), before `read`; set where a PSSM is
     /// made, after the call's walk, for the round only (nothing of it outlives the call).
-    held: std::sync::OnceLock<std::collections::BTreeMap<(usize, usize), Option<Vec<u8>>>>,
+    held: std::sync::OnceLock<PssmHeld>,
 }
+
+/// By query (of the call) and rank, the letters of psiblast's PSSM reads that another sequence
+/// holds after the query's report (`PssmReads::held`).
+pub(super) type PssmHeld = std::collections::BTreeMap<(usize, usize), Option<Vec<u8>>>;
 
 /// What the PSSM's reads of a query need beyond its hit list after the formatter's cut
 /// (`PssmReads::loads`): `kept`, that list's length, which `pssm_load_texts` checks; `beyond`, the
 /// ranks of the included subjects that the cut drops, in their order (NCBI's PSSM reads them too;
 /// empty unless the traceback list is longer than `-max_target_seqs`).
+#[derive(Clone)]
 struct QueryLoads {
     kept: usize,
     beyond: Vec<u32>,
@@ -5887,6 +5908,27 @@ impl PssmReads {
                 .as_deref()
                 .map(|between| std::borrow::Cow::Borrowed(&between[1..between.len() - 1]))),
             None => own().map(Some),
+        }
+    }
+
+    /// The reads that another sequence holds, as the call's first format's walk answered them
+    /// (`ListedTitles::pssm_holds`; `None` before).
+    pub(super) fn held(&self) -> Option<&PssmHeld> {
+        self.held.get()
+    }
+
+    /// These reads with those that another sequence holds answered by `held` (another throw
+    /// answer's walk, `ListedTitles::pssm_held`), for that answer's PSSM.
+    pub(super) fn with_held(&self, held: PssmHeld) -> Self {
+        Self {
+            read: self.read.clone(),
+            refused: self.refused.clone(),
+            loads: self.loads.clone(),
+            other_blobs: self.other_blobs.clone(),
+            one_by_one: self.one_by_one.clone(),
+            order: self.order.clone(),
+            unparsed: self.unparsed.clone(),
+            held: held.into(),
         }
     }
 

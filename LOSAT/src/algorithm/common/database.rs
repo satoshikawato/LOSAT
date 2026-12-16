@@ -11743,9 +11743,6 @@ pub(crate) struct PrefetchQueries<'a> {
     batch_found: crate::report::query_bioseq::FoundFrom<'a>,
     /// Which call writes the warning of the batch's failed prefetch ([`PrefetchWarning`]).
     warning: PrefetchWarning,
-    /// The throw answer (`report::db_subject::FormatAnswers`) whose run record the loads before
-    /// the batch's stop follow ([`TaxdbRun::loads_at_stop`]; [`PrefetchQueries::of_answer`]).
-    answer: usize,
 }
 
 impl<'a> PrefetchQueries<'a> {
@@ -11766,15 +11763,7 @@ impl<'a> PrefetchQueries<'a> {
             found: Default::default(),
             batch_found: Default::default(),
             warning: PrefetchWarning::Own,
-            answer: crate::report::db_subject::FormatAnswers::FIRST,
         }
-    }
-
-    /// The same batch, prefetched by the run alone of the formats of the throw answer `answer`
-    /// (`report::db_subject::FormatAnswers`; the first format's answer otherwise), whose stop
-    /// takes the loads before it from that answer's run record ([`batch_prefetch`]).
-    pub(crate) fn of_answer(self, answer: usize) -> Self {
-        Self { answer, ..self }
     }
 
     /// The same batch, whose failed prefetch's warning `warning` decides ([`PrefetchWarning`]).
@@ -11824,7 +11813,6 @@ impl<'a> PrefetchQueries<'a> {
             found: self.found,
             batch_found: self.batch_found,
             warning: self.warning,
-            answer: self.answer,
         }
     }
 
@@ -12256,7 +12244,7 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
         reads(subject.ordinal) && (stops || !subject.stops()) && !taken_by_query(subject)
     });
     if stops {
-        let loads = run.loads_at_stop(queries.answer, before);
+        let loads = run.loads_at_stop(crate::report::db_subject::FormatAnswers::FIRST, before);
         return Err(prefetch_stop(
             db, run, &loads, &subjects, map, program, queries,
         ));

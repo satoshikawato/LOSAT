@@ -1564,8 +1564,13 @@ fn multidb_argv<'a>(program: &'a str, database: &'a str, options: &[&'a str]) ->
 /// The letters of the record of `tests/db_search/multidb/<file>` whose definition line starts with
 /// `id`.
 fn multidb_letters(file: &str, id: &str) -> Vec<u8> {
+    db_search_letters(&format!("multidb/{file}"), id)
+}
+
+/// The letters of the record of `tests/db_search/<file>` whose definition line starts with `id`.
+fn db_search_letters(file: &str, id: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/db_search/multidb")
+        .join("tests/db_search")
         .join(file);
     let text = std::fs::read_to_string(path).expect(file);
     let record = text
@@ -1577,7 +1582,13 @@ fn multidb_letters(file: &str, id: &str) -> Vec<u8> {
 
 /// The volumes `names` of `tests/db_search/multidb` as one `-db` value.
 fn multidb_volumes(names: &[&str]) -> String {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/multidb");
+    let names: Vec<String> = names.iter().map(|name| format!("multidb/{name}")).collect();
+    db_search_volumes(&names.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// The volumes `names` (paths under `tests/db_search`) as one `-db` value.
+fn db_search_volumes(names: &[&str]) -> String {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
     let volumes: Vec<String> = names
         .iter()
         .map(|name| directory.join(name).display().to_string())
@@ -1624,6 +1635,9 @@ fn a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on() 
     for program in ["blastp", "psiblast"] {
         let argv = ["losat", program, "-query", query, "-db", database.as_str()];
         assert_later_format_fails_as_alone(&argv, program);
+        if program == "blastp" {
+            assert_archive_beside_later_stop(&argv, program);
+        }
     }
 }
 
@@ -1695,6 +1709,119 @@ fn a_format_whose_batches_stop_after_texts_fails_with_its_alone_error() {
     for program in ["blastp", "psiblast"] {
         let argv = ["losat", program, "-query", query, "-db", database.as_str()];
         assert_later_format_fails_as_alone(&argv, program);
+        if program == "blastp" {
+            assert_archive_beside_later_stop(&argv, program);
+        }
+    }
+}
+
+/// The checks of the call `argv` (ldo_qc.faa on `lda ldp`, blastp, whose archive never
+/// prefetches) of an archive (outfmt 11) before outfmt 6, whose run alone stops at its batches'
+/// prefetch: the archive writes its alone bytes and outfmt 6 fails alone with the error of its
+/// run alone under `FailsAlone` (the positions of the call's formats hold the archive's); under
+/// `FailsCall` the call fails with that error, and the archive is the error archive of that
+/// error (`ReportOutputs::finish_archive`), as the command line's of outfmt 6's error, whatever
+/// the call models of that run's texts before its stop (line RG item X7-2h PR 2, HANDOVER19 Left
+/// 3).
+fn assert_archive_beside_later_stop(argv: &[&str], what: &str) {
+    let (archive, archive_alone, ..) = search_refusing(argv, &[("11", false)]);
+    assert_eq!(archive, Ok(()), "{what}: outfmt 11 alone");
+    let alone = search_refusing(argv, &[("6", false)])
+        .0
+        .expect_err("outfmt 6 alone stops at its prefetch");
+    let (result, sinks, refused, _) = search_refusing(argv, &[("11", true), ("6", true)]);
+    assert_eq!(result, Ok(()), "{what}: the call where formats fail alone");
+    assert!(sinks[0] == archive_alone[0], "{what}: the archive as alone");
+    assert_eq!(
+        refused,
+        [None, Some(alone.clone())],
+        "{what}: outfmt 6 fails alone with its alone error"
+    );
+    assert!(
+        sinks[1].is_empty(),
+        "{what}: the refused format writes nothing"
+    );
+    let (result, sinks, ..) = search_refusing(argv, &[("11", false), ("6", false)]);
+    assert_eq!(
+        result,
+        Err(alone),
+        "{what}: the call where formats fail the call"
+    );
+    let error = b"DB contains no accession info.";
+    assert!(
+        sinks[0].windows(error.len()).any(|bytes| bytes == error),
+        "{what}: the error archive of the call's error: {}",
+        String::from_utf8_lossy(&sinks[0])
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// A format whose batches prefetch by the other answer than the call's first format's, and whose
+// run alone posts NCBI's warning of a UTF8String header before its stop, fails with the error of
+// its run alone (line RG item X7-2h PR 2, HANDOVER19 Left 1, case U): `BATCH_SIZE=1` (each query
+// a batch), blastp, `-evalue 1e-10`, the queries q0 (`t5/hd_q0.faa`) then qdual (the duplicated
+// record's letters of `pdbchain/q_dual2.faa`) on `pdbdual pdo4_same pds4` (all version 4): q0
+// hits pds4's `gb|DUP00001.1|`, whose lookup reads pdo4_same's copy, of a UTF8String title, first
+// (the warning; `SeqDb::scope_utf8_seen`), and qdual hits pdbdual's dual record, whose Bioseq's
+// build throws at the second batch's prefetch (`BLAST Database error`; the fixtures' NCBI runs:
+// tests/db_search/README.md, items T5d fix 3 and DBID pfoff-9). Outfmt 8 never prefetches and
+// goes on.
+#[test]
+fn a_format_whose_batches_stop_after_a_utf8_header_warning_fails_with_its_alone_error() {
+    let test = "a_format_whose_batches_stop_after_a_utf8_header_warning_fails_with_its_alone_error";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let query = TempFasta::new(
+        "utf8_warning_before_stop.faa",
+        &[
+            ("q0", &db_search_letters("t5/hd_q0.faa", "q0")),
+            (
+                "qdual",
+                &db_search_letters("pdbchain/q_dual2.faa", "qdual "),
+            ),
+        ],
+    );
+    let query = query.0.display().to_string();
+    let database = db_search_volumes(&["pdbchain/pdbdual", "t5/pdo4_same", "t5/pds4"]);
+    let argv = [
+        "losat",
+        "blastp",
+        "-query",
+        query.as_str(),
+        "-db",
+        database.as_str(),
+        "-evalue",
+        "1e-10",
+    ];
+    for later in ["6 qseqid evalue", "6"] {
+        assert_formats_as_alone(&argv, &[("8", false), (later, true)]);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// A format whose batches prefetch by the other answer than the call's first format's, and whose
+// run alone posts NCBI's warning of a failed prefetch before its stop, fails as its run alone
+// does (line RG item X7-2h PR 2, HANDOVER19 Left 1, case F): `BATCH_SIZE=1` (each query a batch),
+// blastp and psiblast, `pdbchain/q_tagdualx.faa` on `pdbtagdualx`, whose first batch's prefetch
+// fails at the text tag `gnl|BL_ORD_ID|x051` (the warning; `BatchPrefetch::fails_somewhere`) and
+// whose second batch's prefetch stops at X (the fixture's NCBI runs: tests/db_search/README.md,
+// line DBID pf9b). Outfmt 8 never prefetches and goes on.
+#[test]
+fn a_format_whose_batches_stop_after_a_failed_prefetch_fails_as_its_run_alone() {
+    let test = "a_format_whose_batches_stop_after_a_failed_prefetch_fails_as_its_run_alone";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let query = "tests/db_search/pdbchain/q_tagdualx.faa";
+    let database = db_search_volumes(&["pdbchain/pdbtagdualx"]);
+    for program in ["blastp", "psiblast"] {
+        let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+        for later in ["6 qseqid evalue", "6"] {
+            assert_formats_as_alone(&argv, &[("8", false), (later, true)]);
+        }
     }
 }
 

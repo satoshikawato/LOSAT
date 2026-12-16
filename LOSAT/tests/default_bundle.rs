@@ -8,8 +8,8 @@
 //! (no variable) and give the report of each switch off (`=0`) and of all of them off, with the
 //! same standard error. And the default runs them: the `[TIMING] x_bpredopar:` line of BPREDOPAR,
 //! with BPREDOLPT's `lpt_windows=`, comes without a variable and not with `LOSAT_X_BPREDOPAR=0`.
-//! `LOSAT_X_REACH`, set in the default run of a search, shows that BPLKPAHEAD, BPDBCUT and
-//! QPREPPAR take their own paths on these searches (DIAGLV has no rule of its own: not recorded).
+//! `LOSAT_X_REACH`, set in the default run of a search, shows that BPLKPAHEAD and BPDBCUT take
+//! their own paths on these searches (DIAGLV and QPREPPAR have no rule of their own: not recorded).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -317,16 +317,10 @@ fn blastn_gives_one_report_with_the_switches_on_and_off() {
             0,
             "{task}: {stderr}"
         );
-        // The rows of the default run above. QPREPPAR: the pool ran the batch (the mark fires for
-        // any batch with more than one context at 2+ threads; the query dusting is one of its
-        // maps). DIAGLV has no rule of its own: it is not recorded.
-        assert_eq!(reach.sides("LOSAT_X_DIAGLV"), (false, false), "{task}: DIAGLV recorded");
-        for switch in ["LOSAT_X_QPREPPAR"] {
-            let sides = reach.sides(switch);
-            assert!(
-                sides.0,
-                "{task} {switch}: sides {sides:?}: its path did not run"
-            );
+        // The rows of the default run above: DIAGLV and QPREPPAR have no rule of their own (their
+        // forms run for every search), so they are not recorded.
+        for switch in ["LOSAT_X_DIAGLV", "LOSAT_X_QPREPPAR"] {
+            assert_eq!(reach.sides(switch), (false, false), "{task}: {switch} recorded");
         }
     }
 }

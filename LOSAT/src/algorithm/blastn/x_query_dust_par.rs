@@ -1,7 +1,7 @@
 //! EXPERIMENT (LOSAT_X_QPREPPAR): the DUST masks of a query batch made on the search pool, the
 //! per-query map split over the pool's threads and collected in query order. Until 2026-11-01 this
-//! map had a switch of its own (LOSAT_X_QDUSTPAR) with the same rule as LOSAT_X_QPREPPAR's maps
-//! of the same batch (a pool of two or more threads, two or more queries); it was folded into
+//! map had a switch of its own (LOSAT_X_QDUSTPAR) with the rule LOSAT_X_QPREPPAR's maps of the
+//! same batch had then (a pool of two or more threads, two or more queries); it was folded into
 //! LOSAT_X_QPREPPAR then (line SF S3, family bn-query-read), which makes a batch's setup on the
 //! pool: these masks, the encoding and the Karlin blocks (`blast_engine/x_query_prep_par.rs`).
 //!
@@ -11,14 +11,16 @@
 //! thousands of queries that is most of the time before the lookup table is built, and no other
 //! thread works meanwhile.
 //!
-//! With the switch on, and a LOSAT search pool of two or more threads current, the per-query map
-//! `DustMasker::new(level, window, linker).mask_sequence(seq)` is an ordered parallel map
+//! With the switch on, the per-query map
+//! `DustMasker::new(level, window, linker).mask_sequence(seq)` of every batch runs, on a search
+//! with a pool (two or more threads), as an ordered parallel map
 //! (`par_iter().map().collect()`, which returns the results in the order of the input; rayon
-//! splits the queries into ranges, so the masks are per query but the jobs are not) run with
-//! `SearchPool::install`, so on the pool of the search that calls it. Rayon's global pool is never
-//! used. A search without a pool (one thread, a build without the `parallel` feature, WebAssembly
-//! without `wasm-threads`), and a batch of fewer than two queries, run the serial map. With `-dust no` there is no map at all (`apply_dust_masking`
-//! makes no masks).
+//! splits the queries into ranges, so the masks are per query but the jobs are not) with
+//! `SearchPool::install`, so on the pool of the search that calls it, and on a search without one
+//! (one thread, a build without the `parallel` feature, WebAssembly without `wasm-threads`) one
+//! query after the other on the caller. A batch of one query is a map of one item. Rayon's global
+//! pool is never used. With the switch off (`=0`) the serial map runs. With `-dust no` there is no
+//! map at all (`apply_dust_masking` makes no masks).
 //!
 //! Why the masks are the same: the mask of a query is a function of that query's letters and of
 //! the three DUST parameters only. `DustMasker::new` builds `level`, `window`, `linker`, `low_k`
@@ -79,19 +81,10 @@ fn serial<L: QueryLetters + ?Sized>(
         .collect()
 }
 
-/// Whether the masks of `seq_count` queries are made on `pool`: two or more queries and a LOSAT
-/// search pool of two or more threads.
-fn on_pool(pool: &SearchPool<'_>, seq_count: usize) -> bool {
-    seq_count > 1 && pool.enabled() && pool.threads() > 1
-}
-
-/// The parallel map on `pool`; the same lists as `serial`. Only called when `on_pool`. `probe` is
-/// called once per query, on the thread that masks it; production passes `|| {}`, which the
-/// compiler removes (a unit test passes a closure that looks at the thread).
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
+/// The per-query map on `pool` when the search has one, else one query after the other on the
+/// caller; the same lists as `serial`. `probe` is called once per query, on the thread that masks
+/// it; production passes `|| {}`, which the compiler removes (a unit test passes a closure that
+/// looks at the thread).
 fn parallel<L: QueryLetters + ?Sized, P: Fn() + Sync>(
     seqs: &L,
     level: u32,
@@ -100,32 +93,24 @@ fn parallel<L: QueryLetters + ?Sized, P: Fn() + Sync>(
     pool: &SearchPool<'_>,
     probe: &P,
 ) -> Vec<Vec<MaskedInterval>> {
-    pool.install(|| {
-        (0..seqs.count())
-            .into_par_iter()
-            .map(|index| {
-                probe();
-                seqs.read(index, |seq| {
-                    DustMasker::new(level, window, linker).mask_sequence(seq)
-                })
-            })
-            .collect()
-    })
-}
-
-#[cfg(not(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-)))]
-fn parallel<L: QueryLetters + ?Sized, P: Fn() + Sync>(
-    seqs: &L,
-    level: u32,
-    window: usize,
-    linker: usize,
-    _pool: &SearchPool<'_>,
-    _probe: &P,
-) -> Vec<Vec<MaskedInterval>> {
-    serial(seqs, level, window, linker)
+    let mask = |index: usize| {
+        probe();
+        seqs.read(index, |seq| {
+            DustMasker::new(level, window, linker).mask_sequence(seq)
+        })
+    };
+    // The same map on the pool's threads or on the caller: only where the work runs differs
+    // (never on rayon's global pool).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if pool.enabled() {
+        DUST_POOL_CALLS.fetch_add(1, Ordering::Relaxed);
+        return pool.install(|| (0..seqs.count()).into_par_iter().map(mask).collect());
+    }
+    let _ = pool;
+    (0..seqs.count()).map(mask).collect()
 }
 
 /// The masks of `seqs` as the switch `on` makes them. Separate from the environment so that tests
@@ -151,13 +136,9 @@ fn masks_with_probe<L: QueryLetters + ?Sized, P: Fn() + Sync>(
     on: bool,
     probe: &P,
 ) -> Vec<Vec<MaskedInterval>> {
-    if on {
-        crate::utils::xreach::x_reach!("LOSAT_X_QPREPPAR", on_pool(pool, seqs.count()));
-    }
-    if !on || !on_pool(pool, seqs.count()) {
+    if !on {
         return serial(seqs, level, window, linker);
     }
-    DUST_POOL_CALLS.fetch_add(1, Ordering::Relaxed);
     parallel(seqs, level, window, linker, pool, probe)
 }
 

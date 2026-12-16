@@ -1222,12 +1222,18 @@ fn reported_records_on_a_pool_are_the_serial_ones() {
         assert_eq!(ids(parallel), ids(serial));
         let (index, error) =
             x_reported_records(&ordinals, Some(pool), &record).expect_err("refused");
-        assert_eq!((index, format!("{error}")), (300, "refused 300".to_string()));
+        assert_eq!(
+            (index, format!("{error}")),
+            (300, "refused 300".to_string())
+        );
         Ok(())
     })
     .unwrap();
     let (index, error) = x_reported_records(&ordinals, None, &record).expect_err("refused");
-    assert_eq!((index, format!("{error}")), (300, "refused 300".to_string()));
+    assert_eq!(
+        (index, format!("{error}")),
+        (300, "refused 300".to_string())
+    );
 }
 
 /// The fixture database `name` of `tests/db_search`, with the taxonomy database variant

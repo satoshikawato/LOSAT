@@ -1,0 +1,110 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12g_bx5.faa
+           2 sequences; 999 total letters
+
+
+
+Query= no own record
+
+Length=1200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+x1 unrelated                                                          546     0.0   
+o1 other                                                              454     3e-162
+
+
+
+For reading frame +2 of query sequence:
+
+x4  605  EIFFFRYKIMYC  640
+o1  484  .SYQY..NVI..  495
+
+For reading frame -1 of query sequence:
+
+For reading frame -2 of query sequence:
+
+x4  1136  FYRMR*IS*IT***Ksisyninicf*ciiIVCKYGL*ii*hiinis*yiryIFLLN*YLN  957
+o1  122   .....X..X..XXX...........X..........X..X......X.........X...  181
+
+x4  956   IIHSRFKFIVLYMFITFLEKNIKFFNIKIRTQAISRkdiiki*kviik**H*SCLISYDI  777
+o1  182   ..........................................X.....XX.X........  241
+
+x4  776   LIIEMTYYIFNIRGS*FR*IPHLVNRRIN*YGRRDILEIFF*LLINNT*FYI*KKISRKI  597
+o1  242   ...............X..X..........X...........X......X...X.......  301
+
+x4  596   VTCTCH*KIAH*PIFG*NRDKARFYRS*PSY***LFKYMF*FIIILGYWIFFHFNITISN  417
+o1  302   ......X....X....X..........X...XXX......X...................  361
+
+x4  416   LL*KVFTYHF*IFMDIMSDNLERE*Lisviiiintifs*kgIKTLNIGSI*RRCPMN*RG  237
+o1  362   ..X.......X.............X.............X...........X......X..  421
+
+x4  236   KCRKPKVVIRIKS**TYHFQIYIIYNLSyycirrr*di*iryiCFKNTKINFLYVYDFSI  57
+o1  422   .............XX....................X..X.....................  481
+
+x4  56    DPESYQYRYNVIYCSV  9
+o1  482   ................  497
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 335775
+
+
+Query= unrelated
+
+Length=1200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+o1 other                                                              15.8    6.9  
+x1 unrelated                                                          15.4    8.9  
+
+
+
+For reading frame +1 of query sequence:
+
+x1  1114  GATTATCACTGTG  1126
+x1  181   AGAATAG..GTCA  193
+
+For reading frame -2 of query sequence:
+
+x1  296  KLNFLFGY  273
+o1  470  .I...YV.  477
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 335775
+
+
+  Database: in/kb12g_bx5.faa
+    Posted date:  Dec 5, 2026  5:34 AM
+  Number of letters in database: 999
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

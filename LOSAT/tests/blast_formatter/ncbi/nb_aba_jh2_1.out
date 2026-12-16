@@ -1,0 +1,75 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 630 total letters
+
+
+
+Query= query
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+LOCUSZ two                                                            256     1e-91
+three three                                                           252     9e-90
+LOCUSZ one                                                            252     9e-90
+
+
+
+qz      1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  60
+LOCUSZ  11   DFLCKNCRYPEEDKC.IRCLGKRPLMYN.DSANDHGETVHNGVMANDWNGPWARTVPHAW  70
+LOCUSZ  41   ............................................................  100
+three   41   ............................................................  100
+
+qz      61   AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  120
+LOCUSZ  71   LKGSCWHDAK.WHPHYVIFADCRIISKYSGA.NGTM.IECWENYFCSLW.WTIA.IH.KV  130
+LOCUSZ  101  ............................................................  160
+three   101  ............................................................  160
+
+qz      121  SYMQYAMDFLIGRATHSVNHDQMAPRHYGVECIQMSWATDTCEILCKPRSSLADWKECDK  180
+LOCUSZ  31   ............................................................  90
+LOCUSZ  131  WIQKIGGCQETPMLLRYDEVQPNQKQRQNDCLWH.NLCDGYGD.PWSFKFGTDYTYHA.G  190
+
+qz      181  IMNFGKWWAQWPWTSKCVSHCWKDCCDLDAFNVKRRPQTNCMDMDPPCVNWSWVANNKCH  240
+LOCUSZ  91   ............................................................  150
+LOCUSZ  191  GEYSWYRPMVCLCQVRVGQC                                          210
+
+
+Lambda      K        H
+   0.323    0.134    0.515 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 77958
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 630
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

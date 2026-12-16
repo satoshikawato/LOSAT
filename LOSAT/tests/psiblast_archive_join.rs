@@ -1,0 +1,349 @@
+//! `LOSAT_X_PSIARCH` (`BlastpApp::search_cuts` and `BlastpArgs::archive_joins`,
+//! `src/algorithm/blastp/args.rs`) through the library API (`run_collect`) and the grouping that
+//! the Web adapter reads (`web_adapter::psiblast_search_cuts`). With the switch on (the default),
+//! psiblast's archive (outfmt 11) after a format that cuts a copy of the hit lists after the
+//! round's PSSM joins that format's search, which keeps the lists before the cut for it
+//! (`report_prep::UncutLists`), where the options' rule holds (one round, no PSSM file, no
+//! `-phi_pattern`, not `-subject` with a PSSM query, and after a first format 0 to 4 none of the
+//! formatting options whose warnings differ by format); with `LOSAT_X_PSIARCH=0`, and where the
+//! rule does not hold, the archive has a search of its own.
+//!
+//! The properties under test: the grouping follows the rule (so the joined search runs where it
+//! holds, `LOSAT_X_REACH` records its side), and every part of the call's outcome (the reports,
+//! the hit records, the rounds, the statistics, the diagnostics) is the same under both settings,
+//! on both sides of the rule (one round and three; `-line_length` after formats 0 and 6), where the
+//! cut drops subjects (`-max_target_seqs 2`: the archive holds more alignments than the table),
+//! and with a query whose reader posts the first format writes. The switch is read at each call,
+//! so each setting runs in a child process of this test binary (`child_outcomes`, as
+//! `run_local_blastp_blocks.rs` runs its settings): the suite's process never changes its
+//! environment.
+
+use std::path::Path;
+use std::process::Command;
+
+use losat::api::{read_inputs, run_collect, validate, Inputs, Outcome, Program};
+use losat::web_adapter::{psiblast_search_cuts, try_parse_cli, Commands};
+
+mod reach_support;
+mod temp_support;
+use reach_support::Reach;
+use temp_support::{unique_dir, TempPath};
+
+const SWITCH: &str = "LOSAT_X_PSIARCH";
+const CHILD: &str = "PSIARCH_JOIN_CHILD";
+/// The call that `child_reach` makes (`REACH_CALLS`).
+const REACH_CALL: &str = "PSIARCH_REACH_CALL";
+const QUERY: &str = "tests/fasta/psiblast/ps5_pk.faa";
+const DATABASE: &str = "tests/db_search/paja";
+/// The options of the cases besides the rounds, and the formats searched with each.
+const CASE_OPTIONS: [(&[&str], &[&[&str]]); 2] = [
+    (
+        &[],
+        &[&["6", "11"], &["0", "6", "7", "11"], &["7", "11", "0"]],
+    ),
+    (&["-line_length", "80"], &[&["0", "11"], &["6", "11"]]),
+];
+const ITERATIONS: [&str; 2] = ["1", "3"];
+/// The options whose grouping each child writes, with `CUT_LISTS` (`cuts<o>-<n>`).
+const CUT_OPTIONS: [&[&str]; 3] = [&[], &["-num_iterations", "3"], &["-line_length", "80"]];
+const CUT_LISTS: [&[i32]; 4] = [&[6, 11], &[11, 6], &[6, 11, 18], &[0, 11]];
+/// The calls of `child_reach`: a call where the rule holds and one where it does not.
+const REACH_CALLS: [(&str, &str); 2] = [("joined", "1"), ("rounds", "3")];
+
+/// The query of `QUERY` with a hyphen and a digit in its sequence: posts of the reader that the
+/// first format of a search writes once and the archive keeps of its queries.
+fn query_with_posts() -> Vec<u8> {
+    let text = std::fs::read(QUERY).unwrap();
+    let line = text.iter().position(|&b| b == b'\n').unwrap() + 1;
+    let mut posted = text[..line].to_vec();
+    posted.extend_from_slice(b"M-1");
+    posted.extend_from_slice(&text[line..]);
+    posted
+}
+
+/// One case of the test: its name, the query, the rounds, the other options and the formats.
+struct Case {
+    context: String,
+    query: Vec<u8>,
+    iterations: &'static str,
+    options: &'static [&'static str],
+    formats: &'static [&'static str],
+}
+
+fn cases() -> Vec<Case> {
+    let mut cases = Vec::new();
+    for (query, name) in [
+        (std::fs::read(QUERY).unwrap(), "plain"),
+        (query_with_posts(), "with posts"),
+    ] {
+        for iterations in ITERATIONS {
+            for (options, format_lists) in CASE_OPTIONS {
+                for &formats in format_lists {
+                    cases.push(Case {
+                        context: format!(
+                            "{name}, -num_iterations {iterations} {options:?}, {formats:?}"
+                        ),
+                        query: query.clone(),
+                        iterations,
+                        options,
+                        formats,
+                    });
+                }
+            }
+        }
+    }
+    cases
+}
+
+fn outcome(query: &[u8], iterations: &str, options: &[&str], formats: &[&str]) -> Outcome {
+    let mut argv = vec![
+        "-num_iterations",
+        iterations,
+        "-inclusion_ethresh",
+        "5",
+        "-max_target_seqs",
+        "2",
+    ];
+    argv.extend_from_slice(options);
+    let search = validate(Program::Psiblast, &argv).unwrap();
+    let (records, _) = read_inputs(&search, query, b"").unwrap();
+    let inputs = Inputs::database(&records, DATABASE).named(QUERY, "ignored");
+    run_collect(&search, inputs, formats).unwrap()
+}
+
+/// psiblast's arguments of a search of `QUERY` in `DATABASE` with `options`, as the Web adapter
+/// parses its argv.
+fn command(options: &[&str]) -> Commands {
+    let argv = ["losat", "psiblast", "-query", QUERY, "-db", DATABASE]
+        .into_iter()
+        .chain(options.iter().copied());
+    try_parse_cli(argv, None).expect("psiblast's argv").command
+}
+
+/// The files that the child process of one setting wrote (`child_outcomes`, `child_reach`).
+struct Child {
+    dir: TempPath,
+}
+
+impl Child {
+    /// Runs the test `test` (`child_outcomes` or `child_reach`) in a child process of this test
+    /// binary, with no `LOSAT_` variable of this process but `LOSAT_X_PSIARCH` set to `switch`
+    /// (`None`: unset) and the variables `vars`.
+    fn run(label: &str, test: &str, switch: Option<&str>, vars: &[(&str, &str)]) -> Child {
+        let dir = unique_dir(&format!("psiarch_join_{label}"));
+        let mut command = Command::new(std::env::current_exe().expect("test binary"));
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("LOSAT_") || name == CHILD || name == REACH_CALL {
+                command.env_remove(name);
+            }
+        }
+        if let Some(value) = switch {
+            command.env(SWITCH, value);
+        }
+        command.envs(vars.iter().copied());
+        let output = command
+            .args([
+                child_test_name(test).as_str(),
+                "--exact",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env(CHILD, dir.path())
+            .output()
+            .expect("run the child");
+        assert!(
+            output.status.success(),
+            "child {label} failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            dir.join("done").exists(),
+            "child {label} did not search: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        Child { dir }
+    }
+
+    fn file(&self, name: &str) -> Vec<u8> {
+        std::fs::read(self.dir.join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
+    }
+
+    fn text(&self, name: &str) -> String {
+        String::from_utf8_lossy(&self.file(name)).into_owned()
+    }
+}
+
+fn child_test_name(test: &str) -> String {
+    match module_path!().split_once("::") {
+        Some((_, path)) => format!("{path}::{test}"),
+        None => test.to_string(),
+    }
+}
+
+/// The calls of one child process (`CHILD` holds the directory to write to): the grouping of each
+/// of `CUT_LISTS` with each of `CUT_OPTIONS` (`cuts<o>-<n>`), and of each case (`case<n>-`) the
+/// reports (`report<i>`), the diagnostics and the rest of the outcome (`rest`, its `Debug` text);
+/// without `CHILD` it does nothing.
+#[test]
+fn child_outcomes() {
+    let Some(dir) = std::env::var_os(CHILD) else {
+        return;
+    };
+    let dir = Path::new(&dir);
+    let write = |name: &str, bytes: &[u8]| std::fs::write(dir.join(name), bytes).expect(name);
+    for (option_index, options) in CUT_OPTIONS.into_iter().enumerate() {
+        let command = command(options);
+        for (index, numbers) in CUT_LISTS.into_iter().enumerate() {
+            write(
+                &format!("cuts{option_index}-{index}"),
+                format!("{:?}", psiblast_search_cuts(&command, numbers)).as_bytes(),
+            );
+        }
+    }
+    for (index, case) in cases().into_iter().enumerate() {
+        let outcome = outcome(&case.query, case.iterations, case.options, case.formats);
+        assert_eq!(outcome.reports.len(), case.formats.len());
+        for (report_index, report) in outcome.reports.iter().enumerate() {
+            write(&format!("case{index}-report{report_index}"), &report.bytes);
+        }
+        write(&format!("case{index}-diagnostics"), &outcome.diagnostics);
+        let rest = format!(
+            "{:?}\n{:?}\n{:?}\n",
+            outcome.hsps, outcome.rounds, outcome.query_stats
+        );
+        write(&format!("case{index}-rest"), rest.as_bytes());
+    }
+    write("done", b"");
+}
+
+/// The call of `REACH_CALL` (one of `REACH_CALLS`: outfmt 6 and the archive at its rounds), then
+/// the sides that the conditional switches took, into `LOSAT_X_REACH`'s directory
+/// (`losat::write_reach_report`, as the command line writes them at its end); without `CHILD` and
+/// `REACH_CALL` it does nothing.
+#[test]
+fn child_reach() {
+    let (Some(dir), Some(call)) = (std::env::var_os(CHILD), std::env::var_os(REACH_CALL)) else {
+        return;
+    };
+    let (_, iterations) = REACH_CALLS
+        .into_iter()
+        .find(|(name, _)| *name == call)
+        .expect("a call of REACH_CALLS");
+    let query = std::fs::read(QUERY).unwrap();
+    let outcome = outcome(&query, iterations, &[], &["6", "11"]);
+    assert_eq!(outcome.reports.len(), 2);
+    losat::write_reach_report();
+    std::fs::write(Path::new(&dir).join("done"), b"").expect("done");
+}
+
+#[test]
+fn the_archive_joining_a_search_changes_no_output() {
+    use losat::web_adapter::ListCut::{AfterPssm as After, Uncut};
+    let joined = Child::run("joined", "child_outcomes", None, &[]);
+    let own = Child::run("own", "child_outcomes", Some("0"), &[]);
+    // The default joins the archive to the search of the format before it where the options'
+    // rule holds; `=0` does not.
+    let cuts =
+        |child: &Child, options: usize, list: usize| child.text(&format!("cuts{options}-{list}"));
+    let after_after = format!("{:?}", [After, After]);
+    let after_uncut = format!("{:?}", [After, Uncut]);
+    let uncut_after = format!("{:?}", [Uncut, After]);
+    let with_organisms = format!("{:?}", [After, Uncut, Uncut]);
+    for options in 0..CUT_OPTIONS.len() {
+        assert_eq!(
+            cuts(&own, options, 0),
+            after_uncut,
+            "=0 {:?}",
+            CUT_OPTIONS[options]
+        );
+        assert_eq!(
+            cuts(&own, options, 3),
+            after_uncut,
+            "=0 {:?}",
+            CUT_OPTIONS[options]
+        );
+        // The archive first, or with the organism report: its own search either way.
+        for child in [&joined, &own] {
+            assert_eq!(cuts(child, options, 1), uncut_after);
+            assert_eq!(cuts(child, options, 2), with_organisms);
+        }
+    }
+    // One round: joined after format 6 and after format 0.
+    assert_eq!(cuts(&joined, 0, 0), after_after);
+    assert_eq!(cuts(&joined, 0, 3), after_after);
+    // Rounds after the first: the PSSM of the next round reads what the first format's reads
+    // leave, so the archive keeps its own search.
+    assert_eq!(cuts(&joined, 1, 0), after_uncut);
+    assert_eq!(cuts(&joined, 1, 3), after_uncut);
+    // `-line_length`: joined after format 6, whose handler lines are the archive's; not after
+    // format 0, whose are not.
+    assert_eq!(cuts(&joined, 2, 0), after_after);
+    assert_eq!(cuts(&joined, 2, 3), after_uncut);
+    for (index, case) in cases().into_iter().enumerate() {
+        let context = &case.context;
+        for (report_index, outfmt) in case.formats.iter().enumerate() {
+            let name = format!("case{index}-report{report_index}");
+            assert!(
+                joined.file(&name) == own.file(&name),
+                "{context}: -outfmt {outfmt}"
+            );
+        }
+        let name = format!("case{index}-diagnostics");
+        assert_eq!(
+            joined.text(&name),
+            own.text(&name),
+            "{context}: diagnostics"
+        );
+        let name = format!("case{index}-rest");
+        assert!(
+            joined.file(&name) == own.file(&name),
+            "{context}: hit records, rounds and statistics"
+        );
+        // The cut drops subjects: the archive (its lists before the cut) holds more alignments
+        // than the table of outfmt 6 (its rows after the cut), so a joined archive written from
+        // the cut lists would differ from its own search's.
+        if case.iterations == "1" && case.formats == ["6", "11"] {
+            let table = joined.file(&format!("case{index}-report0"));
+            let archive = String::from_utf8_lossy(&joined.file(&format!("case{index}-report1")))
+                .matches("denseg")
+                .count();
+            let rows = table
+                .split(|&b| b == b'\n')
+                .filter(|row| !row.is_empty())
+                .count();
+            assert!(
+                archive > rows,
+                "{context}: {archive} alignments, {rows} rows"
+            );
+        }
+    }
+}
+
+// The sides of the switch's decision (`LOSAT_X_REACH`): a call whose options keep the rule takes
+// the joined search, one with rounds after the first the archive's own; `=0` records nothing.
+// Their reports are those of `=0` (`the_archive_joining_a_search_changes_no_output`, whose cases
+// make these calls).
+#[test]
+fn the_join_runs_where_the_rule_holds() {
+    for (call, switch, sides) in [
+        ("joined", None, (true, false)),
+        ("rounds", None, (false, true)),
+        ("joined", Some("0"), (false, false)),
+        ("rounds", Some("0"), (false, false)),
+    ] {
+        let reach = Reach::new(&format!("psiarch-{call}"));
+        Child::run(
+            &format!("reach_{call}"),
+            "child_reach",
+            switch,
+            &[reach.var(), (REACH_CALL, call)],
+        );
+        assert_eq!(
+            reach.sides(SWITCH),
+            sides,
+            "{call}, LOSAT_X_PSIARCH={switch:?}"
+        );
+    }
+}

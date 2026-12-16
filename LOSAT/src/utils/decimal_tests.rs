@@ -20,3 +20,30 @@ fn push_decimal_writes_the_digits_display_writes() {
         assert_eq!(out, format!("x{value}").into_bytes(), "{value}");
     }
 }
+
+#[test]
+fn push_decimal_right_writes_the_bytes_of_a_right_aligned_field() {
+    use super::push_decimal_right;
+    use std::fmt::Write;
+    let mut values: Vec<i64> = (-100_000..=100_000).collect();
+    values.extend([
+        i64::from(i32::MIN),
+        i64::from(i32::MIN) + 1,
+        i64::from(i32::MAX),
+        i64::MIN,
+        i64::MIN + 1,
+        i64::MAX,
+    ]);
+    let mut expected = String::new();
+    let mut out = Vec::new();
+    for width in 0..=12 {
+        for &value in &values {
+            expected.clear();
+            write!(expected, "x{value:>width$}").unwrap();
+            out.clear();
+            out.push(b'x');
+            push_decimal_right(&mut out, value, width);
+            assert_eq!(out, expected.as_bytes(), "{value} {width}");
+        }
+    }
+}

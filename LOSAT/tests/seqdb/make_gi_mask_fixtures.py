@@ -45,7 +45,10 @@ Output files:
                               would write one data file at the same time, through two streams of
                               NCBI's; see gi_mask.rs), `parser` (an
                               argument rule of NCBI's argument reader, which LOSAT reads with too:
-                              makeblastdb's usage and posts, exit status 1, compared as `same`). `setup`: space separated, `-` for none:
+                              makeblastdb's usage and posts, exit status 1, compared as `same`),
+                              `failed` (NCBI's run ended with 0 after a GI-mask file that the
+                              system did not open: LOSAT's ends with its text of a failed write
+                              and exit status 6, line RG's RGCUT-1). `setup`: space separated, `-` for none:
                               `F` copies in/F, `F>G` copies in/F to G, `F^N>G` writes the first N
                               FASTA records of in/F to G, `F=>G` copies in/F to G with `{C}`
                               replaced by the case directory (a file of a database, not an input:
@@ -304,7 +307,7 @@ CASES = [
                          "-gi_mask_name", "gm1"]),
     ("w13", "same", DN + " sub2/",
      N + ["-mask_data", "dust_nucl.asnb", "-gi_mask", "-gi_mask_name", "sub2/gm1"]),
-    ("w14", "same", DN, N + ["-mask_data", "dust_nucl.asnb", "-gi_mask", "-gi_mask_name",
+    ("w14", "failed", DN, N + ["-mask_data", "dust_nucl.asnb", "-gi_mask", "-gi_mask_name",
                              "nodir/gm1"]),
     ("w17", "same", "prot.fa seg_prot.asnb",
      P + ["-mask_data", "seg_prot.asnb", "-gi_mask", "-gi_mask_name", "pm1"]),

@@ -78,15 +78,22 @@ fn windows_path_joining_and_unicode_case_folding() {
     }
 
     // Windows `ntpath.normcase` uses 1-to-1 invariant lowercasing (`LCMapStringEx`):
-    // U+0130 ('İ') maps to single 'i' (not 'i' + U+0307) and U+03A3 ('Σ') maps to 'σ' (not final 'ς').
+    // U+03A3 ('Σ') maps to 'σ' (not final 'ς'), and U+0130 ('İ') stays as it is (the invariant
+    // table leaves it: neither 'i' nor 'i' + U+0307; `unicode::windows_lowercase`), so it matches
+    // neither.
     assert!(fnmatch_bytes_case(
         "\u{00c4}.pin".as_bytes(),
         "\u{00e4}.PIN".as_bytes(),
         true
     ));
-    assert!(fnmatch_bytes_case(
+    assert!(!fnmatch_bytes_case(
         "\u{0130}.pin".as_bytes(),
         "i.pin".as_bytes(),
+        true
+    ));
+    assert!(fnmatch_bytes_case(
+        "\u{0130}.pin".as_bytes(),
+        "\u{0130}.PIN".as_bytes(),
         true
     ));
     assert!(!fnmatch_bytes_case(

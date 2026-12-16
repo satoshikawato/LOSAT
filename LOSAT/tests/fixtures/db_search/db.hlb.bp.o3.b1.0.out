@@ -1,0 +1,226 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: s95pP.fa; pP; pU
+           6 sequences; 795 total letters
+
+
+
+Query= qp1 protein query one
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_100001.1 Unknown                                                   135     1e-43
+NP_100001.1 stitle holder of 95 letters                               132     3e-43
+NP_100000.1 Unknown                                                   132     1e-42
+ptitle 3 of the protein set                                           129     2e-41
+ptitle 4 of the protein set                                           117     8e-37
+ptitle 2 of the protein set                                           116     1e-36
+
+
+>NP_100001.1 stitle holder of 95 letters
+Length=95
+
+ Score = 135 bits (339),  Expect = 1e-43, Method: Compositional matrix adjust.
+ Identities = 64/85 (75%), Positives = 69/85 (81%), Gaps = 1/85 (1%)
+
+Query  61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
+            WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLST+RPWG
+Sbjct  11   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTTRPWG  70
+
+Query  121  PDRR-YWMISFYNYGVITMRMRSLI  144
+              +  +W    Y +  I   M + I
+Sbjct  71   RQQEGHWGRPAYCWDRIRDYMHNAI  95
+
+
+ Score = 14.2 bits (25),  Expect = 9.1, Method: Compositional matrix adjust.
+ Identities = 5/19 (26%), Positives = 9/19 (47%), Gaps = 0/19 (0%)
+
+Query  222  YRLLSVAVRILTQGTLYGW  240
+            Y++   A + L +    GW
+Sbjct  31   YKIEPAAWKHLCKKQTCGW  49
+
+
+>NP_100001.1 stitle holder of 95 letters
+Length=95
+
+ Score = 132 bits (332),  Expect = 3e-43, Method: Compositional matrix adjust.
+ Identities = 64/85 (75%), Positives = 69/85 (81%), Gaps = 1/85 (1%)
+
+Query  61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
+            WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLST+RPWG
+Sbjct  11   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTTRPWG  70
+
+Query  121  PDRR-YWMISFYNYGVITMRMRSLI  144
+              +  +W    Y +  I   M + I
+Sbjct  71   RQQEGHWGRPAYCWDRIRDYMHNAI  95
+
+
+Sequence with id NP_100000 no longer exists in database...alignment skipped
+>ptitle 3 of the protein set
+Length=140
+
+ Score = 129 bits (324),  Expect = 2e-41, Method: Compositional matrix adjust.
+ Identities = 62/79 (78%), Positives = 66/79 (84%), Gaps = 0/79 (0%)
+
+Query  181  YNNVCHREDVLGLAFYNIADLSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQGTLYGW  240
+            YNNVCHREDVLGLAFYNIADLSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQ TLYGW
+Sbjct  31   YNNVCHREDVLGLAFYNIADLSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQRTLYGW  90
+
+Query  241  YFWKENRGSNWQQDATVIR  259
+               +  R    Q +  V++
+Sbjct  91   IVTRAERKGYRQPEEVVMQ  109
+
+
+ Score = 16.5 bits (31),  Expect = 1.5, Method: Compositional matrix adjust.
+ Identities = 20/77 (26%), Positives = 29/77 (38%), Gaps = 15/77 (19%)
+
+Query  24  RFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGWDQHNLN-CLVAWTKLGGGPGYK  82
+           R T++N    E   G  FY+I +      L F       Q   N CLV          Y+
+Sbjct  28  RNTYNNVCHREDVLGLAFYNIAD------LSFSNIGNSPQFGYNKCLVR--------RYR  73
+
+Query  83  IEPAAWKHLCKKQTCGW  99
+           +   A + L ++   GW
+Sbjct  74  LLSVAVRILTQRTLYGW  90
+
+
+>ptitle 4 of the protein set
+Length=140
+
+ Score = 117 bits (293),  Expect = 8e-37, Method: Compositional matrix adjust.
+ Identities = 56/59 (95%), Positives = 56/59 (95%), Gaps = 0/59 (0%)
+
+Query  241  YFWKENRGSNWQQDATVIRYSGGMTEGEKIQNNSCLDQVPLNSYIRIEWFHTIMYTQKM  299
+            YFWKENRGSNWQQDAT IR SGGMTEGEKI NNSCLDQVPLNSYIRIEWFHTIMYTQKM
+Sbjct  41   YFWKENRGSNWQQDATEIRRSGGMTEGEKIPNNSCLDQVPLNSYIRIEWFHTIMYTQKM  99
+
+
+>ptitle 2 of the protein set
+Length=140
+
+ Score = 116 bits (291),  Expect = 1e-36, Method: Compositional matrix adjust.
+ Identities = 56/65 (86%), Positives = 56/65 (86%), Gaps = 0/65 (0%)
+
+Query  116  SRPWGPDRRYWMISFYNYGVITMRMRSLIWMPQIEETGDNSPIDYDCKNLAHYTMQEGAY  175
+             R   PDRR WMISFYNYGVITMRMR LIWMPQIEETGDNSPIDYDCKNL HYTMQ GAY
+Sbjct  16   DREREPDRRNWMISFYNYGVITMRMRLLIWMPQIEETGDNSPIDYDCKNLEHYTMQCGAY  75
+
+Query  176  NPMVQ  180
+             PMVQ
+Sbjct  76   FPMVQ  80
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.139    0.482    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 161604
+
+
+Query= qp2 protein query two
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+ptitle 3 of the protein set                                           154     4e-53
+NP_100001.1 stitle holder of 95 letters                               139     1e-47
+NP_100001.1 stitle holder of 95 letters                               77.8    8e-24
+NP_100000.1 Unknown                                                   14.6    3.3  
+
+
+>ptitle 3 of the protein set
+Length=140
+
+ Score = 154 bits (388),  Expect = 4e-53, Method: Compositional matrix adjust.
+ Identities = 75/80 (94%), Positives = 75/80 (94%), Gaps = 0/80 (0%)
+
+Query  1    LSCSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQRTLYGWIVTRAERKGYRQGEEVVMQQ  60
+            LS SNIGNSPQFGYNKCLVRRYRLLSVAVRILTQRTLYGWIVTRAERKGYRQ EEVVMQQ
+Sbjct  51   LSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQRTLYGWIVTRAERKGYRQPEEVVMQQ  110
+
+Query  61   VDQKRCQKDNTMTNPCMEPR  80
+             DQKR QKDNTMTNPC EPR
+Sbjct  111  QDQKRAQKDNTMTNPCAEPR  130
+
+
+>NP_100001.1 stitle holder of 95 letters
+Length=95
+
+ Score = 139 bits (351),  Expect = 1e-47, Method: Compositional matrix adjust.
+ Identities = 34/70 (49%), Positives = 34/70 (49%), Gaps = 0/70 (0%)
+
+Query  81   NGLSTTRPWGRQQEGHWGRPAYCWYRIRDYMHNAIESEHVLPKKKGPDESRMAQKMDDNP  140
+            NGLSTTRPWGRQQEGHWGRPAYCW RIRDYMHNAI                         
+Sbjct  61   NGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAI-------------------------  120
+
+Query  141  LYSVRFGKAI  150
+                      
+Sbjct  121  ----------  130
+
+
+>NP_100001.1 stitle holder of 95 letters
+Length=95
+
+ Score = 77.8 bits (190),  Expect = 8e-24, Method: Compositional matrix adjust.
+ Identities = 34/35 (97%), Positives = 34/35 (97%), Gaps = 0/35 (0%)
+
+Query  81   NGLSTTRPWGRQQEGHWGRPAYCWYRIRDYMHNAI  115
+            NGLSTTRPWGRQQEGHWGRPAYCW RIRDYMHNAI
+Sbjct  61   NGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAI  95
+
+
+Sequence with id NP_100000 no longer exists in database...alignment skipped
+
+Lambda      K        H        a         alpha
+   0.321    0.135    0.435    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 77859
+
+
+  Database: s95pP.fa
+    Posted date:  Nov 24, 2026  4:22 AM
+  Number of letters in database: 95
+  Number of sequences in database:  1
+
+  Database: pP
+    Posted date:  Nov 14, 2026  10:37 PM
+  Number of letters in database: 280
+  Number of sequences in database:  2
+
+  Database: pU
+    Posted date:  Nov 14, 2026  10:37 PM
+  Number of letters in database: 420
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

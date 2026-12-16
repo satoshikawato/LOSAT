@@ -166,6 +166,12 @@ export interface DataSessionEnv {
   /** `navigator.locks`, or undefined where the browser has no Web Locks. */
   readonly locks: SessionLocks | undefined;
   readonly opfs: OpfsAccess;
+  /**
+   * Told once, before the storage is tried, whether the session holds its lock: its name once held (`DataSession.lock`),
+   * or undefined when it holds none. The Data worker answers no call before that (data-worker/serve.ts): the page learns
+   * from the lock's release that the worker ended (gateway.ts), so it must have it before it relies on an answer.
+   */
+  readonly lockKnown?: (lock: string | undefined) => void;
 }
 
 export interface DataSession {
@@ -183,6 +189,23 @@ export interface DataSession {
   readonly cleanup: Promise<CleanupState>;
 }
 
+/** A session's start (beginDataSession): its lock's step and the session. */
+export interface DataSessionStart {
+  /** The lock's name once held, or undefined once the session holds none (DataSessionEnv.lockKnown) or failed to start. */
+  readonly lock: Promise<string | undefined>;
+  readonly session: Promise<DataSession>;
+}
+
+/** startDataSession, with its lock's step as a promise of its own, before the storage (the Data worker's serve.ts). */
+export function beginDataSession(env: Omit<DataSessionEnv, 'lockKnown'>): DataSessionStart {
+  let known!: (lock: string | undefined) => void;
+  const lock = new Promise<string | undefined>((resolve) => (known = resolve));
+  const session = startDataSession({ ...env, lockKnown: known });
+  // A start that failed before its lock was known (not reachable today: startDataSession catches its failures) holds none.
+  session.catch(() => known(undefined));
+  return { lock, session };
+}
+
 /**
  * Starts a working session. It holds its lock, then chooses the storage by trying OPFS
  * (never by browser name), and removes abandoned sessions in the background. A tab keeps
@@ -194,6 +217,7 @@ export interface DataSession {
 export async function startDataSession(env: DataSessionEnv): Promise<DataSession> {
   const { locks, token } = env;
   if (locks === undefined) {
+    env.lockKnown?.(undefined);
     const missing = new StorageUnsupportedError('this browser has no Web Locks API');
     return memorySession(
       { reason: UNSUPPORTED_REASON, error: detail(missing) },
@@ -203,6 +227,7 @@ export async function startDataSession(env: DataSessionEnv): Promise<DataSession
   try {
     await holdSessionLock(locks, token);
   } catch (error) {
+    env.lockKnown?.(undefined);
     // Refused (StorageRefusedError), as space() can be; any other failure leaves the storage untried.
     // Either way no other tab was asked, so nothing is said of them: the page said "the browser could
     // not tell whether other tabs still use it" where the browser had refused this site's storage
@@ -210,6 +235,7 @@ export async function startDataSession(env: DataSessionEnv): Promise<DataSession
     return memorySession(fallbackOf(error, UNRESERVED_REASON), STORAGE_UNREACHED);
   }
   const lock = SESSION_LOCK_PREFIX + token;
+  env.lockKnown?.(lock);
   let space: SessionSpace;
   try {
     space = await env.opfs.space();

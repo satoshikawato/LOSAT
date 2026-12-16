@@ -62,6 +62,20 @@ twice per improvement).
   other `DIRTY` (the `dev` ruleset does not require an up-to-date branch); only two names next to
   each other in `STRICT_SET` and the `export` block still meet, and merging `origin/dev` keeps both.
 
+## Decision records
+
+As with the changelog, a PR that adds to a decision record writes its own file next to the record:
+a Product Decision's entry or exception into `docs/product_decisions/<record>.d/<PR number>.md`, a
+row of `OWNER_DECISIONS.md`, `LINE_IDS.md` or `SWITCH_APPROVALS.md` into
+`docs/decisions/<registry>.d/<PR number>.md` (`docs/product_decisions/README.md`,
+`docs/decisions/README.md`). Open the draft PR first and name the file with its number; a new
+exception is `exception #<PR number>,` and is cited by that number from the first commit, so no
+merge renumbers it. The main files take no new entry or row: CI's `Decision fragments` step
+(`LOSAT/tests/check_decision_fragments.py`) fails a PR that adds one, or that adds a fragment named
+for another PR. Run it before the push as CI does,
+`python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <PR number>`;
+without `--base` it checks only the fragments' names and form.
+
 ## Watch CI
 
 - `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs when `web/**`,

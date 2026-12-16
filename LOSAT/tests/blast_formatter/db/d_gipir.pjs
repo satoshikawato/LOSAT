@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "d_gipir",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "fa/d_gipir.fa",
+  "number-of-letters": 105,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-06T21:49:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49583,
+  "bytes-to-cache": 211,
+  "files": [
+    "d_gipir.pdb",
+    "d_gipir.phr",
+    "d_gipir.pin",
+    "d_gipir.pnd",
+    "d_gipir.pni",
+    "d_gipir.pog",
+    "d_gipir.pos",
+    "d_gipir.pot",
+    "d_gipir.psq",
+    "d_gipir.ptf",
+    "d_gipir.pto"
+  ]
+}

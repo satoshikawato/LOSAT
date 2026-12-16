@@ -1,0 +1,278 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/bslice.faa).
+           35 sequences; 14,391 total letters
+
+
+
+Query= q1 a
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT61960.1 hypothetical protein [Penaeus monodon majanivirus A]       29.6    2e-05
+BDT61938.1 wsv308-like protein [Penaeus monodon majanivirus A]        16.2    1.4  
+BDT61900.1 wsv303-like protein [Penaeus monodon majanivirus A]        15.8    2.4  
+BDT61889.1 hypothetical protein [Penaeus monodon majanivirus A]       15.0    5.5  
+BDT61867.1 wsv216-like protein [Penaeus monodon majanivirus A]        14.6    6.3  
+
+
+>BDT61960.1 hypothetical protein [Penaeus monodon majanivirus A]
+Length=492
+
+ Score = 29.6 bits (65),  Expect = 2e-05, Method: Compositional matrix adjust.
+ Identities = 15/29 (52%), Positives = 20/29 (69%), Gaps = 1/29 (3%)
+ Frame = -1
+
+Query  174  FIINHMNN-QSGDNLLFLKNKAYSVDNIM  91
+            F+IN +   Q  DNLLF K K Y+V+N+M
+Sbjct  29   FVINGIKKVQEHDNLLFSKEKIYTVNNVM  57
+
+
+>BDT61938.1 wsv308-like protein [Penaeus monodon majanivirus A]
+Length=592
+
+ Score = 16.2 bits (30),  Expect = 1.4, Method: Compositional matrix adjust.
+ Identities = 6/13 (46%), Positives = 9/13 (69%), Gaps = 0/13 (0%)
+ Frame = -1
+
+Query  129  FLKNKAYSVDNIM  91
+            F KN+AY+   +M
+Sbjct  418  FQKNRAYNTHCMM  430
+
+
+>BDT61900.1 wsv303-like protein [Penaeus monodon majanivirus A]
+Length=851
+
+ Score = 15.8 bits (29),  Expect = 2.4, Method: Compositional matrix adjust.
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = +2
+
+Query  119  FFKNNKLS  142
+            FFK NK++
+Sbjct  141  FFKENKIA  148
+
+
+>BDT61889.1 hypothetical protein [Penaeus monodon majanivirus A]
+Length=504
+
+ Score = 15.0 bits (27),  Expect = 5.5, Method: Composition-based stats.
+ Identities = 5/7 (71%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2
+
+Query  110  YALFFKN  130
+            YAL F+N
+Sbjct  206  YALNFQN  212
+
+
+>BDT61867.1 wsv216-like protein [Penaeus monodon majanivirus A]
+Length=918
+
+ Score = 14.6 bits (26),  Expect = 6.3, Method: Composition-based stats.
+ Identities = 3/7 (43%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = +3
+
+Query  96   YYPQSMP  116
+            ++P+S+P
+Sbjct  580  HFPRSLP  586
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 355400
+
+
+Query= q2 c
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT61960.1 hypothetical protein [Penaeus monodon majanivirus A]       29.6    2e-05
+BDT61938.1 wsv308-like protein [Penaeus monodon majanivirus A]        16.2    1.4  
+BDT61900.1 wsv303-like protein [Penaeus monodon majanivirus A]        15.8    2.4  
+BDT61889.1 hypothetical protein [Penaeus monodon majanivirus A]       15.0    5.5  
+BDT61867.1 wsv216-like protein [Penaeus monodon majanivirus A]        14.6    6.3  
+
+
+>BDT61960.1 hypothetical protein [Penaeus monodon majanivirus A]
+Length=492
+
+ Score = 29.6 bits (65),  Expect = 2e-05, Method: Compositional matrix adjust.
+ Identities = 15/29 (52%), Positives = 20/29 (69%), Gaps = 1/29 (3%)
+ Frame = -1
+
+Query  174  FIINHMNN-QSGDNLLFLKNKAYSVDNIM  91
+            F+IN +   Q  DNLLF K K Y+V+N+M
+Sbjct  29   FVINGIKKVQEHDNLLFSKEKIYTVNNVM  57
+
+
+>BDT61938.1 wsv308-like protein [Penaeus monodon majanivirus A]
+Length=592
+
+ Score = 16.2 bits (30),  Expect = 1.4, Method: Compositional matrix adjust.
+ Identities = 6/13 (46%), Positives = 9/13 (69%), Gaps = 0/13 (0%)
+ Frame = -1
+
+Query  129  FLKNKAYSVDNIM  91
+            F KN+AY+   +M
+Sbjct  418  FQKNRAYNTHCMM  430
+
+
+>BDT61900.1 wsv303-like protein [Penaeus monodon majanivirus A]
+Length=851
+
+ Score = 15.8 bits (29),  Expect = 2.4, Method: Compositional matrix adjust.
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = +2
+
+Query  119  FFKNNKLS  142
+            FFK NK++
+Sbjct  141  FFKENKIA  148
+
+
+>BDT61889.1 hypothetical protein [Penaeus monodon majanivirus A]
+Length=504
+
+ Score = 15.0 bits (27),  Expect = 5.5, Method: Composition-based stats.
+ Identities = 5/7 (71%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2
+
+Query  110  YALFFKN  130
+            YAL F+N
+Sbjct  206  YALNFQN  212
+
+
+>BDT61867.1 wsv216-like protein [Penaeus monodon majanivirus A]
+Length=918
+
+ Score = 14.6 bits (26),  Expect = 6.3, Method: Composition-based stats.
+ Identities = 3/7 (43%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = +3
+
+Query  96   YYPQSMP  116
+            ++P+S+P
+Sbjct  580  HFPRSLP  586
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 355400
+
+
+Query= q1 a
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT61960.1 hypothetical protein [Penaeus monodon majanivirus A]       29.6    2e-05
+BDT61938.1 wsv308-like protein [Penaeus monodon majanivirus A]        16.2    1.4  
+BDT61900.1 wsv303-like protein [Penaeus monodon majanivirus A]        15.8    2.4  
+BDT61889.1 hypothetical protein [Penaeus monodon majanivirus A]       15.0    5.5  
+BDT61867.1 wsv216-like protein [Penaeus monodon majanivirus A]        14.6    6.3  
+
+
+>BDT61960.1 hypothetical protein [Penaeus monodon majanivirus A]
+Length=492
+
+ Score = 29.6 bits (65),  Expect = 2e-05, Method: Compositional matrix adjust.
+ Identities = 15/29 (52%), Positives = 20/29 (69%), Gaps = 1/29 (3%)
+ Frame = -1
+
+Query  174  FIINHMNN-QSGDNLLFLKNKAYSVDNIM  91
+            F+IN +   Q  DNLLF K K Y+V+N+M
+Sbjct  29   FVINGIKKVQEHDNLLFSKEKIYTVNNVM  57
+
+
+>BDT61938.1 wsv308-like protein [Penaeus monodon majanivirus A]
+Length=592
+
+ Score = 16.2 bits (30),  Expect = 1.4, Method: Compositional matrix adjust.
+ Identities = 6/13 (46%), Positives = 9/13 (69%), Gaps = 0/13 (0%)
+ Frame = -1
+
+Query  129  FLKNKAYSVDNIM  91
+            F KN+AY+   +M
+Sbjct  418  FQKNRAYNTHCMM  430
+
+
+>BDT61900.1 wsv303-like protein [Penaeus monodon majanivirus A]
+Length=851
+
+ Score = 15.8 bits (29),  Expect = 2.4, Method: Compositional matrix adjust.
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = +2
+
+Query  119  FFKNNKLS  142
+            FFK NK++
+Sbjct  141  FFKENKIA  148
+
+
+>BDT61889.1 hypothetical protein [Penaeus monodon majanivirus A]
+Length=504
+
+ Score = 15.0 bits (27),  Expect = 5.5, Method: Composition-based stats.
+ Identities = 5/7 (71%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2
+
+Query  110  YALFFKN  130
+            YAL F+N
+Sbjct  206  YALNFQN  212
+
+
+>BDT61867.1 wsv216-like protein [Penaeus monodon majanivirus A]
+Length=918
+
+ Score = 14.6 bits (26),  Expect = 6.3, Method: Composition-based stats.
+ Identities = 3/7 (43%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = +3
+
+Query  96   YYPQSMP  116
+            ++P+S+P
+Sbjct  580  HFPRSLP  586
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 355400
+
+
+  Database: User specified sequence set (Input: tests/db_search/bslice.faa).
+    Posted date:  Unknown
+  Number of letters in database: 14,391
+  Number of sequences in database:  35
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

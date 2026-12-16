@@ -205,7 +205,13 @@ fn differences(case: &Case, outcome: &Outcome) -> Vec<String> {
         .iter()
         .map(|line| String::from_utf8_lossy(line).into_owned())
         .collect();
-    if warnings != case.warnings {
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+    let expected: Vec<String> = case
+        .warnings
+        .iter()
+        .map(|line| crate::wording::losat_text(line).into_owned())
+        .collect();
+    if warnings != expected {
         found.push(format!(
             "warnings {warnings:?}, makeblastdb {:?}",
             case.warnings
@@ -291,6 +297,27 @@ fn makeblastdb_cases_match() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(makeblastdb_cases::CASES.len() > 150);
+}
+
+/// A gap line's modifier value or name that a warning quotes stays as it is, also where it reads
+/// like an NCBI text that LOSAT writes in its own words (the one table's kept piece,
+/// `crate::wording::quoted_modifier`, which `internal_names_bytes` applies): makeblastdb 2.17.0
+/// wrote these two warnings for this input (task folder remaining-gaps-20261112, F3 TAG-C,
+/// 2026-12-05).
+#[test]
+fn quoted_gap_modifiers_stay_as_they_are() {
+    let found = outcome(
+        b">q\nACGTACGTACGTACGTACGTACGT\n>?5 [gap-type=CFastaReader: x]\n>?5 [gap-type=centromere] [linkage-evidence=map] [CFastaReader: y=1]\nACGTACGTACGTACGTACGT\n",
+        false,
+    );
+    assert_eq!(found.error, None);
+    assert_eq!(
+        found.warnings,
+        [
+            &b"Unknown gap-type: CFastaReader: x"[..],
+            b"Unknown gap modifier name(s): CFastaReader: y",
+        ]
+    );
 }
 
 fn one(input: &[u8], protein: bool) -> Bioseq {

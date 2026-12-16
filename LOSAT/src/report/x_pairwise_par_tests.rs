@@ -1108,7 +1108,7 @@ fn sort_group_rejoins_the_hits_that_the_sort_puts_next_to_each_other() {
         sort_group(
             &[0, 1, 2],
             &hits,
-            |hit| hit.1,
+            |_, _, hit| hit.1,
             |earlier, later| rejoins(earlier.0, later.0),
             sort,
             false,
@@ -1125,5 +1125,5 @@ fn sort_group_rejoins_the_hits_that_the_sort_puts_next_to_each_other() {
         vec![vec![(0, 0)], vec![(2, 0)], vec![(1, 0)]]
     );
     let unsorted = super::super::hit_sort::ReportSort::default();
-    assert!(sort_group(&[0, 1, 2], &hits, |hit| hit.1, |_, _| true, unsorted, false).is_none());
+    assert!(sort_group(&[0, 1, 2], &hits, |_, _, hit| hit.1, |_, _| true, unsorted, false).is_none());
 }

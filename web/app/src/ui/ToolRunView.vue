@@ -17,7 +17,7 @@ import { parseTaxid, type CountsMadeMeta } from '../domain/counts';
 import type { ToolFileOrigin, ToolOutputEntry } from '../domain/run';
 import { handedOverName, maskDataName, toolCommandWords } from '../domain/tool-argv';
 import { decodeUtf8Preview, toolRunTitle, toolWritesDirectory } from '../domain/tools';
-import type { Badge } from '../domain/verification';
+import { showSupportBadge, type Badge } from '../domain/verification';
 import type { CountsCopy } from '../ports/counts';
 import { announce } from './announcer';
 import CommandText from './CommandText.vue';
@@ -453,7 +453,7 @@ function originText(origin: ToolFileOrigin): string {
         </p>
       </section>
 
-      <p v-if="outputTabs.length === 0 && madeFiles.length === 0" class="muted" data-testid="tool-output-empty">This run wrote no output.</p>
+      <p v-if="outputTabs.length === 0 && madeFiles.length === 0" class="muted" data-testid="tool-output-empty">No output.</p>
       <template v-else-if="outputTabs.length > 0">
         <TabList v-model="activeKey" label="Tool outputs" :tabs="tabItems" manual />
         <div
@@ -478,7 +478,7 @@ function originText(origin: ToolFileOrigin): string {
               :data-shown="preview.shownBytes"
             />
             <p v-if="preview.truncated" class="muted small" data-testid="tool-output-truncated">
-              Showing the first {{ formatBytes(preview.shownBytes) }} of {{ formatBytes(preview.totalSize) }}. Download to read the full file.
+              First {{ formatBytes(preview.shownBytes) }} of {{ formatBytes(preview.totalSize) }}.
             </p>
           </template>
 
@@ -553,13 +553,16 @@ function originText(origin: ToolFileOrigin): string {
       class="results-group run-details"
       data-testid="run-details"
     >
-      <template v-if="badge">
+      <template v-if="badge && showSupportBadge(badge)">
         <h3>Support status</h3>
         <VerificationBadge :badge="badge" />
       </template>
+      <template v-else-if="badge && badge.exceptions.length > 0">
+        <p v-for="(line, i) in badge.exceptions" :key="`e${i}`" class="notice" data-testid="verification-exception">{{ line }}</p>
+      </template>
 
       <div class="details-grid">
-        <h3>Command (fixed when the run was submitted)</h3>
+        <h3>Command</h3>
         <dl class="details-list" data-testid="run-snapshot">
           <dt>Run</dt>
           <dd>
@@ -569,25 +572,22 @@ function originText(origin: ToolFileOrigin): string {
           <dd>{{ toolHeading }}</dd>
           <dt>Command</dt>
           <dd><code data-testid="run-argv"><CommandText :words="command" :takes-value="takesValue" /></code></dd>
-          <dt>Files of the run</dt>
-          <dd data-testid="tool-details-files">
-            <span v-if="run.snapshot.directory.length === 0" class="muted">none</span>
-            <ul v-else class="wm-details-files">
-              <li v-for="entry in run.snapshot.directory" :key="entry.name">
-                {{ entry.name }} ({{ formatBytes(entry.size) }}, {{ originText(entry.origin) }})
-              </li>
-            </ul>
-          </dd>
+          <template v-if="run.snapshot.directory.length > 0">
+            <dt>Files of the run</dt>
+            <dd data-testid="tool-details-files">
+              <ul class="wm-details-files">
+                <li v-for="entry in run.snapshot.directory" :key="entry.name">
+                  {{ entry.name }} ({{ formatBytes(entry.size) }}, {{ originText(entry.origin) }})
+                </li>
+              </ul>
+            </dd>
+          </template>
           <dt>Submitted</dt>
           <dd data-detail="queued">{{ formatDateTime(run.snapshot.queuedAt) }}</dd>
         </dl>
 
         <h3>Run</h3>
-        <dl class="details-list" data-testid="run-record">
-          <template v-if="run.record.runtimePath">
-            <dt>Engine</dt>
-            <dd data-detail="path">{{ run.record.runtimePath }}</dd>
-          </template>
+        <dl class="details-list" data-testid="run-record" :data-path="run.record.runtimePath">
           <template v-if="run.record.engineBuild">
             <dt>Build</dt>
             <dd data-detail="build">{{ run.record.engineBuild }}</dd>
@@ -599,7 +599,7 @@ function originText(origin: ToolFileOrigin): string {
             <dd data-detail="started">{{ formatDateTime(run.record.startedAt) }}</dd>
           </template>
           <template v-if="duration">
-            <dt>Took</dt>
+            <dt>Time</dt>
             <dd>{{ duration }}</dd>
           </template>
         </dl>

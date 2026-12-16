@@ -114,7 +114,9 @@ pub(super) enum Stage {
     Traceback,
 }
 
-/// The number of HSPs of each of `num_queries` queries in `query_of` (query indices).
+/// The number of HSPs of each of `num_queries` queries in `query_of` (query indices). The
+/// preliminary stage's list, a chunk's initial hits, holds fewer than `X_HITS_MAX`, so each of
+/// its counts is a `u32`.
 pub(super) fn counts(query_of: impl Iterator<Item = u32>, num_queries: usize) -> Vec<u32> {
     let mut counts = vec![0u32; num_queries];
     for query in query_of {
@@ -191,8 +193,14 @@ pub(super) fn starts(counts: &[u32]) -> Vec<usize> {
 /// Groups `items` by query (`query_of`) in place, each query's items in their order in `items`:
 /// the destinations of a counting sort (4 bytes per item) applied by swaps, so no second copy of
 /// the items is made. With `starts(counts)` the slice of query `q` is then
-/// `starts[q]..starts[q + 1]`.
+/// `starts[q]..starts[q + 1]`. `items` is a list of initial hits, which holds fewer than
+/// `X_HITS_MAX` (a full one ends the search before it is grouped,
+/// `prelim_subject::chunk_hsp_list`), so each destination is a `u32`.
 pub(super) fn group_in_place<T>(items: &mut [T], query_of: impl Fn(&T) -> u32, counts: &[u32]) {
+    debug_assert!(
+        items.len() < super::x_hits_max(),
+        "a full list ends the search before it is grouped"
+    );
     let mut next = starts(counts);
     next.pop();
     let mut destination: Vec<u32> = items
@@ -201,7 +209,7 @@ pub(super) fn group_in_place<T>(items: &mut [T], query_of: impl Fn(&T) -> u32, c
             let query = query_of(item) as usize;
             let at = next[query];
             next[query] += 1;
-            u32::try_from(at).expect("fewer than 2^32 hits in a chunk")
+            at as u32
         })
         .collect();
     // Each swap puts the item at `at` where it belongs, so at most one swap per item.
@@ -319,7 +327,7 @@ pub(super) fn print_summary() {
         + TRACEBACK.load(Ordering::Relaxed)
         + OWNER.load(Ordering::Relaxed);
     if std::env::var_os("LOSAT_X_STATS").is_some() && planned > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] QGROUPPAR prelim={} prelim_queries={} traceback={} traceback_queries={} owner={}",
             PRELIM.load(Ordering::Relaxed),
             PRELIM_QUERIES.load(Ordering::Relaxed),

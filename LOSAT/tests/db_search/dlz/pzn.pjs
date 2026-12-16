@@ -1,0 +1,22 @@
+{
+  "version": "1.2",
+  "dbname": "pzn",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pz.faa",
+  "number-of-letters": 62,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-04T23:24:00",
+  "number-of-volumes": 1,
+  "bytes-total": 37382,
+  "bytes-to-cache": 178,
+  "files": [
+    "pzn.pdb",
+    "pzn.phr",
+    "pzn.pin",
+    "pzn.pot",
+    "pzn.psq",
+    "pzn.ptf",
+    "pzn.pto"
+  ]
+}

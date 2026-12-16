@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Line RG, series Q, Q1c (rows db.pd.q1c.*, db.ps.q1c.*; line DBID U1d: db.pd.u1d.*): -parse_deflines query inputs: two queries of one Seq-id, and a query whose id a reported database sequence
+"""Line RG, series Q, Q1c (rows db.pd.q1c.*, db.ps.q1c.*; line DBID U1d, U1e: db.pd.u1d.*, db.pd.u1e.*): -parse_deflines query inputs: two queries of one Seq-id, and a query whose id a reported database sequence
 holds, each in one query batch and in two (BATCH_SIZE=1). usage (from LOSAT/): python3 tests/db_search/q1c/make_q1c_inputs.py tests/db_search tests/db_search/q1c"""
 import os
 import random
@@ -180,6 +180,48 @@ write('skip_bn.fna', [('q1', g2_nt[300:310]), ('q1', g2_nt[:60])])
 write('skipcount_bn.fna', [('q1', g2_nt[400:430]), ('q2', g2_nt[:180]), ('q1', g2_nt[180:360]), bad])
 write('h4_bp.faa', [('q1', g2_aa[:60]), ('q2', g2_aa[60:100]), ('q1', g2_aa[100:110]), ('q1', g2_aa[110:170]), bad])
 write('h4_bn.fna', [('q1', g2_nt[:180]), ('q2', g2_nt[180:300]), ('q1', g2_nt[300:330]), ('q1', g2_nt[330:510]), bad])
+# Line RG-KB item 7d, K12 (row db.sc1.identity.pd.rep.6): the batches that NCBI's reader counts, with a second q1 read
+# inside the first q1's letters (counted as the first q1's). idrep_tn (tblastn, -matrix IDENTITY, BATCH_SIZE=300): q1 of
+# 100 letters, q1 of 50, q2 and q3 of 120: the first batch counts 100 + 100 + 120 and holds q1, q1 and q2, whose queries
+# alone get IDENTITY's warning (own letters, 100 + 50 + 120, would take q3 too).
+tq = recs('tslice_q.faa')
+write('idrep_tn.faa', [('q1', tq[0][1][:100]), ('q1', tq[1][1][:50]), ('q2', tq[2][1][:120]), ('q3', tq[5][1][:120])])
+# Line RG-KB item 7d, rows db.kb7d.* (review B-F3, B-F2/A-F1; 2026-11-30): a MIXED batch whose second q1 repeats the first
+# q1's id with letters past the first's end (pf1: q1 of 30 letters, then q1 of 80; 90 and 240 nucleotides; for blastn and
+# tblastx 100 and 400), and its in-first converse (pf1r: q1 of 80, then q1 of 30). The first record has hits against the
+# database of its own program's slice (the rows' `-subject` is that database's FASTA file), so NCBI writes its report
+# for the first q1 and posts "CSeqVector_CI: cannot locate segment at <pos>" for the repeat (exit 0; blastn under DUST
+# exit 3). rpsblast and rpstblastn use the letters p1 of item 7d's probe inputs (rps_mini).
+P1 = ('MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLH'
+      'SVYVDQWDWERVMGDGERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDLDAKGRERAIAKDLGAVFLVGIGGKLSDGHRHDVRAPDYDD'
+      'WAEPGADGLGYTKSLEEALSYAQPQSAYLDPEFRAKG')
+CODON = dict(A='GCT', R='CGT', N='AAT', D='GAT', C='TGT', Q='CAA', E='GAA', G='GGT', H='CAT', I='ATT', L='CTG', K='AAA', M='ATG',
+             F='TTT', P='CCG', S='TCT', T='ACC', W='TGG', Y='TAT', V='GTT')
+
+
+def nt_of(p):
+    return ''.join(CODON[c] for c in p)
+
+
+bpr, bxr = recs('bslice.faa')[0][1], recs('bslice_q.fna')[0][1]
+tnr, txr, bnr = recs('tslice_q.faa')[0][1], recs('xslice.fna')[0][1], recs('nslice.fna')[0][1]
+write('pf1_bp.faa', [('q1 a', bpr[:30]), ('q1 b', bpr[:80])])
+write('pf1_bx.fna', [('q1 a', bxr[:90]), ('q1 b', bxr[:240])])
+write('pf1_tn.faa', [('q1 a', tnr[:30]), ('q1 b', tnr[:80])])
+write('pf1_tx.fna', [('q1 a', txr[1000:1100]), ('q1 b', txr[1000:1400])])
+write('pf1_bn.fna', [('q1 a', bnr[1000:1100]), ('q1 b', bnr[1000:1400])])
+write('pf1r_bn.fna', [('q1 a', bnr[1000:1400]), ('q1 b', bnr[1000:1100])])
+write('pf1r_bx.fna', [('q1 a', bxr[:240]), ('q1 b', bxr[:90])])
+write('pf1r_bp.faa', [('q1 a', bpr[:80]), ('q1 b', bpr[:30])])
+write('pf1_rp.faa', [('q1 a', P1[:30]), ('q1 b', P1[:80])])
+write('pf1_rt.fna', [('q1 a', nt_of(P1[:30])), ('q1 b', nt_of(P1[:80]))])
+# Line RG-KB item 7d review 2 (B2-F4 and B2-F1):
+# - sk4_bx.fna / sk4_tx.fna: in-first repeat whose own length differs mod 3 from the earlier record's
+#   (240 vs 200 nt), exercising Bioseq length for minus-strand frames (outfmt 0/5/7/15/16) and qlen/qcovs;
+# - sk1_bx.fna: earlier record (60 nt) skipped by -query_loc 91-240 before a repeat (240 nt) on a pipe.
+write('sk4_bx.fna', [('q1 a', bxr[:240]), ('q2 c', bxr[:240]), ('q1 b', bxr[:240][::-1][:200])])
+write('sk1_bx.fna', [('q1 a', bxr[:60]), ('q2 c', bxr[:240]), ('q1 b', bxr[:240])])
+write('sk4_tx.fna', [('q1 a', txr[1000:1240]), ('q1 b', txr[1000:1200])])
 # Line DBID item U1d (2026-12-01, rows db.pd.u1d.*): a query record repeated as written (the same defline and letters,
 # the shape of QIIME2's rep_seqs joined over runs) in one scope: NCBI's scope finds the first record for both, whose
 # letters and title are the repeat's own, so each is searched as read. u1d_i: A, A; u1d_i3: A, B, A (B another record);
@@ -193,16 +235,45 @@ def u1d(name, a, b):
         write(f'u1d_ilc_{stem}.{ext}', [A, (A[0], a[:20] + a[20:60].lower() + a[60:])])
 
 
+# Line DBID item U1e (2026-12-04, rows db.pd.u1e.*): a repeat of a query Seq-id under another defline or with other
+# letters. NCBI's scope finds the first record of the id for both, so the repeat is searched in the first record's
+# letters (the stretch it reads) and shown with the first record's id, title and length. u1e_ii: A, then A's letters
+# under another title; u1e_iii: c1, then c2 (other letters, the same length); u1e_iiis: c1, then c2 shorter by k
+# letters; u1e_ivs: c1, another record, then c2 shorter by k; u1e_iiil: c2 shorter by k, then c1 (the repeat reads past
+# the first record's end: LOSAT's named refusal). k = 6 residues or 30 bases.
+def u1e(name, a, c1, c2):
+    stem, ext = name.rsplit('.', 1)
+    k = 6 if ext == 'faa' else 30
+    write(f'u1e_ii_{stem}.{ext}', [('lcl|u1 same title', a), ('lcl|u1 other title', a)])
+    write(f'u1e_iii_{stem}.{ext}', [('lcl|u1 first', c1), ('lcl|u1 second', c2)])
+    write(f'u1e_iiis_{stem}.{ext}', [('lcl|u1 first', c1), ('lcl|u1 second', c2[:-k])])
+    write(f'u1e_ivs_{stem}.{ext}', [('lcl|u1 first', c1), ('lcl|u2 another record', c2), ('lcl|u1 second', c2[:-k])])
+    write(f'u1e_iiil_{stem}.{ext}', [('lcl|u1 first', c2[:-k]), ('lcl|u1 second', c1)])
+
+
 for stem, same, other in (('bp.faa', 'pd_dup_q.faa', 'dup2_bp.faa'), ('tn.faa', 'pd_dup_q.faa', 'dup2_tn.faa'),
                           ('bn.fna', 'pd_dup_q.fna', 'dup2_bn.fna'), ('bx.fna', 'pd_dup_q.fna', 'dup2_bx.fna'),
                           ('tx.fna', 'pd_dup_q.fna', 'dup2_tx.fna')):
     c1, c2 = (s for _, s in recs(os.path.join(os.path.relpath(out, src), other)))
-    u1d(stem, recs(same)[0][1], c2[:min(len(c1), len(c2))])
+    n = min(len(c1), len(c2))
+    u1d(stem, recs(same)[0][1], c2[:n])
+    u1e(stem, recs(same)[0][1], c1[:n], c2[:n])
 q40, nq4 = recs('../fasta/rps/q40.faa'), recs('../fasta/rps/nq4.fna')
 serpin, dbs = recs('delta/q_serpin.faa')[0][1], dict((d.split()[0], s) for d, s in recs('delta/dbs.faa'))
-u1d('rp.faa', q40[0][1], q40[1][1][:min(len(q40[0][1]), len(q40[1][1]))])
-u1d('rt.fna', nq4[1][1], nq4[2][1][:min(len(nq4[1][1]), len(nq4[2][1]))])
-u1d('dl.faa', serpin, dbs['s2'][:min(len(serpin), len(dbs['s2']))])
+for stem, a, b in (('rp.faa', q40[0][1], q40[1][1]), ('rt.fna', nq4[1][1], nq4[2][1]), ('dl.faa', serpin, dbs['s2'])):
+    n = min(len(a), len(b))
+    u1d(stem, a, b[:n])
+    u1e(stem, a, a[:n], b[:n])
+# deltablast, O letters in a repeat of a query Seq-id (row db.pd.u1e.dl.o.0, line RG-KB item 7d, 2026-12-05): the first
+# record (u1e_iii's c1) and its shorter repeat with other letters (u1e_iiis's c2) each hold O; NCBI 2.17.0 posts no O
+# warning for either (the repeat is searched in the first record's letters).
+n = min(len(serpin), len(dbs['s2']))
+o_first, o_second = list(serpin[:n]), list(dbs['s2'][:n - 6])
+for at in (9, 120):
+    o_first[at] = 'O'
+for at in (4, 30, 31):
+    o_second[at] = 'O'
+write('u1e_o_dl.faa', [('lcl|u1 first', ''.join(o_first)), ('lcl|u1 second', ''.join(o_second))])
 # deltablast -outfmt 5 of one batch (row db.pd.u1d.dl.lab.one.5): a result whose Seq-id matches an earlier query of its
 # batch shows that query's id, title and length (NCBI 2.17.0: NP_000001.1, first title, 364), where LOSAT, which reports
 # each query of a deltablast batch in a call of its own, showed its own id with "No definition line" (line DBID, U1d probe).

@@ -39,7 +39,8 @@ path:
 Not seen, by design or as known limits: `$crate::` paths (macros); a reference that passes through
 a module outside the programs (a re-export in `api/`, `blastinput/` or another top-level module,
 or in a module under `algorithm/` that is not a program directory); a file brought in by
-`include!`. A `mod x;` under `algorithm` whose file cannot be found, or one with
+`include!`; a file outside `LOSAT/src/` that test code brings in by `#[path]` (test sites are not
+counted). A `mod x;` under `algorithm` whose file cannot be found, or one with
 `#[cfg_attr(..., path = "...")]`, stops the check (exit 2) instead of being skipped.
 
 Usage: python3 LOSAT/tests/check_program_edges.py --root .
@@ -523,10 +524,9 @@ def join(directory: str, path: str) -> str:
     return posixpath.normpath(posixpath.join(directory, path) if directory else path)
 
 
-def child_file(
-    ctx: Context, chain: list[ModDecl], decl: ModDecl, existing: set[str]
-) -> tuple[str, Context] | None:
-    """The file and context of `mod <decl>;` in the inline modules `chain` of a file at `ctx`."""
+def mod_directory(ctx: Context, chain: list[ModDecl]) -> tuple[str, str | None]:
+    """The directory (and the module file's name, for a non-`mod.rs` file) against which a
+    `mod x;` in the inline modules `chain` of a file at `ctx` is looked for."""
     directory, relative = ctx.dir, ctx.relative
     for inline in chain:
         if inline.path is not None:
@@ -536,6 +536,24 @@ def child_file(
                 directory = join(directory, relative)
             directory = join(directory, inline.name)
         relative = None
+    return directory, relative
+
+
+def leaves_tree(ctx: Context, chain: list[ModDecl], decl: ModDecl) -> bool:
+    """Whether the `#[path]` of `mod <decl>;` names a file outside the walked tree (`../x.rs`
+    from `src/`: a support file under `LOSAT/tests/` that a unit test shares with the test
+    targets)."""
+    if decl.path is None:
+        return False
+    target = join(mod_directory(ctx, chain)[0], decl.path)
+    return target == ".." or target.startswith("../")
+
+
+def child_file(
+    ctx: Context, chain: list[ModDecl], decl: ModDecl, existing: set[str]
+) -> tuple[str, Context] | None:
+    """The file and context of `mod <decl>;` in the inline modules `chain` of a file at `ctx`."""
+    directory, relative = mod_directory(ctx, chain)
     modpath = ctx.modpath + tuple(inline.name for inline in chain) + (decl.name,)
     if decl.path is not None:
         rel = join(directory, decl.path)
@@ -657,7 +675,8 @@ def walk_modules(
     child, so only those are parsed; `parsed` parses any other file when it is needed. With
     `only_under`, only the modules whose path starts with it are followed. A file reached twice
     keeps its first module path; it is test code only if every way to it is. A `mod x;` that
-    cannot be followed raises ValueError."""
+    cannot be followed raises ValueError, except one in test code whose `#[path]` leaves the tree
+    (`leaves_tree`), which is not followed."""
     existing: set[str] = set()
     for directory, subdirs, files in os.walk(src_root):
         subdirs.sort()
@@ -689,11 +708,16 @@ def walk_modules(
                     f"{where}: `mod {decl.name};` takes its path from `cfg_attr`, which this check "
                     "cannot follow: write one `#[cfg(...)] #[path = \"...\"] mod x;` per case"
                 )
+            test = ctx.test or source.whole_file_test or source.in_test(decl.at)
             child = child_file(ctx, chain, decl, existing)
             if child is None:
+                # Test code may take a file from outside the tree (nothing there is counted:
+                # test sites never are); code may not, so no code escapes the walk that way.
+                if test and leaves_tree(ctx, chain, decl):
+                    continue
                 raise ValueError(f"{where}: no file found for `mod {decl.name};`")
             child_rel, child_ctx = child
-            child_ctx.test = ctx.test or source.whole_file_test or source.in_test(decl.at)
+            child_ctx.test = test
             seen = contexts.get(child_rel)
             if seen is None:
                 contexts[child_rel] = child_ctx

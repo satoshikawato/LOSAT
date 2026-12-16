@@ -1,8 +1,10 @@
 # LOSAT ライブラリ化計画（公開面の設計メモ）
 
 > ユーザー向けの利用手順は [ユーザーマニュアル（Using LOSAT as a library）](manual/src/library.md) を参照してください。
+>
+> **現行ステータス（`v0.2.0`）：** §14・§15 の公開準備（crate 名 `losat` への改名、内部モジュールの `pub(crate)` 化、公開面検査、npm パッケージ `losat`）は `dev` に統合済みであり、`losat` `v0.2.0` は `crates.io` 公開ワークフロー（[`.github/workflows/publish-crate.yml`](../.github/workflows/publish-crate.yml)、[`RELEASE.md`](../RELEASE.md) §Publish、[`docs/release/v0.2.0.md`](release/v0.2.0.md)）向けにパッケージ化済みです（§0・§1 の初期調査メモおよび当初の crates.io 非公開方針を更新）。現在の `losat::api` 公開面の権威（authoritative surface）は [`LOSAT/tests/public_api.txt`](../LOSAT/tests/public_api.txt) です。
 
-状態：**LIB-1 は `dev` に入った（#845）。段階 1（公開面を固める）は `dev` に入った（#846）。段階 2（結果と実行制御）と段階 3（`pylosat`）は `dev` に入った（#851）。§13（全機能をライブラリに）も `dev` に入り（#852、#859、#860、#861）、今の段は §14（公開の準備）で、公開はその後（保守者の決定、2026-11-05、2026-11-06）。** 設計メモは LIB-0（2026-10-31、保守者「OK」）。v0.2.0 自体は crates.io に出さない（release の決定 5、2026-10-25）。LIB-1 で決めたことは §9、順番の変更と段階 1 で決めたことは §10、段階 2 は §11、段階 3 は §12、全機能の段は §13、公開の準備は §14。
+状態：**LIB-1 は `dev` に入った（#845）。段階 1（公開面を固める）は `dev` に入った（#846）。段階 2（結果と実行制御）と段階 3（`pylosat`）は `dev` に入った（#851）。§13（全機能をライブラリに）も `dev` に入り（#852、#859、#860、#861）、今の段は §14（公開の準備）で、公開はその後（保守者の決定、2026-11-05、2026-11-06）。** 設計メモは LIB-0（2026-10-31、保守者「OK」）。v0.2.0 自体は crates.io に出さない（release の決定 5、2026-10-25；その後 `v0.2.0` から `crates.io` 公開対象に変更（保守者の決定、2026-11-20、[`OWNER_DECISIONS.md`](decisions/OWNER_DECISIONS.md)）、上掲ステータス注記参照）。LIB-1 で決めたことは §9、順番の変更と段階 1 で決めたことは §10、段階 2 は §11、段階 3 は §12、全機能の段は §13、公開の準備は §14。
 
 | 項目 | 内容 |
 |---|---|
@@ -445,7 +447,7 @@ engine の変更は 2 つで、どちらも CLI の出力に触れない：統�
 | BLASTX の複数形式 | `report_batches`：`-subject` と `-db` が同じ batch loop を通る。1 回の検索で全形式を書き、`for_batch` の引数は全形式の和（`ReportedAsks::or`） | CLI の `run_inner` は 1 形式で、ライブラリは 1 回の検索で全形式を書く |
 | HSP の subject | `FormatObserver::database_subjects`（`ReportedSubject`：OID、`saccver`、長さ）。`HspRecord::s_idx` は database の順序 ID（`gnl\|BL_ORD_ID\|n` の n） | engine の `Hit::s_idx` は報告の rank で、バッチごとに意味が変わる。ID は表形式の報告が拒否するときも検索を失敗させない（`library_subject`） |
 | `-parse_deflines` | `read_inputs(&search, query, b"")`。query の id のスコープは各 program が batch を切る所で作る（`query_batch::QueryScopes`、線 RG の Q1c） | NCBI は batch ごとにスコープを空にする（outfmt 5 と `-subject` は空にしない）。データベースの配列は報告する batch のスコープに query の id を尋ねるだけ |
-| 読み手 | `read_fasta` と `read_inputs` は defline を保持する（`with_defline`）。範囲の拒否は outfmt 11 を求める検索で行う（`check_archive_inputs`） | 読むときに形式が分からない。archive は defline をそのまま書く |
+| 読み手 | `read_fasta` と `read_inputs` は defline を保持する（`with_defline`）。範囲の拒否は outfmt 11 を求める検索で行う（`check_archive_inputs`）。弱い id の family（version の有無、accession の有無）の 2 つの subject record は archive の読み手と同じく読み、outfmt 11 以外を求める検索で拒否する（`check_subject_id_families`）。どちらも記録を検索する全入口（`run`、`run_to_file`、`run_collect`、`run_batches`）が `api::run::check_inputs` で形式とともに行う。後の reader error（後の subject、`read_inputs` では query）があるとそちらを先に返す（CLI は形式の読み手がこの拒否を先に出す。どちらも exit 1、文が違う） | 読むときに形式が分からない。archive は defline をそのまま書く |
 | BLASTN のバッチ | `QueryBatchSizes::of_database`：全体の文字数（リストがあっても全体）で `CBatchSizeMixer` を始める | `run_in_pool` と同じ値 |
 | archive | `ReportOutputs::finish_archive`：失敗と、どの archive にも載らなかったメッセージの error archive を CLI と同じく書く | `PrintErrorArchive` |
 

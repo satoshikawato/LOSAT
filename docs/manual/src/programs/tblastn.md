@@ -56,7 +56,7 @@ This matters when your subject FASTA uses a non-standard code, for example a mit
   - `-ungapped`;
   - `-use_sw_tback` on a search that finds an alignment, where NCBI fails, crashes, never finishes or writes rows that change from one run to the next (a search that finds nothing runs);
   - `-db_gencode 32`;
-  - `-outfmt 11`, where NCBI stops with a C++ exception whose report changes from run to run;
+  - `-outfmt 11`, where NCBI stops with a C++ exception whose report changes from run to run (not where NCBI stops earlier, before the search or at a search strategy's request that its stream cannot write: NCBI's error is written);
   - `-mt_mode 1` with more than one thread and `-db`;
   - a PSSM whose query `-seg` masks completely.
 

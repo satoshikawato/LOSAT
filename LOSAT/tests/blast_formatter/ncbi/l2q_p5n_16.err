@@ -1,0 +1,20 @@
+Error: Attempt to access NULL pointer.NCBI C++ Exception:
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/corelib/ncbiobj.cpp", line 1010: Critical: (CCoreException::eNullPtr) ncbi::CObject::ThrowNullPointerException() - Attempt to access NULL pointer.
+     Stack trace:
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::CObject::ThrowNullPointerException() offset=0x92 addr=0x19e2362
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::CCmdLineBlastXML2ReportData::GetQuerySeqLoc() const offset=0x47 addr=0xc8f167
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter() [0xca55ad] offset=0x0 addr=0xca55ad
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter() [0xca7ea5] offset=0x0 addr=0xca7ea5
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::BlastXML2_FormatReport(ncbi::IBlastXML2ReportData const*, std::ostream*) offset=0x3D addr=0xca90cd
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::CBlastFormat::x_PrintXML2Report(ncbi::blast::CSearchResults const&, ncbi::CConstRef<ncbi::blast::CBlastQueryVector, ncbi::CObjectCounterLocker>) offset=0x949 addr=0xc7f129
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::CBlastFormat::x_PrintStructuredReport(ncbi::blast::CSearchResults const&, ncbi::CConstRef<ncbi::blast::CBlastQueryVector, ncbi::CObjectCounterLocker>) offset=0x309 addr=0xc7f649
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::CBlastFormat::PrintOneResultSet(ncbi::blast::CSearchResults const&, ncbi::CConstRef<ncbi::blast::CBlastQueryVector, ncbi::CObjectCounterLocker>, unsigned int, std::set<ncbi::objects::CSeq_id_Handle, std::less<ncbi::objects::CSeq_id_Handle>, std::allocator<ncbi::objects::CSeq_id_Handle> >, bool) offset=0xCD addr=0xc8003d
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 CBlastFormatterApp::PrintFormattedOutput() offset=0xDD0 addr=0xc050b0
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 CBlastFormatterApp::Run() offset=0x310 addr=0xc064e0
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::CNcbiApplicationAPI::x_TryMain(ncbi::EAppDiagStream, char const*, int*, bool*) offset=0x233 addr=0x1937f23
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::CNcbiApplicationAPI::AppMain(int, char const* const*, char const* const*, ncbi::EAppDiagStream, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) offset=0x4CB addr=0x193a61b
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 main offset=0x4F addr=0xbdf45f
+      /lib/x86_64-linux-gnu/libc.so.6 ???:0  offset=0x2A1CA addr=0x7fe6e974f1ca
+      /lib/x86_64-linux-gnu/libc.so.6 ???:0 __libc_start_main offset=0x8B addr=0x7fe6e974f28b
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 _start offset=0x2E addr=0xbff87e
+

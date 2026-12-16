@@ -169,7 +169,8 @@ function readGuardCache(stem, inputSha256) {
   if (entry.cache) return entry;
   const { record, bytes } = entry;
   return validGuardEntry(record, bytes.length, sha256(bytes), inputSha256)
-    ? { cache: "hit", bytes, fill: record.fill, copy: record.copy, grow: record.grow, atomic: record.atomic } : { cache: "invalid" };
+    ? { cache: "hit", bytes, fill: record.fill, copy: record.copy, grow: record.grow, atomic: record.atomic, record: guardRecord(bytes) }
+    : { cache: "invalid" };
 }
 
 // A whole file read into the start of `into`; the view of the bytes read. A file longer than

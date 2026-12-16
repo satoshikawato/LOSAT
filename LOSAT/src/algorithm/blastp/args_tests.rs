@@ -648,3 +648,177 @@ fn the_apps_masks_and_cuts() {
         }
     }
 }
+
+// LOSAT_X_PSIARCH: the archive (11) joins the search of the formats that cut a copy of the lists
+// after the round's PSSM where one of them comes before it, no organism report (18) is asked and
+// the rule says so of the first of them (`BlastpApp::search_cuts`, asked once and only there);
+// where it says no (as `=0`), each format's `list_cut`, as every call without such a format.
+#[test]
+fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
+    use ListCut::{AfterPssm as After, BeforePssm as Before, Uncut};
+    let psiblast = BlastpApp::Psiblast;
+    // `(formats, joined, joined after a first format above 4 only)`.
+    let cases: &[(&[i32], &[ListCut], &[ListCut])] = &[
+        (&[6, 11], &[After, After], &[After, After]),
+        (&[0, 11], &[After, After], &[After, Uncut]),
+        (
+            &[0, 6, 7, 11],
+            &[After, After, After, After],
+            &[After, After, After, Uncut],
+        ),
+        (
+            &[0, 11, 6, 7],
+            &[After, After, After, After],
+            &[After, Uncut, After, After],
+        ),
+        (&[6, 0, 11], &[After, After, After], &[After, After, After]),
+        // The archive first: its own search, as the formats after it.
+        (&[11, 6], &[Uncut, After], &[Uncut, After]),
+        (
+            &[11, 0, 6, 7],
+            &[Uncut, After, After, After],
+            &[Uncut, After, After, After],
+        ),
+        // Formats that cut before the PSSM: the archive does not join them.
+        (&[5, 11], &[Before, Uncut], &[Before, Uncut]),
+        (
+            &[5, 11, 6],
+            &[Before, Uncut, After],
+            &[Before, Uncut, After],
+        ),
+        (
+            &[5, 6, 11],
+            &[Before, After, After],
+            &[Before, After, After],
+        ),
+        // The organism report keeps the lists as the archive does: the two stay one search.
+        (&[6, 11, 18], &[After, Uncut, Uncut], &[After, Uncut, Uncut]),
+        (&[6, 18, 11], &[After, Uncut, Uncut], &[After, Uncut, Uncut]),
+        (&[11, 18], &[Uncut, Uncut], &[Uncut, Uncut]),
+        (&[11], &[Uncut], &[Uncut]),
+        (&[6], &[After], &[After]),
+        (&[], &[], &[]),
+    ];
+    for &(numbers, joined, after_tabular) in cases {
+        let mut asked = Vec::new();
+        assert_eq!(
+            psiblast.search_cuts(numbers, |first| {
+                asked.push(first);
+                true
+            }),
+            joined,
+            "{numbers:?}"
+        );
+        // Asked once, of the first format that cuts after the PSSM, where the archive follows it.
+        let expected: Vec<i32> = match joined
+            .iter()
+            .zip(numbers)
+            .any(|(&cut, &number)| number == 11 && cut == After)
+        {
+            true => vec![numbers
+                .iter()
+                .copied()
+                .find(|&n| psiblast.list_cut(n) == After)
+                .unwrap()],
+            false => Vec::new(),
+        };
+        assert_eq!(asked, expected, "{numbers:?} asked");
+        assert_eq!(
+            psiblast.search_cuts(numbers, |first| first > 4),
+            after_tabular,
+            "{numbers:?} after a first format above 4"
+        );
+        let own: Vec<ListCut> = numbers.iter().map(|&n| psiblast.list_cut(n)).collect();
+        assert_eq!(
+            psiblast.search_cuts(numbers, |_| false),
+            own,
+            "{numbers:?} =0"
+        );
+    }
+    // The rule is the cuts': rpsblast's formats cut after the merge of its volumes as psiblast's
+    // cut after the PSSM (its callers never let the archive join: `BlastpArgs::archive_joins`);
+    // BLASTP's lists are never cut, so its archive is one search with the others anyway.
+    assert_eq!(
+        BlastpApp::Rpsblast.search_cuts(&[6, 11], |_| true),
+        [After, After]
+    );
+    assert_eq!(
+        BlastpApp::Blastp.search_cuts(&[11, 6, 5], |_| true),
+        [Uncut, Uncut, Uncut]
+    );
+}
+
+// The options under which psiblast's archive joins the search of a format before it
+// (`BlastpArgs::archive_join_rule`, D-F1-1..3 of line WUX's item 2): one round without a PSSM
+// file and without `-phi_pattern`, not `-subject` with a PSSM query, and after a first format
+// 0 to 4 only without the formatting options whose warnings differ by format.
+#[test]
+fn the_archive_joins_one_round_without_pssm_files_or_patterns() {
+    fn rule(extra: &[&str], first: i32) -> bool {
+        let mut argv = vec!["losat", "psiblast"];
+        argv.extend_from_slice(extra);
+        let args = match crate::cli::try_parse_from(argv).unwrap().command {
+            crate::cli::Commands::Psiblast(args) => args.into_blastp_args().unwrap(),
+            command => panic!("not psiblast: {command:?}"),
+        };
+        args.archive_join_rule(first)
+    }
+    let db = ["-query", "q.faa", "-db", "d"];
+    let subject = ["-query", "q.faa", "-subject", "s.faa"];
+    let with = |base: &[&'static str], extra: &[&'static str]| -> Vec<&'static str> {
+        base.iter().chain(extra).copied().collect()
+    };
+    for (argv, joins) in [
+        (with(&db, &[]), true),
+        (with(&subject, &[]), true),
+        (with(&db, &["-num_iterations", "1"]), true),
+        (with(&db, &["-num_threads", "4"]), true),
+        (with(&db, &["-max_target_seqs", "2"]), true),
+        // Rounds after the first, until convergence too.
+        (with(&db, &["-num_iterations", "2"]), false),
+        (with(&db, &["-num_iterations", "0"]), false),
+        (with(&subject, &["-num_iterations", "3"]), false),
+        // PSSM files: one round writes one only after its last round (as NCBI's psiblast).
+        (with(&db, &["-out_pssm", "p.pssm"]), true),
+        (
+            with(&db, &["-out_pssm", "p.pssm", "-save_pssm_after_last_round"]),
+            false,
+        ),
+        (
+            with(
+                &db,
+                &["-out_ascii_pssm", "p.txt", "-save_pssm_after_last_round"],
+            ),
+            false,
+        ),
+        // PHI-BLAST.
+        (with(&db, &["-phi_pattern", "pattern.txt"]), false),
+        // A PSSM query: with a database one round joins; with -subject its archive fails.
+        (vec!["-in_pssm", "q.pssm", "-db", "d"], true),
+        (vec!["-in_msa", "q.aln", "-db", "d"], true),
+        (vec!["-in_pssm", "q.pssm", "-subject", "s.faa"], false),
+        (vec!["-in_msa", "q.aln", "-subject", "s.faa"], false),
+        (
+            vec!["-in_pssm", "q.pssm", "-db", "d", "-out_pssm", "p.pssm"],
+            false,
+        ),
+    ] {
+        assert_eq!(rule(&argv, 6), joins, "{argv:?}");
+        assert_eq!(rule(&argv, 0), joins, "{argv:?} after format 0");
+    }
+    // The formatting handler's warnings that differ between formats 0 to 4 and the archive.
+    for extra in [
+        ["-num_descriptions", "5"],
+        ["-line_length", "80"],
+        ["-sorthits", "1"],
+        ["-sorthsps", "1"],
+    ] {
+        let argv = with(&db, &extra);
+        for first in [0, 1, 4] {
+            assert!(!rule(&argv, first), "{argv:?} after format {first}");
+        }
+        for first in [6, 7, 8, 10] {
+            assert!(rule(&argv, first), "{argv:?} after format {first}");
+        }
+    }
+}

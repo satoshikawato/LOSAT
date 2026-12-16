@@ -80,7 +80,7 @@ fn read(program: &str, words: &[&str]) -> Result<Commands, ArgvError> {
         .chain(words)
         .map(OsString::from)
         .collect();
-    read_argv(&argv, Caller::OwnStart, &DiagTarget::Stderr)
+    read_argv(&argv, Caller::OwnStart, &DiagTarget::Stderr, None)
 }
 
 fn printed(program: &str, word: &str) -> String {

@@ -1,0 +1,86 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: fa/d_pir_gbname.fa
+           2 sequences; 183 total letters
+
+
+
+Query= AB12 query gb name AB12
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pir|AB12| db pir AB12                                                 209     5e-77
+
+
+
+AB12  1    MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+AB12  1    ........E.....................D........................K....  60
+
+AB12  61   ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+AB12  61   .........I.........S.............S...........  105
+
+
+Lambda      K        H
+   0.317    0.131    0.369 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 13770
+
+
+Query= local query nine
+
+Length=78
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB34 db two gb AB34 NAMEX                                             20.0    0.003
+
+
+
+lq9   8   HWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILIL  54
+AB34  36                  .NN.DE..KR.HHWWYYCCPPMMFFL..IVV  66
+AB34  48  ..WYY.                                           53
+
+
+Lambda      K        H
+   0.317    0.131    0.369 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 13770
+
+
+  Database: fa/d_pir_gbname.fa
+    Posted date:  Dec 6, 2026  10:11 PM
+  Number of letters in database: 183
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

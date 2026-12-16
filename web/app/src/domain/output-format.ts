@@ -145,6 +145,20 @@ export function runOutputs(argv: readonly string[]): readonly RunOutput[] {
   return customOutfmt(argv) === undefined ? OUTPUT_FORMATS : [...OUTPUT_FORMATS, CUSTOM_OUTPUT];
 }
 
+/**
+ * The run's own output for the single command line in Run details: `CUSTOM_OUTPUT` when the argv
+ * adds a custom output, else the argv's standard `-outfmt` number (`0`, `6`, or `7`), else `0`.
+ */
+export function ownRunOutput(argv: readonly string[]): RunOutput {
+  if (customOutfmt(argv) !== undefined) return CUSTOM_OUTPUT;
+  const value = outfmtOption(argv)?.value;
+  if (value !== undefined) {
+    const number = formatNumber(value);
+    if (number === 0 || number === 6 || number === 7) return number;
+  }
+  return 0;
+}
+
 /** The -outfmt value of one output of a run of `argv`: "6", or the argv's own ("6 qseqid sseqid"). */
 export function outfmtOf(argv: readonly string[], output: RunOutput): string {
   return output === CUSTOM_OUTPUT ? (customOutfmt(argv) ?? '') : String(output);

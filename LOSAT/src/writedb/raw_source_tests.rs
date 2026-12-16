@@ -375,7 +375,7 @@ fn an_input_index_file_of_no_bytes_is_refused() {
                     "losat makeblastdb: {}: unsupported database: the index file has no bytes, \
                      which NCBI maps as a null pointer {}; this database is not supported as \
                      input by LOSAT's makeblastdb\n",
-                    index.display(),
+                    crate::utils::test_dir::ncbi_path(&index).display(),
                     crate::seqdb::NCBI_CRASHES_ON_IT
                 )
             ),
@@ -642,11 +642,13 @@ fn a_utf8_string_of_the_input_s_headers_is_warned_once_in_the_run() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let input = root.join("tests/db_search/t5/nhd_utf8");
     let input = input.to_string_lossy();
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     let warning = |member: &str| {
-        format!(
+        crate::wording::losat_text(&format!(
             "Warning: (803.10) [makeblastdb] CObjectIStreamAsnBinary: UTF8String data for \
              VisibleString member {member}, ASN.1 specification may need an update\n"
-        )
+        ))
+        .into_owned()
     };
     let words = ["-input_type", "blastdb", "-dbtype", "nucl", "-in", &input];
     let copied = base_in(&tmp, "copied");

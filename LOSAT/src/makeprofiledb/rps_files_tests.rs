@@ -122,3 +122,51 @@ fn a_negative_query_length_stops_as_ncbi_s_matrix_does() {
         ));
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:725-783
+/// The files of a volume of one profile, written with the line ends of `line_ends`: the bytes
+/// of `.rps`, `.loo`, `.aux` and `.freq`.
+fn volume_files(line_ends: LineEnds) -> [Vec<u8>; 4] {
+    let tmp = crate::utils::test_dir::TempDir::unique(&format!("rps-files-{line_ends:?}"));
+    let name = tmp.join("db").to_string_lossy().into_owned().into_bytes();
+    let params = VolumeParams {
+        gap_open: 11,
+        gap_extend: 1,
+        matrix: b"BLOSUM62".to_vec(),
+        scale_factor: 1,
+    };
+    let mut volume = open_volume(&name, 1, params, line_ends).unwrap();
+    volume.add_first(11.0).unwrap();
+    let scores: Vec<i32> = (0..2 * 28).map(|score| score % 7 - 3).collect();
+    let freq_ratios: Vec<f64> = (0..2 * 28).map(|ratio| f64::from(ratio) / 56.0).collect();
+    let profile = ProfileData {
+        seq_size: 2,
+        num_rows: 28,
+        by_row: true,
+        scores: &scores,
+        freq_ratios: &freq_ratios,
+        kappa: 0.25,
+    };
+    volume.add_profile(&profile).unwrap();
+    volume.close().unwrap();
+    ["rps", "loo", "aux", "freq"]
+        .map(|extension| std::fs::read(tmp.join(format!("db.{extension}"))).unwrap())
+}
+
+// makeprofiledb opens `.aux` without `ios::binary` (its `ofstream` opened by name only) and the
+// other three files with it: on Windows the C runtime writes each `\n` of `.aux` as `\r\n`, and
+// the bytes of the binary files as they are; whatever platform the test runs on.
+#[test]
+fn on_windows_only_the_aux_file_s_lines_end_in_crlf() {
+    let [rps, loo, aux, freq] = volume_files(LineEnds::Unix);
+    assert_eq!(
+        String::from_utf8(aux.clone()).unwrap(),
+        "BLOSUM62\n11\n1\n0.000000e+00\n0.000000e+00\n0\n0\n1.000000\n2\n2.500000e-01\n"
+    );
+    assert_eq!(
+        volume_files(LineEnds::Darwin),
+        [&rps, &loo, &aux, &freq].map(Vec::clone)
+    );
+    let crlf = LineEnds::Windows.text_file_bytes(&aux).into_owned();
+    assert_eq!(volume_files(LineEnds::Windows), [rps, loo, crlf, freq]);
+}

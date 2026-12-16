@@ -177,19 +177,22 @@ impl<'a> V<'a> {
         }
     }
 
-    /// The element `index` of a SEQUENCE OF INTEGER or of ENUMERATED (`vector<int>`,
-    /// `vector<TSeqPos>`, `vector<ENa_strand>` ...), `None` past its end.
-    pub(crate) fn int_at(self, index: usize) -> Option<i64> {
+    /// A SEQUENCE OF INTEGER or of ENUMERATED (`vector<int>`, `vector<TSeqPos>`,
+    /// `vector<ENa_strand>` ...) as the reader keeps it, the kind matched once for the list.
+    #[inline]
+    pub(crate) fn int_list(self) -> IntList<'a> {
         match self.value {
-            Value::Int4s(values) => values.get(index).map(|&v| i64::from(v)),
-            Value::Ints(values) => values.get(index).copied(),
-            Value::List(values) => values.get(index).map(|value| match value {
-                Value::Int(n) => *n,
-                Value::Enum(n) => i64::from(*n),
-                other => not_in_table("an INTEGER", other),
-            }),
+            Value::Int4s(values) => IntList::Int4s(values),
+            Value::Ints(values) => IntList::Ints(values),
+            Value::List(values) => IntList::List(values),
             other => not_in_table("a list of INTEGER", other),
         }
+    }
+
+    /// The element `index` of a SEQUENCE OF INTEGER or of ENUMERATED (`int_list`), `None` past
+    /// its end.
+    pub(crate) fn int_at(self, index: usize) -> Option<i64> {
+        self.int_list().get(index)
     }
 
     /// The element `index` of a SEQUENCE OF INTEGER or of ENUMERATED that the caller's sizes
@@ -201,9 +204,9 @@ impl<'a> V<'a> {
         }
     }
 
-    /// The elements of a SEQUENCE OF INTEGER or of ENUMERATED in order.
+    /// The elements of a SEQUENCE OF INTEGER or of ENUMERATED in order (`int_list`).
     pub(crate) fn ints(self) -> impl Iterator<Item = i64> + 'a {
-        (0..self.len()).map(move |index| self.int_in(index))
+        self.int_list().iter()
     }
 
     /// The REAL number.
@@ -236,6 +239,64 @@ impl<'a> V<'a> {
             Value::SeqId(id) => id,
             other => not_in_table("a Seq-id", other),
         }
+    }
+}
+
+/// A SEQUENCE OF INTEGER or of ENUMERATED as the reader keeps it (`V::int_list`): the numbers of
+/// an `Int2` or `Int4` storage (`Value::Int4s`), of a `Uint4` or `Int8` storage or a list of
+/// positions past `Int4` (`Value::Ints`), else one value each (`Value::List`: an ENUMERATED's
+/// `Value::Enum`, an INTEGER's `Value::Int`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum IntList<'a> {
+    Int4s(&'a [i32]),
+    Ints(&'a [i64]),
+    List(&'a [Value]),
+}
+
+impl<'a> IntList<'a> {
+    /// The number of elements (`size()`).
+    #[inline]
+    pub(crate) fn len(self) -> usize {
+        match self {
+            IntList::Int4s(values) => values.len(),
+            IntList::Ints(values) => values.len(),
+            IntList::List(values) => values.len(),
+        }
+    }
+
+    /// The element `index`, `None` past the end.
+    #[inline]
+    pub(crate) fn get(self, index: usize) -> Option<i64> {
+        match self {
+            IntList::Int4s(values) => values.get(index).map(|&n| i64::from(n)),
+            IntList::Ints(values) => values.get(index).copied(),
+            IntList::List(values) => values.get(index).map(list_int),
+        }
+    }
+
+    /// The elements in order: one loop over the list's own numbers.
+    #[inline]
+    pub(crate) fn iter(self) -> impl Iterator<Item = i64> + 'a {
+        let (int4s, ints, list): (&[i32], &[i64], &[Value]) = match self {
+            IntList::Int4s(values) => (values, &[], &[]),
+            IntList::Ints(values) => (&[], values, &[]),
+            IntList::List(values) => (&[], &[], values),
+        };
+        int4s
+            .iter()
+            .map(|&n| i64::from(n))
+            .chain(ints.iter().copied())
+            .chain(list.iter().map(list_int))
+    }
+}
+
+/// The number of an element of a list kept as values (`IntList::List`).
+#[inline]
+fn list_int(value: &Value) -> i64 {
+    match value {
+        Value::Int(n) => *n,
+        Value::Enum(n) => i64::from(*n),
+        other => not_in_table("an INTEGER", other),
     }
 }
 

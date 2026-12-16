@@ -210,13 +210,17 @@ pub fn word_cutoff_score_for_update(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:348-374 (BlastInitialWordParametersUpdate)
     if crate::utils::xenv::debug_cutoffs_is_some() && subject_len_nucl > 600_000 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG CUTOFF_UPDATE] query_len_aa={}, subject_len_nucl={}",
-            query_len_aa, subject_len_nucl
+            query_len_aa,
+            subject_len_nucl
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG CUTOFF_UPDATE] searchsp={} (MIN({}, {}) * {})",
-            searchsp, query_len_aa, subject_len_nucl, subject_len_nucl
+            searchsp,
+            query_len_aa,
+            subject_len_nucl,
+            subject_len_nucl
         );
     }
 
@@ -234,11 +238,12 @@ pub fn word_cutoff_score_for_update(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:365-373
     if crate::utils::xenv::debug_cutoffs_is_some() && subject_len_nucl > 600_000 {
-        eprintln!("[DEBUG CUTOFF_UPDATE] update_cutoff={} (from CUTOFF_E_TBLASTX=1e-300, searchsp={}, gap_decay={})", 
+        crate::report::ostream::diag_line!("[DEBUG CUTOFF_UPDATE] update_cutoff={} (from CUTOFF_E_TBLASTX=1e-300, searchsp={}, gap_decay={})", 
                   new_cutoff, searchsp, gap_decay_rate);
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG CUTOFF_UPDATE] gap_trigger={}, cutoff_score_max={}",
-            gap_trigger, cutoff_score_max
+            gap_trigger,
+            cutoff_score_max
         );
     }
 
@@ -254,7 +259,7 @@ pub fn word_cutoff_score_for_update(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:371-374
     if crate::utils::xenv::debug_cutoffs_is_some() && subject_len_nucl > 600_000 {
-        eprintln!("[DEBUG CUTOFF_UPDATE] final_cutoff={} (MIN(update_cutoff={}, gap_trigger={}, cutoff_score_max={}))", 
+        crate::report::ostream::diag_line!("[DEBUG CUTOFF_UPDATE] final_cutoff={} (MIN(update_cutoff={}, gap_trigger={}, cutoff_score_max={}))", 
                   final_cutoff, new_cutoff, gap_trigger, cutoff_score_max);
     }
 

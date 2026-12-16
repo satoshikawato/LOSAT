@@ -208,11 +208,11 @@ pub(crate) fn display_positives(
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644
 /// The plus-strand letter range `from..end` that `CAlnVec::GetSeqString` reads from a sequence
 /// vector of `size` letters on `minus`: on the plus strand `GetSeqData(from, to + 1)` up to
-/// `size`; on the minus strand `GetSeqData(size - to - 1, size - from)` in unsigned `TSeqPos`,
-/// which wraps past `size` and returns none whenever `to >= size`. A segment of length 0 reads
-/// `from` to `from - 1`: `to + 1` is `from` in the unsigned `TSeqPos` (`GetSeqData(0, 0)` at
-/// position 0, where `to` is `u32::MAX`), so it reads none on either strand.
-pub(crate) fn seq_string_range(size: u32, minus: bool, from: u32, to: u32) -> Option<(u32, u32)> {
+/// `size`; on the minus strand `GetSeqData(size - to - 1, size - from)` in unsigned `TSeqPos`
+/// (widened to 64 bits for subjects of 2^32 letters or more), which wraps past `size` and returns
+/// none whenever `to >= size`. A segment of length 0 reads `from` to `from - 1`: `to + 1` wraps
+/// to `from`, so it reads none on either strand.
+pub(crate) fn seq_string_range(size: u64, minus: bool, from: u64, to: u64) -> Option<(u64, u64)> {
     if minus && to >= size {
         return None;
     }
@@ -243,15 +243,15 @@ pub(crate) fn shown_subject_row(
     minus: bool,
     gap: u8,
 ) -> Vec<u8> {
-    let size = u32::try_from(holder.len()).unwrap_or(u32::MAX);
+    let size = holder.len() as u64;
     let mut row = Vec::new();
     // One segment, the subject's positions `first..at` (plus strand), onto the row.
     let mut push = |first: usize, at: usize| {
         if at <= first {
             return;
         }
-        let to = u32::try_from(at - 1).unwrap_or(u32::MAX);
-        let from = u32::try_from(first).unwrap_or(u32::MAX);
+        let to = (at - 1) as u64;
+        let from = first as u64;
         let read = row.len();
         if let Some((from, end)) = seq_string_range(size, minus, from, to) {
             row.extend_from_slice(&holder[from as usize..end as usize]);

@@ -14,6 +14,7 @@ use std::path::Path;
 
 use super::format::{Header, HEADER_SIZE};
 use super::{min_offset, Word, MAX_STRIDE, STRIDE, VERSION};
+use crate::ncbi_app::files::{text_mode_reader, LineEnds};
 use crate::utils::mapped_file::MappedFile;
 
 /// The word size hint of a legacy index (`CDbIndex::WS_HINT`, used in place of the header's).
@@ -58,24 +59,43 @@ fn words(map: &MappedFile, section: Section) -> &[Word] {
         .expect("the section was checked when the volume was opened")
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:407-424
+// NCBI reference (598d8ae6): c++/include/algo/blast/dbindex/dbindex_sp.hpp:55-60
+/// `GetIndexVersion` of the stream that `CDbIndex::Load` opens of an index volume whose bytes
+/// start with `start`: one byte, read in the text mode of `text_mode` (`files::text_mode_reader`;
+/// `LineEnds::HOST` in a run), as NCBI's `CNcbiIfstream` is opened without `ios::binary`. On
+/// Windows a first 0x0D 0x0A reads as 0x0A, and a first byte 0x1A gives nothing (`None`):
+/// `ReadWord` does not check its read, so NCBI's version is then a byte that was never set, and
+/// LOSAT refuses the volume (PD-LOSAT-NCBI-DEFECTS #2047). Elsewhere the file's first byte.
+pub(crate) fn index_version(start: &[u8], text_mode: LineEnds) -> Option<u8> {
+    let mut version = [0u8];
+    std::io::Read::read_exact(
+        &mut text_mode_reader(&start[..start.len().min(2)], text_mode),
+        &mut version,
+    )
+    .ok()?;
+    Some(version[0])
+}
+
 impl IndexVolume {
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:413-433
     // NCBI reference (598d8ae6): c++/include/algo/blast/dbindex/dbindex_sp.hpp:467-501
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:449-565
     /// `CDbIndex::Load` of `fname`, here the index volume `path`: its version (5 legacy, 6 the
-    /// other format), its header, then the sections in the writer's order. `Err` says why LOSAT
-    /// does not read it (a file that does not open, a version NCBI rejects, or a section that does
-    /// not lie in the file).
+    /// other format; `index_version`), its header, then the sections in the writer's order. `Err`
+    /// says why LOSAT does not read it (a file that does not open, a version NCBI rejects or does
+    /// not read, or a section that does not lie in the file).
     pub(crate) fn open(path: &Path) -> Result<IndexVolume, String> {
         let map = MappedFile::open(path).map_err(|error| error.to_string())?;
         let bytes = map.bytes();
         if bytes.len() < HEADER_SIZE {
             return Err("shorter than its header".to_string());
         }
-        let legacy = match bytes[0] {
-            VERSION => true,
-            version if version == VERSION + 1 => false,
-            _ => return Err("wrong index version".to_string()),
+        let legacy = match index_version(bytes, LineEnds::HOST) {
+            Some(VERSION) => true,
+            Some(version) if version == VERSION + 1 => false,
+            Some(_) => return Err("wrong index version".to_string()),
+            None => return Err("an index version that NCBI does not read".to_string()),
         };
         let header = Header::read(bytes).ok_or("index header validation failed")?;
         let (stride, ws_hint) = if legacy {

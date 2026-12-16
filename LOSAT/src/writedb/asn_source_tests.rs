@@ -672,3 +672,50 @@ fn autodef_gene_over_the_origin_keeps_the_strand_of_the_location() {
     let code = both_rev[0].title_pick_order.unwrap_or_default();
     assert!(code.contains("circular range"), "s2_br: {code}");
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3952-3991
+// A request Bioseq of its letters whose annotations hold no feature that the TSE feature index
+// records (a comment feature table, a graph: `LoneBioseq::features`) takes its titles without the
+// index, and they are those that the index makes of it (`lone_index_titles`): no title query of
+// the index reads what those annotations add to it. One with a gene takes the index.
+#[test]
+fn titles_of_annotations_without_recorded_features_are_the_index_s() {
+    use crate::report::serial::asn_types::read_document;
+    let comment =
+        ", annot { { data ftable { { data comment NULL, location whole local str \"s1\" } } } }";
+    let graph = ", annot { { data graph { { loc whole local str \"s1\", numval 4, graph int { max \
+                 1, min 0, axis 0, values { 0, 1, 0, 1 } } } } } }";
+    let gene = ", annot { { data ftable { { data gene { locus \"g1\" }, location whole local str \
+                \"s1\" } } } }";
+    let src = ", descr { source { org { taxname \"Homo sapiens\" } } }";
+    let nuc = "repr raw, mol dna, length 4, seq-data iupacna \"ACGT\"";
+    let aa = "repr raw, mol aa, length 4, seq-data ncbieaa \"MKLV\"";
+    let ids = [ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(
+        b"s1".to_vec(),
+    ))];
+    for (descr, inst) in [
+        ("", nuc),
+        (src, nuc),
+        ("", aa),
+        (src, aa),
+        (", descr { title \", ,\" }", aa),
+    ] {
+        for (annot, features) in [(comment, false), (graph, false), (gene, true)] {
+            let text = format!(
+                "Bioseq ::= {{ id {{ local str \"s1\" }}{descr}, inst {{ {inst} }}{annot} }}"
+            );
+            let (bio, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+            assert!(posts.is_empty(), "{text}: {posts:?}");
+            let bio = bio.expect("a Bioseq");
+            let lone = LoneBioseq::of(&bio);
+            assert_eq!(lone.features, features, "{text}");
+            assert!(bioseq_needs_feature_index(&bio, false), "{text}");
+            assert_eq!(lone.index_answers(&bio, false), features, "{text}");
+            assert_eq!(
+                lone_bioseq_titles(&bio, &ids),
+                lone_index_titles(&bio, lone.shape),
+                "{text}"
+            );
+        }
+    }
+}

@@ -35,6 +35,9 @@ pub struct FormattingArgs {
     /// `int`): an imported search strategy's `HitlistSize` as the file gives it, a value below 1
     /// included, `None` for the default 500.
     pub hitlist_start: Option<i32>,
+    /// Whether the command line gives `-num_descriptions` or `-num_alignments`, which the
+    /// handler's early return asks ([`FormattingArgs::returns_early`]).
+    pub counts_given: bool,
 }
 
 impl FormattingArgs {
@@ -52,6 +55,7 @@ impl FormattingArgs {
             sort_hits: args.given_option("sorthits")?,
             sort_hsps: args.given_option("sorthsps")?,
             hitlist_start: Default::default(),
+            counts_given: args.given("num_descriptions") || args.given("num_alignments"),
         })
     }
 }
@@ -77,10 +81,42 @@ impl FormattingArgs {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2908
+    /// Whether the formatting handler returns early for the output format `outfmt`, the hit list
+    /// size that it starts from kept ([`kept_hitlist_counts`]): it reads none of `-line_length`,
+    /// `-sorthits` and `-sorthsps` then and posts no warning. A rule of each format, which a run of
+    /// several formats asks for each of them.
+    pub fn returns_early(&self, outfmt: i32) -> bool {
+        kept_hitlist_counts(self.hitlist_start_count(), outfmt, self.counts_given).is_some()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2908
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2938-2946
+    /// The options as the handler leaves them for the output format `outfmt`
+    /// (`ExtractAlgorithmOptions`): none where it returns early
+    /// ([`FormattingArgs::returns_early`]); else the line length and the sort of the hits for the
+    /// formats up to 4 and the sort of the HSPs for format 0. The one place where a format's
+    /// options are taken from the command line's.
+    pub fn of_format(&self, outfmt: i32) -> FormattingArgs {
+        let read = !self.returns_early(outfmt);
+        let pairwise_family = read && outfmt <= output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES;
+        FormattingArgs {
+            line_length: self.line_length.filter(|_| pairwise_family),
+            sort_hits: self.sort_hits.filter(|_| pairwise_family),
+            sort_hsps: self
+                .sort_hsps
+                .filter(|_| read && outfmt == output_format::PAIRWISE),
+            ..*self
+        }
+    }
+
     /// The width of the pairwise alignment rows (`m_LineLength`): `-line_length`, or NCBI's
-    /// `kDfltLineLength` (`report::pairwise::DEFAULT_LINE_LENGTH`).
+    /// `kDfltLineLength` (`report::pairwise::DEFAULT_LINE_LENGTH`). Only the formats up to 4
+    /// have it, and the early return is the same for all of them: format 0's
+    /// ([`FormattingArgs::of_format`]).
     pub fn line_length(&self) -> usize {
-        self.line_length
+        self.of_format(output_format::PAIRWISE)
+            .line_length
             .unwrap_or(crate::report::pairwise::DEFAULT_LINE_LENGTH)
     }
 
@@ -91,11 +127,13 @@ impl FormattingArgs {
     /// tblastx_app.cpp:166-168 hand them over as blastn_app.cpp does). `m_HitsSortOption` is read
     /// for the output formats up to 4 and `m_HspsSortOption` for format 0 only: formats 0 to 4 sort
     /// the hits, format 0 alone the HSPs (`PairwiseView::report_sort`; `ReportCounts::warnings_with`
-    /// warns about the others).
+    /// warns about the others). The sorts are format 0's ([`FormattingArgs::of_format`]), as the
+    /// early return is the same for all of 0 to 4.
     pub fn report_sort(&self) -> crate::report::hit_sort::ReportSort {
+        let read = self.of_format(output_format::PAIRWISE);
         crate::report::hit_sort::ReportSort {
-            hits: self.sort_hits,
-            hsps: self.sort_hsps,
+            hits: read.sort_hits,
+            hsps: read.sort_hsps,
         }
     }
 }
@@ -161,20 +199,19 @@ pub fn report_counts(
 /// The counts of options whose hit list size `hitlist_size` is above `BLAST_HITLIST_SIZE` before
 /// the formatting handler reads the command line (an imported search strategy's `HitlistSize`, or
 /// an archive's in blast_formatter), when NCBI keeps it: output format `outfmt` up to 4 and neither
-/// `-num_descriptions` nor `-num_alignments` given: the numbers of descriptions and alignments
-/// become the size and half of it. The handler then returns at once: `-max_target_seqs`,
-/// `-line_length`, `-sorthits` and `-sorthsps` are not read and no warning is written (probes
-/// `Y.*.imp.*`). `None` otherwise ([`report_counts_from`] goes on). The one rule of that return:
-/// the counts here, the formatting options in the import (`import::formatting_early_return`).
+/// `-num_descriptions` nor `-num_alignments` given (`counts_given`): the numbers of descriptions
+/// and alignments become the size and half of it. The handler then returns at once:
+/// `-max_target_seqs`, `-line_length`, `-sorthits` and `-sorthsps` are not read and no warning is
+/// written (probes `Y.*.imp.*`). `None` otherwise ([`report_counts_from`] goes on). The one rule
+/// of that return, for each format: the counts here, the formatting options and the warnings by
+/// [`FormattingArgs::returns_early`].
 pub fn kept_hitlist_counts(
     hitlist_size: usize,
     outfmt: i32,
-    num_descriptions_given: bool,
-    num_alignments_given: bool,
+    counts_given: bool,
 ) -> Option<ReportCounts> {
     (hitlist_size > BLAST_HITLIST_SIZE
-        && !num_descriptions_given
-        && !num_alignments_given
+        && !counts_given
         && outfmt <= output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
         .then_some(ReportCounts {
             hitlist_size,
@@ -195,8 +232,7 @@ pub fn report_counts_from(
     if let Some(kept) = kept_hitlist_counts(
         start,
         outfmt,
-        num_descriptions.is_some(),
-        num_alignments.is_some(),
+        num_descriptions.is_some() || num_alignments.is_some(),
     ) {
         return kept;
     }
@@ -250,7 +286,8 @@ impl ReportCounts {
 
     /// `warnings` with the formatting options `formatting`, in NCBI's order: for an
     /// output format above 4 the ignored `-num_descriptions`, `-line_length` and `-sorthits`,
-    /// then the few matches, then the ignored `-sorthsps` of a format other than 0.
+    /// then the few matches, then the ignored `-sorthsps` of a format other than 0; none for a
+    /// format whose handler returned early ([`FormattingArgs::returns_early`]).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2947-2989
     pub fn warnings_with(
@@ -274,6 +311,9 @@ impl ReportCounts {
     ) -> Vec<u8> {
         use crate::report::query_warnings::{few_matches_warning, formatting_warning};
         let mut text = Vec::new();
+        if formatting.returns_early(outfmt) {
+            return text;
+        }
         if outfmt > output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES {
             if num_descriptions_given {
                 text.extend(formatting_warning(prefix, "The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output"));

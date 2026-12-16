@@ -488,9 +488,6 @@ impl import::StrategyArgs for TblastxArgs {
             dbsize: &mut self.dbsize,
             searchsp: &mut self.searchsp,
             formatting: &mut self.formatting,
-            num_descriptions: self.num_descriptions,
-            num_alignments: self.num_alignments,
-            outfmt: &self.outfmt,
             import: &mut self.import,
         }
     }

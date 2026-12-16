@@ -933,7 +933,7 @@ impl<'r, 'o> Run<'r, 'o> {
         // A negative hit list size (an archive that NCBI's searches do not write, probes
         // P9.005, P9.009): `ExtractAlgorithmOptions` keeps it where no option sets the size, and
         // posts its warning (`hitlist_size < 5`) as for 0, which the handler reads in its place.
-        let formatting = extract_formatting(self.options, self.hitlist.max(0) as usize)?;
+        let formatting = extract_formatting(self.options, self.hitlist)?;
         post_line(&mut self.output, diag, &formatting.warnings);
         let set_hitlist = self.options_set_hitlist(formatting.choice.number);
         if self.hitlist >= 0 || set_hitlist {

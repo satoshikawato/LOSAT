@@ -462,6 +462,25 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
             },
         );
     }
+    // The NCBI BLAST+ 2.17.0 row `db.ps15b7.lk.q1N.it1.pf.16` (`psiblast.ps15b7.tsv`): the first
+    // query finds `ref|NP_200001.1|` of the database lkT, the id of the second query, which outfmt
+    // 15 and 16 alone write and outfmt 5 alone refuses.
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/multidb/lk_q1N.faa",
+        "-db",
+        "tests/db_search/multidb/lkH tests/db_search/multidb/lkS tests/db_search/multidb/lkT",
+        "-parse_deflines",
+        "-num_iterations",
+        "1",
+    ];
+    for other in ["15", "16"] {
+        for formats in [[(other, false), ("5", true)], [("5", true), (other, false)]] {
+            assert_formats_as_alone(&argv, &formats);
+        }
+    }
 }
 
 // The NCBI BLAST+ 2.17.0 row `db.x72c.ps.gen_maker.f15` (`psiblast.x72c.tsv`) beside outfmt 5:

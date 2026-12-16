@@ -13062,13 +13062,17 @@ fn search_call<'a>(
 /// as `prefetch_call` and `report_prep::call_domain_records` ask them), asked before them on the
 /// same values (`xml`: whether a format of the run is XML, as `prefetch_call` gives it); the
 /// query Bioseqs they note are given back after (`ListedTitles::restore_seen`),
-/// so that the call's own steps run as before. Where one of them refuses, the call's own step
-/// refuses the same before any report: no subject of the call is taken.
+/// so that the call's own steps run as before. They read the run's formats (`formats`) as the
+/// call's own steps do: a format that fails alone is left out of the walks that note the finds
+/// (`query_bioseq::HeldRefusals`, whose held errors the call's own step makes again); where a
+/// format fails the call, the call's own step refuses the same before any report: no subject of
+/// the call is taken.
 fn pass_subjects(
     searched: &mut SearchedCall<'_>,
     query_records: &[FastaRecord],
     (database, xml): (&database::BlastpDatabase, bool),
     (ranges, reports): (&BlastpRanges<'_>, &BlastpReports<'_>),
+    formats: &[crate::api::local_blast::FormatOutput<'_>],
     skip: &mut std::collections::HashSet<u32>,
 ) -> Vec<crate::report::db_subject::PassSubject> {
     let Some(listed) = searched.listed_subjects.as_ref() else {
@@ -13088,20 +13092,16 @@ fn pass_subjects(
         query_batches: &searched.query_batches,
         xml,
     };
-    // The call's own step refuses as a call whose formats fail it (`FormatRefusal::FailsCall`, the
-    // command line's and the library's): a refused format leaves no subject taken.
-    let mut refusals: Vec<_> = searched
-        .requested_formats
-        .iter()
-        .map(|_| crate::api::local_blast::FormatRefusal::FailsCall)
-        .collect();
+    // The refusals of the run's formats as the call's own step reads them (`prefetch_call`): a
+    // format that fails the call leaves no subject taken; one that fails alone is left out.
+    let mut refusals = crate::report::query_bioseq::HeldRefusals::of(formats);
     let mut pass = || -> Result<Vec<crate::report::db_subject::PassSubject>> {
         resolve_seen_queries(
             Some(&mut titles),
             hit_lists,
             query_records,
             args,
-            (&searched.requested_formats, &mut refusals[..]),
+            (&searched.requested_formats, &mut refusals),
             batch_scopes,
             ranges.query_input.range_length.is_none(),
         )?;

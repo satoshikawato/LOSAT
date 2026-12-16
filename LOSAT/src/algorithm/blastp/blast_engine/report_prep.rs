@@ -3081,7 +3081,7 @@ fn check_call_reports<'r>(
         &writers,
         answers,
         &mut *refusals,
-        |_, _, (answer, kept)| -> Result<Vec<(usize, database::ShownRecords)>> {
+        |writers, _, (answer, kept)| -> Result<Vec<(usize, database::ShownRecords)>> {
             let own_plans: Vec<BlastpReport>;
             let (plans, title_reads) = if (0..format_plans.len()).all(kept) {
                 (format_plans, title_reads)
@@ -3102,7 +3102,7 @@ fn check_call_reports<'r>(
             };
             let lists = (lists_of(answers.answers()[answer].by_other), title_reads);
             let walk = (&walks[answer], domain, scope_next);
-            let records = check_answer_reports(prep, plans, lists, walk)?;
+            let records = check_answer_reports(prep, (plans, writers), lists, walk)?;
             match stop_error_of(answer) {
                 Some(error) => Err(error),
                 None => Ok(vec![(answer, records)]),
@@ -3157,12 +3157,16 @@ fn call_title_reads<'f>(
 }
 
 /// The refusals of the reports `format_plans` (the formats of one throw answer of the call, or the
-/// call's) that those formats' run makes, `reported_lists`: of the titles that they read, of the
-/// subjects with parsed Seq-ids, read by that answer's walk `hit_loads`, and of their holders'
-/// titles (`check_call_reports`).
+/// call's), whose writers are `writers` (`BlastpReport::found_writers` of those formats: the walk's
+/// of `query_bioseq::per_answer`), that those formats' run makes, `reported_lists`: of the titles
+/// that they read, of the subjects with parsed Seq-ids, read by that answer's walk `hit_loads`,
+/// and of their holders' titles (`check_call_reports`).
 fn check_answer_reports(
     prep: &ReportPrep<'_, '_>,
-    format_plans: &[BlastpReport],
+    (format_plans, writers): (
+        &[BlastpReport],
+        &crate::report::query_bioseq::FoundWriters<'_>,
+    ),
     (reported_lists, title_reads): (
         &[Option<BlastpHitList>],
         crate::algorithm::common::database::TitleReads,
@@ -3175,7 +3179,6 @@ fn check_answer_reports(
 ) -> Result<database::ShownRecords> {
     let ReportPrep {
         args,
-        reports,
         database,
         listed_titles,
         pre_prune_replaced_titles,
@@ -3219,11 +3222,7 @@ fn check_answer_reports(
         }),
         reads,
         (hit_loads, domain_records),
-        (
-            words,
-            tables,
-            &BlastpReport::found_writers(args, format_plans, reports.psi_round),
-        ),
+        (words, tables, writers),
     )?;
     // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain
     // sequence's from the domain database.

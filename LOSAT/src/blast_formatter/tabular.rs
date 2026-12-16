@@ -3907,7 +3907,7 @@ fn subject_entries<'d>(
                 let shown = replaced
                     .map(|forms| &forms.subject)
                     .or(records.parsed[index].as_ref());
-                match shown.map(|subject| &**subject) {
+                let shown = match shown.map(|subject| &**subject) {
                     Some(subject) => {
                         let values = |subject: &'d ParsedSubject| {
                             SubjectValues::of_parsed(
@@ -3927,33 +3927,8 @@ fn subject_entries<'d>(
                             )
                         };
                         let shown = values(subject)?;
-                        let shown = match replaced.and_then(|forms| forms.all.as_deref()) {
+                        match replaced.and_then(|forms| forms.all.as_deref()) {
                             Some(all) => shown.with_all_ids_of(values(all)?),
-                            None => shown,
-                        };
-                        match records.deflines[index].as_deref() {
-                            Some(own) => {
-                                let taxonomy = if needs.taxonomy {
-                                    TabularTaxonomy::of_deflines(own.deflines())
-                                } else {
-                                    TabularTaxonomy::default()
-                                };
-                                shown.with_deflines_of(SubjectValues::of_parsed(
-                                    own,
-                                    spec,
-                                    records.lengths[index],
-                                    std::borrow::Cow::Owned(taxonomy),
-                                    protein,
-                                    true,
-                                    index,
-                                    |problem| {
-                                        refused(&format!(
-                                            "a subject Bioseq whose definition lines have \
-                                             {problem}"
-                                        ))
-                                    },
-                                )?)
-                            }
                             None => shown,
                         }
                     }
@@ -3964,6 +3939,32 @@ fn subject_entries<'d>(
                         records: &records.records,
                     }
                     .values(index, spec, PROGRAM)?,
+                };
+                // The `sall` ids, titles and taxonomy of a Bioseq with definition lines of its
+                // own (`BioseqRecords::deflines`) are theirs, whatever form its own ids take.
+                match records.deflines[index].as_deref() {
+                    Some(own) => {
+                        let taxonomy = if needs.taxonomy {
+                            TabularTaxonomy::of_deflines(own.deflines())
+                        } else {
+                            TabularTaxonomy::default()
+                        };
+                        shown.with_deflines_of(SubjectValues::of_parsed(
+                            own,
+                            spec,
+                            records.lengths[index],
+                            std::borrow::Cow::Owned(taxonomy),
+                            protein,
+                            true,
+                            index,
+                            |problem| {
+                                refused(&format!(
+                                    "a subject Bioseq whose definition lines have {problem}"
+                                ))
+                            },
+                        )?)
+                    }
+                    None => shown,
                 }
             }
             (SubjectSource::Database { .. }, None) => {

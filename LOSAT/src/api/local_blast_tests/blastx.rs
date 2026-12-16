@@ -887,6 +887,73 @@ fn hit_record_rows_show_the_lowercase_masks() {
     }
 }
 
+// A query of a later query batch that finds a database sequence by the Seq-id of an earlier
+// batch's query under `-parse_deflines` (`lcl|kco1`): the first query, `lcl|kco1` padded past
+// BLASTX's query batch of 10002 nucleotides (`blastinput::app`), fills the first batch alone and
+// finds the database sequence lcl|kco1 there, and the second, lcl|qa, finds it from the second
+// batch. NCBI BLAST+ 2.17.0 keeps the run's scope for outfmt 5 and one batch's for the other
+// formats. Its outfmt 5 alone fails each query's hits with `CSeq_align::
+// CreateTranslatedDensegFromNADenseg(): Widths already exist`, the first query's in its own batch
+// (as its default outfmt 6, which exits 255), which LOSAT refuses; its outfmt 0 alone writes, the
+// hit of lcl|qa as the database sequence ("kc12c own_lcl subject", `Length=120`). Beside outfmt
+// 5, outfmt 0 refuses the find of the second batch until each format writes with its own scope
+// (`QueryScopes::with_batch_starts` of `local::search_database`; line RG item X7-2h step 6a, lead
+// answer L17; review RV2H-1 B2-2): where the formats fail alone (`FormatRefusal::FailsAlone`,
+// LOSAT Web's setting), outfmt 5 holds its error alone and outfmt 0 that refusal; where they fail
+// the call, the call fails with outfmt 5's error alone at the first batch (lead answer Q1).
+#[test]
+fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_format() {
+    let fasta = super::support::with_padded_first_record(
+        "tests/db_search/x76/qpn_batch_own.fna",
+        b'N',
+        10_002,
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastx",
+        "-query",
+        &query,
+        "-db",
+        "tests/db_search/kb12c/kcp",
+        "-parse_deflines",
+        "-evalue",
+        "1e-10",
+    ];
+    let alone = |outfmt: &str| super::support::search_refusing(&argv, &[(outfmt, false)]).0;
+    let xml_error = alone("5").expect_err("outfmt 5 alone");
+    assert_eq!(alone("0"), Ok(()), "outfmt 0 alone");
+    let refusal = "the id of an earlier query batch's query read with -parse_deflines: NCBI \
+                   BLAST+ keeps the run's scope, which holds that query, only for outfmt 5, and \
+                   shows the sequence itself in the formats whose scope holds one batch";
+    for formats in [["5", "0"], ["0", "5"]] {
+        let fails_alone: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
+        let (result, _, refused) = super::support::search_refusing(&argv, &fails_alone);
+        assert_eq!(result, Ok(()), "the call where {formats:?} fail alone");
+        for (&outfmt, refused) in formats.iter().zip(&refused) {
+            match outfmt {
+                "5" => assert_eq!(
+                    refused.as_ref(),
+                    Some(&xml_error),
+                    "outfmt 5 of {formats:?}"
+                ),
+                _ => assert!(
+                    refused
+                        .as_ref()
+                        .is_some_and(|error| error.contains(refusal)),
+                    "outfmt {outfmt} beside outfmt 5: {refused:?}"
+                ),
+            }
+        }
+        let fails_call: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+        assert_eq!(
+            super::support::search_refusing(&argv, &fails_call).0,
+            Err(xml_error.clone()),
+            "the call of {formats:?} that fails with outfmt 5's error alone"
+        );
+    }
+}
+
 // Line RG-XT item X7-2h step 5 (lead answer L9): BLASTX judges a `-subject` record that the scope
 // finds as a query (line RG-XT item X7-6) format by format, where the loop takes the batch
 // (`native::SubjectRecords::resolve`) and where the batch reports it

@@ -415,8 +415,8 @@ fn alignment_span(section: &str, label: &str) -> (usize, usize) {
     (first, last)
 }
 
-/// A library call of BLASTP's or BLASTN's engine with the command line `argv` (blastp's,
-/// psiblast's or blastn's, with `-subject` or `-db`; paths under `tests/` are the crate's) that
+/// A library call with the command line `argv` (blastp's, psiblast's, blastn's, blastx's,
+/// tblastn's or tblastx's, with `-subject` or `-db`; paths under `tests/` are the crate's) that
 /// writes the formats `formats`
 /// (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`), each to its
 /// own writer: the call's result, each format's bytes and the error of each format that failed
@@ -427,8 +427,9 @@ pub(super) fn search_refusing(
     formats: &[(&str, bool)],
 ) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>) {
     use crate::api::local_blast::{
-        run_local_blastn, run_local_blastp, run_local_database_blastn, run_local_database_blastp,
-        FormatRefusal,
+        run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
+        run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
+        run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatRefusal,
     };
     use crate::blastinput::ncbi_environment::ApplicationSettings;
     use crate::cli::{try_parse_from, Commands};
@@ -448,6 +449,9 @@ pub(super) fn search_refusing(
     let program = match command {
         Commands::Blastp(_) => crate::api::Program::Blastp,
         Commands::Blastn(_) => crate::api::Program::Blastn,
+        Commands::Blastx(_) => crate::api::Program::Blastx,
+        Commands::Tblastn(_) => crate::api::Program::Tblastn,
+        Commands::Tblastx(_) => crate::api::Program::Tblastx,
         _ => crate::api::Program::Psiblast,
     };
     let crate::api::InputRecords {
@@ -497,11 +501,29 @@ pub(super) fn search_refusing(
         Commands::Blastn(args) => {
             run_local_blastn(args, &query, &query_end, &subject, &mut outputs)
         }
+        Commands::Blastx(args) if database => {
+            run_local_database_blastx(args, &query, &query_end, settings(), &mut outputs)
+        }
+        Commands::Blastx(args) => {
+            run_local_blastx(args, &query, &query_end, &subject, &mut outputs)
+        }
+        Commands::Tblastn(args) if database => {
+            run_local_database_tblastn(args, &query, &query_end, settings(), &mut outputs)
+        }
+        Commands::Tblastn(args) => {
+            run_local_tblastn(args, &query, &query_end, &subject, &mut outputs)
+        }
+        Commands::Tblastx(args) if database => {
+            run_local_database_tblastx(args, &query, &query_end, settings(), &mut outputs)
+        }
+        Commands::Tblastx(args) => {
+            run_local_tblastx(args, &query, &query_end, &subject, &mut outputs)
+        }
         command => {
             let args = match command {
                 Commands::Blastp(args) => args,
                 Commands::Psiblast(args) => args.into_blastp_args().expect("psiblast args"),
-                _ => unreachable!("blastp's, psiblast's or blastn's arguments"),
+                _ => unreachable!("blastp's or psiblast's arguments"),
             };
             match database {
                 true => {

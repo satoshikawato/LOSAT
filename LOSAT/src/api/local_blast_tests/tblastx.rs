@@ -712,6 +712,46 @@ fn hit_records_keep_the_query_masks_in_lower_case() {
     }
 }
 
+// A query of a later query batch that finds a database sequence by the Seq-id of an earlier
+// batch's query under `-parse_deflines` (`lcl|kco1`): the first query, `lcl|kco1` padded past
+// TBLASTX's query batch of 10002 nucleotides (`blastinput::app`), fills the first batch alone,
+// and the second, lcl|qa, finds the database sequence lcl|kco1. NCBI BLAST+ 2.17.0 keeps the
+// run's scope for outfmt 5 and one batch's for the other formats: its outfmt 5 shows the first
+// query for the hits of lcl|qa (`Hit_def` "q first", `Hit_len` 10962), its outfmt 0 the database
+// sequence ("kc12c own_lcl subject", `Length=360`), and outfmt 5, 6 and 0 alone each exit 0.
+// Until each format writes with its own scope, the other formats refuse the find beside outfmt 5
+// (`QueryScopes::with_batch_starts` in `run_impl::run_batch_loop`; line RG item X7-2h step 6a,
+// lead answer L17; review RV2H-1 B2-2), and each format alone writes.
+#[test]
+fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_format() {
+    let fasta = super::support::with_padded_first_record(
+        "tests/db_search/x76/qnn_batch_first.fna",
+        b'N',
+        10_002,
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "tblastx",
+        "-query",
+        &query,
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-parse_deflines",
+        "-evalue",
+        "1e-10",
+    ];
+    for formats in [["5", "6"], ["0", "5"]] {
+        super::support::assert_refused_beside_outfmt_5(
+            &argv,
+            &formats,
+            "the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
+             keeps the run's scope, which holds that query, only for outfmt 5, and shows the \
+             sequence itself in the formats whose scope holds one batch",
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1951-1957, 1975-1991
 // (`-strand` of a nucleotide query: `both`, `plus` or `minus`)
 // The command line checks `-strand` at parsing; `run_local` takes the arguments as a struct, so it

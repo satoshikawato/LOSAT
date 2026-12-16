@@ -583,6 +583,46 @@ fn hit_records_keep_the_query_masks_in_lower_case() {
     );
 }
 
+// A query of a later query batch that finds a database sequence by the Seq-id of an earlier
+// batch's query under `-parse_deflines` (`lcl|kco1`): the first query, `lcl|kco1` padded past
+// TBLASTN's query batch of 20000 letters (`blastinput::app`), fills the first batch alone, and
+// the second, lcl|qa, finds the database sequence lcl|kco1. NCBI BLAST+ 2.17.0 keeps the run's
+// scope for outfmt 5 and one batch's for the other formats: its outfmt 5 shows the first query
+// for the hit of lcl|qa (`Hit_def` "q first", `Hit_len` 20160), its outfmt 0 the database
+// sequence ("kc12c own_lcl subject", `Length=360`), and outfmt 5, 6 and 0 alone each exit 0.
+// Until each format writes with its own scope, the other formats refuse the find beside outfmt 5
+// (`QueryScopes::with_batch_starts` in `tblastn_app::tblastn_query_scopes`; line RG item X7-2h
+// step 6a, lead answer L17; review RV2H-1 B2-2), and each format alone writes.
+#[test]
+fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_format() {
+    let fasta = super::support::with_padded_first_record(
+        "tests/db_search/x76/qnp_batch_own.faa",
+        b'X',
+        20_000,
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "tblastn",
+        "-query",
+        &query,
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-parse_deflines",
+        "-evalue",
+        "1e-10",
+    ];
+    for formats in [["5", "6"], ["0", "5"]] {
+        super::support::assert_refused_beside_outfmt_5(
+            &argv,
+            &formats,
+            "the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
+             keeps the run's scope, which holds that query, only for outfmt 5, and shows the \
+             sequence itself in the formats whose scope holds one batch",
+        );
+    }
+}
+
 // Line RG-XT item X7-2h step 5 (lead answer L12): the query lcl|kco1 finds the `-subject` record
 // lcl|kco1 by its own id, which the remap's mapper of TBLASTN takes for one sequence
 // (`query_batch::SubjectFinds::resolve`, rule 1; NCBI BLAST+ 2.17.0 exits 255 with its

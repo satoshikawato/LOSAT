@@ -9,13 +9,13 @@ formats one call each (`-outfmt A`, standard output). It reads and writes nothin
 Cells. The rows of the families x7, x72, x72c, x73 and x76 of `db_search_manifest` (`db_search_fixtures.
 read_manifest`), kind `ncbi`, are cells by (program, db, query, extra_args): the cell stem is a row's id
 without its `.f<N>` suffix. A row the library cannot run (rpsblast, rpstblastn, deltablast, a PSSM or
-alignment query with `-query`, strategy files, standard input, process settings, devices, side files) is not
-run (`not_run`); the deltablast cells are not run at all (`api::Program` refuses it). Each cell runs the
-lists of `LISTS` whose formats all apply to it: 0, 5, 6, 7 and 18 for every program, 17 for blastn only, 11
-where a row of the cell has outfmt 11. Two scope cases of the line's item (a) are added: the BATCH_SIZE=60
-queries of x72c/r32/probe_before_bs60.log (both orders, lists with outfmt 5 beside another format) and
-queries that repeat an id across batches, with and without a find of that id, for blastp, blastn, tblastx,
-tblastn and blastx.
+alignment query with `-query`, strategy files, standard input, a run directory `cwd=` or other process
+settings, devices, side files) is not run (`not_run`) and counted by reason in the summary; the deltablast cells
+are not run at all (`api::Program` refuses it). Each cell runs the lists of `LISTS` whose formats all apply to
+it: 0, 5, 6, 7 and 18 for every program, 17 for blastn only, 11 where a row of the cell has outfmt 11. Two
+scope cases of the line's item (a) are added: the BATCH_SIZE=60 queries of x72c/r32/probe_before_bs60.log
+(both orders, lists with outfmt 5 beside another format) and queries that repeat an id across batches, with
+and without a find of that id, for blastp, blastn, tblastx, tblastn and blastx.
 
 Classes of a format of a list (alone = `-outfmt F` alone, multi = the list in one call):
   EQUAL           alone rc 0, multi rc 0, the multi stream equals the alone stream (SAM: but for the @PG CL tag)
@@ -23,14 +23,21 @@ Classes of a format of a list (alone = `-outfmt F` alone, multi = the list in on
   OVER-REFUSAL    every format of the list passes alone, the multi call fails
   COLLATERAL      the format passes alone, the multi call fails and another format of the list fails alone
                   (one call error of the library, `FailsCall`: not an over-refusal)
-  BOTH-REFUSE     the format fails alone and the multi call fails
+  BOTH-REFUSE     the format fails alone and the multi call fails; if it is the list's first format (in list
+                  order) to fail alone, the call's standard error is that format's alone standard error
+  ERROR-TEXT      the list's first format to fail alone, the multi call fails with another standard error: the
+                  call error of a library call that refuses (`FailsCall`) is the first refused format's own
+                  error, the one its run alone gives (X7-2h, lead answer Q1); a blocker
+  ERROR-TEXT-KEPT  ERROR-TEXT in a cell and list of `KEPT_ERROR_TEXT`, with the error that list names
   MULTI-ONLY-WRITE  the format fails alone, the multi call succeeds: stop and report
   (a failure that is a timeout is a failure; `note` says so)
 
 The table has one row per (cell stem, list, format): stem, list, format, class, then program, alone_rc,
 multi_rc, alone_bytes, multi_bytes (a failing call keeps what it wrote before: a prefix), stderr_same (the
 multi call's standard error equals the alone run's) and note (the multi call's first standard error line when
-it failed). The exit status is 0 when no row is BYTES-DIFFER or MULTI-ONLY-WRITE, 1 when one is.
+it failed). The exit status is 1 when a row is BYTES-DIFFER, ERROR-TEXT or MULTI-ONLY-WRITE, or when a cell and
+list of `KEPT_ERROR_TEXT` ran without its ERROR-TEXT-KEPT row (the kept case is gone: drop it from the list);
+else 0.
 
 Usage: python3 LOSAT/tests/multi_format_diff.py --library-example PATH [--table FILE] [--summary FILE]
            [--jobs N] [--programs blastp,blastn,...] [--only SUBSTRING] [--limit N]
@@ -63,8 +70,20 @@ LISTS = [("0", "6", "7"), ("0", "6", "7", "11"), ("5", "6"), ("0", "5"), ("6", "
 COMMON_FORMATS = frozenset({"0", "5", "6", "7", "18"})
 TIMEOUT = 900
 # The classes that stop the line (the lead decides before any fix).
-STOP_CLASSES = ("BYTES-DIFFER", "MULTI-ONLY-WRITE")
-CLASSES = ("EQUAL", "OVER-REFUSAL", "COLLATERAL", "BOTH-REFUSE", "BYTES-DIFFER", "MULTI-ONLY-WRITE")
+STOP_CLASSES = ("BYTES-DIFFER", "ERROR-TEXT", "MULTI-ONLY-WRITE")
+CLASSES = ("EQUAL", "OVER-REFUSAL", "COLLATERAL", "BOTH-REFUSE", "ERROR-TEXT-KEPT", "BYTES-DIFFER", "ERROR-TEXT",
+           "MULTI-ONLY-WRITE")
+# The calls whose error is kept other than the first refused format's alone error, each (cell stem, list) with the
+# format whose alone error the call gives. PR #2098's body, "What stays", row 5, owned by PR 2 of X7-2h on the branch
+# `feature/rg-xt-x76-2l`. There a tblastn or blastx `-subject` call of outfmt 5 and then 0, where both refuse alone
+# because a subject record has a query's Seq-id under -parse_deflines, fails with outfmt 0's alone error. By cell,
+# not by count: any other call that fails with another format's error is ERROR-TEXT, and so is one of these whose
+# error becomes a third text.
+KEPT_ERROR_TEXT = {
+    ("scope.repeat.tblastn.find.batches", "[5,0]"): "0",
+    ("scope.repeat.tblastn.find.onebatch", "[5,0]"): "0",
+    ("scope.repeat.blastx.find.onebatch", "[5,0]"): "0",
+}
 COLUMNS = ["stem", "list", "format", "class", "program", "alone_rc", "multi_rc", "alone_bytes", "multi_bytes",
            "stderr_same", "note"]
 
@@ -99,24 +118,34 @@ def lists_of(program: str, row_formats: set[str]) -> list[tuple[str, ...]]:
             and ("11" not in one or "11" in row_formats)]
 
 
-def not_run(row: dict[str, str]) -> bool:
-    """Whether the library cannot run `row` (the conditions of `db_search_fixtures.check_row` for `library`)."""
+# Why the library cannot run a row (`not_run`), as the summary counts the rows not run.
+NOT_RUN_PROGRAM = "the library refuses the program"
+NOT_RUN_PROCESS = "a run directory (cwd=) or a setting of the formatter's process, which a library call does not read"
+NOT_RUN_INPUT = "a query or side file the library does not take"
+
+
+def not_run(row: dict[str, str]) -> str | None:
+    """Why the library cannot run `row` (the conditions of `db_search_fixtures.check_row` for `library`), or None. A
+    row with a `cwd=DIR` token is not run (`db_search_fixtures.process_settings`): the library reads no run directory
+    and this driver runs every call in LOSAT/, so such a row would fail alone and in the call alike."""
+    if row["program"] not in PROGRAMS:
+        return NOT_RUN_PROGRAM
+    if fixtures.process_settings(row):
+        return NOT_RUN_PROCESS
     xinclude = fixtures.xinclude
     argv = fixtures.search_argv(row)
-    return bool(
-        row["program"] not in PROGRAMS
-        or ("-query" in argv and "-in_pssm" in argv)
-        or ("-in_msa" in argv and ("-query" in argv or "-in_pssm" in argv))
-        or ("-in_msa" not in argv and any(word in xinclude.ALIGNMENT_OPTIONS for word in argv))
-        or "-export_search_strategy" in argv
-        or "-import_search_strategy" in argv
-        or fixtures.query_stdin(row)
-        or fixtures.process_settings(row)
-        or fixtures.device_mode(row)
-        or xinclude.wants_files(row)
-        or xinclude.wants_pssm(row)
-        or row["query"].startswith(("none:",))
-    )
+    if (("-query" in argv and "-in_pssm" in argv)
+            or ("-in_msa" in argv and ("-query" in argv or "-in_pssm" in argv))
+            or ("-in_msa" not in argv and any(word in xinclude.ALIGNMENT_OPTIONS for word in argv))
+            or "-export_search_strategy" in argv
+            or "-import_search_strategy" in argv
+            or fixtures.query_stdin(row)
+            or fixtures.device_mode(row)
+            or xinclude.wants_files(row)
+            or xinclude.wants_pssm(row)
+            or row["query"].startswith(("none:",))):
+        return NOT_RUN_INPUT
+    return None
 
 
 def manifest_cases(env: dict[str, str], programs: set[str]) -> tuple[list[Case], collections.Counter]:
@@ -126,11 +155,9 @@ def manifest_cases(env: dict[str, str], programs: set[str]) -> tuple[list[Case],
     cells: dict[tuple[str, str, str, str], dict] = {}
     skipped: collections.Counter = collections.Counter()
     for row in rows:
-        if row["program"] not in PROGRAMS:
-            skipped[f"{row['program']} (the library refuses it)"] += 1
-            continue
-        if not_run(row):
-            skipped[f"{row['program']} (a query or side file the library does not take)"] += 1
+        reason = not_run(row)
+        if reason:
+            skipped[f"{row['program']} ({reason})"] += 1
             continue
         key = (row["program"], row["db"], row["query"], row["extra_args"])
         cell = cells.setdefault(key, {"row": row, "formats": set()})
@@ -253,13 +280,28 @@ def same_stream(format: str, alone: bytes, multi: bytes) -> bool:
     return alone == multi
 
 
-def classify(format: str, position: int, formats: tuple[str, ...], alone: dict[str, Result], multi: Result) -> str:
+def list_text(formats: tuple[str, ...]) -> str:
+    """The list as the table's `list` column and `KEPT_ERROR_TEXT` name it: `[5,0]`."""
+    return "[" + ",".join(formats) + "]"
+
+
+def classify(format: str, position: int, formats: tuple[str, ...], alone: dict[str, Result], multi: Result,
+             kept: str | None = None) -> str:
+    """The class of `format` at `position` of the call `formats` (module docstring). `kept`: the format whose
+    alone error the call keeps (`KEPT_ERROR_TEXT` of the cell and list), or None."""
     one = alone[format]
     if one.rc == 0:
         if multi.rc == 0:
             return "EQUAL" if same_stream(format, one.streams[0], multi.streams[position]) else "BYTES-DIFFER"
         return "OVER-REFUSAL" if all(alone[other].rc == 0 for other in formats) else "COLLATERAL"
-    return "BOTH-REFUSE" if multi.rc != 0 else "MULTI-ONLY-WRITE"
+    if multi.rc == 0:
+        return "MULTI-ONLY-WRITE"
+    first_refused = next(other for other in formats if alone[other].rc != 0)
+    if format != first_refused or multi.stderr == one.stderr:
+        return "BOTH-REFUSE"
+    if kept is not None and multi.stderr == alone[kept].stderr:
+        return "ERROR-TEXT-KEPT"
+    return "ERROR-TEXT"
 
 
 def first_line(data: bytes) -> str:
@@ -270,11 +312,12 @@ def first_line(data: bytes) -> str:
 def table_rows(case: Case, alone: dict[str, Result], multis: dict[tuple[str, ...], Result]) -> list[list[str]]:
     rows = []
     for formats, multi in multis.items():
+        kept = KEPT_ERROR_TEXT.get((case.stem, list_text(formats)))
         for position, format in enumerate(formats):
             one = alone[format]
-            cls = classify(format, position, formats, alone, multi)
+            cls = classify(format, position, formats, alone, multi, kept)
             note = ("timeout; " if multi.timeout or one.timeout else "") + (first_line(multi.stderr) if multi.rc else "")
-            rows.append([case.stem, "[" + ",".join(formats) + "]", format, cls, case.program, str(one.rc),
+            rows.append([case.stem, list_text(formats), format, cls, case.program, str(one.rc),
                          str(multi.rc), str(len(one.streams[0])), str(len(multi.streams[position])),
                          "y" if one.stderr == multi.stderr else "n", note])
     return rows
@@ -315,7 +358,40 @@ def summary(rows: list[list[str]], skipped: collections.Counter, cells: int) -> 
     lines += ["  " + "\t".join(row[:5]) for row in stop[:40]]
     over = {row[index["stem"]] for row in rows if row[index["class"]] == "OVER-REFUSAL"}
     lines.append(f"cells with an OVER-REFUSAL: {len(over)}")
+    first = collections.Counter(row[index["class"]] for row in first_refused_rows(rows))
+    lines.append(f"error text (Q1: a failing call gives its first refused format's alone error): calls with a format "
+                 f"refused alone {sum(first.values())}, that error {first.get('BOTH-REFUSE', 0)}, ERROR-TEXT "
+                 f"{first.get('ERROR-TEXT', 0)}, ERROR-TEXT-KEPT {first.get('ERROR-TEXT-KEPT', 0)} (kept: "
+                 f"{len(KEPT_ERROR_TEXT)}), the call writes {first.get('MULTI-ONLY-WRITE', 0)}")
+    gone = kept_gone(rows)
+    if gone:
+        lines.append(f"kept error texts gone (drop them from KEPT_ERROR_TEXT): {len(gone)}")
+        lines += [f"  {stem}\t{formats}" for stem, formats in gone]
     return "\n".join(lines) + "\n"
+
+
+def first_refused_rows(rows: list[list[str]]) -> list[list[str]]:
+    """Of each call (stem, list) with a format that fails alone, the row of the first such format in list order
+    (`table_rows` writes a call's rows in list order)."""
+    index = {name: number for number, name in enumerate(COLUMNS)}
+    first: dict[tuple[str, str], list[str]] = {}
+    for row in rows:
+        if row[index["alone_rc"]] != "0":
+            first.setdefault((row[index["stem"]], row[index["list"]]), row)
+    return list(first.values())
+
+
+def kept_gone(rows: list[list[str]]) -> list[tuple[str, str]]:
+    """The cells and lists of `KEPT_ERROR_TEXT` that ran (a row of the table) without an ERROR-TEXT-KEPT row: their
+    call gives the first refused format's error now (or another class), so the kept entry must go."""
+    ran = {(row[0], row[1]) for row in rows}
+    kept = {(row[0], row[1]) for row in rows if row[3] == "ERROR-TEXT-KEPT"}
+    return sorted(key for key in KEPT_ERROR_TEXT if key in ran and key not in kept)
+
+
+def exit_status(rows: list[list[str]]) -> int:
+    """1 when a row is of `STOP_CLASSES` or a kept error text is gone (`kept_gone`), else 0."""
+    return 1 if any(row[3] in STOP_CLASSES for row in rows) or kept_gone(rows) else 0
 
 
 def main() -> int:
@@ -356,7 +432,7 @@ def main() -> int:
         if args.summary:
             args.summary.write_text(text)
         sys.stdout.write(text)
-        return 1 if any(row[3] in STOP_CLASSES for row in rows) else 0
+        return exit_status(rows)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

@@ -1065,10 +1065,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         |ordinal: u32| PrefetchSubject::unflipped(ordinal, parsed[ordinal as usize].as_deref());
     let run = TaxdbRun::default();
     let stop_after = |batches: [usize; 2]| {
-        let loads = run.loads_at_stop(
-            crate::report::db_subject::FormatAnswers::FIRST,
-            [(batches[0], held(first)), (batches[1], held(second))],
-        );
+        let loads = run.loads_at_stop([(batches[0], held(first)), (batches[1], held(second))]);
         let mut unsure = stop_lookup_unsure(
             &db,
             &loads,

@@ -9059,12 +9059,14 @@ impl TaxdbRun {
     /// reports, written after the stop one batch at a time, each walk from the record that the
     /// stream's walk had and record their batch ([`TaxdbRun::loads_before`]), so that both paths
     /// write the same bytes (review of line RG D-SO-5, H1). Without held batches, the record. The
-    /// record of the throw answer `answer` (`report::db_subject::FormatAnswers`).
+    /// record of the first format's throw answer (`report::db_subject::FormatAnswers::FIRST`): a
+    /// later format whose batches stop where the first goes on fails with the error of its search
+    /// alone (`blastp::report_prep::AloneStop`).
     pub(crate) fn loads_at_stop<'s>(
         &self,
-        answer: usize,
         before: impl IntoIterator<Item = (usize, PrefetchSubject<'s>)>,
     ) -> crate::report::db_subject::LoadsBefore {
+        let answer = crate::report::db_subject::FormatAnswers::FIRST;
         let mut before = before.into_iter().peekable();
         if before.peek().is_none() {
             return self.loads_before(answer, None);
@@ -12244,7 +12246,7 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
         reads(subject.ordinal) && (stops || !subject.stops()) && !taken_by_query(subject)
     });
     if stops {
-        let loads = run.loads_at_stop(crate::report::db_subject::FormatAnswers::FIRST, before);
+        let loads = run.loads_at_stop(before);
         return Err(prefetch_stop(
             db, run, &loads, &subjects, map, program, queries,
         ));

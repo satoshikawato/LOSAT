@@ -3073,6 +3073,12 @@ fn write_round_epilogs(
         }
         _ => (None, None, None, Vec::new()),
     };
+    // The archive writes no epilog: what the epilogs of the other formats post (outfmt 7's warning
+    // of its formatter) is not among its messages, as in the formats' loop of a round.
+    let _formats = args.archive.as_ref().map(|handle| {
+        handle.set_muted(true);
+        handle.formats()
+    });
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if let Some(spec) = super::super::tabular::custom_tabular_spec(format.outfmt, args.app) {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;

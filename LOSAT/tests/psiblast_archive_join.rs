@@ -65,6 +65,19 @@ const REACH_CALLS: [(&str, &str, (bool, bool)); 2] = [
     ("rounds", "3", (true, false)),
 ];
 
+/// How a call of `ROUNDS` ends.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    /// Without an error.
+    Whole,
+    /// With the archive's error (`-subject`'s second round), after the other formats are whole.
+    ArchiveFails,
+    /// With an error of the shared search, which holds this text. The archive ended before it (its
+    /// own error, or a boundary where its own run may differ); with `LOSAT_X_PSIARCH=0` the call
+    /// ends before the archive's own search, which writes nothing.
+    SearchFails(&'static str),
+}
+
 /// The cases of the rounds after the first (`child_rounds`): where the archive's own run may or
 /// may not differ from the shared search, and where it fails on its own.
 struct Rounds {
@@ -72,14 +85,14 @@ struct Rounds {
     /// The database (`Some`) or the subject file (`None`, with `subject`).
     database: Option<&'static str>,
     subject: Option<&'static str>,
-    /// The query files, read one after the other.
+    /// The query files, read one after the other, and the text after them.
     query: &'static [&'static str],
+    last_query: &'static str,
     /// The PHI-BLAST pattern file (`Inputs::phi_pattern`).
     pattern: Option<&'static str>,
     options: &'static [&'static str],
     formats: &'static [&'static str],
-    /// The call ends with the archive's error (`-subject`'s second round).
-    fails: bool,
+    end: End,
     /// The environments of `ROUNDS_ENVS` that run it.
     envs: &'static [&'static str],
     /// The sides of the switch's decision (`LOSAT_X_REACH`) in its first environment: the joined
@@ -94,10 +107,11 @@ const SHARED: Rounds = Rounds {
     database: None,
     subject: None,
     query: &[],
+    last_query: "",
     pattern: None,
     options: &["-num_iterations", "2"],
     formats: &["6", "11"],
-    fails: false,
+    end: End::Whole,
     envs: &["plain"],
     reach: (true, false),
 };
@@ -115,6 +129,9 @@ const WEAK: Rounds = Rounds {
     ..SHARED
 };
 
+/// A query whose search fails (no residue but X), after a post of its reader (the digit).
+const X_ONLY: &str = ">x_only\nXXXXXXXXXX1XXXXXXXXXX\n";
+
 /// A database of `-parse_seqids` with taxids, and its query.
 const TAXIDS: Rounds = Rounds {
     database: Some("tests/db_search/taxfilter/tfp"),
@@ -124,11 +141,12 @@ const TAXIDS: Rounds = Rounds {
 
 /// The cases of the rounds after the first: the archive's own run differs from the shared search
 /// at round 1's boundary (`f1_*`, `WEAK`); a `-subject` search, whose archive fails in round 2 (no
-/// read to check); the forms of databases that stay one search (parsed ids without and with
+/// read to check); a search that fails after the archive ended (`*_then_search_fails`); posts after
+/// the last round that are not the archive's (`*epilog_posts`); the forms of databases that stay one search (parsed ids without and with
 /// taxids, the taxonomy database present or absent, a seqid list); the inputs that run the archive
 /// again though it may not differ (another holder of an id, a load that posts); and PHI-BLAST,
 /// which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 13] = [
+const ROUNDS: [Rounds; 17] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -149,7 +167,7 @@ const ROUNDS: [Rounds; 13] = [
         query: &["tests/fasta/psiblast/tk.faa"],
         options: &["-num_iterations", "3"],
         formats: &["0", "6", "7", "11"],
-        fails: true,
+        end: End::ArchiveFails,
         envs: &["pf0", "pf1000"],
         ..SHARED
     },
@@ -164,8 +182,28 @@ const ROUNDS: [Rounds; 13] = [
             "tests/fasta/psiblast/q4c_tk_pol.faa",
         ],
         options: &["-num_iterations", "3"],
-        fails: true,
+        end: End::ArchiveFails,
         ..SHARED
+    },
+    // The archive ends at the first query's round 2, then the search fails at the second query:
+    // the archive holds its own error, and neither the search's nor the posts before it.
+    Rounds {
+        name: "subject3_then_search_fails",
+        subject: Some("tests/fasta/PajaWSV.faa"),
+        query: &["tests/fasta/psiblast/tk.faa"],
+        last_query: X_ONLY,
+        options: &["-num_iterations", "3"],
+        end: End::SearchFails("Could not calculate ungapped Karlin-Altschul parameters"),
+        ..SHARED
+    },
+    // The archive stops at the first query's boundary, then the search fails at the second query:
+    // the archive holds the first bytes of its own run and no error archive.
+    Rounds {
+        name: "f1_then_search_fails",
+        last_query: X_ONLY,
+        end: End::SearchFails("Could not calculate ungapped Karlin-Altschul parameters"),
+        reach: (true, false),
+        ..WEAK
     },
     // `-parse_seqids` without taxids.
     Rounds {
@@ -179,6 +217,22 @@ const ROUNDS: [Rounds; 13] = [
     Rounds {
         name: "taxids_taxdb_absent",
         ..TAXIDS
+    },
+    // Outfmt 7's end posts the warning of its formatter (no taxonomy database) after the last
+    // round: a post of outfmt 7, not of the archive, whether the archive is whole or failed.
+    Rounds {
+        name: "epilog_posts",
+        formats: &["7 std sscinames", "11"],
+        ..TAXIDS
+    },
+    Rounds {
+        name: "subject3_epilog_posts",
+        subject: Some("tests/fasta/PajaWSV.faa"),
+        query: &["tests/fasta/psiblast/tk.faa"],
+        options: &["-num_iterations", "3"],
+        formats: &["7 std sscinames", "11"],
+        end: End::ArchiveFails,
+        ..SHARED
     },
     Rounds {
         name: "taxids_taxdb_good",
@@ -435,8 +489,9 @@ fn child_outcomes() {
 }
 
 /// One call of `ROUNDS`: the reports (`<name>-report<i>`; of a call that fails, what the writers
-/// hold), the diagnostics, the error text (`<name>-error`, empty without one) and, of a call that
-/// succeeds, the rest of the outcome (`<name>-rest`).
+/// hold), the diagnostics, the error text (`<name>-error`, empty without one), of a call that
+/// succeeds the rest of the outcome (`<name>-rest`), and of a call that fails the archive of a call
+/// of outfmt 11 alone (`<name>-alone`).
 fn rounds_call(dir: &Path, case: &Rounds) {
     let write = |name: &str, bytes: &[u8]| {
         std::fs::write(dir.join(format!("{}-{name}", case.name)), bytes).expect(name)
@@ -450,6 +505,7 @@ fn rounds_call(dir: &Path, case: &Rounds) {
         .query
         .iter()
         .flat_map(|path| std::fs::read(path).unwrap())
+        .chain(case.last_query.bytes())
         .collect();
     let (records, subjects) = read_inputs(&search, &query, &subject).unwrap();
     let pattern = case.pattern.map(|path| std::fs::read(path).unwrap());
@@ -462,31 +518,43 @@ fn rounds_call(dir: &Path, case: &Rounds) {
         None => inputs,
     };
     // `run` with `Vec` writers keeps the bytes of a call that fails.
-    let mut writers: Vec<Vec<u8>> = case.formats.iter().map(|_| Vec::new()).collect();
-    let mut diagnostics = Vec::new();
-    let result = {
-        let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = case
-            .formats
-            .iter()
-            .copied()
-            .zip(writers.iter_mut())
-            .map(|(outfmt, writer)| (outfmt, writer as &mut (dyn std::io::Write + Send)))
-            .collect();
-        run(&search, inputs, &mut reports, &mut diagnostics)
+    let reports_of = |formats: &[&str]| {
+        let mut writers: Vec<Vec<u8>> = formats.iter().map(|_| Vec::new()).collect();
+        let mut diagnostics = Vec::new();
+        let result = {
+            let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = formats
+                .iter()
+                .copied()
+                .zip(writers.iter_mut())
+                .map(|(outfmt, writer)| (outfmt, writer as &mut (dyn std::io::Write + Send)))
+                .collect();
+            run(&search, inputs, &mut reports, &mut diagnostics)
+        };
+        (writers, diagnostics, result)
     };
-    match (&result, case.fails) {
-        (Err(error), true) => write("error", error.to_string().as_bytes()),
-        (Ok(()), false) => write("error", b""),
+    let (writers, diagnostics, result) = reports_of(case.formats);
+    match (&result, case.end) {
+        (Err(error), End::ArchiveFails | End::SearchFails(_)) => {
+            write("error", error.to_string().as_bytes())
+        }
+        (Ok(()), End::Whole) => write("error", b""),
         _ => panic!("{}: {result:?}", case.name),
     }
     for (index, bytes) in writers.iter().enumerate() {
         write(&format!("report{index}"), bytes);
     }
     write("diagnostics", &diagnostics);
-    if !case.fails {
+    let collected = run_collect(&search, inputs, case.formats);
+    if case.end != End::Whole {
+        // The archive of a call of outfmt 11 alone. `run_collect` gives a call that fails as its
+        // error, without the reports.
+        let (archive, _, _) = reports_of(&["11"]);
+        write("alone", &archive[0]);
+        let error = collected.err().expect("run_collect fails where run does");
+        write("collect-error", error.to_string().as_bytes());
+    } else {
         // `run_collect` gathers the same call with its own rerun, and the records of the search.
-        let outcome = run_collect(&search, inputs, case.formats)
-            .unwrap_or_else(|error| panic!("{}: {error}", case.name));
+        let outcome = collected.unwrap_or_else(|error| panic!("{}: {error}", case.name));
         assert_eq!(outcome.reports.len(), case.formats.len());
         for (index, report) in outcome.reports.iter().enumerate() {
             write(&format!("collect-report{index}"), &report.bytes);
@@ -695,7 +763,24 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
             let context = format!("{}, {label}", case.name);
             for (index, outfmt) in case.formats.iter().enumerate() {
                 let name = format!("{}-report{index}", case.name);
-                let (joined_bytes, own_bytes) = (joined.file(&name), own.file(&name));
+                let joined_bytes = joined.file(&name);
+                let own_bytes = match (case.end, *outfmt) {
+                    (End::SearchFails(_), "11") => {
+                        assert!(
+                            own.file(&name).is_empty(),
+                            "{context}: the archive's own search"
+                        );
+                        let alone = own.file(&format!("{}-alone", case.name));
+                        if case.name == "f1_then_search_fails" {
+                            // Stopped at a boundary: the own run's first bytes, as many as written.
+                            assert!(joined_bytes.len() < alone.len(), "{context}: whole");
+                            alone[..joined_bytes.len()].to_vec()
+                        } else {
+                            alone
+                        }
+                    }
+                    _ => own.file(&name),
+                };
                 assert!(
                     joined_bytes == own_bytes,
                     "{context}: -outfmt {outfmt}: {} bytes joined, {} own, first difference at {:?}",
@@ -708,11 +793,18 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                     "{context}: -outfmt {outfmt}"
                 );
             }
+            if case.end == End::ArchiveFails {
+                assert!(
+                    own.file(&format!("{}-alone", case.name))
+                        == own.file(&format!("{}-report{}", case.name, case.formats.len() - 1)),
+                    "{context}: the archive and that of a call of it alone"
+                );
+            }
             for part in ["diagnostics", "error"] {
                 let name = format!("{}-{part}", case.name);
                 assert_eq!(joined.text(&name), own.text(&name), "{context}: {part}");
             }
-            if !case.fails {
+            if case.end == End::Whole {
                 for (index, outfmt) in case.formats.iter().enumerate() {
                     let name = format!("{}-collect-report{index}", case.name);
                     assert!(
@@ -728,17 +820,70 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                 let name = format!("{}-collect-diagnostics", case.name);
                 assert_eq!(joined.text(&name), own.text(&name), "{context}: collected");
             }
-            if case.fails {
+            let text = match case.end {
+                End::Whole => {
+                    let name = format!("{}-rest", case.name);
+                    assert!(
+                        joined.file(&name) == own.file(&name),
+                        "{context}: hit records, rounds and statistics"
+                    );
+                    continue;
+                }
                 // The archive's own error, after the other formats' bytes (in today's order).
-                let error = joined.text(&format!("{}-error", case.name));
-                assert!(error.contains("Empty reference for"), "{context}: {error}");
-            } else {
-                let name = format!("{}-rest", case.name);
-                assert!(
-                    joined.file(&name) == own.file(&name),
-                    "{context}: hit records, rounds and statistics"
-                );
+                End::ArchiveFails => "Empty reference for",
+                End::SearchFails(text) => text,
+            };
+            for part in ["error", "collect-error"] {
+                let error = joined.text(&format!("{}-{part}", case.name));
+                assert!(error.contains(text), "{context}: {part}: {error}");
             }
         }
     }
+}
+
+/// A writer that takes its first `left` bytes and fails from there.
+struct Failing {
+    left: usize,
+}
+
+impl std::io::Write for Failing {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.left == 0 {
+            return Err(std::io::Error::other("the writer is full"));
+        }
+        let taken = buf.len().min(self.left);
+        self.left -= taken;
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// The archive that failed alone ends the call with its own error, also where its error archive
+// cannot be written: as the archive's own run, whose error a failed write after it does not replace.
+#[test]
+fn a_failed_write_of_the_error_archive_keeps_the_archives_error() {
+    let case = ROUNDS.iter().find(|case| case.name == "subject3").unwrap();
+    let search = validate(Program::Psiblast, case.options).unwrap();
+    let query = std::fs::read(case.query[0]).unwrap();
+    let subject = std::fs::read(case.subject.unwrap()).unwrap();
+    let (records, subjects) = read_inputs(&search, &query, &subject).unwrap();
+    let inputs = Inputs::new(&records, &subjects);
+    let error_of = |archive: &mut (dyn std::io::Write + Send)| {
+        let mut table = Vec::new();
+        let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> =
+            vec![("6", &mut table), ("11", archive)];
+        run(&search, inputs, &mut reports, &mut std::io::sink())
+            .expect_err("the archive fails at round 2")
+            .to_string()
+    };
+    let mut whole = Vec::new();
+    let error = error_of(&mut whole);
+    assert!(error.contains("Empty reference for"), "{error}");
+    let head = b"Blast4-archive ::= {";
+    let last = whole.windows(head.len()).rposition(|bytes| bytes == head);
+    let left = last.filter(|&at| at > 0).expect("an error archive");
+    assert_eq!(error_of(&mut Failing { left }), error);
 }

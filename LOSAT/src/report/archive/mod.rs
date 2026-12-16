@@ -478,6 +478,9 @@ struct RunState {
     /// Whether the diagnostics that are written now are not the archive's (the warnings that
     /// another format of the same search writes, which a run of the archive alone does not).
     muted: bool,
+    /// Whether the archive failed alone (`ArchiveHandle::end_run`): its own run ended there, and
+    /// nothing that the search writes later is among its messages.
+    ended: bool,
     /// The query whose posts the search's first format writes now with the handle muted
     /// (`ArchiveHandle::at_query`): what is saved while it is set goes to `held` under it.
     holding: Option<usize>,
@@ -490,8 +493,11 @@ struct RunState {
 
 impl RunState {
     /// The log that what is written now goes to: the archive's, the held posts of a query
-    /// (`holding`), or none while muted.
+    /// (`holding`), or none while muted and after the archive's own run ended.
     fn saving(&mut self) -> Option<&mut DiagLog> {
+        if self.ended {
+            return None;
+        }
         match (self.muted, self.holding) {
             (false, _) => Some(&mut self.log),
             (true, Some(query)) => {
@@ -665,6 +671,13 @@ impl ArchiveHandle {
     /// archive alone writes too are held for the archive (`at_query`).
     pub fn set_muted(&self, muted: bool) {
         self.with_state(|state| state.muted = muted);
+    }
+
+    /// The archive failed alone (`api::local_blast::FormatRefusal`): its own run ended with that
+    /// error, so its error archive holds the messages saved until now, and what the search writes
+    /// for the other formats and the later queries is not saved.
+    pub fn end_run(&self) {
+        self.with_state(|state| state.ended = true);
     }
 
     /// The formats of a search, written one after the other, each muting the handle unless it

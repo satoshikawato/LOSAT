@@ -14404,6 +14404,12 @@ fn report_call(
             output_result = Err(error);
             break;
         }
+        // The archive that failed alone ended its own run here (`ArchiveHandle::end_run`).
+        if let (BlastpReport::Archive, true, Some(handle)) =
+            (outfmt, format.refusal.refused(), args.archive.as_ref())
+        {
+            handle.end_run();
+        }
     }
     if let Some(formats) = search_formats {
         formats.end();

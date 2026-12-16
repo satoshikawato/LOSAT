@@ -1174,29 +1174,26 @@ impl<'a> ReportOutputs<'a> {
     ) -> anyhow::Result<()> {
         let mut result = self.finish_out(result);
         let _ = self.diagnostics.flush();
-        // The error that failed the archive alone (`FormatRefusal::FailsAlone`: the joined
-        // archive of psiblast's rounds, `api::archive_rerun`) is the error of the archive's own
-        // run, whose error archive is written here as that run writes it. The archive that the
-        // round driver stopped (`ArchiveDiverged`) writes none: its own run does.
-        let failed_alone = self
+        // The error that failed the archive alone (`FormatRefusal::FailsAlone`: the joined archive
+        // of psiblast's rounds, `api::archive_rerun`) ended the archive's own run there: the error
+        // archive is that run's, whatever `result` is (another format's, or a later query's). An
+        // archive that the round driver stopped writes none (`ArchiveDiverged` is no error of a run,
+        // so it has no lines): its own run does.
+        let refused = self
             .formats
             .iter()
             .find(|format| format.is_archive())
-            .and_then(|format| format.refusal.refused_error())
-            .filter(|error| {
-                error
-                    .downcast_ref::<crate::api::archive_rerun::ArchiveDiverged>()
-                    .is_none()
-            });
-        let lines = match (&result, failed_alone) {
+            .and_then(|format| format.refusal.refused_error());
+        let failed_alone = refused.is_some();
+        let lines = match (refused, &result) {
             // The errors of `Run`, the files' among them (`run_local_database` opens no file
             // that the argument handling opens).
-            (Err(error), _) => crate::report::archive::error_lines(error, true)
-                .or_else(|| crate::report::archive::silent_end_lines(handle, error)),
-            (Ok(()), Some(error)) => crate::report::archive::error_lines(error, true)
-                .or_else(|| crate::report::archive::silent_end_lines(handle, error)),
-            (Ok(()), None) if no_query => None,
-            (Ok(()), None) => handle.has_messages().then(Vec::new),
+            (Some(error), _) | (None, Err(error)) => {
+                crate::report::archive::error_lines(error, true)
+                    .or_else(|| crate::report::archive::silent_end_lines(handle, error))
+            }
+            (None, Ok(())) if no_query => None,
+            (None, Ok(())) => handle.has_messages().then(Vec::new),
         };
         if let (Some(lines), Some(format)) = (
             lines,
@@ -1220,7 +1217,9 @@ impl<'a> ReportOutputs<'a> {
                     native.message.extend_from_slice(&after);
                 }
             }
-            if result.is_ok() {
+            // The archive that failed alone ends with its own error (the caller takes it from the
+            // refusal), not with a failed write after it.
+            if result.is_ok() && !failed_alone {
                 written?;
             }
         }

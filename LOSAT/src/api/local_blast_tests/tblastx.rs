@@ -855,3 +855,42 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
     ];
     assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
 }
+
+// A plus-strand HSP of a sequence that NCBI's scope finds as a query, which straddles the found
+// query's end with a clipped length not divisible by 3: NCBI stops where a format translates the
+// found query's Bioseq for the subject row (a table that reads the rows, BLAST XML, XML2 and
+// JSON) and writes the others, so only such a format refuses, as its command line alone, beside
+// one that reads no row (line RG item X7-2h, review RV2H-1 F2; until then the call failed in
+// every format): a database sequence found by a generated id (rows db.x7.tx.q2t.f6.reject and
+// db.x7.tx.q2t.f6pos) or by the query's own id under `-parse_deflines` (db.x76.tblastx.db_short.f5.reject),
+// and a `-subject` record found so (db.x76.tblastx.short.f5.reject).
+#[test]
+fn a_rows_throw_of_a_found_query_refuses_only_the_formats_that_translate_the_rows() {
+    let no_rows = "6 qseqid sseqid qstart qend sstart send sframe slen evalue";
+    let generated = [
+        "losat",
+        "tblastx",
+        "-db",
+        "tests/db_search/x7r/nq2t",
+        "-query",
+        "tests/db_search/x7r/n2.fa",
+    ];
+    assert_formats_as_alone(&generated, &[(no_rows, false), ("6", true)]);
+    assert_formats_as_alone(&generated, &[("6", true), ("11", false), (no_rows, false)]);
+    let own = [
+        "losat",
+        "tblastx",
+        "-query",
+        "tests/db_search/x76/qnn_short.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    let database = [&own[..], &["-db", "tests/db_search/kb12c/kcn"]].concat();
+    assert_formats_as_alone(
+        &database,
+        &[("11", false), ("6", true), ("5", true), (no_rows, false)],
+    );
+    let subject = [&own[..], &["-subject", "tests/db_search/x76/kcn.fa"]].concat();
+    assert_formats_as_alone(&subject, &[("11", false), ("16", true), (no_rows, false)]);
+}

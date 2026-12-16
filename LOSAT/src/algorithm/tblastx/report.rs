@@ -1719,18 +1719,6 @@ impl TblastxOutputFormat {
         }
     }
 
-    /// Whether the report translates the found query's Bioseq for the subject row of an HSP
-    /// (`report::query_bioseq::tblastx_rows_throw`): a table that reads the rows (`reads_rows`)
-    /// and BLAST XML, XML2 and JSON (outfmt 5, 13 to 16, `is_structured_xml`), whose HSPs write
-    /// both rows. Where the translation throws, NCBI's tables end the run and its XML and JSON
-    /// writers fail the query's report (outfmt 13 and 14 end the run).
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:745-764
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778
-    pub(crate) fn translates_found_rows(self) -> bool {
-        self.reads_rows() || self.is_structured_xml()
-    }
-
     /// What the report shows of a reported sequence that NCBI's scope finds as a query
     /// (`report::query_bioseq::FoundWriter`, line RG item X7), of a `-subject` record where
     /// `subject_records` (line RG-XT item X7-6): the archive of a `-subject` search writes every
@@ -1883,6 +1871,25 @@ impl TblastxOutputFormat {
             },
             false,
         )
+    }
+}
+
+/// Whether the report `writer` (`TblastxOutputFormat::found_writer`) translates the found query's
+/// Bioseq for the subject row of an HSP (`report::query_bioseq::tblastx_rows_throw`): a table that
+/// reads the rows (TBLASTX's default fields of outfmt 6, 7 and 10, or a field list with a field
+/// that reads them: `TblastxOutputFormat::reads_rows`) and BLAST XML, XML2 and JSON (outfmt 5, 13
+/// to 16), whose HSPs write both rows. Where the translation throws, NCBI's tables end the run and
+/// its XML and JSON writers fail the query's report (outfmt 13 and 14 end the run). Asked of each
+/// format's writer apart, as its command line alone (line RG item X7-2h, review RV2H-1 F2).
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:745-764
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778
+pub(crate) fn translates_found_rows(writer: &crate::report::query_bioseq::FoundWriter<'_>) -> bool {
+    use crate::report::query_bioseq::FoundWriter;
+    match *writer {
+        FoundWriter::Table(None) | FoundWriter::Xml | FoundWriter::Structured => true,
+        FoundWriter::Table(Some(spec)) => super::tabular::reads_rows(&spec.fields),
+        _ => false,
     }
 }
 

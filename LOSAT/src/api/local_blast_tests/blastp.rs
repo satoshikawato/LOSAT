@@ -1577,14 +1577,16 @@ fn each_format_loads_its_subjects_as_its_own_runs_batches() {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // A format whose batches prefetch by the other answer than the call's first format's
-// (`db_subject::FormatAnswer::by_other`) fails as its run alone where its batches' prefetch stops,
-// and only it: outfmt 8 never prefetches, and its run of ldo_qc.faa on `lda ldp` goes on, where
-// outfmt 6's prefetch stops at the lookup of `ref|NP_000002.1|` in a list with a database that has
-// no accession table (NCBI BLAST+ 2.17.0 alone: `BLAST Database error`, exit status 2). Under
-// `FailsAlone` outfmt 6 fails alone with LOSAT's refusal of that stop and outfmt 8 writes its alone
-// bytes; under `FailsCall` the call fails with that refusal, the error of the refused format of
-// lowest position (line RG item X7-2h PR 2 step b2, lead decision L19 (1)). The other batches' stop
-// failed the call in every format.
+// (`db_subject::FormatAnswer::by_other`) fails with the error of its run alone where its batches'
+// prefetch stops, and only it: outfmt 8 never prefetches, and its run of ldo_qc.faa on `lda ldp`
+// goes on, where the prefetch of outfmt 6, and of a table that reads nothing of the subject, stops
+// at the lookup of `ref|NP_000002.1|` in a list with a database that has no accession table (NCBI
+// BLAST+ 2.17.0 alone: `BLAST Database error: DB contains no accession info.`, exit status 2).
+// Under `FailsAlone` that format fails alone with that error and writes nothing, and outfmt 8
+// writes its alone bytes; under `FailsCall` the call fails with that error, the error of the
+// refused format of lowest position (line RG item X7-2h PR 2 step b2, lead decision L19 (1) and
+// ad-RG-XT-78). The other batches' stop failed the call in every format; then the later format
+// failed with LOSAT's refusal of that stop, and the table wrote its rows.
 #[test]
 fn a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on() {
     let database = multidb_volumes(&["lda", "ldp"]);
@@ -1592,30 +1594,32 @@ fn a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on() 
     let argv = ["losat", "blastp", "-query", query, "-db", database.as_str()];
     let (eight, eight_alone, _) = search_refusing(&argv, &[("8", false)]);
     assert_eq!(eight, Ok(()), "outfmt 8 alone");
-    let six = search_refusing(&argv, &[("6", false)]).0;
-    assert!(six.is_err(), "outfmt 6 alone stops at its prefetch");
-    let (result, sinks, refused) = search_refusing(&argv, &[("8", true), ("6", true)]);
-    assert_eq!(
-        result,
-        Ok(()),
-        "the call of outfmt 8 and 6 where formats fail alone"
-    );
-    assert!(sinks[0] == eight_alone[0], "outfmt 8 as alone");
-    assert_eq!(refused[0], None, "outfmt 8 goes on");
-    let refusal = refused[1].clone().expect("outfmt 6 fails alone");
-    assert!(
-        refusal.starts_with(
-            "database sequence 1 has the Seq-align id ref|NP_000002.1|, whose lookup in the \
-             database fails (DB contains no accession info.;"
-        ) && refusal.ends_with(
-            "in a call whose first format reads no subject before its report; this is not \
-             supported by LOSAT's BLASTP"
-        ),
-        "{refusal}"
-    );
-    assert_eq!(
-        search_refusing(&argv, &[("8", false), ("6", false)]).0,
-        Err(refusal),
-        "the call where formats fail the call"
-    );
+    for later in ["6 qseqid evalue", "6"] {
+        let alone = search_refusing(&argv, &[(later, false)])
+            .0
+            .expect_err("the later format alone stops at its prefetch");
+        assert_eq!(
+            alone.trim_end(),
+            "LOSAT database error: DB contains no accession info.",
+            "outfmt {later} alone"
+        );
+        let (result, sinks, refused) = search_refusing(&argv, &[("8", true), (later, true)]);
+        assert_eq!(result, Ok(()), "{later}: the call where formats fail alone");
+        assert!(sinks[0] == eight_alone[0], "{later}: outfmt 8 as alone");
+        assert_eq!(refused[0], None, "{later}: outfmt 8 goes on");
+        assert_eq!(
+            refused[1].as_ref(),
+            Some(&alone),
+            "{later}: its alone error"
+        );
+        assert!(
+            sinks[1].is_empty(),
+            "{later}: the refused format writes nothing"
+        );
+        assert_eq!(
+            search_refusing(&argv, &[("8", false), (later, false)]).0,
+            Err(alone),
+            "{later}: the call where formats fail the call"
+        );
+    }
 }

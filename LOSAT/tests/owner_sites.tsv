@@ -102,7 +102,7 @@ batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	reader	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	wrap	3	2	feature/rg-xt-x76-2lr: ListedTitles::prefetch_failure gives the error of a batch's prefetch the reads of the batch's Seq-aligns (ErrorAfterBatchReports::of_seq_aligns), which NCBI makes before the prefetch and whose title posts come before its stop error; the reads are BLASTP's (ListedSubjects::seq_align_reads, ranks to ordinal ids), which the owner does not hold
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	4	2	#1841 (PS8b: PhiCall::library_rows and PhiCall::first_hsp walk collected per-occurrence PHI batches inside one call, not the outer query-batch driver; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	1	1	

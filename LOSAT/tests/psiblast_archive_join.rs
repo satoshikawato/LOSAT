@@ -198,6 +198,46 @@ const UTF8_LATER: Rounds = Rounds {
     ..SHARED
 };
 
+/// A list of two databases whose sequences 4 and 16 both hold the Seq-align id `sp|P00000|NM0_X`,
+/// and its query, at two rounds (`tests/db_search/psir_ob4/s3953`): a pairwise report searched
+/// first, then the organism report and the archive in one search, which stops the archive at
+/// round 1's boundary, and the archive alone again.
+const HELD_ID: Rounds = Rounds {
+    database: Some("tests/db_search/psir_ob4/s3953/aH2"),
+    query: &["tests/db_search/psir_ob4/s3953/d5_qS.faa"],
+    options: &[
+        "-num_iterations",
+        "2",
+        "-evalue",
+        "1",
+        "-inclusion_ethresh",
+        "0.1",
+        "-max_target_seqs",
+        "1",
+    ],
+    envs: &["pf1000"],
+    reach: (true, true),
+    own_shares: true,
+    ..SHARED
+};
+
+/// `HELD_ID` with a list of three databases whose sequences 12 and 26 both hold `prf||NM1_X`, three
+/// queries and rounds until convergence (`tests/db_search/psir_ob4/s4256`).
+const HELD_PRF: Rounds = Rounds {
+    database: Some("tests/db_search/psir_ob4/s4256/aH2"),
+    query: &["tests/db_search/psir_ob4/s4256/d5_qS.faa"],
+    options: &[
+        "-num_iterations",
+        "0",
+        "-evalue",
+        "1",
+        "-inclusion_ethresh",
+        "1e-5",
+    ],
+    envs: &["plain"],
+    ..HELD_ID
+};
+
 /// The cases of the rounds after the first: the archive's own run differs from the shared search
 /// at round 1's boundary (`f1_*`, `WEAK`); `-subject` searches, whose archive fails in round 2 (no
 /// read to check) or is whole where round 1 finds nothing; a search that fails after the archive
@@ -207,7 +247,7 @@ const UTF8_LATER: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 42] = [
+const ROUNDS: [Rounds; 46] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -533,6 +573,30 @@ const ROUNDS: [Rounds; 42] = [
         reach: (false, true),
         own_shares: true,
         ..SHARED
+    },
+    // The archive's run alone again after the shared search has none of the call's other
+    // formats: with them, its PSSM reads would walk the subjects out of their order and refuse
+    // the read of an id that another subject holds, which the archive alone makes. Each format is
+    // that of a call of it alone, through `run` and `run_collect`.
+    Rounds {
+        name: "held_id_0_18_11",
+        formats: &["0", "18", "11"],
+        ..HELD_ID
+    },
+    Rounds {
+        name: "held_id_1_18_11",
+        formats: &["1", "18", "11"],
+        ..HELD_ID
+    },
+    Rounds {
+        name: "held_prf_0_18_11",
+        formats: &["0", "18", "11"],
+        ..HELD_PRF
+    },
+    Rounds {
+        name: "held_prf_1_18_11",
+        formats: &["1", "18", "11"],
+        ..HELD_PRF
     },
     // The once-per-run post of a header's UTF8String (`UTF8_LATER`) stays where the archive's
     // own run makes it: after outfmt 6 and 7 at one round, and at two rounds, where the first

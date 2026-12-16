@@ -176,6 +176,16 @@ impl RunFiles {
         RunFiles::Receiver(Arc::new(FileTable::new(receiver)))
     }
 
+    /// The files of a run that keeps none of its PSSM files (`-out_pssm`, `-out_ascii_pssm`): each
+    /// is written to the null device, whatever its name, which is not read (`pssm_target`). The
+    /// rerun of a joined archive (`api::archive_rerun::rerun_command`), whose call's PSSM files
+    /// are those of the search before it. No NCBI counterpart: NCBI's runs write one format each.
+    pub(crate) fn unkept() -> Self {
+        let mut table = FileTable::new(Arc::new(Unkept));
+        table.unkept = true;
+        RunFiles::Receiver(Arc::new(table))
+    }
+
     /// The receiver of a `Receiver`'s files; `None` on `Disk`.
     pub fn received(&self) -> Option<&dyn FileReceiver> {
         match self {
@@ -333,13 +343,17 @@ impl RunFiles {
 
     /// What a psiblast PSSM output file (`-out_pssm` or `-out_ascii_pssm`) named `name` resolves
     /// to for a `Receiver` (`PssmTarget`): uses the same working-directory output-name rules as
-    /// `OpenFiles::create` (`receiver_output_name`). No NCBI counterpart: NCBI writes files.
+    /// `OpenFiles::create` (`receiver_output_name`); the null device in a run that keeps none of
+    /// its PSSM files (`unkept`). No NCBI counterpart: NCBI writes files.
     pub(crate) fn pssm_target(&self, option: &str, name: &OsStr) -> PssmTarget {
         let RunFiles::Receiver(table) = self else {
             // A disk's names are opened by the system, which gives its own error; no caller asks
             // a disk for more than `Refused`.
             return PssmTarget::Unopened(OpenFailure::NotFound);
         };
+        if table.unkept {
+            return PssmTarget::Discard;
+        }
         match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
             OutputName::File { name, key } => PssmTarget::File(RunFile { name, key }),
             OutputName::Discard => PssmTarget::Discard,
@@ -682,6 +696,8 @@ pub struct FileTable {
     /// path NCBI opens (`m_OutputDbName` + suffix for a database, typed name + suffix for GI masks)
     /// rather than the shorter host folder path.
     placed_prefixes: Mutex<Vec<PlacedPrefix>>,
+    /// The run keeps none of its PSSM files (`RunFiles::unkept`): each name is the null device.
+    unkept: bool,
 }
 
 /// A folder outside the run's working directory whose files a tool makes through the file system
@@ -2023,6 +2039,15 @@ fn walked_folder(view: &RunView<'_>, d: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     Some((path, cwd))
 }
 
+/// The receiver of `RunFiles::unkept`, whose run opens no file in its table.
+struct Unkept;
+
+impl FileReceiver for Unkept {
+    fn receive(&self, _name: &[u8], _bytes: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 impl FileTable {
     /// The table of a run whose files go to `receiver`, without files yet.
     fn new(receiver: Arc<dyn FileReceiver>) -> Self {
@@ -2033,6 +2058,7 @@ impl FileTable {
             ended: std::sync::atomic::AtomicBool::new(false),
             placed: Mutex::new(Vec::new()),
             placed_prefixes: Mutex::new(Vec::new()),
+            unkept: false,
         }
     }
 

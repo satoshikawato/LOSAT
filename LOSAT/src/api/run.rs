@@ -1389,14 +1389,14 @@ pub fn run(
                     ))
                 })
                 .collect();
-            let archives: Vec<usize> = skipping.iter().map(|(position, _)| *position).collect();
             let mut repeated = Vec::new();
             let mut later_posts = Vec::new();
-            let others = other_formats(&formats, &archives);
             let result = {
                 let mut sink = log.sink(&mut repeated, false);
+                // The archives' call alone (`archive_rerun`): no other format, and the command
+                // of the rerun.
                 let mut outputs = ReportOutputs {
-                    other_outfmts: &others,
+                    other_outfmts: &[],
                     html_posts: Some(&mut later_posts as &mut (dyn Write + Send)),
                     formats: skipping
                         .iter_mut()
@@ -1411,7 +1411,12 @@ pub fn run(
                     hits: None,
                     observer: None,
                 };
-                run_local(start.command(), inputs, &mut outputs, &mut start)
+                run_local(
+                    archive_rerun::rerun_command(start.command()),
+                    inputs,
+                    &mut outputs,
+                    &mut start,
+                )
             };
             let posted = later_html_posts(&mut log, &mut *diagnostics, &later_posts);
             result.map_err(|error| log.failed(&error))?;
@@ -1526,31 +1531,30 @@ struct Searched {
     refused: Vec<Option<(u64, anyhow::Error)>>,
 }
 
-/// One search of `run_collect`: the formats at `positions` of `formats`; `html_posts` receives the
+/// One search of `run_collect`, of `command`: the formats at `positions` of `formats`, where the
+/// call's other searches write `others` (`ReportOutputs::other_outfmts`); `html_posts` receives the
 /// `-html` posts of a later search's reports (`ReportOutputs::html_posts`, `later_html_posts`).
 /// `joined`: the positions of the archives that share the search and fail alone
 /// (`joined_archives`).
 fn collect_one(
+    command: Commands,
     inputs: Inputs<'_>,
-    formats: &[&str],
-    positions: &[usize],
+    (formats, positions, others): (&[&str], &[usize], &[&str]),
     start: &mut CallStart,
     mut sink: RunSink<'_>,
     html_posts: Option<&mut Vec<u8>>,
     joined: &[usize],
 ) -> Result<Searched, Error> {
-    let command = start.command();
     let query_range = query_range_of(&command);
     let ordinals = searched_queries(query_range, inputs.query);
     let mut writers: Vec<CountingWriter> =
         positions.iter().map(|_| CountingWriter::new()).collect();
     let mut recorder = RangeRecorder::new(writers.iter().map(|w| w.position.clone()).collect());
     let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
-    let others = other_formats(formats, positions);
     let result = {
         let mut on_hits = |hits| collected.push(hits);
         let mut outputs = ReportOutputs {
-            other_outfmts: &others,
+            other_outfmts: others,
             formats: positions
                 .iter()
                 .zip(writers.iter_mut())
@@ -1811,7 +1815,16 @@ pub fn run_collect(
                 };
                 // A later search's `-html` posts are its reports' own (`later_html_posts`).
                 let posts = (ordinal > 0).then_some(&mut later_posts);
-                collect_one(inputs, formats, group, &mut start, sink, posts, &joined)
+                let others = other_formats(formats, group);
+                collect_one(
+                    start.command(),
+                    inputs,
+                    (formats, group, &others),
+                    &mut start,
+                    sink,
+                    posts,
+                    &joined,
+                )
             };
             later_html_posts(&mut log, &mut diagnostics, &later_posts)?;
             let mut collected = collected?;
@@ -1844,10 +1857,12 @@ pub fn run_collect(
                 let mut later_posts = Vec::new();
                 let alone = {
                     let sink = log.sink(&mut repeated, false);
+                    // The archives' call alone (`archive_rerun`): no other format, and the
+                    // command of the rerun.
                     collect_one(
+                        archive_rerun::rerun_command(start.command()),
                         inputs,
-                        formats,
-                        &archives,
+                        (formats, &archives, &[]),
                         &mut start,
                         sink,
                         Some(&mut later_posts),

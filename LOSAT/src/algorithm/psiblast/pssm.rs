@@ -51,7 +51,8 @@ pub struct PsiblastPssmOptions {
     /// PSSM is written before round 1); `None` for the one search of today's call.
     pub rounds: Option<u32>,
     /// Where the run writes its PSSM output files (`RunFiles::Disk` on CLI/library,
-    /// `RunFiles::Receiver` in LOSAT Web). No NCBI counterpart: NCBI writes files.
+    /// `RunFiles::Receiver` in LOSAT Web, `RunFiles::unkept` in the rerun of a joined archive).
+    /// No NCBI counterpart: NCBI writes files.
     pub run_files: crate::report::run_files::RunFiles,
     /// `-phi_pattern`: the pattern file of a PHI-BLAST round 1 (`algorithm::phi_search`), read
     /// with the options (`BlastpArgs::check_options`).
@@ -94,7 +95,8 @@ pub struct PssmRequest {
     /// The run's numbers of the files of `-save_each_pssm` (`PssmVersions`).
     pub versions: PssmVersions,
     /// Where the run writes its PSSM output files (`RunFiles::Disk` on CLI/library,
-    /// `RunFiles::Receiver` in LOSAT Web). No NCBI counterpart: NCBI writes files.
+    /// `RunFiles::Receiver` in LOSAT Web, `RunFiles::unkept` in the rerun of a joined archive).
+    /// No NCBI counterpart: NCBI writes files.
     pub run_files: crate::report::run_files::RunFiles,
 }
 

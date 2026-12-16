@@ -88,3 +88,130 @@ fn the_end_of_a_joined_archive_is_classified() {
         ArchiveEnd::Diverged { written: 3 }
     ));
 }
+
+/// The parsed arguments of a psiblast command line of `extra` after a query and a database.
+fn psiblast(extra: &[&str]) -> crate::algorithm::psiblast::PsiblastArgs {
+    let mut argv = vec!["losat", "psiblast", "-query", "q.faa", "-db", "d"];
+    argv.extend_from_slice(extra);
+    match crate::cli::try_parse_from(argv).expect("argv").command {
+        Commands::Psiblast(args) => args,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The PSSM options of psiblast's arguments in blastp's form.
+fn pssm_options(
+    args: &crate::algorithm::psiblast::PsiblastArgs,
+) -> crate::algorithm::psiblast::pssm::PsiblastPssmOptions {
+    args.clone()
+        .into_blastp_args()
+        .expect("blastp's arguments")
+        .psiblast_pssm
+        .expect("psiblast's PSSM options")
+}
+
+/// Takes the next file of the `-out_pssm` stream of `options`, which moves on its numbers.
+fn take_next_file(options: &crate::algorithm::psiblast::pssm::PsiblastPssmOptions) {
+    let plan = crate::algorithm::psiblast::rounds::PsiRoundPlan::of(options, None).expect("rounds");
+    let [Some(mut asn), _] = plan.request.streams() else {
+        panic!("the -out_pssm stream")
+    };
+    asn.next_file();
+}
+
+// The rerun's command keeps every option of the call's (psiblast's, and blastp's arguments of a
+// psiblast search), writes each PSSM file to the null device whatever its name, and numbers its
+// files in streams of its own: neither command moves on the other's numbers.
+#[test]
+fn the_rerun_command_keeps_the_options_and_no_pssm_file() {
+    use crate::algorithm::psiblast::pssm::PssmVersions;
+    use crate::report::run_files::{PssmTarget, RunFileOption, RunFiles};
+    let call = psiblast(&[
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        "p.asn",
+        "-out_ascii_pssm",
+        "p.txt",
+        "-save_each_pssm",
+        "-save_pssm_after_last_round",
+        "-outfmt",
+        "11",
+    ]);
+    let discards = |run_files: &RunFiles| {
+        // Names of the run's directory, of folders outside it and of devices alike.
+        [
+            "p.asn",
+            "out/q.pssm",
+            "/data/x",
+            "/dev/full",
+            "/dev/stdout",
+            "/tmp/p.txt",
+        ]
+        .iter()
+        .all(|name| {
+            [RunFileOption::OutPssm, RunFileOption::OutAsciiPssm]
+                .into_iter()
+                .all(|option| {
+                    run_files.pssm_target(option.flag(), std::ffi::OsStr::new(name))
+                        == PssmTarget::Discard
+                })
+        })
+    };
+    // psiblast's command (the library's).
+    let Commands::Psiblast(mut rerun) = rerun_command(Commands::Psiblast(call.clone())) else {
+        panic!("psiblast's command")
+    };
+    assert!(matches!(call.pssm_run_files, RunFiles::Disk));
+    assert!(discards(&pssm_options(&rerun).run_files));
+    take_next_file(&pssm_options(&call));
+    assert!(call.pssm_versions != PssmVersions::default());
+    assert!(rerun.pssm_versions == PssmVersions::default());
+    take_next_file(&pssm_options(&rerun));
+    take_next_file(&pssm_options(&rerun));
+    assert!(rerun.pssm_versions != call.pssm_versions);
+    // Every other field is the call's (the numbers too, once they are equal again).
+    take_next_file(&pssm_options(&call));
+    rerun.pssm_run_files = RunFiles::Disk;
+    assert_eq!(format!("{rerun:?}"), format!("{call:?}"));
+    // blastp's arguments of a psiblast search (LOSAT Web's command).
+    let call = psiblast(&[
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        "p.asn",
+        "-save_each_pssm",
+    ]);
+    let blastp = call.into_blastp_args().expect("blastp's arguments");
+    let Commands::Blastp(rerun) = rerun_command(Commands::Blastp(blastp.clone())) else {
+        panic!("blastp's command")
+    };
+    let (pssm, rerun_pssm) = (
+        blastp
+            .psiblast_pssm
+            .as_ref()
+            .expect("the call's PSSM options"),
+        rerun
+            .psiblast_pssm
+            .as_ref()
+            .expect("the rerun's PSSM options"),
+    );
+    assert!(discards(&rerun_pssm.run_files));
+    take_next_file(pssm);
+    assert!(rerun_pssm.versions == PssmVersions::default());
+    assert!(pssm.versions != rerun_pssm.versions);
+    assert_eq!(rerun_pssm.out_pssm, pssm.out_pssm);
+    assert_eq!(rerun_pssm.rounds, pssm.rounds);
+    // Any other command is the call's.
+    let blastp = match crate::cli::try_parse_from(["losat", "blastp", "-query", "q", "-db", "d"])
+        .expect("argv")
+        .command
+    {
+        Commands::Blastp(args) => args,
+        other => panic!("{other:?}"),
+    };
+    let Commands::Blastp(rerun) = rerun_command(Commands::Blastp(blastp.clone())) else {
+        panic!("blastp's command")
+    };
+    assert_eq!(format!("{rerun:?}"), format!("{blastp:?}"));
+}

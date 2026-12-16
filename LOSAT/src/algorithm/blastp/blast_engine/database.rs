@@ -3816,6 +3816,22 @@ impl ListedTitles<'_> {
         )
     }
 
+    /// LOSAT's refusal of a call's later format whose run alone stops at the prefetch of the batch
+    /// of the subjects of ranks `ranks` (`ListedTitles::prefetch_stop`), where the call's first
+    /// format prefetches nothing and goes on (`report_prep::other_call_reads`): that format's
+    /// error, alone under `FailsAlone` (`report_prep::check_call_reports`).
+    pub(super) fn stop_refusal(&self, ranks: Vec<usize>) -> anyhow::Error {
+        let (rank, words) = ranks
+            .into_iter()
+            .find_map(|rank| Some((rank, self.parsed_subject(rank)?.prefetch_stop_words()?)))
+            .unwrap_or_default();
+        shared::parsed_refusal(
+            self.oids.oid(self.listed.ordinals[rank]),
+            &format!("{words}, in a call whose first format reads no subject before its report"),
+            self.program,
+        )
+    }
+
     /// The searched queries of the first batch of `batches` (each batch's searched queries, in
     /// order) whose prefetch is on (`prefetch`) and stops at a subject whose load throws NCBI's
     /// exception (`ParsedSubject::prefetch_stops`; the batch's one answer, `shared::batch_stops`):

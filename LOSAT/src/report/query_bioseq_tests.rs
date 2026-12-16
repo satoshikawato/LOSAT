@@ -5932,7 +5932,9 @@ mod each_format_alone {
             2 => FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesHit)),
             _ => FormatThrow::Refused(ThrowRefusal::Format),
         };
-        crate::report::db_subject::FormatAnswers::of_formats(of_format.iter().map(|&a| stand_in(a)))
+        crate::report::db_subject::FormatAnswers::of_formats(
+            of_format.iter().map(|&a| stand_in(a).into()),
+        )
     }
 
     /// `walk` whose result is a list, which `per_answer` joins.

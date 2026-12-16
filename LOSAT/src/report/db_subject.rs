@@ -9596,18 +9596,41 @@ impl From<Option<RunThrow>> for FormatThrow {
     }
 }
 
+/// One throw answer of a call ([`FormatAnswers`]): what decides the loads of its formats' NCBI
+/// run alone, so that formats of equal answers load alike (lead decision L19 (1)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FormatAnswer {
+    /// What the formats do where a subject's lookup throws.
+    pub throw: FormatThrow,
+    /// Whether the query batches of the formats' run prefetch by the other answer of NCBI's
+    /// `s_PreFetchSeqs` than those of the call's first format (outfmt 6 after outfmt 8, or the
+    /// reverse): `common::database::FormatBatches::by_other`, a call having two kinds of batches
+    /// at most.
+    pub by_other: bool,
+}
+
+/// The answer of a format whose batches prefetch as those of the call's first.
+impl From<FormatThrow> for FormatAnswer {
+    fn from(throw: FormatThrow) -> Self {
+        FormatAnswer {
+            throw,
+            by_other: false,
+        }
+    }
+}
+
 /// The throw answers of a call's formats (line RG item X7-2h, lead answer L14): each format's
-/// own [`FormatThrow`], the answer of its NCBI run alone, the formats whose answers are equal
+/// own [`FormatAnswer`], the answer of its NCBI run alone, the formats whose answers are equal
 /// sharing one, in the order of their first format. A call walks its reports' loads once per
-/// answer, with that answer's run record (`common::database::TaxdbRun::loads_before`), and each
-/// format reads the walk, the records and the checks of its own answer
-/// (`query_bioseq::per_answer`, [`RecordSets`]). A call of one format, or of formats that answer
+/// answer, with that answer's batches (`blastp::report_prep::AnswerBatches`) and run record
+/// (`common::database::TaxdbRun::loads_before`), and each format reads the walk, the records and
+/// the checks of its own answer (`query_bioseq::per_answer`, [`RecordSets`]). A call of one format, or of formats that answer
 /// alike, has one answer: the one walk of the ordinary path. A call with no format has the answer
 /// of a format that reads nothing ([`FormatThrow::Unread`]), so that every call has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormatAnswers {
     /// The distinct answers, in the order of their first format; never empty.
-    answers: Vec<FormatThrow>,
+    answers: Vec<FormatAnswer>,
     /// Each format's answer (an index of `answers`), by its position in the call's format list;
     /// empty where the call has one answer, which is every format's.
     of_format: Vec<usize>,
@@ -9621,15 +9644,15 @@ impl FormatAnswers {
     /// The call's one answer `answer`, which every format reads.
     pub fn one(answer: FormatThrow) -> Self {
         FormatAnswers {
-            answers: vec![answer],
+            answers: vec![answer.into()],
             of_format: Vec::new(),
         }
     }
 
     /// The answers of a call whose formats answer `formats` (each its own, in the call's order),
     /// equal answers kept once, at their first format.
-    pub fn of_formats(formats: impl IntoIterator<Item = FormatThrow>) -> Self {
-        let mut answers: Vec<FormatThrow> = Vec::new();
+    pub fn of_formats(formats: impl IntoIterator<Item = FormatAnswer>) -> Self {
+        let mut answers: Vec<FormatAnswer> = Vec::new();
         let of_format: Vec<usize> = formats
             .into_iter()
             .map(
@@ -9644,19 +9667,19 @@ impl FormatAnswers {
             .collect();
         match answers.len() {
             0 => Self::one(FormatThrow::Unread),
-            1 => Self::one(answers[0]),
+            1 => Self::one(answers[0].throw),
             _ => FormatAnswers { answers, of_format },
         }
     }
 
     /// The distinct answers, in the order of their first format (index = answer).
-    pub fn answers(&self) -> &[FormatThrow] {
+    pub fn answers(&self) -> &[FormatAnswer] {
         &self.answers
     }
 
-    /// The answer of the call's first format ([`Self::FIRST`]).
+    /// The answer of the call's first format ([`Self::FIRST`]), whose batches are the call's.
     pub fn first(&self) -> FormatThrow {
-        self.answers[Self::FIRST]
+        self.answers[Self::FIRST].throw
     }
 
     /// The answer (an index of [`Self::answers`]) of the format at position `format` of the

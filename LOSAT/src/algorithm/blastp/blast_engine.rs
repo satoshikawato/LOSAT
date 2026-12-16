@@ -5361,15 +5361,12 @@ fn run_record_keeps(
             formats.map(|format| outputs.formats[format].outfmt),
         )
     };
-    let Ok((requested, _)) = call_setup::requested_reports(resolved, outputs) else {
+    // The limit that the calls take (`report_prep::refuse_prefetch_environment`, whose error ends
+    // a run before a call walks a load).
+    let limit = crate::algorithm::common::database::prefetch_seqs_limit;
+    let Some(answers) = answers_at_open(resolved, outputs, limit) else {
         return vec![keeps(&mut (0..outputs.formats.len()))];
     };
-    let plans = BlastpReport::read_plans(&requested, resolved);
-    let answers = report_prep::run_answers(
-        resolved,
-        outputs.other_outfmts,
-        &report_prep::read_outfmts_of(&outputs.formats, &plans),
-    );
     (0..answers.answers().len())
         .map(|answer| {
             keeps(&mut report_prep::answer_formats(
@@ -5379,6 +5376,34 @@ fn run_record_keeps(
             ))
         })
         .collect()
+}
+
+/// The throw answers of the run of `outputs`' formats (`report_prep::run_answers`) from the
+/// formats and the run's `PRE_FETCH_SEQS_LIMIT` (`limit`, read where the run has two formats or
+/// more) alone, before any call; `None` where the formats do not parse.
+fn answers_at_open(
+    resolved: &ResolvedBlastpArgs,
+    outputs: &ReportOutputs<'_>,
+    limit: impl FnOnce() -> Option<i32>,
+) -> Option<crate::report::db_subject::FormatAnswers> {
+    let (requested, _) = call_setup::requested_reports(resolved, outputs).ok()?;
+    let plans = BlastpReport::read_plans(&requested, resolved);
+    // The formats whose batches prefetch by the other answer than the first's.
+    let by_other = if requested.len() > 1 {
+        let formats: Vec<_> = requested
+            .iter()
+            .map(|report| report.prefetch_format(resolved.archive_after_prefetch()))
+            .collect();
+        crate::algorithm::common::database::FormatBatches::formats_by_other(&formats, limit())
+    } else {
+        Vec::new()
+    };
+    Some(report_prep::run_answers(
+        resolved,
+        outputs.other_outfmts,
+        &report_prep::read_outfmts_of(&outputs.formats, &plans),
+        |format| by_other.get(format) == Some(&true),
+    ))
 }
 
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
@@ -13522,6 +13547,7 @@ fn prefetch_call<'a>(
         pre_prune_replaced_titles,
         batch_ranges,
         batch_prefetch,
+        other_batches,
         pssm_reads,
         mut psiblast_pssms,
         pssm_making,
@@ -13730,6 +13756,7 @@ fn prefetch_call<'a>(
         pre_prune_replaced_titles: &pre_prune_replaced_titles,
         batch_ranges: &batch_ranges,
         batch_prefetch: &batch_prefetch,
+        other_batches: other_batches.as_deref(),
         pssm_reads: &pssm_reads,
         pssm_making: &pssm_making,
         contexts: &contexts,

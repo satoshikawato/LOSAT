@@ -11632,14 +11632,20 @@ fn batch_end_gives_what_the_rescan_of_the_reports_between_gave() {
 #[test]
 fn a_calls_answers_are_its_formats_own_in_the_order_of_their_first_format() {
     use crate::blastinput::app::Program;
-    let answer =
-        |outfmt: &str| FormatThrow::of_outfmt(outfmt, Program::Blastp, RequestKind::Blastp, false);
+    let answer = |outfmt: &str| {
+        FormatAnswer::from(FormatThrow::of_outfmt(
+            outfmt,
+            Program::Blastp,
+            RequestKind::Blastp,
+            false,
+        ))
+    };
     let (table, pairwise, json) = (answer("6"), answer("0"), answer("15"));
     assert!(table != pairwise && table != json && pairwise != json);
     // [6, 0, 7, 15, 0]: outfmt 7's default answer is outfmt 6's.
     let answers = FormatAnswers::of_formats([table, pairwise, answer("7"), json, answer("0")]);
     assert_eq!(answers.answers(), [table, pairwise, json]);
-    assert_eq!(answers.first(), table);
+    assert_eq!(answers.first(), table.throw);
     let of_format: Vec<usize> = (0..5).map(|format| answers.answer_of(format)).collect();
     assert_eq!(of_format, [0, 1, 0, 2, 1]);
     // [0, 6]: the first format's answer comes first.
@@ -11650,7 +11656,7 @@ fn a_calls_answers_are_its_formats_own_in_the_order_of_their_first_format() {
     // One answer: every format's, whatever its position.
     for one in [
         FormatAnswers::of_formats([table, answer("7"), table]),
-        FormatAnswers::one(table),
+        FormatAnswers::one(table.throw),
     ] {
         assert_eq!(one.answers(), [table]);
         assert!((0..8).all(|format| one.answer_of(format) == FormatAnswers::FIRST));
@@ -11659,6 +11665,16 @@ fn a_calls_answers_are_its_formats_own_in_the_order_of_their_first_format() {
         FormatAnswers::of_formats(std::iter::empty()),
         FormatAnswers::one(FormatThrow::Unread)
     );
+    // Formats of one throw whose batches prefetch apart (lead decision L19 (1)): two answers; a
+    // later format of the first's batches shares the first.
+    let other = FormatAnswer {
+        by_other: true,
+        ..table
+    };
+    let answers = FormatAnswers::of_formats([table, other, table, other]);
+    assert_eq!(answers.answers(), [table, other]);
+    let of_format: Vec<usize> = (0..4).map(|format| answers.answer_of(format)).collect();
+    assert_eq!(of_format, [0, 1, 0, 1]);
 }
 
 // Line RG item X7-2h, lead answer L14: an answer's record set is put in the places before its

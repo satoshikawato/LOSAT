@@ -3579,15 +3579,23 @@ impl FormatBatches {
         limit: Option<i32>,
         batches_of: impl FnOnce(PrefetchFormat) -> BatchPrefetch,
     ) -> Self {
-        let by_other: Vec<bool> = formats
-            .iter()
-            .map(|format| !format.batches_as(formats[0], limit))
-            .collect();
+        let by_other = Self::formats_by_other(formats, limit);
         let other = by_other
             .iter()
             .position(|&other| other)
             .map(|index| batches_of(formats[index]));
         FormatBatches { other, by_other }
+    }
+
+    /// Whether each of the call's prefetch formats `formats` (in order) reads by the other answer
+    /// than the first at the limit `limit`: the one rule of [`FormatBatches::by_other`], which the
+    /// open of a run's database asks before any batch is made
+    /// (`blastp::report_prep::run_answers`).
+    pub(crate) fn formats_by_other(formats: &[PrefetchFormat], limit: Option<i32>) -> Vec<bool> {
+        formats
+            .iter()
+            .map(|format| !format.batches_as(formats[0], limit))
+            .collect()
     }
 
     /// The batches of the other answer, `None` where every format reads as the first.

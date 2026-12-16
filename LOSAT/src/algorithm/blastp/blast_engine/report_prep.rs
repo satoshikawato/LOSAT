@@ -96,6 +96,7 @@ pub(super) struct ReportPrep<'a, 'o> {
     pub(super) pre_prune_replaced_titles: &'a [Option<usize>],
     pub(super) batch_ranges: &'a [Range<usize>],
     pub(super) batch_prefetch: &'a BatchPrefetch,
+    pub(super) other_batches: Option<&'a OtherBatches>,
     pub(super) pssm_reads: &'a database::PssmReads,
     pub(super) pssm_making: &'a psi_round::PssmMaking<'a>,
     pub(super) contexts: &'a [QueryContext],
@@ -110,6 +111,24 @@ impl ReportPrep<'_, '_> {
     /// of the titles it reads (`database::TitleReads::of_outfmts`) take.
     fn read_outfmts(&self) -> Vec<std::borrow::Cow<'_, [u8]>> {
         read_outfmts_of(&self.outputs.formats, self.format_plans)
+    }
+
+    /// The batches of a throw answer of the call (`db_subject::FormatAnswer::by_other`): the
+    /// call's, or the other answer's of `s_PreFetchSeqs` (`OtherBatches`).
+    fn answer_batches(&self, by_other: bool) -> AnswerBatches<'_> {
+        let other = self.other_batches.filter(|_| by_other);
+        match other.and_then(|other| Some((other, other.batches.other()?))) {
+            Some((other, batches)) => AnswerBatches {
+                format: other.format,
+                batches,
+                psiblast_prefetched: other.psiblast_prefetched.as_deref(),
+            },
+            None => AnswerBatches {
+                format: self.prefetch_format,
+                batches: self.batch_prefetch,
+                psiblast_prefetched: self.psiblast_prefetched.as_deref(),
+            },
+        }
     }
 
     /// What the scopes of the call's batches are made of (`BatchScopes`).
@@ -1104,8 +1123,9 @@ pub(super) fn prefetch_reported_subjects(
     // before it.
     // The ranks that the prefetch of the batch of the searched queries `span` reads: psiblast's of
     // its traceback hit lists (`psiblast_prefetched`).
-    let prefetched_ranks = |span: std::ops::Range<usize>| -> Vec<usize> {
-        match &psiblast_prefetched {
+    // Of a throw answer's batches: `traceback`, those lists by its batches (`AnswerBatches`).
+    let ranks_of = |traceback: Option<&[Vec<usize>]>, span: std::ops::Range<usize>| -> Vec<usize> {
+        match traceback {
             Some(ranks) => ranks[span].concat(),
             None if args.app.prunes_after_traceback() => hit_lists[span]
                 .iter()
@@ -1116,6 +1136,8 @@ pub(super) fn prefetch_reported_subjects(
             None => database::ListedTitles::reported_ranks(&hit_lists[span]).collect(),
         }
     };
+    let prefetched_ranks =
+        |span: std::ops::Range<usize>| ranks_of(psiblast_prefetched.as_deref(), span);
     // The query records that NCBI's scope holds at the prefetch of the batch of the searched
     // queries `span` (`shared::PrefetchQueries`, made only where the batch stops):
     // `ReportPrep::batch_scope`.
@@ -1253,10 +1275,33 @@ pub(super) fn prefetch_reported_subjects(
     call_reads.held_found = arrival.keys().copied().collect();
     call_reads.later_found =
         later_finds(prep, &call_reads, (listed_titles.as_ref(), reported_lists));
+    // The reads of the answers whose batches prefetch by the other answer, and the subjects of
+    // their batch whose prefetch stops (`other_call_reads`), whose formats fail as their runs
+    // alone (`check_call_reports`).
+    let (other_reads, other_stop) = answers
+        .answers()
+        .iter()
+        .any(|answer| answer.by_other)
+        .then(|| {
+            other_call_reads(
+                prep,
+                (reported_lists, &call_reads),
+                &|traceback, span| ranks_of(traceback, span),
+                &batch_scope,
+            )
+        })
+        .unzip();
+    let other_stop = other_stop.flatten();
+    let reads_of = |by_other: bool| {
+        other_reads
+            .as_ref()
+            .filter(|_| by_other)
+            .unwrap_or(&call_reads)
+    };
     let (walks, mut walk_ids): (Vec<_>, Vec<_>) = call_hit_loads(
         prep,
         reported_lists,
-        (&answers, &call_reads),
+        (&answers, &reads_of),
         (pairwise_reading, found_before),
     )
     .into_iter()
@@ -1348,7 +1393,7 @@ pub(super) fn prefetch_reported_subjects(
     let (shown_records, answer_records) = check_call_reports(
         prep,
         (reported_lists, title_reads),
-        (&answers, &walks),
+        (&answers, &walks, other_stop.as_deref()),
         (domain.as_ref(), scope_next),
         psiblast_pssms,
         refusals,
@@ -1449,21 +1494,24 @@ pub(super) fn prefetch_reported_subjects(
     // prefetch is off, those that the rows of the reports NCBI writes read, of the hit lists
     // they show (after psiblast's cut, `ListedTitles::fetched_ranks`; review 6, H1; none of an
     // outfmt 5 report that NCBI's XML stream cut, `xml_cuts`: review 6, H2), and the subjects
-    // that psiblast's PSSM includes (`PssmReads::one_by_one`, where a PSSM is made). Made only
+    // that psiblast's PSSM includes (`PssmReads::after_reads`, where a PSSM is made). Made only
     // where the batch at `start` stops, and for the run's record of psiblast's rounds where a
     // prefetch of the run can stop (`BlastpDatabase::note_call_loads`); with `held_later`, also
     // those that a held report's arrival makes after the call (`dropped_loads`).
-    // Of the throw answer `answer`'s walk, and of the rows `rows` and the cuts `cuts` of its first
-    // format (`rows_at`, `cuts_at`): what that answer's run alone loaded, for its run record
-    // (`record_answer_loads`); the run-wide reads take the first format's (`loaded`).
+    // Of the throw answer `answer`'s walk and batches, and of the rows `rows` and the cuts `cuts`
+    // of its first format (`rows_at`, `cuts_at`): what that answer's run alone loaded, for its run
+    // record (`record_answer_loads`); the run-wide reads take the first format's (`loaded`).
     let domain_ref = domain.as_ref();
     let walks_ref = &walks;
+    let (answers_ref, reads_of, ranks_of) = (&answers, &reads_of, &ranks_of);
     let loaded_by = |answer: usize, rows, cuts, start: usize, held_later: bool| {
         let hit_loads_ref = &walks_ref[answer];
+        let by_other = answers_ref.answers()[answer].by_other;
+        let own = prep.answer_batches(by_other);
         crate::algorithm::common::database::LoadedBefore {
             hits: &hit_lists[..start],
             spans: batch_ranges,
-            format: prefetch_format,
+            format: own.format,
             limit: batch_prefetch.limit(),
             rows,
             cuts,
@@ -1475,7 +1523,7 @@ pub(super) fn prefetch_reported_subjects(
             // loaded (`HitLoads::found_in`, step 0 of line RG item X7-2a-2).
             move |span, hits, loads| match loads {
                 crate::algorithm::common::database::BatchLoads::Prefetched => {
-                    let mut ranks = prefetched_ranks(span.clone());
+                    let mut ranks = ranks_of(own.psiblast_prefetched, span.clone());
                     ranks.retain(|&rank| !hit_loads_ref.found_in(span.clone(), rank));
                     ranks
                 }
@@ -1491,9 +1539,13 @@ pub(super) fn prefetch_reported_subjects(
                         .collect();
                     // A PSSM read that another sequence answers loads none of the subject's own
                     // (`HitLoads::read_after`), nor one of a domain sequence (`DomainRecords`).
+                    // Every PSSM read of a batch that reads one by one is such a load
+                    // (`CallReads::after`).
                     if pssm_made {
+                        let after = &reads_of(by_other).after;
                         for query in span {
-                            ranks.extend(pssm_reads.one_by_one(query).iter().filter(|&&rank| {
+                            let reads = after.get(query).map_or(&[][..], Vec::as_slice);
+                            ranks.extend(reads.iter().filter(|&&rank| {
                                 hit_loads_ref.read_after(query, rank).is_none()
                                     && !domain_ref.is_some_and(|domain| domain.has(rank))
                             }));
@@ -2045,7 +2097,8 @@ pub(super) fn prefetch_reported_subjects(
 /// (`CallReads::batch_pass`, each of parsed Seq-ids): every format's run alone reads as one that
 /// reads nothing (VERIFY (b) of step b1: the walks of `Writes` and `Unread` load alike there).
 /// Such a walk loads no subject of parsed Seq-ids, so that no record before changes it and it
-/// notes nothing in one.
+/// notes nothing in one; and no load finds another's holder, whether its batch prefetches or
+/// not, so that answers that differ in their batches alone share it too (lead decision L19 (1)).
 fn call_answers(
     prep: &ReportPrep<'_, '_>,
     read_outfmts: &[std::borrow::Cow<'_, [u8]>],
@@ -2067,7 +2120,10 @@ fn call_answers(
     if throws_none {
         return FormatAnswers::one(FormatThrow::Unread);
     }
-    run_answers(args, outputs.other_outfmts, read_outfmts)
+    run_answers(args, outputs.other_outfmts, read_outfmts, |format| {
+        prep.other_batches
+            .is_some_and(|other| other.batches.by_other(format))
+    })
 }
 
 /// The call's `-outfmt` values `formats` as their writers read the subjects (`plans`, the read
@@ -2102,16 +2158,20 @@ pub(super) fn holds_reports(args: &ResolvedBlastpArgs) -> bool {
 /// `ReportOutputs::other_outfmts`, `api::run::search_groups`) keeps the call's refusal over the
 /// formats of all of them as its one answer: where the call's formats end apart after a throw
 /// (`FormatThrow::of_search`), or where the held XML2 and JSON documents of an iterative program
-/// (`holds_reports`) mix with other formats and a throw ends the run. The one owner of the run's
-/// answers: the open of the run's database makes one run record per answer from them
+/// (`holds_reports`) mix with other formats and a throw ends the run; that refusal is the throw of
+/// every format then, and the formats still read by their own batches. `by_other`: whether the
+/// batches of the format at a position of the run's list prefetch by the other answer than the
+/// first's (`common::database::FormatBatches`: `formats_by_other` at the open, the call's
+/// `by_other` after it, at the one limit of the run). The one owner of the run's answers: the open of the run's database makes one run record per answer from them
 /// (`blast_engine::open_search_database`), and every call (`call_answers`) walks them by the same
 /// index, its inputs being the run's.
 pub(super) fn run_answers(
     args: &ResolvedBlastpArgs,
     other_outfmts: &[&str],
     read_outfmts: &[std::borrow::Cow<'_, [u8]>],
+    by_other: impl Fn(usize) -> bool,
 ) -> crate::report::db_subject::FormatAnswers {
-    use crate::report::db_subject::{FormatAnswers, FormatThrow};
+    use crate::report::db_subject::{FormatAnswer, FormatAnswers, FormatThrow};
     let iterative = holds_reports(args);
     // With `-html` where the run has its links (as the writer's `PairwiseConfig::html`). Each
     // format as its writer reads the subjects (`read_outfmts`: PHI-BLAST's archive as outfmt 0).
@@ -2123,10 +2183,20 @@ pub(super) fn run_answers(
             args.html.is_some(),
         )
     };
-    let own: Vec<FormatThrow> = read_outfmts
+    let own: Vec<FormatAnswer> = read_outfmts
         .iter()
-        .map(|outfmt| of_outfmt(outfmt))
+        .enumerate()
+        .map(|(format, outfmt)| FormatAnswer {
+            throw: of_outfmt(outfmt),
+            by_other: by_other(format),
+        })
         .collect();
+    let refused = |refusal: FormatThrow| {
+        FormatAnswers::of_formats(own.iter().map(|answer| FormatAnswer {
+            throw: refusal,
+            ..*answer
+        }))
+    };
     if !other_outfmts.is_empty() {
         let xml2 = |outfmt: &[u8]| FormatThrow::is_xml2(outfmt);
         // A held report that throws ends NCBI's run at the next query's arrival
@@ -2139,18 +2209,18 @@ pub(super) fn run_answers(
             .chain(other_outfmts.iter().map(|outfmt| xml2(outfmt.as_bytes())))
             .fold((false, true), |(any, all), is| (any || is, all && is));
         let mixes_held = iterative && any_xml2 && !all_xml2;
-        let call = FormatThrow::of_formats(own.iter().copied()).of_search(
+        let call = FormatThrow::of_formats(own.iter().map(|answer| answer.throw)).of_search(
             other_outfmts,
             crate::blastinput::app::Program::Blastp,
             args.app.request_kind(),
             args.html.is_some(),
         );
         match call {
-            FormatThrow::Refused(_) => return FormatAnswers::one(call),
+            FormatThrow::Refused(_) => return refused(call),
             FormatThrow::Writes(run)
                 if mixes_held && run.after == crate::report::db_subject::AfterThrow::EndsRun =>
             {
-                return FormatAnswers::one(FormatThrow::Refused(
+                return refused(FormatThrow::Refused(
                     crate::report::db_subject::ThrowRefusal::Mixed,
                 ));
             }
@@ -2158,6 +2228,50 @@ pub(super) fn run_answers(
         }
     }
     FormatAnswers::of_formats(own)
+}
+
+/// The call's reads `call_reads` (of the lists `reported_lists`) as the run alone of the formats
+/// whose batches prefetch by the other answer makes them (`OtherBatches`): psiblast's prefetched
+/// subjects beyond the cut, and no stopping batch of their own; with the subjects that the
+/// prefetch of their batch that stops reads, where one does: NCBI's run of such a format ends at
+/// that prefetch, with a `BLAST Database error`, where the call's first format goes on, and LOSAT
+/// refuses those formats (`ListedTitles::stop_refusal`) as their runs alone fail: alone under
+/// `FailsAlone`, the call under `FailsCall` by the format of lowest position
+/// (`check_call_reports`, `query_bioseq::per_answer`). The PSSM's reads after the reports are the
+/// same. `ranks_of`: what the prefetch of a batch's queries reads, by the traceback lists;
+/// `batch_scope`, the batch's scope, as for the call's own stop (`ListedTitles::prefetch_stop`).
+#[inline(never)]
+fn other_call_reads(
+    prep: &ReportPrep<'_, '_>,
+    (reported_lists, call_reads): (
+        &[Option<BlastpHitList>],
+        &crate::report::db_subject::CallReads,
+    ),
+    ranks_of: &dyn Fn(Option<&[Vec<usize>]>, Range<usize>) -> Vec<usize>,
+    batch_scope: &dyn Fn(&Range<usize>) -> crate::seqid::relation::QueryIndex,
+) -> (crate::report::db_subject::CallReads, Option<Vec<usize>>) {
+    let own = prep.answer_batches(true);
+    let mut reads = crate::report::db_subject::CallReads {
+        prefetched: own
+            .psiblast_prefetched
+            .map_or_else(Vec::new, |ranks| ranks[..reported_lists.len()].to_vec()),
+        stop: None,
+        ..call_reads.clone()
+    };
+    let mut stop = None;
+    if let (Some(titles), Some(database)) = (prep.listed_titles.as_ref(), prep.database) {
+        reads.found = titles.found_keys(reported_lists, &reads.prefetched);
+        stop = titles
+            .prefetch_stop(
+                database,
+                prep.batch_ranges,
+                (own.batches, prep.ranges.batch_base()),
+                |span| ranks_of(own.psiblast_prefetched, span),
+                batch_scope,
+            )
+            .map(|span| ranks_of(own.psiblast_prefetched, span));
+    }
+    (reads, stop)
 }
 
 /// The formats (by position in the run's format list of `formats` formats) of the answer `answer`
@@ -2554,12 +2668,12 @@ fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool
 /// call has no listed subjects, its batch's one prefetch still loads the later calls' subjects
 /// that it takes (`CallReads::batch_pass`), and the held report that the calls before handed on
 /// still makes its loads, at its first arrival, after that prefetch.
-fn call_hit_loads(
+fn call_hit_loads<'r>(
     prep: &ReportPrep<'_, '_>,
     reported_lists: &[Option<BlastpHitList>],
-    (answers, call_reads): (
+    (answers, reads_of): (
         &crate::report::db_subject::FormatAnswers,
-        &crate::report::db_subject::CallReads,
+        &dyn Fn(bool) -> &'r crate::report::db_subject::CallReads,
     ),
     (pairwise_reading, found_before): (
         Option<crate::report::pairwise::PairwiseReading>,
@@ -2573,24 +2687,25 @@ fn call_hit_loads(
         .answers()
         .iter()
         .enumerate()
-        .map(|(answer, &after_throw)| {
+        .map(|(answer, &of_formats)| {
             answer_hit_loads(
                 prep,
                 reported_lists,
-                (answer, after_throw, call_reads),
+                (answer, of_formats, reads_of(of_formats.by_other)),
                 (pairwise_reading, found_before),
             )
         })
         .collect()
 }
 
-/// The walk of [`call_hit_loads`] of the throw answer `after_throw` (index `answer`).
+/// The walk of [`call_hit_loads`] of the throw answer `of_formats` (index `answer`), by its own
+/// batches (`ReportPrep::answer_batches`) and the call's reads `call_reads` by them.
 fn answer_hit_loads(
     prep: &ReportPrep<'_, '_>,
     reported_lists: &[Option<BlastpHitList>],
-    (answer, after_throw, call_reads): (
+    (answer, of_formats, call_reads): (
         usize,
-        crate::report::db_subject::FormatThrow,
+        crate::report::db_subject::FormatAnswer,
         &crate::report::db_subject::CallReads,
     ),
     (pairwise_reading, found_before): (
@@ -2606,9 +2721,10 @@ fn answer_hit_loads(
         database,
         listed_titles,
         engine_counts,
-        batch_prefetch,
         ..
     } = *prep;
+    let after_throw = of_formats.throw;
+    let batch_prefetch = prep.answer_batches(of_formats.by_other).batches;
     match listed_titles.as_ref() {
         // A call without listed subjects still takes its batch's one prefetch and makes the held
         // report that the calls before handed on, at its first arrival.
@@ -2703,7 +2819,10 @@ pub(super) fn subject_reads(
 /// more, each answer's formats are checked as their command lines alone
 /// (`query_bioseq::per_answer`: under `FailsCall` the error of the format of lowest position,
 /// under `FailsAlone` that format fails alone, `refusals`), an answer none of whose formats stays
-/// having no records. The PSSM's refusal comes after those (NCBI reads the PSSM after the
+/// having no records. The formats of the answers whose batches prefetch by the other answer
+/// (`db_subject::FormatAnswer::by_other`) fail as their runs alone where those batches' prefetch
+/// stops (`other_stop`: the subjects that the stopping prefetch reads, `other_call_reads`), before
+/// their reports' checks. The PSSM's refusal comes after those (NCBI reads the PSSM after the
 /// round's reports), where a format stays.
 fn check_call_reports(
     prep: &ReportPrep<'_, '_>,
@@ -2711,9 +2830,10 @@ fn check_call_reports(
         &[Option<BlastpHitList>],
         crate::algorithm::common::database::TitleReads,
     ),
-    (answers, walks): (
+    (answers, walks, other_stop): (
         &crate::report::db_subject::FormatAnswers,
         &[crate::report::db_subject::HitLoads],
+        Option<&[usize]>,
     ),
     (domain, scope_next): (Option<&DomainRecords>, Option<&database::BlastpDatabase>),
     psiblast_pssms: &mut Option<PssmFiles>,
@@ -2780,6 +2900,9 @@ fn check_call_reports(
                     .collect();
                 if plans.is_empty() {
                     return Ok(Vec::new());
+                }
+                if let Some(ranks) = other_stop.filter(|_| answers.answers()[answer].by_other) {
+                    return Err(titles.stop_refusal(ranks.to_vec()));
                 }
                 let walk = (&walks[answer], domain, scope_next);
                 Ok(vec![(
@@ -4638,6 +4761,7 @@ pub(super) struct ReportValues<'a> {
     pub(super) pre_prune_replaced_titles: Vec<Option<usize>>,
     pub(super) batch_ranges: Vec<Range<usize>>,
     pub(super) batch_prefetch: BatchPrefetch,
+    pub(super) other_batches: Option<Box<OtherBatches>>,
     pub(super) pssm_reads: database::PssmReads,
     pub(super) psiblast_pssms: Option<PssmFiles>,
     pub(super) pssm_making: psi_round::PssmMaking<'a>,
@@ -4651,6 +4775,59 @@ pub(super) struct ReportValues<'a> {
     pub(super) record_reads: Option<Box<FormatReads>>,
     pub(super) engine_counts: EngineCounts,
     pub(super) uncut: Option<UncutLists>,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// The batches of a `-db` call's later formats whose prefetch reads where the first format's does
+/// not or the reverse (`common::database::FormatBatches`: outfmt 6 after outfmt 8, or an archive
+/// after outfmt 6), as their own command line's run prefetches them, for the walks, the run
+/// records and the checks of their throw answers (`db_subject::FormatAnswer::by_other`; lead
+/// decision L19 (1) of line RG item X7-2h). The `-subject` calls have `FormatReads`.
+#[derive(Debug)]
+pub(super) struct OtherBatches {
+    /// Those formats' prefetch format (the first's; they prefetch alike).
+    format: crate::algorithm::common::database::PrefetchFormat,
+    batches: crate::algorithm::common::database::FormatBatches,
+    /// `ReportValues::psiblast_prefetched` of these batches.
+    psiblast_prefetched: Option<Vec<Vec<usize>>>,
+}
+
+impl OtherBatches {
+    /// Those of the call's prefetch formats `formats` (in order) at its limit `limit`, made by
+    /// `batches_of`, with psiblast's prefetched subjects of their first format (by position),
+    /// `traceback` (as `ReportValues::psiblast_prefetched` of a call of that format first);
+    /// `None` where every format's batches are the first's.
+    #[inline(never)]
+    fn of(
+        formats: &[crate::algorithm::common::database::PrefetchFormat],
+        limit: Option<i32>,
+        batches_of: impl Fn(crate::algorithm::common::database::PrefetchFormat) -> BatchPrefetch,
+        traceback: impl FnOnce(usize) -> Option<Vec<Vec<usize>>>,
+    ) -> Option<Box<Self>> {
+        let mut other = None;
+        let batches =
+            crate::algorithm::common::database::FormatBatches::of(formats, limit, |format| {
+                other = Some(format);
+                batches_of(format)
+            });
+        let format = other?;
+        let first = (0..formats.len()).find(|&index| batches.by_other(index))?;
+        Some(Box::new(OtherBatches {
+            format,
+            batches,
+            psiblast_prefetched: traceback(first),
+        }))
+    }
+}
+
+/// The batches of one throw answer of a call (`ReportPrep::answer_batches`).
+#[derive(Clone, Copy)]
+struct AnswerBatches<'a> {
+    /// How its formats' run prefetches (`PrefetchFormat`).
+    format: crate::algorithm::common::database::PrefetchFormat,
+    batches: &'a BatchPrefetch,
+    /// psiblast's prefetched subjects by query (`ReportValues::psiblast_prefetched`).
+    psiblast_prefetched: Option<&'a [Vec<usize>]>,
 }
 
 /// The hit lists of a search before the formatters' cut, with their engine counts, kept for the
@@ -5223,6 +5400,27 @@ pub(super) fn report_values<'a>(
             batches_of,
         ))
     });
+    // The batches of a database call's later formats that prefetch by the other answer.
+    let other_batches = (database.is_some() && requested_formats.len() > 1)
+        .then(|| {
+            let formats: Vec<_> = requested_formats
+                .iter()
+                .map(|outfmt| outfmt.prefetch_format(archive_after_prefetch))
+                .collect();
+            // As `batches_prefetch` and `psiblast_prefetched` of a call of the format first: by
+            // its writer's reads (PHI-BLAST's archive reads as outfmt 0).
+            OtherBatches::of(&formats, prefetch_limit, batches_of, |first| {
+                let read = requested_formats[first].read_as(args.phi.is_some());
+                (listed_titles.is_some()
+                    && args.app.prunes_after_traceback()
+                    && crate::algorithm::common::database::prefetches_subjects_at(
+                        Some(read.prefetch_format(archive_after_prefetch)),
+                        prefetch_limit,
+                    ))
+                .then(|| hit_lists.iter().map(seq_align_subjects).collect())
+            })
+        })
+        .flatten();
     // The numbers of HSPs of psiblast's lists before the formatter's cut (`# N hits found` of
     // outfmt 7), and the cut: here for psiblast's XML report, after the PSSMs otherwise.
     let mut psiblast_hits_found: Option<Vec<usize>> = None;
@@ -5425,6 +5623,7 @@ pub(super) fn report_values<'a>(
         pre_prune_replaced_titles,
         batch_ranges,
         batch_prefetch,
+        other_batches,
         pssm_reads,
         psiblast_pssms: stopped_pssms,
         // Made where it is returned: made before the reads above, it held the round's outcome

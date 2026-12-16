@@ -1536,3 +1536,86 @@ fn a_query_anchored_format_that_refuses_a_querys_own_section_alone_leaves_the_ot
         );
     }
 }
+
+/// A database search's command line of `program` on `database` (its volumes, under the crate's
+/// `tests/db_search/multidb`) with `qp1` and the options `options`.
+fn multidb_argv<'a>(program: &'a str, database: &'a str, options: &[&'a str]) -> Vec<&'a str> {
+    let query = "tests/db_search/multidb/pq_1.faa";
+    [
+        &["losat", program, "-query", query, "-db", database][..],
+        options,
+    ]
+    .concat()
+}
+
+/// The volumes `names` of `tests/db_search/multidb` as one `-db` value.
+fn multidb_volumes(names: &[&str]) -> String {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/multidb");
+    let volumes: Vec<String> = names
+        .iter()
+        .map(|name| directory.join(name).display().to_string())
+        .collect();
+    volumes.join(" ")
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+// Each format of a library call loads its subjects as its own command line's batches do: outfmt 8
+// never prefetches, outfmt 6, 0 and 5 do, and gi|5201|ref|NP_100001.1| of xpP, loaded one by one,
+// answers vpP's ref|NP_100001| weakly, where the prefetch gives each its own sequence (NCBI
+// BLAST+ 2.17.0 and each format alone; line RG item X7-2h PR 2 step b2). The call took the first
+// format's batches for every format: after outfmt 8 the others wrote xpP's record for vpP's.
+#[test]
+fn each_format_loads_its_subjects_as_its_own_runs_batches() {
+    let database = multidb_volumes(&["xpP", "vpP"]);
+    let argv = multidb_argv("blastp", &database, &[]);
+    for formats in [["8", "6"], ["8", "0"], ["8", "5"], ["6", "8"], ["0", "8"]] {
+        assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// A format whose batches prefetch by the other answer than the call's first format's
+// (`db_subject::FormatAnswer::by_other`) fails as its run alone where its batches' prefetch stops,
+// and only it: outfmt 8 never prefetches, and its run of ldo_qc.faa on `lda ldp` goes on, where
+// outfmt 6's prefetch stops at the lookup of `ref|NP_000002.1|` in a list with a database that has
+// no accession table (NCBI BLAST+ 2.17.0 alone: `BLAST Database error`, exit status 2). Under
+// `FailsAlone` outfmt 6 fails alone with LOSAT's refusal of that stop and outfmt 8 writes its alone
+// bytes; under `FailsCall` the call fails with that refusal, the error of the refused format of
+// lowest position (line RG item X7-2h PR 2 step b2, lead decision L19 (1)). The other batches' stop
+// failed the call in every format.
+#[test]
+fn a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on() {
+    let database = multidb_volumes(&["lda", "ldp"]);
+    let query = "tests/db_search/multidb/ldo_qc.faa";
+    let argv = ["losat", "blastp", "-query", query, "-db", database.as_str()];
+    let (eight, eight_alone, _) = search_refusing(&argv, &[("8", false)]);
+    assert_eq!(eight, Ok(()), "outfmt 8 alone");
+    let six = search_refusing(&argv, &[("6", false)]).0;
+    assert!(six.is_err(), "outfmt 6 alone stops at its prefetch");
+    let (result, sinks, refused) = search_refusing(&argv, &[("8", true), ("6", true)]);
+    assert_eq!(
+        result,
+        Ok(()),
+        "the call of outfmt 8 and 6 where formats fail alone"
+    );
+    assert!(sinks[0] == eight_alone[0], "outfmt 8 as alone");
+    assert_eq!(refused[0], None, "outfmt 8 goes on");
+    let refusal = refused[1].clone().expect("outfmt 6 fails alone");
+    assert!(
+        refusal.starts_with(
+            "database sequence 1 has the Seq-align id ref|NP_000002.1|, whose lookup in the \
+             database fails (DB contains no accession info.;"
+        ) && refusal.ends_with(
+            "in a call whose first format reads no subject before its report; this is not \
+             supported by LOSAT's BLASTP"
+        ),
+        "{refusal}"
+    );
+    assert_eq!(
+        search_refusing(&argv, &[("8", false), ("6", false)]).0,
+        Err(refusal),
+        "the call where formats fail the call"
+    );
+}

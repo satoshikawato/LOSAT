@@ -1666,9 +1666,8 @@ fn a_format_whose_own_batches_stop_refuses_first_where_its_reports_before_the_st
     ];
     let (eight, eight_alone, _) = search_refusing(&argv, &[("8", false)]);
     assert_eq!(eight, Ok(()), "outfmt 8 alone");
-    let alone = search_refusing(&argv, &[("0", false)])
-        .0
-        .expect_err("outfmt 0 alone refuses its first batch's reports");
+    let (zero, zero_alone, _) = search_refusing(&argv, &[("0", false)]);
+    let alone = zero.expect_err("outfmt 0 alone refuses its first batch's reports");
     assert!(
         alone.contains("has the display id ref|NP_000002.1|"),
         "outfmt 0 alone: {alone}"
@@ -1682,7 +1681,13 @@ fn a_format_whose_own_batches_stop_refuses_first_where_its_reports_before_the_st
         Some(&alone),
         "outfmt 0: its alone refusal"
     );
-    assert!(sinks[1].is_empty(), "the refused format writes nothing");
+    // Outfmt 0's prolog, written before the search, is the caller's to drop
+    // (`FormatRefusal::FailsAlone`); no report follows it.
+    assert!(sinks[1] == zero_alone[0], "outfmt 0: its alone prolog");
+    assert!(
+        !String::from_utf8_lossy(&sinks[1]).contains("Query="),
+        "outfmt 0: no report"
+    );
     assert_eq!(
         search_refusing(&argv, &[("8", false), ("0", false)]).0,
         Err(alone),

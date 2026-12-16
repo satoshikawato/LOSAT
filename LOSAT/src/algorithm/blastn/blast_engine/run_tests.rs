@@ -164,6 +164,7 @@ fn a_masked_subject_without_masks_starts_its_scan_after_the_word_s_head() {
                 &whole,
                 masked,
                 select_mb_scan_kind(lut_word_length, scan_step, masked),
+                (),
                 |start, _, _| starts.push(start),
             );
             starts

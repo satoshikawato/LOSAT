@@ -28,6 +28,7 @@
 
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
+use super::x_bnunits::ScanHook;
 use super::{
     blastn_trace, diag_hash_insert_window, extend_hit_ungapped_approx_ncbi,
     extend_hit_ungapped_exact_ncbi, scan_subject_kmers_with_ranges, select_mb_scan_kind,
@@ -107,7 +108,15 @@ pub(super) struct NaScanState<'s> {
 /// of line, it moves the instructions of no measured case by 0.1 % (callgrind, n1; SW7 bn-10, whose
 /// move of the two-stage scan ended the register spill this was `#[inline(always)]` for). The
 /// scan's callback stays a function of its own, as it was.
-pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) {
+/// EXPERIMENT (LOSAT_X_BNUNITS): `hook` walks the ranges (`x_bnunits::ScanHook`); every caller
+/// passes `()`, the walk of every range. A hook that stops the walk before a segment stops the scan
+/// there (no batch to extend: each seed's steps ran when it was found), and the return value says
+/// where it stopped.
+pub(super) fn scan_na_lookup<H: ScanHook>(
+    x: &NaScanInputs<'_>,
+    state: &mut NaScanState<'_>,
+    hook: H,
+) -> H::Out {
     let &NaScanInputs {
         scan,
         search_seq_packed,
@@ -172,7 +181,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
     // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the level bound's constants of the seeds
     // (`s_end` adds `safe_k`) are the batch's (`scan.x_lv_seeds`: the word length is `safe_k`
     // without a two-stage table).
-    scan_subject_kmers_with_ranges(
+    let stop = scan_subject_kmers_with_ranges(
         search_seq_packed,
         s_len,
         safe_k,
@@ -181,6 +190,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
         subject_seq_ranges,
         subject_masked,
         mb_scan_kind,
+        hook,
         |kmer_start, _s_range, current_kmer| {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
             if debug_enabled {
@@ -615,4 +625,5 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
+    stop
 }

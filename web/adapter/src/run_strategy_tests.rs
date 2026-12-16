@@ -325,6 +325,40 @@ fn a_run_that_fails_after_the_file_is_made_keeps_the_command_lines_file() {
     }
 }
 
+/// A run that writes the strategy file refuses a Seq-id with a range under `-parse_deflines` as the
+/// command line's reader of the argv refuses it, also where the run writes the archive that its
+/// argv does not ask for (stream 13): the reader leaves such a record to that archive alone only
+/// where the run writes neither the argv's own archive nor a strategy
+/// (`RecordFiles::for_unasked_archive_only`; `a_ranged_seq_id_runs_without_its_refused_archive`).
+#[test]
+fn a_strategy_run_refuses_a_ranged_seq_id_as_the_command_line() {
+    use super::tests::try_registered_streams;
+    let words = [
+        "blastn",
+        "-query",
+        "q",
+        "-subject",
+        "s",
+        "-parse_deflines",
+        "-outfmt",
+        "6",
+        "-export_search_strategy",
+        "s.asn",
+    ];
+    let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
+    let ranged: &[u8] = b">rs:3-20 ranged\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
+    for (query, subject, role) in [(ranged, good, "query"), (good, ranged, "subject")] {
+        assert_eq!(
+            try_registered_streams(&words, query, subject).unwrap_err(),
+            format!(
+                "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not \
+                 supported by LOSAT's BLASTN"
+            ),
+            "{role}"
+        );
+    }
+}
+
 /// SHA-256 of `bytes`, in hex.
 fn sha256(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};

@@ -100,6 +100,14 @@ impl RecordFiles {
     pub fn keeps_deflines(self) -> bool {
         self.archive || self.strategy || self.unasked_archive
     }
+
+    /// Whether the records keep their deflines for the archive that the argv does not ask for alone
+    /// (`unasked_archive`, neither `archive` nor `strategy`): the reader refuses nothing for that
+    /// archive, which fails alone where it cannot write a record. Where the argv asks for the
+    /// archive or the strategy, the reader refuses as the command line's reader of the argv does.
+    pub(crate) fn for_unasked_archive_only(self) -> bool {
+        self.unasked_archive && !self.archive && !self.strategy
+    }
 }
 
 /// The reader configuration of the command line for the input of `role`: the program's flags,

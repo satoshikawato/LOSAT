@@ -61,9 +61,9 @@ pub struct ReaderConfig {
     /// without an accession (`report::db_subject::archive_listed`): the subject reader leaves them
     /// to it (`believed::duplicate_id`).
     pub writes_archive: bool,
-    /// Whether the deflines are kept for an archive that the argv does not ask for
-    /// (`RecordFiles::unasked_archive`), which fails alone where it cannot write a record: the
-    /// reader refuses nothing for it.
+    /// Whether the deflines are kept for an archive that the argv does not ask for and for nothing
+    /// else (`RecordFiles::for_unasked_archive_only`), which fails alone where it cannot write a
+    /// record: the reader refuses nothing for it.
     pub unasked_archive: bool,
 }
 
@@ -95,7 +95,7 @@ impl ReaderConfig {
     /// (`with_archive`).
     pub fn with_record_files(self, files: crate::api::input::RecordFiles) -> Self {
         Self {
-            unasked_archive: files.unasked_archive,
+            unasked_archive: files.for_unasked_archive_only(),
             ..self
                 .with_defline(files.keeps_deflines())
                 .with_archive(files.archive)

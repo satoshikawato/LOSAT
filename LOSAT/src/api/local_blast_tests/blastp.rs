@@ -1757,6 +1757,96 @@ fn assert_archive_beside_later_stop(argv: &[&str], what: &str) {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// The call's first format, whose batches' prefetch stops, fails as its run alone, and only it: the
+// formats that never prefetch (outfmt 8, 11) go on with their alone bytes (line RG item X7-2h PR 2,
+// HANDOVER11 Left 4, lead item L2L4): ldo_qc.faa on `lda ldp`, where the prefetch of outfmt 0, 6
+// and 7 stops at the lookup of `ref|NP_000002.1|` in a list with a database that has no accession
+// table (NCBI BLAST+ 2.17.0 alone, blastp and psiblast: `BLAST Database error: DB contains no
+// accession info.`, exit status 2). Under `FailsAlone` each format that stops alone fails alone
+// with its alone error and writes nothing; under `FailsCall` the call fails with the alone error of
+// the first format. The first format's stop failed the call in every format, so LOSAT Web lost the
+// archive that the command line writes (WUX W2b).
+#[test]
+fn the_first_format_whose_batches_stop_fails_alone_where_a_later_format_goes_on() {
+    let database = multidb_volumes(&["lda", "ldp"]);
+    let query = "tests/db_search/multidb/ldo_qc.faa";
+    for program in ["blastp", "psiblast"] {
+        let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+        assert_first_format_stops_alone(&argv, program);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// `the_first_format_whose_batches_stop_fails_alone_where_a_later_format_goes_on` with `taxdb.bti`
+// on the search path (`BLASTDB=tests/seqdb/taxdb/good`), whose run alone of the first format writes
+// texts before its stop (NCBI BLAST+ 2.17.0 alone: `BLAST Database error: DB contains no accession
+// info.`, exit status 2): the same.
+#[test]
+fn the_first_format_whose_batches_stop_after_texts_fails_alone_where_a_later_format_goes_on() {
+    let test =
+        "the_first_format_whose_batches_stop_after_texts_fails_alone_where_a_later_format_goes_on";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good");
+    let taxdb = taxdb.display().to_string();
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
+        return;
+    }
+    let database = multidb_volumes(&["lda", "ldp"]);
+    let query = "tests/db_search/multidb/ldo_qc.faa";
+    for program in ["blastp", "psiblast"] {
+        let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+        assert_first_format_stops_alone(&argv, program);
+    }
+}
+
+/// The checks of the call `argv` (ldo_qc.faa on `lda ldp`) whose first format's batches' prefetch
+/// stops: blastp's outfmt 6 before 11 or 8, and 0, 6 and 7 before 11; psiblast's 6 before 8, and
+/// 0, 6 and 7 before 8 (`assert_formats_as_alone`: the stopping formats fail alone with their alone
+/// errors and the later format writes its alone bytes; the call where every format fails the call
+/// fails with the first format's alone error). Under `FailsCall` the archive is the error archive
+/// of outfmt 6's alone error (`ReportOutputs::finish_archive`), as the command line's.
+fn assert_first_format_stops_alone(argv: &[&str], what: &str) {
+    let later = if what == "blastp" { "11" } else { "8" };
+    let alone = search_refusing(argv, &[("6", false)])
+        .0
+        .expect_err("outfmt 6 alone stops at its prefetch");
+    assert_eq!(
+        alone.trim_end(),
+        "LOSAT database error: DB contains no accession info.",
+        "{what}: outfmt 6 alone"
+    );
+    let calls: &[&[(&str, bool)]] = match later {
+        "11" => &[
+            &[("6", true), ("11", false)],
+            &[("6", true), ("8", false)],
+            &[("0", true), ("6", true), ("7", true), ("11", false)],
+        ],
+        _ => &[
+            &[("6", true), ("8", false)],
+            &[("0", true), ("6", true), ("7", true), ("8", false)],
+        ],
+    };
+    for formats in calls {
+        assert_formats_as_alone(argv, formats);
+    }
+    if later == "11" {
+        let (result, sinks, ..) = search_refusing(argv, &[("6", false), ("11", false)]);
+        assert_eq!(
+            result,
+            Err(alone),
+            "{what}: the call where formats fail the call"
+        );
+        let error = b"DB contains no accession info.";
+        assert!(
+            sinks[1].windows(error.len()).any(|bytes| bytes == error),
+            "{what}: the error archive of the call's error: {}",
+            String::from_utf8_lossy(&sinks[1])
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // A format whose batches prefetch by the other answer than the call's first format's, and whose
 // run alone posts NCBI's warning of a UTF8String header before its stop, fails with the error of
 // its run alone (line RG item X7-2h PR 2, HANDOVER19 Left 1, case U): `BATCH_SIZE=1` (each query

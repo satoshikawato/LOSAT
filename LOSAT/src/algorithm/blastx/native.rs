@@ -1913,11 +1913,16 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             Some(scopes) if scopes.run().span_of(first).end != usize::MAX => first + queries.len(),
             _ => usize::MAX,
         };
-        // The batch's scope as its prefetch makes it (`BatchScopes::of_batch`, one producer).
+        // The batch's scope as its prefetch makes it (`BatchScopes::of_batch`, one producer). The
+        // later batches' generated ids where a format of the call keeps the run's scope (outfmt
+        // 5), as BLASTN's and TBLASTN's scope of the call's formats; a walk of the formats that
+        // keep one batch's does not find them (`query_bioseq::check`, review RV2H-1 F1).
         let queries = crate::blastinput::query_batch::BatchQueries::of(
             query_scopes.map(|scopes| scopes.run()),
             prefetch_queries.scope(),
-            (options.outfmt == 5).then(|| 1..run_queries.map_or(usize::MAX, |queries| queries + 1)),
+            writers
+                .keeps_run_scope()
+                .then(|| 1..run_queries.map_or(usize::MAX, |queries| queries + 1)),
             queries_before..queries_before + queries.len(),
         );
         // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).

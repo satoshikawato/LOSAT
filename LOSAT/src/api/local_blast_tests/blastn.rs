@@ -3,8 +3,8 @@
 //! through `losat::api` (`LOSAT/tests/run_local_blastn.rs`).
 
 use super::support::{
-    assert_observer_ranges, assert_refused_beside_outfmt_5, fixture_sequence, reader_records,
-    run_formats, with_padded_first_record, Run, TempFasta,
+    assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
+    fixture_sequence, reader_records, run_formats, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastn::BlastnArgs;
 use crate::api::local_blast::{
@@ -1113,4 +1113,17 @@ fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_fo
     for formats in [["5", "6"], ["0", "5"]] {
         assert_refused_beside_outfmt_5(&argv, &formats, "query batch that reports it");
     }
+}
+
+// BLASTX's test of this name (review RV2H-1 F1 of line RG item X7-2h), for BLASTN: the
+// first record padded past its first query batch, as `BATCH_SIZE=1` splits row
+// `db.x7.bn.q2x.b1.f5.reject`.
+#[test]
+fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone() {
+    assert_later_batch_find_as_alone(
+        "blastn",
+        ("tests/db_search/x7r/n2.fa", b'N', 5_000),
+        &["-db", "tests/db_search/x7r/nq2"],
+        "6",
+    );
 }

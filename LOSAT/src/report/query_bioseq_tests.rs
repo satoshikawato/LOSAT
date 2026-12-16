@@ -2998,7 +2998,8 @@ fn blastp_writers(writers: Vec<FoundWriter<'static>>) -> FoundWriters<'static> {
 // Line RG item X7-2h (lead answers L15 and L17): the scope that NCBI's formatter of each report
 // keeps, as that format's command line alone, is the run's in BLAST XML (outfmt 5) and with
 // `-subject`, else one batch's (outfmt 13 to 16 too); a call keeps a batch's scope where one of
-// its reports does.
+// its reports does, and the run's where one of its reports does (review RV2H-1 F1: the later
+// batches' generated ids of a database search, `FoundWriters::keeps_run_scope`).
 #[test]
 fn outfmt_5_keeps_the_runs_scope_and_every_other_format_one_batchs() {
     use crate::blastinput::query_batch::QueryScopeSpan;
@@ -3006,7 +3007,10 @@ fn outfmt_5_keeps_the_runs_scope_and_every_other_format_one_batchs() {
     assert_eq!(xml.span_of(0, false), QueryScopeSpan::Run);
     assert_eq!(xml.span_of(0, true), QueryScopeSpan::Run);
     assert!(!xml.keeps_batch_scope());
+    assert!(xml.keeps_run_scope());
     assert!(!blastp_writers(vec![FoundWriter::Xml, FoundWriter::Xml]).keeps_batch_scope());
+    assert!(blastp_writers(vec![FoundWriter::Xml, FoundWriter::Xml]).keeps_run_scope());
+    assert!(!blastp_writers(Vec::new()).keeps_run_scope());
     for other in [
         FoundWriter::Pairwise,
         FoundWriter::Anchored,
@@ -3023,6 +3027,11 @@ fn outfmt_5_keeps_the_runs_scope_and_every_other_format_one_batchs() {
         assert_eq!(alone.span_of(0, false), QueryScopeSpan::Batch, "{other:?}");
         assert_eq!(alone.span_of(0, true), QueryScopeSpan::Run, "{other:?}");
         assert!(alone.keeps_batch_scope(), "{other:?}");
+        assert!(!alone.keeps_run_scope(), "{other:?}");
+        assert!(
+            !blastp_writers(vec![other, other]).keeps_run_scope(),
+            "{other:?}"
+        );
         for (xml_at, both) in [
             (0, blastp_writers(vec![FoundWriter::Xml, other])),
             (1, blastp_writers(vec![other, FoundWriter::Xml])),
@@ -3038,6 +3047,7 @@ fn outfmt_5_keeps_the_runs_scope_and_every_other_format_one_batchs() {
                 "{other:?}"
             );
             assert!(both.keeps_batch_scope(), "{other:?}");
+            assert!(both.keeps_run_scope(), "{other:?}");
         }
     }
 }

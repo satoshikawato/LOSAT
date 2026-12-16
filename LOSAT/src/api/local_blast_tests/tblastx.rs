@@ -3,8 +3,8 @@
 //! through `losat::api` (`LOSAT/tests/run_local_tblastx.rs`).
 
 use super::support::{
-    assert_observer_ranges, assert_tabular_ranges, fixture_sequence, reader_records, run_formats,
-    Run, TempFasta,
+    assert_later_batch_find_as_alone, assert_observer_ranges, assert_tabular_ranges,
+    fixture_sequence, reader_records, run_formats, Run, TempFasta,
 };
 use crate::algorithm::tblastx::TblastxArgs;
 use crate::api::local_blast::{run_local_tblastx, FormatOutput, OutputSink, ReportOutputs};
@@ -777,4 +777,18 @@ fn run_local_reads_the_query_strand() {
             "{strand}: {rows}"
         );
     }
+}
+
+// BLASTX's test of this name (review RV2H-1 F1 of line RG item X7-2h), for TBLASTX: the
+// first record padded past its first query batch, as `BATCH_SIZE=1` splits row
+// `db.x7.tx.q2x.b1.f5.reject`; `-evalue 0.01` keeps the padded query's HSPs those of the fixture
+// (the pad raises their E-values: two of 0.98 and 9.1 would go, NCBI 2.17.0).
+#[test]
+fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone() {
+    assert_later_batch_find_as_alone(
+        "tblastx",
+        ("tests/db_search/x7r/n2.fa", b'N', 10_002),
+        &["-db", "tests/db_search/x7r/nq2", "-evalue", "0.01"],
+        "6",
+    );
 }

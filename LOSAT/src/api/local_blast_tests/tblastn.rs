@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::support::{
-    assert_observer_ranges, assert_tabular_ranges, reader_records, run_formats, temp_path, Run,
-    TempFasta,
+    assert_later_batch_find_as_alone, assert_observer_ranges, assert_tabular_ranges,
+    reader_records, run_formats, temp_path, Run, TempFasta,
 };
 use crate::algorithm::tblastn::TblastnArgs;
 use crate::api::local_blast::{
@@ -671,4 +671,18 @@ fn a_subject_find_that_no_writer_makes_fails_the_call_under_fails_alone_too() {
         assert!(sinks.iter().all(Vec::is_empty));
         assert!(refused.iter().all(|refused| !refused));
     }
+}
+
+// BLASTX's test of this name (review RV2H-1 F1 of line RG item X7-2h), for TBLASTN: the
+// first record padded past its first query batch, as `BATCH_SIZE=1` splits row
+// `db.x7.tn.q2x.b1.f5.reject`; `-evalue 0.01` leaves out the second query's own weak find of that
+// sequence (E-value 1.4), which the table refuses in any batch.
+#[test]
+fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone() {
+    assert_later_batch_find_as_alone(
+        "tblastn",
+        ("tests/db_search/x7r/tn2.fa", b'X', 20_000),
+        &["-db", "tests/db_search/x7r/nq2t", "-evalue", "0.01"],
+        "6",
+    );
 }

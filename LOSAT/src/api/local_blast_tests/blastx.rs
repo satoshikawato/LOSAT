@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_observer_ranges, assert_tabular_ranges, fixture_sequence, reader_records,
-    run_formats_with, temp_path, Run,
+    assert_later_batch_find_as_alone, assert_observer_ranges, assert_tabular_ranges,
+    fixture_sequence, reader_records, run_formats_with, temp_path, Run,
 };
 use crate::algorithm::blastx::BlastxArgs;
 use crate::api::local_blast::{
@@ -988,4 +988,21 @@ fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
             }
         }
     }
+}
+
+// A query that finds the database sequence `lcl|Query_2`, the generated id of the second query,
+// in the first query batch (its record padded past BLASTX's batch of 10002 letters, as
+// `BATCH_SIZE=1` splits row `db.x7.bx.q2x.b1.f5.reject`): outfmt 5 alone refuses it and the table
+// alone writes it, and a library call of both judges each as alone, whichever comes first (review
+// RV2H-1 F1 of line RG item X7-2h: the walks of a call took `later`, the later batches' generated
+// ids, from the call's first format). `-evalue 0.01` leaves out the second query's own weak finds
+// of that sequence (E-values 0.2 to 9.5, NCBI 2.17.0), which the table refuses in any batch.
+#[test]
+fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone() {
+    assert_later_batch_find_as_alone(
+        "blastx",
+        ("tests/db_search/x7r/bx2.fa", b'N', 10_002),
+        &["-db", "tests/db_search/x7r/pq2x", "-evalue", "0.01"],
+        "6",
+    );
 }

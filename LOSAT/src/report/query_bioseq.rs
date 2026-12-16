@@ -1342,6 +1342,13 @@ impl<'s> FoundWriters<'s> {
         (0..self.writers.len()).any(|format| self.keeps_one_batch(format))
     }
 
+    /// Whether a report of `self` in a database search keeps the scope of the run (`span_of`:
+    /// outfmt 5), which finds a later batch's query by its generated id
+    /// (`query_batch::GeneratedQueries`; `check`, line RG item X7-2h, review RV2H-1 F1).
+    pub(crate) fn keeps_run_scope(&self) -> bool {
+        (0..self.writers.len()).any(|format| !self.keeps_one_batch(format))
+    }
+
     /// The reports of `self` that keep the scope of one batch ([`Self::keeps_batch_scope`]'s),
     /// whose per-writer predicates tell where they show a find of an earlier batch's query apart
     /// from the sequence itself (`check`, line RG item X7-2h, lead answer L18): a copy made on the
@@ -2201,6 +2208,16 @@ pub(crate) fn check(
                 );
                 return Err(named.generated_refusal(subject, program, "takes that query for it"));
             };
+            // A later batch's query (`GeneratedQueries::held_at_prefetch`), which the call's scope
+            // holds for its outfmt 5: the reports that keep one batch's scope do not find it, as
+            // their command lines alone, whose reader has not read it yet, and write the sequence
+            // itself (line RG item X7-2h, review RV2H-1 F1).
+            if matches!(named, Named::Database(_))
+                && !writers.keeps_run_scope()
+                && !generated.held_at_prefetch(subject)
+            {
+                return Ok(());
+            }
             // Whether the found query spells the id so, and how its record compares with the
             // sequence over the HSPs (asked once, where a report reads it).
             let spelled = || generated.spells(subject);

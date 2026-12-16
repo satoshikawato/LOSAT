@@ -415,9 +415,9 @@ fn alignment_span(section: &str, label: &str) -> (usize, usize) {
     (first, last)
 }
 
-/// A library call of BLASTP's or BLASTN's engine with the command line `argv` (blastp's,
-/// psiblast's or blastn's, with `-subject` or `-db`; paths under `tests/` are the crate's) that
-/// writes the formats `formats`
+/// A library call of the engine of the command line `argv` (blastp's, psiblast's, blastn's,
+/// blastx's, tblastn's or tblastx's, with `-subject` or `-db`; paths under `tests/` are the
+/// crate's) that writes the formats `formats`
 /// (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`), each to its
 /// own writer: the call's result, each format's bytes and the error of each format that failed
 /// alone. The records are read as the library's call reads them (`api::input::read_search_inputs`,
@@ -427,8 +427,9 @@ pub(super) fn search_refusing(
     formats: &[(&str, bool)],
 ) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>) {
     use crate::api::local_blast::{
-        run_local_blastn, run_local_blastp, run_local_database_blastn, run_local_database_blastp,
-        FormatRefusal,
+        run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
+        run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
+        run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatRefusal,
     };
     use crate::blastinput::ncbi_environment::ApplicationSettings;
     use crate::cli::{try_parse_from, Commands};
@@ -448,6 +449,9 @@ pub(super) fn search_refusing(
     let program = match command {
         Commands::Blastp(_) => crate::api::Program::Blastp,
         Commands::Blastn(_) => crate::api::Program::Blastn,
+        Commands::Blastx(_) => crate::api::Program::Blastx,
+        Commands::Tblastn(_) => crate::api::Program::Tblastn,
+        Commands::Tblastx(_) => crate::api::Program::Tblastx,
         _ => crate::api::Program::Psiblast,
     };
     let crate::api::InputRecords {
@@ -497,11 +501,29 @@ pub(super) fn search_refusing(
         Commands::Blastn(args) => {
             run_local_blastn(args, &query, &query_end, &subject, &mut outputs)
         }
+        Commands::Blastx(args) if database => {
+            run_local_database_blastx(args, &query, &query_end, settings(), &mut outputs)
+        }
+        Commands::Blastx(args) => {
+            run_local_blastx(args, &query, &query_end, &subject, &mut outputs)
+        }
+        Commands::Tblastn(args) if database => {
+            run_local_database_tblastn(args, &query, &query_end, settings(), &mut outputs)
+        }
+        Commands::Tblastn(args) => {
+            run_local_tblastn(args, &query, &query_end, &subject, &mut outputs)
+        }
+        Commands::Tblastx(args) if database => {
+            run_local_database_tblastx(args, &query, &query_end, settings(), &mut outputs)
+        }
+        Commands::Tblastx(args) => {
+            run_local_tblastx(args, &query, &query_end, &subject, &mut outputs)
+        }
         command => {
             let args = match command {
                 Commands::Blastp(args) => args,
                 Commands::Psiblast(args) => args.into_blastp_args().expect("psiblast args"),
-                _ => unreachable!("blastp's, psiblast's or blastn's arguments"),
+                _ => unreachable!("blastp's or psiblast's arguments"),
             };
             match database {
                 true => {
@@ -624,4 +646,48 @@ pub(super) fn assert_refused_beside_outfmt_5(argv: &[&str], formats: &[&str], re
         .0
         .expect_err("the call fails");
     assert!(error.contains(refusal), "the call: {error}");
+}
+
+/// The formats outfmt 5 and `other` of the `-db` search of `program` (the database and options
+/// `rest`) of the two records of `fixture`, whose first query finds a database sequence with the
+/// generated id of the second query (`lcl|Query_2`, without `-parse_deflines`), with the first
+/// record padded past the program's first query batch (`pad` letters `letter`,
+/// `with_padded_first_record`): outfmt 5 alone refuses that find (NCBI's scope, which that format
+/// keeps for the run, then takes the second batch's query for the sequence) and `other` alone
+/// writes it (its scope holds one batch, which does not hold that query); a call of both, in
+/// either order, judges each format as its run alone (`assert_formats_as_alone`; line RG item
+/// X7-2h, review RV2H-1 F1). The pad puts the second query in a later batch: the fields that
+/// show the found sequence (`SPLIT_FIELDS`) differ from those of the fixture as it is, one batch,
+/// where NCBI takes the second query for the sequence (LOSAT writes that or refuses), while
+/// NCBI 2.17.0 writes the same fields for the padded record as for the fixture under
+/// `BATCH_SIZE=1` (`rest` keeps the padded query's HSPs those of the fixture).
+pub(super) fn assert_later_batch_find_as_alone(
+    program: &str,
+    (fixture, letter, pad): (&str, u8, usize),
+    rest: &[&str],
+    other: &str,
+) {
+    const SPLIT_FIELDS: &str = "6 qseqid sseqid slen sseq";
+    let argv = |query: &str| -> Vec<String> {
+        ["losat", program, "-query", query]
+            .iter()
+            .chain(rest)
+            .map(|word| (*word).to_owned())
+            .collect()
+    };
+    let fasta = with_padded_first_record(fixture, letter, pad);
+    let padded = argv(&fasta.0.display().to_string());
+    let padded: Vec<&str> = padded.iter().map(String::as_str).collect();
+    let one_batch = argv(fixture);
+    let one_batch: Vec<&str> = one_batch.iter().map(String::as_str).collect();
+    let shown = |argv: &[&str]| {
+        let (result, mut sinks, _) = search_refusing(argv, &[(SPLIT_FIELDS, false)]);
+        result.map(|()| sinks.remove(0))
+    };
+    let split = shown(&padded).expect("the padded record's fields");
+    assert!(!split.is_empty(), "the padded record's fields");
+    assert_ne!(shown(&one_batch), Ok(split), "the pad splits the batch");
+    for formats in [[(other, false), ("5", true)], [("5", true), (other, false)]] {
+        assert_formats_as_alone(&padded, &formats);
+    }
 }

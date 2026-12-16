@@ -5,9 +5,9 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_formats_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
-    assert_tabular_ranges, field, read_records, reader_records, run_formats, run_formats_with,
-    temp_path, with_padded_first_record, Run, TempFasta,
+    assert_formats_as_alone, assert_later_batch_find_as_alone, assert_observer_ranges,
+    assert_refused_beside_outfmt_5, assert_tabular_ranges, field, read_records, reader_records,
+    run_formats, run_formats_with, temp_path, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1424,4 +1424,17 @@ fn a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_refuses_the_ot
     for formats in [["5", "6"], ["0", "5"]] {
         assert_refused_beside_outfmt_5(&argv, &formats, "keeps the scope of outfmt 5 for the run");
     }
+}
+
+// BLASTX's test of this name (review RV2H-1 F1 of line RG item X7-2h), for BLASTP: the
+// first record padded past its first query batch, as `BATCH_SIZE=1` splits row
+// `db.x7.bp.qid2.b1.f5.reject`.
+#[test]
+fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone() {
+    assert_later_batch_find_as_alone(
+        "blastp",
+        ("tests/db_search/of1/qid_q2.fa", b'X', 10_000),
+        &["-db", "tests/db_search/of1/qid", "-evalue", "1"],
+        "6",
+    );
 }

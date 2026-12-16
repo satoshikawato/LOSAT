@@ -1628,32 +1628,31 @@ fn each_format_searches_its_later_rounds_with_its_own_runs_pssm() {
     let database = multidb_volumes(&["xpP", "vpP"]);
     let argv = multidb_argv("psiblast", &database, &["-num_iterations", "2"]);
     for formats in PSSM_SPLIT_CALLS {
-        let alone: Vec<Vec<u8>> = formats
-            .iter()
-            .map(|&outfmt| {
-                let (result, mut sinks, ..) = search_refusing(&argv, &[(outfmt, false)]);
-                assert_eq!(result, Ok(()), "outfmt {outfmt} alone");
-                sinks.remove(0)
-            })
-            .collect();
-        let (result, sinks, refused, _) =
-            search_refusing(&argv, &formats.map(|outfmt| (outfmt, true)));
-        assert_eq!(result, Ok(()), "{formats:?} where formats fail alone");
-        assert!(
-            sinks[0] == alone[0],
-            "{formats:?}: the first format as alone"
-        );
-        assert_eq!(refused[0], None, "{formats:?}: the first format goes on");
-        let refusal = refused[1]
-            .as_deref()
-            .expect("the second format fails alone");
-        assert!(refusal.contains("other letters"), "{formats:?}: {refusal}");
-        let call = search_refusing(&argv, &formats.map(|outfmt| (outfmt, false))).0;
-        assert_eq!(
-            call.as_ref().err().map(String::as_str),
-            Some(refusal),
-            "{formats:?}: the call"
-        );
+        assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+    }
+    // Two queries, each split, with BLAST XML (its `Iteration` numbers) and outfmt 7 (its count of
+    // the rounds) on either line, and a call of three formats, two of which run apart.
+    let query = "tests/db_search/multidb/pq_11.faa";
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        query,
+        "-db",
+        &database,
+        "-num_iterations",
+        "2",
+    ];
+    for formats in [
+        &["8", "5"][..],
+        &["5", "8"],
+        &["8", "7"],
+        &["7", "8"],
+        &["8", "5", "7"],
+        &["6", "8", "5"],
+    ] {
+        let formats: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+        assert_formats_as_alone(&argv, &formats);
     }
 }
 

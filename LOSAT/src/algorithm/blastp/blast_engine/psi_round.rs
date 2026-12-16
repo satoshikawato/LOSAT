@@ -385,6 +385,8 @@ struct RoundsRun<'r> {
     xml2_carries: &'r crate::algorithm::blastp::held_report::HeldCarries,
     /// The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     record_hits: &'r super::RunRecords,
+    /// Each format's rounds apart from the run's counts (`BlastpReports::x_queries_apart`).
+    apart: &'r [isize],
 }
 
 /// The query input of the rounds of the searched query `query` of the run's `query_input`, whose
@@ -765,7 +767,7 @@ fn round_io(
 #[allow(clippy::too_many_arguments)]
 fn round_reports<'r>(
     reader_warnings: &'r [Vec<u8>],
-    calls: usize,
+    (calls, apart): (usize, &'r [isize]),
     io: &'r PsiRoundIo,
     batches: &'r QueryBatches,
     query: usize,
@@ -780,6 +782,7 @@ fn round_reports<'r>(
         epilog: false,
         x_prolog: false,
         x_queries_before: calls,
+        x_queries_apart: apart,
         xml2_carries,
         last_call: false,
         psi_round: Some(io),
@@ -1239,7 +1242,7 @@ fn batch_pass(
     for (call, searched) in later {
         let reports = round_reports(
             &[],
-            call.formatted,
+            (call.formatted, run.apart),
             &call.io,
             run.batches,
             call.query,
@@ -1283,6 +1286,8 @@ struct DomainCall<'d> {
     xml2_carries: &'d crate::algorithm::blastp::held_report::HeldCarries,
     /// The `-subject` records with hits in the run's calls so far (`RoundsRun::record_hits`).
     record_hits: &'d super::RunRecords,
+    /// Each format's rounds apart from the run's counts (`RoundsRun::apart`).
+    apart: &'d [isize],
     /// Another query's report follows the section in its batch: with rounds, the first query's
     /// round 1 follows the sections of a batch of several queries, so no section is the batch's
     /// last report (`ScopeRecords::dropped`).
@@ -1378,6 +1383,7 @@ impl DomainCall<'_> {
             epilog: false,
             x_prolog: false,
             x_queries_before: self.formatted,
+            x_queries_apart: self.apart,
             xml2_carries: Some(self.xml2_carries),
             last_call: false,
             psi_round: None,
@@ -1472,6 +1478,7 @@ fn search_delta_batch(
         modes,
         xml2_carries,
         record_hits,
+        apart,
     } = *run;
     // The query of each PSSM (`CddQuery`): its searched letters, its record, where they lie in it
     // and its Seq-align id.
@@ -1691,7 +1698,7 @@ fn search_delta_batch(
             &call.ranges(query_records),
             &round_reports(
                 &[],
-                call.formatted,
+                (call.formatted, apart),
                 &call.io,
                 batches,
                 query,
@@ -1764,6 +1771,7 @@ fn search_delta_batch(
                 scope_next,
                 xml2_carries,
                 record_hits,
+                apart,
                 followed: !one_round && !alone,
                 before_prefetch: !one_round,
             };
@@ -1875,7 +1883,7 @@ fn search_delta_batch(
                 });
             let mut reports = round_reports(
                 &[],
-                call.formatted,
+                (call.formatted, apart),
                 &call.io,
                 batches,
                 call.query,
@@ -2040,7 +2048,7 @@ fn search_delta_batch(
             &call.ranges(query_records),
             &round_reports(
                 &[],
-                call.formatted,
+                (call.formatted, apart),
                 &call.io,
                 batches,
                 call.query,
@@ -2146,6 +2154,8 @@ fn run_queries(
     let mut formatted = 0usize;
     // The result sets of the rounds so far (BLAST XML's `Iteration`s, `RoundOutcome::result_sets`).
     let mut result_sets = 0usize;
+    // Each format's rounds apart from those counts (`BlastpReports::x_queries_apart`; `LineEnd`).
+    let mut apart_rounds: Vec<isize> = Vec::new();
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
     // formatter holds a query's report across its rounds (`Xml2Carries`, with the report's kept
     // `Search`es, which the call that makes it makes: `held_report::HeldCarries`), and the `Hit`s
@@ -2250,6 +2260,7 @@ fn run_queries(
                     modes,
                     xml2_carries: &xml2_carries,
                     record_hits: &record_hits,
+                    apart: &apart_rounds,
                 };
                 let before = calls;
                 let done = search_delta_batch(
@@ -2506,7 +2517,7 @@ fn run_queries(
                                 &ranges,
                                 &round_reports(
                                     reader_warnings,
-                                    result_sets,
+                                    (result_sets, &apart_rounds),
                                     &io,
                                     batches,
                                     query,
@@ -2668,16 +2679,17 @@ fn run_queries(
                     mask.restore(outputs);
                     written?;
                 }
-                // The line's end: the first line's counts and held reports are the run's; a line apart
-                // ends where it counts as the first line (`LineEnd::check`), then the next line.
+                // The line's end: the run goes on with the first line's counts and held reports, the
+                // formats of a line apart with their line's counts (`LineEnd::end`), then the next
+                // line.
                 if let Some(end) = branch.take() {
-                    end.check(
+                    [calls, formatted, result_sets] = end.end(
                         outputs,
                         &xml2_carries,
                         &masked,
                         [calls, formatted, result_sets],
+                        &mut apart_rounds,
                     )?;
-                    [calls, formatted, result_sets] = end.counts;
                 }
                 if branches.is_empty() {
                     break;
@@ -2761,6 +2773,7 @@ fn run_queries(
         let ends = RoundEnds {
             rounds: formatted,
             result_sets,
+            apart: &apart_rounds,
             xml2_carries: &xml2_carries,
             held: &held,
             domain_held: &domain_held,
@@ -2893,46 +2906,52 @@ impl LineEnd {
 
     /// The end of a line apart with `counts`, whose formats are those of `outputs` not in
     /// `masked`: `carries` gets the first line's held reports back, and the run goes on with the
-    /// first line's counts. A format of the line that writes those after the query (BLAST XML's
-    /// `Iteration` numbers and end, outfmt 7's count of the rounds, the XML2 and JSON documents'
-    /// held report) where the line ended with others fails as LOSAT's refusal
-    /// (`FormatRefusal::check`): the run keeps one of each.
-    fn check(
+    /// first line's counts (returned), each format of the line with its own to the run's end, as
+    /// its run alone does (`apart`, by the format's place: the rounds that its lines formatted more,
+    /// or fewer, than the run's counts, which its BLAST XML `Iteration` numbers and end and its
+    /// outfmt 7 count of the rounds read; every later round adds one to each count). An XML2 or
+    /// JSON format of the line where either line holds a report fails as LOSAT's refusal
+    /// (`FormatRefusal::check`): the run hands one held report from call to call
+    /// (`HeldCarries::take_held_hits`), which the next call's walk loads.
+    fn end(
         self,
         outputs: &mut ReportOutputs<'_>,
         carries: &crate::algorithm::blastp::held_report::HeldCarries,
         masked: &[usize],
         counts: [usize; 3],
-    ) -> Result<()> {
-        let other_counts = counts != self.counts;
+        apart: &mut Vec<isize>,
+    ) -> Result<[usize; 3]> {
+        let rounds = |counts: [usize; 3], at: usize| counts[at] as isize;
+        let more = rounds(counts, 2) - rounds(self.counts, 2);
+        debug_assert!(
+            (0..3).all(|at| rounds(counts, at) - rounds(self.counts, at) == more),
+            "every later round adds one to each count"
+        );
         let mut other_held = false;
         for (of, first) in Self::HELD.into_iter().zip(self.held) {
             let line = carries.take_held_hits(of);
             other_held |= !(line.hits.is_empty() && first.hits.is_empty());
             carries.put_held_hits(of, first);
         }
-        if !other_counts && !other_held {
-            return Ok(());
+        if more == 0 && !other_held {
+            return Ok(self.counts);
         }
+        let formats = outputs.formats.len();
         for (format, output) in outputs.formats.iter_mut().enumerate() {
             if masked.contains(&format) || output.refusal.refused() {
                 continue;
             }
-            let number = crate::blastinput::app::parse_formatting_string(output.outfmt)?.number;
-            let reads = match number {
-                5 | 7 => other_counts,
-                _ => {
-                    crate::report::db_subject::FormatThrow::is_xml2(output.outfmt)
-                        && (other_counts || other_held)
-                }
-            };
-            if reads {
+            if more != 0 {
+                apart.resize(formats, 0);
+                apart[format] += more;
+            }
+            if other_held && crate::report::db_subject::FormatThrow::is_xml2(output.outfmt) {
                 output.refusal.check(Err(anyhow::anyhow!(
-                    "LOSAT's PSIBLAST: this format's run searches the query's later rounds with another PSSM than the call's first format (its run loads the subjects in other batches) and ends them otherwise, and LOSAT keeps one count of the rounds and one held report per call, which this format writes after the query"
+                    "LOSAT's PSIBLAST: this format's run searches the query's later rounds with another PSSM than the call's first format (its run loads the subjects in other batches), and LOSAT keeps one held report of the XML2 and JSON documents per call, which this format writes after the query"
                 )))?;
             }
         }
-        Ok(())
+        Ok(self.counts)
     }
 }
 
@@ -3140,6 +3159,8 @@ struct RoundEnds<'a> {
     rounds: usize,
     /// BLAST XML's result sets of the rounds (its `Iteration`s, `RoundOutcome::result_sets`).
     result_sets: usize,
+    /// Each format's rounds apart from `rounds` and `result_sets` (`BlastpReports::x_queries_apart`).
+    apart: &'a [isize],
     /// The XML2 and JSON documents of the run's formats, as the rounds' calls left them.
     xml2_carries: &'a crate::algorithm::blastp::held_report::HeldCarries,
     /// The `Hit`s of the report that the last call held, which the epilog makes.
@@ -3232,7 +3253,6 @@ fn write_round_epilogs(
     outputs: &mut ReportOutputs<'_>,
     ends: &RoundEnds<'_>,
 ) -> Result<()> {
-    let rounds = ends.rounds;
     let (num_sequences, total_letters) = subject_source.shown_totals();
     let pairwise_database = subject_source
         .database()
@@ -3302,6 +3322,9 @@ fn write_round_epilogs(
         _ => (None, None, None, Vec::new()),
     };
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
+        // The format's counts: the run's, with its rounds apart.
+        let apart = ends.apart.get(format_index).copied().unwrap_or(0);
+        let rounds = ends.rounds.saturating_add_signed(apart);
         if let Some(spec) = super::super::tabular::custom_tabular_spec(format.outfmt, args.app) {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             super::super::tabular::write_tabular_round_epilog(
@@ -3325,7 +3348,9 @@ fn write_round_epilogs(
             5 => {
                 let mut bytes = Vec::new();
                 crate::report::blast_xml::StructuredXml::finish(
-                    &mut crate::report::blast_xml::BlastXmlWriter::new(ends.result_sets),
+                    &mut crate::report::blast_xml::BlastXmlWriter::new(
+                        ends.result_sets.saturating_add_signed(apart),
+                    ),
                     &mut bytes,
                 )?;
                 let mut writer = format.sink.open()?;

@@ -3249,17 +3249,42 @@ impl QueryScopes {
 
     /// `batch_of_find` of `found`, what the scope of the searched query `query` finds by the
     /// display id of a sequence with the scope keys `keys` (`QueryFinds::display_found`), with the
-    /// find that it is of. A query that has the display id itself in another batch hides one that
-    /// the scope of `query`'s batch alone matches weakly: that find is given then.
+    /// find that it is of ([`Self::batch_alone_find`] of the display id).
     pub(crate) fn batch_of_display_find(
         &self,
         query: usize,
         keys: &crate::seqid::relation::ReportedKeys,
         found: crate::seqid::relation::Found,
     ) -> (crate::seqid::relation::Found, BatchOfFind) {
+        self.batch_alone_find(query, found, |finds| finds.display_found_weakly(keys))
+    }
+
+    /// `batch_of_display_find` of what the scope finds by the Seq-align id of the sequence
+    /// (`QueryFinds::found`): a format whose scope holds one batch beside outfmt 5 finds no later
+    /// batch's query (`report::query_bioseq::check`; line RG item X7-2h, review RV2H-1 B2-1).
+    pub(crate) fn batch_of_seq_align_find(
+        &self,
+        query: usize,
+        keys: &crate::seqid::relation::ReportedKeys,
+        found: crate::seqid::relation::Found,
+    ) -> (crate::seqid::relation::Found, BatchOfFind) {
+        self.batch_alone_find(query, found, |finds| finds.found_weakly(keys))
+    }
+
+    /// `batch_of_find` of `found`, with the find that it is of: a query that has the id itself in
+    /// another batch hides one that the scope of `query`'s batch alone matches weakly (`weakly`,
+    /// the lookup of that id without the own keys), and that find is given then.
+    fn batch_alone_find(
+        &self,
+        query: usize,
+        found: crate::seqid::relation::Found,
+        weakly: impl FnOnce(
+            crate::seqid::relation::QueryFinds<'_>,
+        ) -> Option<crate::seqid::relation::Found>,
+    ) -> (crate::seqid::relation::Found, BatchOfFind) {
         let batch = self.batch_of_find(query, found);
         if !found.weak() && matches!(batch, BatchOfFind::Earlier | BatchOfFind::Later) {
-            if let Some(weak) = self.of_query(query).display_found_weakly(keys) {
+            if let Some(weak) = weakly(self.of_query(query)) {
                 let of_weak = self.batch_of_find(query, weak);
                 if matches!(of_weak, BatchOfFind::Reporting | BatchOfFind::Untold) {
                     return (weak, of_weak);

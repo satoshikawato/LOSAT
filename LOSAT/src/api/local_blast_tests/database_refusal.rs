@@ -133,6 +133,18 @@ impl DisplayIdSearch {
         options: &[&str],
         judge: impl FnOnce(&[&str]),
     ) {
+        self.judged_with(&format!("gi|91|{display_id}"), queries, options, judge);
+    }
+
+    /// [`Self::judged`] of the one database sequence of the ids `subject_id` (its Seq-align id and
+    /// its display id where it has one id alone).
+    fn judged_with(
+        &self,
+        subject_id: &str,
+        queries: &[(&str, bool, bool)],
+        options: &[&str],
+        judge: impl FnOnce(&[&str]),
+    ) {
         let of = |nucleotide: bool, seed: u64| match nucleotide {
             true => codons(&drawn_protein(seed, 120)),
             false => drawn_protein(seed, 120),
@@ -159,7 +171,7 @@ impl DisplayIdSearch {
         let subject = TempFasta::new(
             "display_id_subject.fa",
             &[(
-                &format!("gi|91|{display_id} database sequence"),
+                &format!("{subject_id} database sequence"),
                 &of(subject_nucleotide, 11),
             )],
         );
@@ -391,6 +403,81 @@ fn a_display_id_of_another_batchs_generated_query_id_beside_outfmt_5() {
                     assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
                 }
             });
+        }
+    }
+}
+
+// A database sequence whose Seq-align id, its one id, is the id of a query of a later query batch
+// than the one that reports it, read with `-parse_deflines` (by the id itself, `lcl|qz`, or by an id
+// that NCBI BLAST+'s scope takes first, `pir|KCPIR7|`, where the reporting batch's query
+// `pir||KCPIR7` matches it weakly). Outfmt 5 alone keeps the run's scope, which then takes the
+// sequence for that later query, and LOSAT refuses it (decision XT-X7-2c-6); the other formats
+// alone keep one batch's scope, which does not hold that query, and write or refuse as that batch
+// alone finds the sequence. A call of outfmt 5 and another format, in either order, judges each
+// format as its run alone (line RG item X7-2h, review RV2H-1 B2-1, F3i). Psiblast reads one query
+// a batch, and searches outfmt 0 and 6 apart from outfmt 5 (`api::run::search_groups`): its other
+// formats here are 15 and 16, whose reports keep one batch's scope.
+#[test]
+fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
+    const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
+        program: "psiblast",
+        nucleotide: (false, false),
+        pad: (b'X', 0),
+    };
+    for search in DISPLAY_ID_SEARCHES.iter().chain([&PSIBLAST]) {
+        eprintln!("{}", search.program);
+        let others: [&str; 2] = match search.program {
+            "psiblast" => ["15", "16"],
+            _ => ["0", "6"],
+        };
+        search.judged_with(
+            "lcl|qz",
+            &[("lcl|qh", true, true), ("lcl|qz later", false, false)],
+            &["-parse_deflines"],
+            |argv| {
+                for other in others {
+                    for formats in [[(other, false), ("5", true)], [("5", true), (other, false)]] {
+                        assert_formats_as_alone(argv, &formats);
+                    }
+                }
+            },
+        );
+        search.judged_with(
+            "pir|KCPIR7|",
+            &[
+                ("pir||KCPIR7 reporting", true, true),
+                ("pir|KCPIR7| later", false, false),
+            ],
+            &["-parse_deflines"],
+            |argv| {
+                let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
+                assert!(refuses("5"), "outfmt 5 alone");
+                for other in others {
+                    let other = (other, refuses(other));
+                    for formats in [[other, ("5", true)], [("5", true), other]] {
+                        assert_formats_as_alone(argv, &formats);
+                    }
+                }
+            },
+        );
+    }
+    // The NCBI BLAST+ 2.17.0 row `db.ps15b7.lk.q1N.it1.pf.16` (`psiblast.ps15b7.tsv`): the first
+    // query finds `ref|NP_200001.1|` of the database lkT, the id of the second query, which outfmt
+    // 15 and 16 alone write and outfmt 5 alone refuses.
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/multidb/lk_q1N.faa",
+        "-db",
+        "tests/db_search/multidb/lkH tests/db_search/multidb/lkS tests/db_search/multidb/lkT",
+        "-parse_deflines",
+        "-num_iterations",
+        "1",
+    ];
+    for other in ["15", "16"] {
+        for formats in [[(other, false), ("5", true)], [("5", true), (other, false)]] {
+            assert_formats_as_alone(&argv, &formats);
         }
     }
 }

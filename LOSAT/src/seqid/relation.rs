@@ -1869,6 +1869,17 @@ impl QueryFinds<'_> {
         }
     }
 
+    /// [`QueryFinds::found`] without the queries that have the Seq-align id itself: what the scope
+    /// finds weakly, which the query of that id hides there.
+    pub(crate) fn found_weakly(self, keys: &ReportedKeys) -> Option<Found> {
+        match self {
+            QueryFinds::Keys(set) => set.finds_keys(&[], &keys.weak),
+            QueryFinds::Index(index) => {
+                QueryIndex::of_items(index.shown.finds_keys(&[], &keys.weak))
+            }
+        }
+    }
+
     /// [`QueryFinds::display_found`] without the queries that have the display id itself: what
     /// the scope finds weakly, which the query of that id hides there.
     pub(crate) fn display_found_weakly(self, keys: &ReportedKeys) -> Option<Found> {

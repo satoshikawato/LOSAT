@@ -3,8 +3,8 @@
 //! through `losat::api` (`LOSAT/tests/run_local_blastn.rs`).
 
 use super::support::{
-    assert_observer_ranges, assert_refused_beside_outfmt_5, fixture_sequence, reader_records,
-    run_formats, with_padded_first_record, Run, TempFasta,
+    assert_formats_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
+    fixture_sequence, reader_records, run_formats, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastn::BlastnArgs;
 use crate::api::local_blast::{
@@ -1113,4 +1113,45 @@ fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_fo
     for formats in [["5", "6"], ["0", "5"]] {
         assert_refused_beside_outfmt_5(&argv, &formats, "query batch that reports it");
     }
+}
+
+// The refusals of outfmt 0 to 4 that BLASTN's writers make before any format of a `-db` call is
+// written (`report_write::refuse_anchored_reports`) are each format's (line RG item X7-2h, review
+// RV2H-1 A-F5): a database sequence gi|91008|lcl|kcd8 whose display id two queries lcl|kcd8 of
+// its batch hold, where NCBI's description line writes the title of the query its scope finds
+// (`common::database::refuse_display_ids_in_run_scopes`; the `-db` form of row
+// db.x76.blastn.disp_several.f0.reject), refuses outfmt 0 alone and outfmt 6 and 7 write it; the
+// query whose own record is a reported database sequence, whose query-anchored section NCBI
+// BLAST+ 2.17.0 aborts on (rows db.x73.bn.own_self.*), refuses outfmt 1 and 3 alone and outfmt
+// 0 and 6 write it. The other formats of a call write as their command lines alone (LOSAT Web's
+// outfmt 0 beside the argv's 6; until then the call failed in every format).
+#[test]
+fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
+    let display = [
+        "losat",
+        "blastn",
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-query",
+        "tests/db_search/x76/qnn_disp_several.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(&display, &[("6", false), ("0", true), ("7", false)]);
+    let own = [
+        "losat",
+        "blastn",
+        "-db",
+        "tests/db_search/of1/bself81",
+        "-query",
+        "tests/db_search/of1/bself81_q.fa",
+        "-task",
+        "blastn",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(
+        &own,
+        &[("6", false), ("1", true), ("0", false), ("3", true)],
+    );
 }

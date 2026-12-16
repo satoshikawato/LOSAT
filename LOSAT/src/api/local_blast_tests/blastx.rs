@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_observer_ranges, assert_tabular_ranges, fixture_sequence, reader_records,
-    run_formats_with, temp_path, Run,
+    assert_formats_as_alone, assert_observer_ranges, assert_tabular_ranges, fixture_sequence,
+    reader_records, run_formats_with, temp_path, Run,
 };
 use crate::algorithm::blastx::BlastxArgs;
 use crate::api::local_blast::{
@@ -988,4 +988,28 @@ fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
             }
         }
     }
+}
+
+// The refusals of outfmt 0 to 4 that BLASTX's writer makes before the rows of a `-db` call's
+// batch (`report::render_queries_with`) are each format's (line RG item X7-2h, review RV2H-1
+// A-F5): the query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the
+// record lcl|kcd8 that `-query_loc` skips (rows db.x73.bx.disp.skip.ql.*;
+// `common::database::refuse_display_ids_in_run_scopes`): outfmt 0 refuses it alone and outfmt 6
+// and 7 write it, also in one call (LOSAT Web's outfmt 0 beside the argv's 6).
+#[test]
+fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
+    let argv = [
+        "losat",
+        "blastx",
+        "-db",
+        "tests/db_search/kb12c/kcp",
+        "-query",
+        "tests/db_search/kb12c/qnn_skip_1.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+        "-query_loc",
+        "41-400",
+    ];
+    assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
 }

@@ -3,8 +3,8 @@
 //! through `losat::api` (`LOSAT/tests/run_local_tblastx.rs`).
 
 use super::support::{
-    assert_observer_ranges, assert_tabular_ranges, fixture_sequence, reader_records, run_formats,
-    Run, TempFasta,
+    assert_formats_as_alone, assert_observer_ranges, assert_tabular_ranges, fixture_sequence,
+    reader_records, run_formats, Run, TempFasta,
 };
 use crate::algorithm::tblastx::TblastxArgs;
 use crate::api::local_blast::{run_local_tblastx, FormatOutput, OutputSink, ReportOutputs};
@@ -777,4 +777,28 @@ fn run_local_reads_the_query_strand() {
             "{strand}: {rows}"
         );
     }
+}
+
+// The refusals of outfmt 0 to 4 that TBLASTX's writers make before any format of a `-db` call is
+// written (`anchored::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review
+// RV2H-1 A-F5): the query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as
+// the record lcl|kcd8 that `-query_loc` skips (rows db.x73.tx.disp.skip.ql.*;
+// `common::database::refuse_display_ids_in_run_scopes`): outfmt 0 refuses it alone and outfmt 6
+// and 7 write it, also in one call (LOSAT Web's outfmt 0 beside the argv's 6).
+#[test]
+fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
+    let argv = [
+        "losat",
+        "tblastx",
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-query",
+        "tests/db_search/kb12c/qnn_skip_1.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+        "-query_loc",
+        "41-400",
+    ];
+    assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
 }

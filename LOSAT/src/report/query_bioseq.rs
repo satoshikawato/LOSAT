@@ -466,8 +466,8 @@ impl FoundShown {
     /// after the first, in a call of several batches): the scopes' queries are read again from
     /// each span's first ([`SpanHolders`]), as far as that walk's batch gives them, so that a walk
     /// does not find at an earlier batch a query that an earlier walk read at a later one. The
-    /// Bioseqs made and the noted finds stay: each is what the query's record, or every walk
-    /// alike, decides.
+    /// Bioseqs made (by the query's record alone) and the noted finds (which every walk notes
+    /// alike, `per_format`) stay.
     pub(crate) fn walk_again(&mut self) {
         self.holders.clear();
     }

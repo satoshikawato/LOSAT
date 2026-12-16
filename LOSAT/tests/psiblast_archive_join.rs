@@ -93,7 +93,7 @@ struct Rounds {
 /// table that must stay one search (N1c, N6: parsed ids, taxids, the taxdb present or absent, a
 /// seqid list); and the inputs that must rerun the archive (N2b: another holder of the id; N2d:
 /// a load that posts).
-const ROUNDS: [Rounds; 11] = [
+const ROUNDS: [Rounds; 12] = [
     Rounds {
         name: "f1_6_11",
         database: Some("tests/db_search/ids/pweak_r_v5"),
@@ -202,16 +202,27 @@ const ROUNDS: [Rounds; 11] = [
         envs: &["plain"],
         reach: (true, true),
     },
-    // N2d: a load that posts a text (a taxonomy database with an offset error, whose lookups write NCBI's text).
+    // N2d: a load that posts a text (a taxonomy database whose opening or lookups write one).
     Rounds {
-        name: "n2d_load_posts",
-        database: Some("tests/db_search/t5b/pmv"),
+        name: "n2d_open_count",
+        database: Some("tests/db_search/ids/prd_np"),
         subject: None,
-        query: "tests/db_search/multidb/mix2_q.faa",
-        options: &["-evalue", "1e-10", "-num_iterations", "2"],
+        query: "tests/db_search/ids/prd_q.faa",
+        options: &["-num_iterations", "2"],
         formats: &["6", "11"],
         fails: false,
-        envs: &["offset_error"],
+        envs: &["count_larger_pf0"],
+        reach: (true, true),
+    },
+    Rounds {
+        name: "n2d_offset_last",
+        database: Some("tests/db_search/ids/prd_ax"),
+        subject: None,
+        query: "tests/db_search/ids/prd_q.faa",
+        options: &["-num_iterations", "2"],
+        formats: &["6", "11"],
+        fails: false,
+        envs: &["lastoff_pf0"],
         reach: (true, true),
     },
     // PHI-BLAST: the rule refuses, so the archive has its own search.
@@ -237,14 +248,24 @@ const ROUNDS: [Rounds; 11] = [
 /// set (`db.id.wkb.ps.r.i2.m1.pf0.6` and `.pf1000.6`; with it unset LOSAT refuses F1, as it cannot
 /// order NCBI's loads): one-by-one reads, and the prefetch of every report; and the environments
 /// of the taxonomy database's cases.
-const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 5] = [
+const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 6] = [
     ("pf0", &[("PRE_FETCH_SEQS_LIMIT", "0")]),
     ("pf1000", &[("PRE_FETCH_SEQS_LIMIT", "1000")]),
     ("plain", &[]),
     ("taxdb", &[("BLASTDB", "tests/seqdb/taxdb/good")]),
     (
-        "offset_error",
-        &[("BLASTDB", "tests/seqdb/taxdb/offset_mid_past_end")],
+        "count_larger_pf0",
+        &[
+            ("PRE_FETCH_SEQS_LIMIT", "0"),
+            ("BLASTDB", "tests/seqdb/taxdb/count_larger"),
+        ],
+    ),
+    (
+        "lastoff_pf0",
+        &[
+            ("PRE_FETCH_SEQS_LIMIT", "0"),
+            ("BLASTDB", "tests/seqdb/taxdb/offset_last_past_end"),
+        ],
     ),
 ];
 

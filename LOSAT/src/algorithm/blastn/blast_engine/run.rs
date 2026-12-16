@@ -5975,9 +5975,11 @@ fn post_process_hits_and_write(
         Vec::new()
     };
     let found_records = crate::report::pairwise::FoundRecords::new(&found_list);
-    // The query-anchored formats (outfmt 1 to 4) refuse the call before any format of it is written.
-    report_write::refuse_anchored_reports(
+    // The pairwise formats (outfmt 0 to 4) refuse before any format of the call is written, each
+    // format alone (`FormatRefusal`): it fails the call, or that format alone.
+    report_write::refuse_pairwise_reports(
         output_formats,
+        &mut outputs.formats,
         report,
         &hit_lists,
         pairwise_hits.as_deref().map(Vec::as_slice),
@@ -5985,14 +5987,6 @@ fn post_process_hits_and_write(
         // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
         &|queries| rows_of(queries, None),
         (rows.as_ref(), found_records),
-    )?;
-    report_write::refuse_described_records(
-        output_formats,
-        &mut outputs.formats,
-        report,
-        &hit_lists,
-        pairwise_hits.as_deref().map(Vec::as_slice),
-        &|queries| rows_of(queries, None),
     )?;
     // The queries' result warnings that a structured first format does not write are each later
     // format's that writes them, to the caller's receiver of that format's

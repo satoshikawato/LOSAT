@@ -682,73 +682,26 @@ pub(super) fn render(
             }
         }
     }
-    // Before any format of the call is written, the refusals of what the description lines show
-    // (outfmt 0 to 4, `common::database::refuse_described_lines`, line RG-KB item 12 review 1),
-    // and of a reported database sequence whose display id NCBI's scope finds as a query of its
-    // batch (`common::database::refuse_display_ids_of_queries`, as BLASTN's, line RG T3b and
-    // item X7-1): NCBI shows the query's title in its description line. The Seq-align ids are
-    // checked per batch (`report::query_bioseq::check`).
-    let pairwise_views: Vec<crate::report::pairwise::PairwiseView> = outputs
+    // Before any format of the call is written, the refusals of each pairwise format (outfmt 0 to
+    // 4, `FormatRefusal`: it fails the call, or that format alone;
+    // `query_bioseq::refuse_pairwise_formats`, line RG item X7-2h, review RV2H-1 A-F5): of what
+    // the description lines show (`common::database::refuse_described_lines`, line RG-KB item 12
+    // review 1; of the `-subject` records whose ids `-parse_deflines` read,
+    // `refuse_described_records`, review 2, as the refusal of their titles,
+    // `db_subject::check_pairwise_records`), and of a reported database sequence whose display id
+    // NCBI's scope finds as a query of its batch (`common::database::refuse_display_ids_of_queries`,
+    // as BLASTN's, line RG T3b and item X7-1): NCBI shows the query's title in its description
+    // line. The Seq-align ids are checked per batch (`report::query_bioseq::check`). The records
+    // shown in one hit (`db_subject::joins_in_hit`) show one description line, the first's.
+    let pairwise_views: Vec<Option<crate::report::pairwise::PairwiseView>> = outputs
         .formats
         .iter()
-        .filter_map(|format| {
+        .map(|format| {
             crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
                 .and_then(crate::report::pairwise::PairwiseView::of)
         })
         .collect();
-    // The description lines of the `-subject` records whose ids `-parse_deflines` read
-    // (`common::database::refuse_described_records`, review 2 of line RG-KB item 12): each pairwise
-    // format's refusal (`FormatRefusal`), as the refusal of their titles
-    // (`db_subject::check_pairwise_records`). The records shown in one hit
-    // (`db_subject::joins_in_hit`) show one description line, the first's.
-    if let (ShownSubjects::Fasta { parsed, .. }, Some(rows)) = (shown, pairwise_hits.as_deref()) {
-        if !parsed.is_empty() {
-            for format in outputs.formats.iter_mut() {
-                let Some(view) =
-                    crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
-                        .and_then(crate::report::pairwise::PairwiseView::of)
-                else {
-                    continue;
-                };
-                format.refusal.check(
-                    crate::algorithm::common::database::refuse_described_records(
-                        query_records.len(),
-                        |q_idx| {
-                            hitlists[q_idx]
-                                .lists()
-                                .iter()
-                                .filter(|list| !list.hsps.hsps.is_empty())
-                                .filter_map(|list| u32::try_from(list.oid).ok())
-                                .collect()
-                        },
-                        |q_idx| {
-                            Ok(crate::report::pairwise::blastp_described_subjects(
-                                view.report_sort(formatting.report_sort()),
-                                None,
-                                report_counts.num_descriptions,
-                                q_idx,
-                                rows,
-                                |previous, s_idx| {
-                                    crate::report::db_subject::rank_joins_in_hit(
-                                        parsed,
-                                        previous as usize,
-                                        s_idx as usize,
-                                    )
-                                },
-                            ))
-                        },
-                        parsed,
-                        false,
-                        program,
-                    ),
-                )?;
-            }
-        }
-    }
-    if let (ShownSubjects::Database { reported, .. }, Some(rows)) =
-        (shown, pairwise_hits.as_deref())
-    {
-        let parsed = &reported.parsed;
+    if let Some(rows) = pairwise_hits.as_deref() {
         let reported_ranks = |q_idx: usize| -> Vec<u32> {
             hitlists[q_idx]
                 .lists()
@@ -757,6 +710,10 @@ pub(super) fn render(
                 .filter_map(|list| u32::try_from(list.oid).ok())
                 .collect()
         };
+        // The subjects whose description lines the reports of query `q_idx` show (`view`'s
+        // `-sorthits` and `-sorthsps`), joined as the reports join them: a database's copies of
+        // one sequence (`rank_joins_as_copy`), or the `-subject` records of one hit
+        // (`rank_joins_in_hit`).
         let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
             crate::report::pairwise::blastp_described_subjects(
                 view.report_sort(formatting.report_sort()),
@@ -764,12 +721,21 @@ pub(super) fn render(
                 report_counts.num_descriptions,
                 q_idx,
                 rows,
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(
-                        parsed,
-                        previous as usize,
-                        s_idx as usize,
-                    )
+                |previous, s_idx| match shown {
+                    ShownSubjects::Database { reported, .. } => {
+                        crate::report::db_subject::rank_joins_as_copy(
+                            &reported.parsed,
+                            previous as usize,
+                            s_idx as usize,
+                        )
+                    }
+                    ShownSubjects::Fasta { parsed, .. } => {
+                        crate::report::db_subject::rank_joins_in_hit(
+                            parsed,
+                            previous as usize,
+                            s_idx as usize,
+                        )
+                    }
                 },
             )
         };
@@ -779,36 +745,54 @@ pub(super) fn render(
                 .expect("a database search names its sequences by OID")
         };
         let mut batches = None;
-        for &view in &pairwise_views {
-            crate::algorithm::common::database::refuse_described_lines(
-                query_records.len(),
-                reported_ranks,
-                |q_idx| Ok(described(view, q_idx)),
-                parsed,
-                |rank| reported.loads.load(rank as usize),
-                oid_of,
-                false,
-                program,
-            )?;
-            let batches = batches.get_or_insert_with(|| {
-                crate::blastinput::query_batch::AnchoredBatchScopes::of_starts(
-                    query_records,
-                    batch_starts,
-                )
-            });
-            crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
-                0..query_records.len(),
-                reported_ranks,
-                |q_idx| Ok(described(view, q_idx)),
-                parsed,
-                oid_of,
-                (
-                    ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
-                    &*batches,
-                ),
-                program,
-            )?;
-        }
+        crate::report::query_bioseq::refuse_pairwise_formats(
+            &mut outputs.formats,
+            pairwise_views,
+            |view| match shown {
+                ShownSubjects::Fasta { parsed, .. } if !parsed.is_empty() => {
+                    crate::algorithm::common::database::refuse_described_records(
+                        query_records.len(),
+                        reported_ranks,
+                        |q_idx| Ok(described(view, q_idx)),
+                        parsed,
+                        false,
+                        program,
+                    )
+                }
+                ShownSubjects::Fasta { .. } => Ok(()),
+                ShownSubjects::Database { reported, .. } => {
+                    let parsed = &reported.parsed;
+                    crate::algorithm::common::database::refuse_described_lines(
+                        query_records.len(),
+                        reported_ranks,
+                        |q_idx| Ok(described(view, q_idx)),
+                        parsed,
+                        |rank| reported.loads.load(rank as usize),
+                        oid_of,
+                        false,
+                        program,
+                    )?;
+                    let batches = batches.get_or_insert_with(|| {
+                        crate::blastinput::query_batch::AnchoredBatchScopes::of_starts(
+                            query_records,
+                            batch_starts,
+                        )
+                    });
+                    crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
+                        0..query_records.len(),
+                        reported_ranks,
+                        |q_idx| Ok(described(view, q_idx)),
+                        parsed,
+                        oid_of,
+                        (
+                            ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
+                            &*batches,
+                        ),
+                        program,
+                    )
+                }
+            },
+        )?;
     }
     // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3b), made once.
     let anchored = if anchored_formats {

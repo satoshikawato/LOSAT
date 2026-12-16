@@ -960,12 +960,16 @@ fn run_inner(
             crate::report::query_warnings::PostsAfterReport::new(&mut *writer, &mut *diagnostics);
         rps_posts.read.write(&mut posts, None)?;
         let titles = match &database {
+            // One format: its titles are refused as its reading refuses them.
             Some(database) => batch_titles(
                 database,
                 search_subjects,
                 results,
                 options.gapped,
-                asks,
+                (
+                    asks,
+                    &crate::algorithm::common::database::TitleNotes::whole(),
+                ),
                 (&mut posts, None),
             )
             .inspect_err(drop_held)?,
@@ -1179,11 +1183,9 @@ pub(super) struct ReportedAsks {
     changed_by_load_throws: bool,
     /// What the reports read of a definition line besides the Seq-aligns
     /// (`common::database::TitleReads`; by default the prefetch or a formatter): what LOSAT
-    /// refuses of them, each format's as alone (`TitleReads::of_outfmts`).
-    titles: crate::algorithm::common::database::TitleReads,
-    /// What the call's own posts of the titles read: its first format's
-    /// (`TitleReads::of_posts`).
-    title_posts: crate::algorithm::common::database::TitleReads,
+    /// refuses of them for some format and for every format, each format's as alone, and what the
+    /// call's own posts of them read (its first format's; `TitleReads::of_call`).
+    titles: crate::algorithm::common::database::CallTitleReads,
 }
 
 impl ReportedAsks {
@@ -1261,14 +1263,9 @@ impl ReportedAsks {
                     crate::blastinput::app::Program::Blastx,
                 )
             }),
-            titles: crate::algorithm::common::database::TitleReads::of_outfmt(
+            titles: crate::algorithm::common::database::TitleReads::of_call(
                 options.request_kind(),
-                i32::from(options.outfmt),
-                limit,
-            ),
-            title_posts: crate::algorithm::common::database::TitleReads::of_outfmt(
-                options.request_kind(),
-                i32::from(options.outfmt),
+                [i32::from(options.outfmt)],
                 limit,
             ),
         }
@@ -1280,14 +1277,12 @@ impl ReportedAsks {
     pub(super) fn of_archive(options: &super::args::ResolvedOptions) -> Self {
         // BLASTX and RPSTBLASTN write the archive without calling the prefetch, whatever the
         // limit (`PrefetchFormat::reads_at`): no read of `PRE_FETCH_SEQS_LIMIT` here.
-        let titles = crate::algorithm::common::database::TitleReads::of_outfmt(
-            options.request_kind(),
-            11,
-            None,
-        );
         Self {
-            titles,
-            title_posts: titles,
+            titles: crate::algorithm::common::database::TitleReads::of_call(
+                options.request_kind(),
+                [11],
+                None,
+            ),
             ..Self::default()
         }
     }
@@ -1320,12 +1315,7 @@ impl ReportedAsks {
         let first = options.first().map(|options| Self::at(options, limit));
         asks.prefetched = first.is_some_and(|first| first.prefetched);
         asks.one_by_one = first.is_some_and(|first| first.one_by_one);
-        asks.titles = crate::algorithm::common::database::TitleReads::of_outfmts(
-            app,
-            options.iter().map(|options| i32::from(options.outfmt)),
-            limit,
-        );
-        asks.title_posts = crate::algorithm::common::database::TitleReads::of_posts(
+        asks.titles = crate::algorithm::common::database::TitleReads::of_call(
             app,
             options.iter().map(|options| i32::from(options.outfmt)),
             limit,
@@ -1348,9 +1338,13 @@ impl ReportedAsks {
             one_by_one: self.one_by_one || other.one_by_one,
             throw: self.throw.and(other.throw),
             changed_by_load_throws: self.changed_by_load_throws || other.changed_by_load_throws,
-            // What one of them refuses (`TitleReads::of_outfmts`); the posts of the first.
-            titles: self.titles.max(other.titles),
-            title_posts: self.title_posts,
+            // What one of them refuses, what both refuse (`TitleReads::of_call`); the posts of
+            // the first.
+            titles: crate::algorithm::common::database::CallTitleReads {
+                any: self.titles.any.max(other.titles.any),
+                every: self.titles.every.min(other.titles.every),
+                posts: self.titles.posts,
+            },
         }
     }
 }
@@ -1381,13 +1375,18 @@ fn reported_error(error: anyhow::Error) -> anyhow::Error {
 /// with those of the loads of a prefetch whose reads LOSAT writes
 /// (`common::database::batch_title_posts`, `TitleReads::Prefetched`; or those before a failed
 /// read, `ErrorAfterBatchReports::title_posts`), each one message of the run's BLAST archive
-/// (`archive`, `diag_log::Posts::write`).
+/// (`archive`, `diag_log::Posts::write`). A title that some formats of the call refuse alone and
+/// others write is noted in `notes` (`ReportedSubjects::read_titles`), for
+/// `BlastxDatabase::refuse_titles`.
 pub(super) fn batch_titles(
     database: &BlastxDatabase,
     search_subjects: Subjects<'_>,
     results: &mut [BatchResults],
     gapped: bool,
-    asks: ReportedAsks,
+    (asks, notes): (
+        ReportedAsks,
+        &crate::algorithm::common::database::TitleNotes,
+    ),
     (diagnostics, archive): (
         &mut dyn Write,
         Option<&crate::report::archive::ArchiveHandle>,
@@ -1413,6 +1412,7 @@ pub(super) fn batch_titles(
         gapped,
         (asks.pairwise, asks.titles),
         earlier,
+        notes,
     );
     super::x_timing::run(XRun::Titles, x_t);
     let utf8 = Utf8Read::post_of(
@@ -1453,7 +1453,7 @@ pub(super) fn batch_titles(
         .batch_title_posts(
             aligned,
             utf8.is_some(),
-            asks.title_posts == crate::algorithm::common::database::TitleReads::Prefetched,
+            asks.titles.posts == crate::algorithm::common::database::TitleReads::Prefetched,
         )?
         .write(diagnostics, archive)?;
     Ok(Some(titles))

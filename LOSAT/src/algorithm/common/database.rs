@@ -6762,12 +6762,13 @@ fn title_refusal(db: &SeqDb, ordinal: u32, program: &str) -> anyhow::Error {
 
 /// [`check_reported_title`] of a call whose formats alone read the titles as `reads`
 /// ([`CallTitleReads`]; BLASTN's, TBLASTN's and TBLASTX's reported sequences, which they check in
-/// the order of their ordinal ids): the refusal where every format alone refuses the title (the
-/// call's check stops there, as each format's run alone stops there or before), and the note in
-/// `notes` of a title that some formats alone refuse and others write, which
-/// [`TitleNotes::refuse`] gives to the formats that refuse it after the check. `key` is the
-/// reported sequence's ordinal id, `ordinal` the sequence whose title the reports write (a
-/// holder's, `report::shown_bioseq::Written`). A title without such a byte costs the test alone,
+/// the order of their ordinal ids, and BLASTX's, which it checks in the order of a batch's reads):
+/// the refusal where every format alone refuses the title (the call's check stops there, as each
+/// format's run alone stops there or before), and the note in `notes` of a title that some formats
+/// alone refuse and others write, which [`TitleNotes::refuse`] gives to the formats that refuse it
+/// after the check. `key` is the reported sequence's place in the call's check (its ordinal id;
+/// BLASTX's: its place in the batch's reads), `ordinal` the sequence whose title the reports write
+/// (a holder's, `report::shown_bioseq::Written`). A title without such a byte costs the test alone,
 /// as [`check_reported_title`]'s.
 #[inline]
 pub(crate) fn check_call_title(
@@ -6815,7 +6816,7 @@ fn note_call_title(
 /// ([`check_call_title`]).
 #[derive(Clone, Copy, Debug)]
 struct TitleNote {
-    /// The reported sequence's ordinal id: its place in the call's check.
+    /// The reported sequence's place in the call's check ([`check_call_title`]).
     key: u32,
     /// The sequence whose title the reports write.
     ordinal: u32,
@@ -6840,19 +6841,33 @@ impl Default for TitleNotes {
 impl TitleNotes {
     /// The check of a model of the call's run that a title which some of its formats refuse
     /// alone refuses whole (TBLASTN's `title_stop` and `held_batch`, which model the run of the
-    /// union of the call's formats).
+    /// union of the call's formats), or of a run of one reading (BLASTX's command line and
+    /// archive), whose formats alone refuse its titles alike: it notes nothing.
     pub(crate) fn whole() -> Self {
         Self(None)
     }
 
-    /// Drops the notes of the sequences after the ordinal id `key` (those of a pool's threads
-    /// past the sequence whose check failed).
+    /// Drops the notes of the sequences after the place `key` in the call's check (those of a
+    /// pool's threads past the sequence whose check failed, or the reads after BLASTX's first
+    /// refused title).
     pub(crate) fn cut_after(&self, key: u32) {
         if let Some(noted) = &self.0 {
             noted
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .retain(|note| note.key <= key);
+        }
+    }
+
+    /// Drops every note: the check stopped at an error that each format's run alone meets
+    /// before it refuses a title (BLASTX's failed read of a header, which overtakes the refusal
+    /// of a title read before it, `ReportedSubjects::read_titles`).
+    pub(crate) fn clear(&self) {
+        if let Some(noted) = &self.0 {
+            noted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
         }
     }
 
@@ -6864,8 +6879,8 @@ impl TitleNotes {
     /// `refusals` are the call's formats. Without
     /// a note, `made` is returned as it is (each format alone stops at the same title, or none
     /// refuses one). Else each live format, in position order, gets its own first noted title
-    /// that its reading refuses (the sequences are checked in the order of their ordinal ids;
-    /// the title comes first in a sequence's checks), or where it refuses none of them the error
+    /// that its reading refuses (the sequences are checked in the order of their places,
+    /// [`check_call_title`]; the title comes first in a sequence's checks), or where it refuses none of them the error
     /// of `made`: `FormatRefusal::check`, which fails the call (`FailsCall`, the lowest-position
     /// format's error, Q1) or the format alone (`FailsAlone`). A call whose check failed made no
     /// records: where every format failed alone, its error is returned.

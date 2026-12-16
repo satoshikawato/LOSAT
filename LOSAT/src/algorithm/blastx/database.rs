@@ -245,6 +245,32 @@ impl BlastxDatabase {
         )
     }
 
+    /// `made`, a call's read of a batch's titles (`ReportedSubjects::read_titles` through
+    /// `native::batch_titles`), given to the formats `options` of the call (`refusals`, 1:1) as
+    /// each one's run alone gives it (`shared::TitleNotes::refuse` of its `notes`).
+    pub(crate) fn refuse_titles<T, R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
+        &self,
+        notes: shared::TitleNotes,
+        made: Result<T>,
+        options: &[super::args::ResolvedOptions],
+        refusals: &mut R,
+    ) -> Result<T> {
+        notes.refuse(
+            &self.db,
+            made,
+            |_, format| {
+                let options = &options[format];
+                shared::TitleReads::of_outfmt(
+                    options.request_kind(),
+                    i32::from(options.outfmt),
+                    shared::prefetch_seqs_limit(),
+                )
+            },
+            refusals,
+            self.program,
+        )
+    }
+
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
     /// (`shared::TaxdbRun::loads_write_texts`).
     pub(crate) fn loads_write_texts(&self) -> bool {
@@ -736,12 +762,18 @@ impl ReportedSubjects {
     /// end there, before any report; with `pairwise`, `StoredTitle::check_shown_source`). The rest
     /// of the batch's reported sequences is `for_batch`. `one_by_one`: the reports may read the
     /// reported sequences one by one (`shared::HeaderReader::new`).
+    /// The call's formats alone read the titles as `title_reads` (`shared::check_call_title`): a
+    /// title that every one of them refuses is the refusal, one that some of them refuse is noted
+    /// in `notes` by its place in the batch's reads (`shared::TitleNotes::refuse` gives it to
+    /// them); the notes after the refusal, and every note where a header read fails, are dropped,
+    /// as each format's run alone stops there.
     pub(crate) fn read_titles(
         database: &BlastxDatabase,
         batches: &[BatchResults],
         gapped: bool,
-        (pairwise, title_reads): (bool, shared::TitleReads),
+        (pairwise, title_reads): (bool, shared::CallTitleReads),
         earlier: shared::EarlierUtf8,
+        notes: &shared::TitleNotes,
     ) -> Result<BatchTitles> {
         // Every listed subject gets a record (the tabular writer looks its list's subject
         // up before it filters the HSPs); only the reported ones have their titles read.
@@ -752,9 +784,17 @@ impl ReportedSubjects {
         let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
         headers.note_earlier(earlier);
         // The first title or shown-source refusal that the reports refuse (`check_reported_title`,
-        // `StoredTitle::check_shown_source`), held until the batch's header reads finish so an
-        // earlier refusal does not get overtaken by a later one or overtake a later header error.
+        // `StoredTitle::check_shown_source`), with its place in the reads, held until the batch's
+        // header reads finish so an earlier refusal does not get overtaken by a later one or
+        // overtake a later header error.
         let mut refused = None;
+        // The place of the read in the batch's reads (`shared::check_call_title`'s key).
+        let mut key = 0u32;
+        // A failed read of a header stops every format's run alone, whatever title it refuses.
+        let failed = |error: anyhow::Error| {
+            notes.clear();
+            error
+        };
         for batch in batches {
             for (qidx, lists) in batch.queries.iter().enumerate() {
                 for list in lists {
@@ -768,28 +808,32 @@ impl ReportedSubjects {
                         listed.insert(list.oid, None);
                         continue;
                     }
-                    let ordinal = u32::try_from(list.oid)?;
+                    let ordinal = u32::try_from(list.oid).map_err(|error| failed(error.into()))?;
+                    key += 1;
                     match shared::read_header(
                         &headers,
                         ordinal,
                         batch.query_ordinal + qidx,
                         database.program,
-                    )? {
+                    )
+                    .map_err(failed)?
+                    {
                         shared::ReportedHeader::Stored(stored) => {
-                            if let Err(refusal) = shared::check_reported_title(
+                            if let Err(refusal) = shared::check_call_title(
                                 &database.db,
-                                ordinal,
+                                (key, ordinal),
                                 stored.replaced_bytes,
                                 title_reads,
+                                notes,
                                 database.program,
                             ) {
-                                refused.get_or_insert(refusal);
+                                refused.get_or_insert((key, refusal));
                             } else if pairwise {
                                 if let Err(refusal) = stored.check_shown_source(
                                     || database.db.oid(ordinal),
                                     database.program,
                                 ) {
-                                    refused.get_or_insert(refusal);
+                                    refused.get_or_insert((key, refusal));
                                 }
                             }
                             if stored.source != crate::report::defline::SourceTaxname::Unnamed {
@@ -798,14 +842,15 @@ impl ReportedSubjects {
                             listed.insert(list.oid, Some(Arc::from(stored.title)));
                         }
                         shared::ReportedHeader::Parsed(subject) => {
-                            if let Err(refusal) = shared::check_reported_title(
+                            if let Err(refusal) = shared::check_call_title(
                                 &database.db,
-                                ordinal,
+                                (key, ordinal),
                                 subject.replaced_title_bytes(),
                                 title_reads,
+                                notes,
                                 database.program,
                             ) {
-                                refused.get_or_insert(refusal);
+                                refused.get_or_insert((key, refusal));
                             }
                             listed.insert(list.oid, Some(Arc::from(subject.first_title())));
                             parsed.insert(list.oid, subject);
@@ -814,7 +859,8 @@ impl ReportedSubjects {
                 }
             }
         }
-        if let Some(refusal) = refused {
+        if let Some((key, refusal)) = refused {
+            notes.cut_after(key);
             return Err(refusal);
         }
         Ok(BatchTitles {

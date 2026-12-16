@@ -1060,7 +1060,7 @@ async function checkPrints(engine, reactor, native) {
     const printed = run.streams.get(11) || Buffer.alloc(0);
     assert.equal(sha256(printed), sha256(expected.stdout), `${label}: stream 11 is the CLI's standard output`);
     assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString(), expected.stderr.toString(), `${label}: stream 3 is the CLI's standard error`);
-    for (const stream of [0, 1, 4, 5, 6, 7, 9]) assert.ok(!(run.streams.get(stream)?.length), `${label}: nothing on stream ${stream}`);
+    for (const stream of [0, 1, 4, 5, 6, 7, 9, ARCHIVE_STREAM]) assert.ok(!(run.streams.get(stream)?.length), `${label}: nothing on stream ${stream}`);
     assert.equal((run.streams.get(10) || Buffer.alloc(0)).length, 4, `${label}: one signal of where the messages go (stream 10)`);
     return { json, run };
   };

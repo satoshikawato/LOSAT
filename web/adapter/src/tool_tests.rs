@@ -3111,7 +3111,7 @@ fn assert_entries(got: &[crate::zip::ZipEntry], want: &[crate::zip::ZipEntry], l
 /// search, through the registered search path, as the host runs it); with `-logfile` the log stays
 /// a file of its own, before the ZIP; `-out x -logfile x` is one file, the ZIP; `-logfile
 /// results.zip` keeps its name and the ZIP takes `results.zip.zip` (D-W1a-4b); `-out ./results`
-/// is the file `results`; an archive that the formatter refuses gives no ZIP; `-out /dev/stdout`
+/// is the file `results`, whose entries carry no folder (D-50-1); an archive that the formatter refuses gives no ZIP; `-out /dev/stdout`
 /// and `/dev/null` fail at the first side file as on the command line.
 #[test]
 fn blast_formatter_13_and_14_to_out_give_one_zip_of_the_command_line_s_files() {
@@ -3278,7 +3278,8 @@ fn blast_formatter_13_and_14_to_out_give_one_zip_of_the_command_line_s_files() {
         );
 
         // `-out ./results` is the file `results` of the command line (its host name): the ZIP
-        // `results.zip`, whose entries are the command line's paths of the run's files.
+        // `results.zip`, whose entries are the names of the run's files without the folder of
+        // `-out` (`run::entry_name`, D-50-1): those of `-out results`.
         let label = format!("-outfmt {outfmt} -out ./results");
         let calls = blast_formatter_as_on_disk(
             &["-archive", archive, "-outfmt", outfmt, "-out", "./results"],
@@ -3295,11 +3296,7 @@ fn blast_formatter_13_and_14_to_out_give_one_zip_of_the_command_line_s_files() {
         let got = files(&frames(&calls));
         assert_eq!(got.len(), 1, "{label}: one file");
         assert_eq!(got[0].0, b"results.zip", "{label}: name");
-        let dotted: Vec<_> = entries
-            .iter()
-            .map(|(name, bytes)| ([b"./", &name[..]].concat(), bytes.clone()))
-            .collect();
-        assert_entries(&crate::zip::read(&got[0].1), &dotted, &label);
+        assert_entries(&crate::zip::read(&got[0].1), &entries, &label);
 
         // An `-out` whose side files do not open fails at the first, as the command line
         // (`Cannot open output file`, exit status 1; `/dev/stdout_1.xml` is in a directory of

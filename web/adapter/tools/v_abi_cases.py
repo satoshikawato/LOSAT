@@ -381,7 +381,9 @@ def found_queries() -> list[dict]:
     query of the run (lines RG-XT items X7-6 and X7-6c, 2026-12-08 and 2026-12-15): the NCBI-frozen `db.x76.blastn` rows of
     tests/db_search_manifest whose run needs no environment variable, one search per argv with the frozen hashes of
     its formats 0, 6 and 7. The archive, which holds the found query's Bioseq in the record's place, is compared with the
-    native CLI's `-outfmt 11` like every search's."""
+    native CLI's `-outfmt 11` like every search's. A search is named by its rows' names without their format
+    (`db.x76.blastn.own_lcl.p2`): the run writes 0, 6, 7 and the archive whatever formats the rows froze, and the
+    others (`.f5`, `.f20`, ...) are not compared here (review of W1, B L1, 2026-12-16)."""
     sys.path.insert(0, str(REPO / "LOSAT/tests"))
     import db_search_fixtures  # noqa: E402  (the manifest reader)
     searches: dict[tuple, dict] = {}
@@ -395,7 +397,9 @@ def found_queries() -> list[dict]:
         argv = ["blastn", "-query", row["query"], "-subject", row["db"].removeprefix("subject:"), *extra]
         search = searches.setdefault(tuple(argv), {"program": "blastn", "argv": argv, "cwd": str(REPO / "LOSAT"),
                                                    "cases": [], "frozen": {}})
-        search["cases"].append(row["row_id"])
+        name = re.sub(r"\.f[0-9A-Za-z]+$", "", row["row_id"])
+        if name not in search["cases"]:
+            search["cases"].append(name)
         if row["outfmt"] in FORMATS["blastn"]:
             search["frozen"][row["outfmt"]] = row["stdout_sha256"]
     return list(searches.values())

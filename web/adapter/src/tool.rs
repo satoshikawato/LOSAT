@@ -229,7 +229,8 @@ struct ToolFiles {
 /// The files of a blast_formatter run of outfmt 13 or 14 to `-out FILE`
 /// (`losat::web_adapter::blast_formatter_xinclude`; line WUX's W5-b, 2026-12-15): ONE file on
 /// stream 12, `FILE.zip`, a ZIP archive of the side files as the run hands each over
-/// (`FileReceiver::receive`, `FILE_1.json` ...) and then of the file of `-out`, which the run writes
+/// (`FileReceiver::receive`, `FILE_1.json` ..., named without the folder of `-out`, which is the
+/// archive's own: `run::entry_name`, D-50-1) and then of the file of `-out`, which the run writes
 /// to memory (`MasterFile`, as a search holds its master file) and which goes in after the run
 /// under `run::master_name` (`FILE.json`): the files of a search's own 13 or 14 (`run::search`,
 /// `run::close_archive`) for `-out results`. The archive begins on stream 12 with the run's
@@ -395,7 +396,7 @@ impl FileReceiver for ToolFiles {
             .get_or_insert_with(|| {
                 crate::zip::ZipStream::new(self.archive_file(archive, &state.taken))
             })
-            .add(name, bytes)
+            .add(crate::run::entry_name(name), bytes)
     }
 
     /// The file `name` as the run writes it; the file of `-out` of outfmt 13 or 14 in memory, for

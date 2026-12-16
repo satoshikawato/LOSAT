@@ -595,7 +595,9 @@ function nativeArchive(native, argv, scratch, options) {
   const result = require("node:child_process").spawnSync(native, [...argv, "-outfmt", String(ARCHIVE_FORMAT), "-num_threads", "1", "-out", out], { ...options, maxBuffer: 1 << 30 });
   const bytes = result.status === 0 ? fs.readFileSync(out) : null;
   fs.rmSync(out, { force: true });
-  assert.ok(bytes !== null || result.stderr.length > 0, `native ${argv.join(" ")} -outfmt ${ARCHIVE_FORMAT}: exit ${result.status} without an error: ${result.error ?? ""}`);
+  // A failed run writes its error on standard error, or in the file of -logfile where the argv names one
+  // (`logfile.tblastx.na0.devnull`: the archive's "No hits are being saved" goes to /dev/null).
+  assert.ok(bytes !== null || result.stderr.length > 0 || argv.includes("-logfile"), `native ${argv.join(" ")} -outfmt ${ARCHIVE_FORMAT}: exit ${result.status} without an error: ${result.error ?? ""}`);
   return { bytes, stderr: result.stderr };
 }
 

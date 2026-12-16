@@ -1581,9 +1581,12 @@ pub(super) fn prefetch_reported_subjects(
         (
             &answers,
             &walks,
-            other_stop
-                .is_some()
-                .then_some(&stop_error_of as &dyn Fn(usize) -> anyhow::Error),
+            other_stop.as_ref().map(|span| {
+                (
+                    span.start,
+                    &stop_error_of as &dyn Fn(usize) -> anyhow::Error,
+                )
+            }),
         ),
         (domain.as_ref(), scope_next),
         psiblast_pssms,
@@ -2981,9 +2984,12 @@ pub(super) fn subject_reads(
 /// under `FailsAlone` that format fails alone, `refusals`), an answer none of whose formats stays
 /// having no records. The formats of the answers whose batches prefetch by the other answer
 /// (`db_subject::FormatAnswer::by_other`) fail as their runs alone where those batches' prefetch
-/// stops (`other_stop`: the error of the run alone of an answer's formats, `other_call_reads`),
-/// before their reports' checks. The PSSM's refusal comes after those (NCBI reads the PSSM after
-/// the round's reports), where a format stays.
+/// stops (`other_stop`: the first query of the stopping batch, `other_call_reads`, and the error
+/// of the run alone of an answer's formats), in the order of that run (line RG item X7-2h PR 2
+/// step b2, lead decision L2-ORDER of ad-RG-XT-78): the checks of their reports of the batches
+/// before the stop, the reports that run makes (`prefetch_reported_subjects`' `reported_lists`),
+/// then the stop's error. The PSSM's refusal comes after those (NCBI reads the PSSM after the
+/// round's reports), where a format stays.
 fn check_call_reports(
     prep: &ReportPrep<'_, '_>,
     (reported_lists, title_reads): (
@@ -2993,7 +2999,7 @@ fn check_call_reports(
     (answers, walks, other_stop): (
         &crate::report::db_subject::FormatAnswers,
         &[crate::report::db_subject::HitLoads],
-        Option<&dyn Fn(usize) -> anyhow::Error>,
+        Option<(usize, &dyn Fn(usize) -> anyhow::Error)>,
     ),
     (domain, scope_next): (Option<&DomainRecords>, Option<&database::BlastpDatabase>),
     psiblast_pssms: &mut Option<PssmFiles>,
@@ -3061,15 +3067,20 @@ fn check_call_reports(
                 if plans.is_empty() {
                     return Ok(Vec::new());
                 }
-                if let Some(stop_error) = other_stop.filter(|_| answers.answers()[answer].by_other)
-                {
+                let stop = other_stop.filter(|_| answers.answers()[answer].by_other);
+                // Its run alone reports, and checks, the batches before its stop only.
+                let lists = match stop {
+                    Some((first, _)) => {
+                        (&reported_lists[..first.min(reported_lists.len())], lists.1)
+                    }
+                    None => lists,
+                };
+                let walk = (&walks[answer], domain, scope_next);
+                let records = check_answer_reports(prep, &plans, lists, walk)?;
+                if let Some((_, stop_error)) = stop {
                     return Err(stop_error(answer));
                 }
-                let walk = (&walks[answer], domain, scope_next);
-                Ok(vec![(
-                    answer,
-                    check_answer_reports(prep, &plans, lists, walk)?,
-                )])
+                Ok(vec![(answer, records)])
             },
         )?;
         for (answer, records) in walked {

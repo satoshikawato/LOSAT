@@ -1623,3 +1623,69 @@ fn a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on() 
         );
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// A format whose batches prefetch by the other answer than the call's first format's, and whose
+// reports of a batch before its batches' prefetch stops refuse, refuses as its run alone does: that
+// run checks the reports of the batches before its stop first (line RG item X7-2h PR 2 step b2,
+// lead decision L2-ORDER of ad-RG-XT-78). psiblast, whose batch is one query (blastp's is 10000
+// residues, and a library test sets no BATCH_SIZE), on `lda ldp ldd ldv`: the first 40 letters of
+// qp1 (ldo_short.faa's first query) hit `gi|9000|ref|NP_000002.1|` of ldd and
+// `gi|9002|ref|NP_000002.1|` of ldv, whose display id the description table of outfmt 0 looks up
+// again (LOSAT's refusal of outfmt 0 alone, before its stop), and the letters of ldp's
+// `ref|NP_000900.1|` hit it in the second batch, whose prefetch stops at its lookup beside lda,
+// which has no accession table; outfmt 8 never prefetches and goes on. The call gave the stop's
+// error instead.
+#[test]
+fn a_format_whose_own_batches_stop_refuses_first_where_its_reports_before_the_stop_refuse() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/multidb");
+    let letters = |file: &str, id: &str| -> Vec<u8> {
+        let text = std::fs::read_to_string(directory.join(file)).expect(file);
+        let record = text
+            .split('>')
+            .find(|record| record.starts_with(id))
+            .expect(id);
+        record.lines().skip(1).flat_map(str::bytes).collect()
+    };
+    let query = TempFasta::new(
+        "psiblast_stop_after_refusal.faa",
+        &[
+            ("ldo_s", &letters("ldo_short.faa", "ldo_s ")),
+            ("np900", &letters("ldp.fa", "ref|NP_000900.1| ")),
+        ],
+    );
+    let query = query.0.display().to_string();
+    let database = multidb_volumes(&["lda", "ldp", "ldd", "ldv"]);
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        query.as_str(),
+        "-db",
+        database.as_str(),
+    ];
+    let (eight, eight_alone, _) = search_refusing(&argv, &[("8", false)]);
+    assert_eq!(eight, Ok(()), "outfmt 8 alone");
+    let alone = search_refusing(&argv, &[("0", false)])
+        .0
+        .expect_err("outfmt 0 alone refuses its first batch's reports");
+    assert!(
+        alone.contains("has the display id ref|NP_000002.1|"),
+        "outfmt 0 alone: {alone}"
+    );
+    let (result, sinks, refused) = search_refusing(&argv, &[("8", true), ("0", true)]);
+    assert_eq!(result, Ok(()), "the call where formats fail alone");
+    assert!(sinks[0] == eight_alone[0], "outfmt 8 as alone");
+    assert_eq!(refused[0], None, "outfmt 8 goes on");
+    assert_eq!(
+        refused[1].as_ref(),
+        Some(&alone),
+        "outfmt 0: its alone refusal"
+    );
+    assert!(sinks[1].is_empty(), "the refused format writes nothing");
+    assert_eq!(
+        search_refusing(&argv, &[("8", false), ("0", false)]).0,
+        Err(alone),
+        "the call where formats fail the call"
+    );
+}

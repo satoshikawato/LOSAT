@@ -666,7 +666,7 @@ impl FormatOutput<'_> {
         later: &'s mut Option<&mut [Vec<u8>]>,
         index: usize,
     ) -> LaterReceivers<'s> {
-        later_receivers(self.report_format(), keeps, later, index)
+        later_receivers(|| self.report_format(), keeps, later, index)
     }
 
     /// Whether this output is the BLAST archive (outfmt 11).
@@ -677,6 +677,7 @@ impl FormatOutput<'_> {
 
 /// A format's receivers among the caller's (`ReportOutputs::later_warnings`), `later_receivers`:
 /// at most one of them is the format's place.
+#[derive(Default)]
 pub(crate) struct LaterReceivers<'s> {
     /// Of the queries' result warnings that the format's reports write
     /// (`QueryWarnings::with_later`).
@@ -691,7 +692,9 @@ pub(crate) struct LaterReceivers<'s> {
 /// call's `index`th), of a format whose report is `report_format` (`None`: a value that NCBI's
 /// reading refuses): what the format's writer writes there is what the command line's run of the
 /// format alone writes to standard error and the call's shared diagnostics do not have, which
-/// the caller adds after them (LOSAT Web: after the argv's own text, stream 3).
+/// the caller adds after them (LOSAT Web: after the argv's own text, stream 3). A run calls this
+/// at every batch's report, so the format's value is read only where the caller has a receiver
+/// (the command line has none).
 /// - `warnings`: the queries' result warnings that its reports write, before each query's report:
 ///   `None` where they are not kept for the later formats (`keeps`,
 ///   `ReportOutputs::keeps_later_query_warnings`) or the format's report writes none.
@@ -702,21 +705,23 @@ pub(crate) struct LaterReceivers<'s> {
 ///   first format's go to the diagnostics, as the command line's (coordinator decision D-42-2 of
 ///   line WUX, 2026-12-15, Owner-delegated).
 pub(crate) fn later_receivers<'s>(
-    report_format: Option<crate::blastinput::app::ReportFormat>,
+    report_format: impl FnOnce() -> Option<crate::blastinput::app::ReportFormat>,
     keeps: bool,
     later: &'s mut Option<&mut [Vec<u8>]>,
     index: usize,
 ) -> LaterReceivers<'s> {
     use crate::blastinput::app::ReportFormat;
-    let place = later.as_deref_mut().and_then(|later| later.get_mut(index));
-    let writes_warnings = report_format.is_none_or(ReportFormat::writes_query_warnings);
-    match report_format {
+    let Some(place) = later.as_deref_mut().and_then(|later| later.get_mut(index)) else {
+        return LaterReceivers::default();
+    };
+    match report_format() {
         Some(ReportFormat::ArchiveFormat) => LaterReceivers {
             warnings: None,
-            archive_posts: place.filter(|_| index > 0),
+            archive_posts: (index > 0).then_some(place),
         },
-        _ => LaterReceivers {
-            warnings: place.filter(|_| keeps && writes_warnings),
+        report_format => LaterReceivers {
+            warnings: (keeps && report_format.is_none_or(ReportFormat::writes_query_warnings))
+                .then_some(place),
             archive_posts: None,
         },
     }

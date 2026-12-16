@@ -1087,7 +1087,12 @@ fn write_run(
             let crate::api::local_blast::LaterReceivers {
                 warnings: own_later,
                 archive_posts,
-            } = crate::api::local_blast::later_receivers(report_format, keeps_later, later, index);
+            } = crate::api::local_blast::later_receivers(
+                || report_format,
+                keeps_later,
+                later,
+                index,
+            );
             let mut shared = SharedWarnings {
                 diagnostics: &mut *diagnostics,
                 wrote: false,

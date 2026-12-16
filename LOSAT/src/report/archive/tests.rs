@@ -403,7 +403,17 @@ fn every_archive_of_a_call_takes_the_messages_of_a_run_of_it_alone() {
     for fails in [1, 2] {
         let handle = hold_test_handle().with_archives([1, 2]);
         let post = |text: &str| handle.feed(format!("Warning: [blastn] {text}\n").as_bytes());
+        // A post after the first archive's write (after its reset, before the second archive
+        // writes the copy of its turn): the log keeps it over the second archive's write, so it
+        // opens the next batch's messages of both archives.
+        let mut after_first: Option<String> = None;
+        let mut failed_own = Vec::new();
         for batch in ["a", "b", "c"] {
+            let opened: Vec<_> = after_first
+                .take()
+                .iter()
+                .map(|text| message(text))
+                .collect();
             post(batch);
             let formats = handle.formats();
             handle.set_format(0, false);
@@ -416,13 +426,21 @@ fn every_archive_of_a_call_takes_the_messages_of_a_run_of_it_alone() {
                 handle.set_format(index, true);
                 assert!(handle.has_messages(), "{context}");
                 let messages = handle.archive_messages();
-                assert_eq!(messages, [message(batch)], "{context}");
+                let expected: Vec<_> = opened.iter().cloned().chain([message(batch)]).collect();
+                assert_eq!(messages, expected, "{context}");
                 post(&format!("written with {index}"));
                 if index == fails && batch == "b" {
+                    failed_own = expected;
+                    failed_own.push(message(&format!("written with {fails}")));
                     handle.restore_messages(messages);
                     handle.end_run();
                 } else {
                     handle.reset_messages();
+                    if index == 1 {
+                        let text = format!("after the first in {batch}");
+                        post(&text);
+                        after_first = Some(text);
+                    }
                 }
             }
             formats.end();
@@ -432,8 +450,12 @@ fn every_archive_of_a_call_takes_the_messages_of_a_run_of_it_alone() {
             handle.set_format(index, true);
             assert!(handle.has_messages(), "{fails} fails, end of {index}");
             let own = match index == fails {
-                true => vec![message("b"), message(&format!("written with {fails}"))],
-                false => vec![message("end")],
+                true => failed_own.clone(),
+                false => after_first
+                    .iter()
+                    .map(|text| message(text))
+                    .chain([message("end")])
+                    .collect(),
             };
             assert_eq!(
                 handle.archive_messages(),

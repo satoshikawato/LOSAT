@@ -35,6 +35,39 @@ fn the_skipping_writer_drops_the_first_bytes_of_any_cut() {
     assert_eq!(skipping.write(b"de").unwrap(), 2);
 }
 
+/// A writer that fails with `Interrupted` at its first write and takes every write after it.
+#[derive(Default)]
+struct InterruptedOnce {
+    taken: Vec<u8>,
+    interrupted: bool,
+}
+
+impl Write for InterruptedOnce {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if !self.interrupted {
+            self.interrupted = true;
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.taken.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+// A write whose skip ends inside it and whose rest the inner writer refuses once (`Interrupted`):
+// `write_all` writes it again, and the skipped bytes stay dropped.
+#[test]
+fn the_skipping_writer_keeps_its_skip_over_an_interrupted_write() {
+    let mut skipping = SkippingWriter::new(InterruptedOnce::default(), 3);
+    skipping.write_all(b"abcdefg").unwrap();
+    skipping.write_all(b"hi").unwrap();
+    assert!(skipping.inner.interrupted);
+    assert_eq!(skipping.inner.taken, b"defghi");
+}
+
 // The classification: no refusal is a whole archive, the driver's stop is a divergence at the
 // bytes written, any other error is the archive's own failure with its text.
 #[test]

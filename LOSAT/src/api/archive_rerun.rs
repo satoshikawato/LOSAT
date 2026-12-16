@@ -82,11 +82,15 @@ impl<W: Write> Write for SkippingWriter<W> {
         let dropped = buf
             .len()
             .min(usize::try_from(self.skip).unwrap_or(usize::MAX));
-        self.skip -= dropped as u64;
         if dropped == buf.len() {
+            self.skip -= dropped as u64;
             return Ok(dropped);
         }
+        // The skip ends inside `buf`: it is spent only once the rest is taken, so a write of `buf`
+        // again after an error of the inner writer (`write_all` after `Interrupted`) drops the
+        // same bytes.
         let accepted = self.inner.write(&buf[dropped..])?;
+        self.skip -= dropped as u64;
         Ok(dropped + accepted)
     }
 

@@ -717,10 +717,11 @@ fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
 }
 
 // The options under which psiblast's archive joins the search of a format before it
-// (`BlastpArgs::archive_join_rule`; at rounds since Q-PSIARCH-ROUNDS=A): without a PSSM file and without `-phi_pattern`, and not `-subject` with a
-// PSSM query, at any number of rounds. The formatting options
-// whose handler warnings differ by format are not a term (Q-PSIARCH-H=A, the Owner's answer of
-// 2026-12-10: the archive saves the warnings of `-outfmt 11` alone, `HandlerLines`).
+// (`BlastpArgs::archive_join_rule`; at rounds since Q-PSIARCH-ROUNDS=A): without a PSSM file and
+// without `-phi_pattern`, and not `-subject` with a PSSM query, at any number of rounds. The
+// formatting options whose handler warnings differ by format are not a term (Q-PSIARCH-H=A, the
+// Owner's answer of 2026-12-10: the archive saves the warnings of `-outfmt 11` alone,
+// `HandlerLines`).
 #[test]
 fn the_archive_joins_without_pssm_files_or_patterns() {
     fn rule(extra: &[&str]) -> bool {

@@ -76,7 +76,9 @@ const REACH_CALLS: [(&str, &str, (bool, bool)); 2] = [
 enum End {
     /// Without an error.
     Whole,
-    /// With the archive's error (`-subject`'s second round), after the other formats are whole.
+    /// With the archive's error (`-subject`'s second round), where the archive's own search runs
+    /// with `LOSAT_X_PSIARCH=0`: after the formats searched before it are whole (the formats
+    /// searched after it are `unwritten`).
     ArchiveFails,
     /// With an error of the shared search, which holds this text. The archive ended before it (its
     /// own error, or a boundary where its own run may differ); with `LOSAT_X_PSIARCH=0` the call
@@ -99,6 +101,9 @@ struct Rounds {
     options: &'static [&'static str],
     formats: &'static [&'static str],
     end: End,
+    /// The positions of the formats that the call's error comes before, so that nothing of them is
+    /// written (with `LOSAT_X_PSIARCH=0` too, whose archive's own search fails before theirs).
+    unwritten: &'static [usize],
     /// The environments of `ROUNDS_ENVS` that run it.
     envs: &'static [&'static str],
     /// The sides of the switch's decision (`LOSAT_X_REACH`) in its first environment: the joined
@@ -118,6 +123,7 @@ const SHARED: Rounds = Rounds {
     options: &["-num_iterations", "2"],
     formats: &["6", "11"],
     end: End::Whole,
+    unwritten: &[],
     envs: &["plain"],
     reach: (true, false),
 };
@@ -174,7 +180,7 @@ const UTF8_LATER: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 29] = [
+const ROUNDS: [Rounds; 32] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -246,6 +252,37 @@ const ROUNDS: [Rounds; 29] = [
         options: &["-num_iterations", "3"],
         end: End::SearchFails("Could not calculate ungapped Karlin-Altschul parameters"),
         ..SHARED
+    },
+    // A format that cuts the lists before the PSSM (XML) between outfmt 6 and the archive: its own
+    // search runs before the archive's own search, so it is whole when the archive's error ends the
+    // call, as with `LOSAT_X_PSIARCH=0`.
+    Rounds {
+        name: "subject3_xml_between",
+        subject: Some("tests/fasta/PajaWSV.faa"),
+        query: &["tests/fasta/psiblast/tk.faa"],
+        options: &["-num_iterations", "3"],
+        formats: &["6", "5", "11"],
+        end: End::ArchiveFails,
+        ..SHARED
+    },
+    // XML after the archive: the archive's own search runs before XML's, so the archive's error
+    // ends the call before XML's search writes anything.
+    Rounds {
+        name: "subject3_xml_after",
+        subject: Some("tests/fasta/PajaWSV.faa"),
+        query: &["tests/fasta/psiblast/tk.faa"],
+        options: &["-num_iterations", "3"],
+        formats: &["6", "11", "5"],
+        end: End::ArchiveFails,
+        unwritten: &[2],
+        ..SHARED
+    },
+    // The archive stops at round 1's boundary with XML between: it runs alone from there after
+    // XML's search, where the archive's own search runs.
+    Rounds {
+        name: "f1_xml_between",
+        formats: &["6", "5", "11"],
+        ..WEAK
     },
     // The archive stops at the first query's boundary, then the search fails at the second query:
     // the archive holds the first bytes of its own run and no error archive.
@@ -890,10 +927,11 @@ fn the_join_runs_where_the_rule_holds() {
 
 // The archive of a search of rounds shares the search of the format before it and writes the bytes
 // of its own run (Q-PSIARCH-ROUNDS=A): every report, the diagnostics, the hit records, the rounds
-// and the statistics are those of `LOSAT_X_PSIARCH=0` (which writes each of these calls too), where the archive's own run differs from the
-// shared search (`WEAK`), where it may (the other cases that run it again) and where it fails on
-// its own (the `-subject` searches: the call's error is the archive's, after the other formats are
-// whole, and the archive ends with the error archive of its own run).
+// and the statistics are those of `LOSAT_X_PSIARCH=0` (which writes each of these calls too),
+// where the archive's own run differs from the shared search (`WEAK`), where it may (the other
+// cases that run it again) and where it fails on its own (the `-subject` searches: the call's
+// error is the archive's, where `=0` runs the archive's own search, after the formats searched
+// before it are whole, and the archive ends with the error archive of its own run).
 #[test]
 fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
     for (label, vars) in ROUNDS_ENVS {
@@ -934,9 +972,10 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                     own_bytes.len(),
                     joined_bytes.iter().zip(&own_bytes).position(|(a, b)| a != b)
                 );
-                assert!(
-                    !joined.file(&name).is_empty(),
-                    "{context}: -outfmt {outfmt}"
+                assert_eq!(
+                    joined.file(&name).is_empty(),
+                    case.unwritten.contains(&index),
+                    "{context}: -outfmt {outfmt} empty"
                 );
             }
             // Every archive of a call that ends whole or with the archive's error is that of a

@@ -3463,8 +3463,9 @@ Rebuilding less:
   cost. Where both settings write a call, its bytes are the same; a call that `=0` refuses because LOSAT cannot
   decide the order of its PSSM's loads may be written joined, where the archive's own reads do not depend on that
   order. With `-subject` the archive shares round 1 and fails alone at round 2 with the archive's own error
-  (`Empty reference for CSearchDatabase.`): the other formats go on, and the call ends with that error after their
-  group. A PSSM file written, `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search
+  (`Empty reference for CSearchDatabase.`): the other formats go on, and the call ends with that error where `=0` runs
+  the archive's own search, after the searches of the formats before it (a search of psiblast's XML, XML2 or JSON
+  between them still runs; `api::run::archive_end_group`); the archive's run alone after a boundary goes there too. A PSSM file written, `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search
   as before. The CLI writes one format per run and does not change. The holders' recount of the walk is not run again on the copy: the archive reads only
   the identities and positives of the first recount, which a second one never overwrites. The same bytes in every
   report: `tests/psiblast_archive_join.rs` (a member of the blastp suite) runs `run_collect` with the formats [6, 11],

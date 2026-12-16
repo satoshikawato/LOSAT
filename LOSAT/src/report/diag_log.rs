@@ -195,9 +195,9 @@ impl Posts {
     /// Adds `posts`, posts of the query that the call's first format makes itself and a run of
     /// the BLAST archive alone does not (`Post::FirstFormat`): the query's result warnings, which
     /// the first format writes when the query's report starts, and the texts of its reads of the
-    /// subjects that the archive alone does not make (`query_warnings::query_posts`). In a call of several formats, the archive written after the first format saves
-    /// the query's other posts that the first format writes (`ArchiveHandle::at_query`), not
-    /// these.
+    /// subjects that the archive alone does not make (`query_warnings::query_posts`). In a call
+    /// of several formats, the archive written after the first format saves the query's other
+    /// posts that the first format writes (`ArchiveHandle::at_query`), not these.
     pub fn first_format(&mut self, posts: &Posts) {
         if posts.is_empty() {
             return;

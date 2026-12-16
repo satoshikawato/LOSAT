@@ -193,6 +193,54 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
     assert_eq!(search_groups(&blastp, &[6, 11, 5]), vec![vec![0, 1, 2]]);
 }
 
+// The end of an archive that joined a search at rounds (its error, or its run alone) comes where
+// `LOSAT_X_PSIARCH=0` runs the archive's own search: after the searches of the formats searched
+// before it there (XML's between), and not before the search it joined (an archive before the
+// first format that cuts keeps its own search, which runs first).
+#[test]
+fn the_joined_archives_end_where_their_own_search_runs() {
+    let inputs = Inputs::new(&[], &[]);
+    let command = |options: &[&str]| {
+        validate(Program::Psiblast, options)
+            .unwrap()
+            .command_alone(inputs)
+            .unwrap()
+    };
+    let rounds: &[&str] = &["-num_iterations", "2"];
+    let split: &[&str] = &["-num_iterations", "2", "-num_alignments", "1"];
+    // The options, the formats, the joined groups, the group joined, the archive, and the group
+    // after which the archive ends.
+    let cases: [(&[&str], &[i32], Vec<Vec<usize>>, usize, usize, usize); 6] = [
+        (rounds, &[6, 11], vec![vec![0, 1]], 0, 1, 0),
+        (rounds, &[6, 5, 11], vec![vec![0, 2], vec![1]], 0, 2, 1),
+        (rounds, &[6, 11, 5], vec![vec![0, 1], vec![2]], 0, 1, 0),
+        (
+            rounds,
+            &[6, 5, 7, 11, 8, 9, 10],
+            vec![vec![0, 2, 3, 4, 5, 6], vec![1]],
+            0,
+            3,
+            1,
+        ),
+        (rounds, &[11, 6, 11], vec![vec![0], vec![1, 2]], 1, 2, 1),
+        (
+            split,
+            &[0, 5, 6, 11],
+            vec![vec![1], vec![2, 3], vec![0]],
+            1,
+            3,
+            1,
+        ),
+    ];
+    for (options, numbers, groups, joined, archive, after) in cases {
+        assert_eq!(
+            archive_end_group(&command(options), numbers, &groups, joined, archive),
+            after,
+            "{options:?} {numbers:?}"
+        );
+    }
+}
+
 // Review of PS15b-1, S1: each report of a call of psiblast formats of other cuts is the command
 // line's for its format alone, on the case of the rows `db.ps15b.pk.mts2.{5,8,9}` (NCBI BLAST+
 // 2.17.0: outfmt 5 stops after round 2, where 8 has a round 3). The paths are the rows', from the
@@ -1364,7 +1412,7 @@ fn one_search(
     let mut reports: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
     let mut log = start.take_log();
-    let (_, threads) = searches(search, inputs, formats, &start, &mut log)?;
+    let (_, threads, _) = searches(search, inputs, formats, &start, &mut log)?;
     with_run_pool(threads, search.program().name(), || {
         let command = start.command();
         let mut sink = log.sink(&mut diagnostics, true);

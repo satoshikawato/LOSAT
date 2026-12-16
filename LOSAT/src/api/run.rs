@@ -601,12 +601,24 @@ pub(crate) fn search_cuts(
     command: &Commands,
     numbers: &[i32],
 ) -> Vec<crate::algorithm::blastp::args::ListCut> {
+    cuts_of(command, numbers, true)
+}
+
+/// `search_cuts`, where the archive may join (`may_join`, decided by the options) or keeps its own
+/// search (the cuts of `LOSAT_X_PSIARCH=0`).
+fn cuts_of(
+    command: &Commands,
+    numbers: &[i32],
+    may_join: bool,
+) -> Vec<crate::algorithm::blastp::args::ListCut> {
     use crate::algorithm::blastp::args::{BlastpApp, ListCut};
     match command {
         Commands::Psiblast(args) => BlastpApp::Psiblast.search_cuts(numbers, || {
-            args.clone()
-                .into_blastp_args()
-                .is_ok_and(|args| args.archive_joins())
+            may_join
+                && args
+                    .clone()
+                    .into_blastp_args()
+                    .is_ok_and(|args| args.archive_joins())
         }),
         Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, || false),
         _ => vec![ListCut::Uncut; numbers.len()],
@@ -633,6 +645,12 @@ pub(crate) fn search_cuts(
 /// LOSAT Web ABI v2 groups its searches by hit list size the same way (`web/adapter/src/run.rs`;
 /// it runs neither psiblast nor rpsblast).
 pub(crate) fn search_groups(command: &Commands, numbers: &[i32]) -> Vec<Vec<usize>> {
+    grouped(command, numbers, true)
+}
+
+/// `search_groups`, where the archive may join a search (`may_join`, decided by the options) or
+/// keeps its own (the searches of `LOSAT_X_PSIARCH=0`, in their order).
+fn grouped(command: &Commands, numbers: &[i32], may_join: bool) -> Vec<Vec<usize>> {
     let [_, descriptions, alignments] = count_options(command);
     let sizes_differ = descriptions.is_some() || alignments.is_some();
     let mut ordered: Vec<usize> = (0..numbers.len()).collect();
@@ -642,12 +660,13 @@ pub(crate) fn search_groups(command: &Commands, numbers: &[i32]) -> Vec<Vec<usiz
     // The cuts of the formats in that order: a format that the archive follows into a search is
     // one of the tabular formats as the archive is (the pairwise ones go last where the sizes
     // differ), so it is in the archive's group, before it, as the engine checks them.
-    let cuts = search_cuts(
+    let cuts = cuts_of(
         command,
         &ordered
             .iter()
             .map(|&position| numbers[position])
             .collect::<Vec<_>>(),
+        may_join,
     );
     let mut groups: Vec<(_, Vec<usize>)> = Vec::new();
     for (position, cut) in ordered.into_iter().zip(cuts) {
@@ -721,6 +740,29 @@ fn joined_ends(
         }
     }
     Ok(diverged)
+}
+
+/// The group of `groups` (the call's searches, `search_groups` of the `-outfmt` numbers
+/// `numbers`) after whose search the end of the archive at the position `archive`, joined to the
+/// search of the group `joined` (`joined_archives`), is handled (`joined_ends`: the call's error,
+/// or the archive's run alone): where `LOSAT_X_PSIARCH=0` runs the archive's own search, after the
+/// searches of every format that it runs before that search, and not before the joined search
+/// itself. A search of formats that cut the lists before the PSSM (psiblast's XML, XML2 and JSON)
+/// can come between: it runs before the archive's error ends the call, as it does there. The
+/// archives of one call join one search, of their hit list size and cut, so they end together.
+fn archive_end_group(
+    command: &Commands,
+    numbers: &[i32],
+    groups: &[Vec<usize>],
+    joined: usize,
+    archive: usize,
+) -> usize {
+    grouped(command, numbers, false)
+        .iter()
+        .take_while(|own| !own.contains(&archive))
+        .flatten()
+        .filter_map(|position| groups.iter().position(|group| group.contains(position)))
+        .fold(joined, usize::max)
 }
 
 /// The `-outfmt` values of `formats` that the search of the positions `group` (a group of
@@ -1124,19 +1166,19 @@ fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::s
     })
 }
 
-/// The searches of a call: `formats` grouped by hit list size and cut (`search_groups`), and the
-/// threads of the pool they share. A `-outfmt` value that the command line rejects, and a call
-/// without formats (the engines refuse one), fail here, before any search; the command line's
-/// error of a value goes to tblastx's `-logfile` file, as there (`RunLog::post`). The records are
-/// checked for the formats after their values, as the command line reads its records after its
-/// arguments (`check_inputs`).
+/// The searches of a call: `formats` grouped by hit list size and cut (`search_groups`), the
+/// threads of the pool they share, and the formats' `-outfmt` numbers. A `-outfmt` value that the
+/// command line rejects, and a call without formats (the engines refuse one), fail here, before
+/// any search; the command line's error of a value goes to tblastx's `-logfile` file, as there
+/// (`RunLog::post`). The records are checked for the formats after their values, as the command
+/// line reads its records after its arguments (`check_inputs`).
 fn searches(
     search: &Search,
     inputs: Inputs<'_>,
     formats: &[&str],
     start: &CallStart,
     log: &mut RunLog,
-) -> Result<(Vec<Vec<usize>>, usize), Error> {
+) -> Result<(Vec<Vec<usize>>, usize, Vec<i32>), Error> {
     use crate::blastinput::app::parse_formatting_string;
     if formats.is_empty() {
         return Err(Error::Argv("no output format was requested".into()));
@@ -1162,7 +1204,7 @@ fn searches(
             ).into()));
         }
     }
-    Ok((groups, num_threads(command)))
+    Ok((groups, num_threads(command), numbers))
 }
 
 // No NCBI counterpart: the command line writes one format per run, so one search writes its PSSM
@@ -1207,12 +1249,16 @@ pub fn run(
     }
     let mut log = start.take_log();
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
-    let (groups, threads) = searches(search, inputs, &formats, &start, &mut log)?;
+    let (groups, threads, numbers) = searches(search, inputs, &formats, &start, &mut log)?;
     let mut writers: Vec<Option<&mut (dyn Write + Send)>> = reports
         .iter_mut()
         .map(|(_, writer)| Some(&mut **writer))
         .collect();
     with_run_pool(threads, search.program().name(), || -> Result<(), Error> {
+        // The joined archives whose end waits for the searches that `LOSAT_X_PSIARCH=0` runs
+        // before the archives' own search: the group after which it comes (`archive_end_group`),
+        // and the archives' counted writers and refusals.
+        let mut waiting = None;
         for (ordinal, group) in groups.iter().enumerate() {
             let command = start.command();
             // The warnings of the first search include the reader's and the queries' warnings
@@ -1283,11 +1329,18 @@ pub fn run(
             let posted = later_html_posts(&mut log, &mut *diagnostics, &later_posts);
             result.map_err(|error| log.failed(&error))?;
             posted?;
-            if counted.is_empty() {
-                continue;
+            if let Some(&(archive, _)) = counted.first() {
+                let after =
+                    archive_end_group(start.command_ref(), &numbers, &groups, ordinal, archive);
+                waiting = Some((after, counted, refused));
             }
-            // The archives' end: whole, failed on its own (the call's error, after the group's
-            // other formats and their posts), or stopped where its own run may differ.
+            let Some((_, counted, refused)) = waiting.take_if(|(after, ..)| *after == ordinal)
+            else {
+                continue;
+            };
+            // The archives' end, where their own search runs: whole, failed on its own (the call's
+            // error, after the formats of the searches before it and their posts), or stopped where
+            // its own run may differ.
             let diverged = joined_ends(
                 counted
                     .iter()
@@ -1298,8 +1351,8 @@ pub fn run(
             if diverged.is_empty() {
                 continue;
             }
-            // The reference path taken with the switch on (`LOSAT_X_PSIARCH=0`): the archives'
-            // own search, whose first `written` bytes of each the shared search wrote.
+            // The path of `LOSAT_X_PSIARCH=0`, taken with the switch on: the archives' own search,
+            // whose first `written` bytes of each the shared search wrote.
             crate::utils::xreach::x_reach!("LOSAT_X_PSIARCH", false);
             let mut skipping: Vec<(usize, archive_rerun::SkippingWriter<_>)> = counted
                 .into_iter()
@@ -1702,11 +1755,22 @@ pub fn run_collect(
         });
     }
     let mut log = start.take_log();
-    let (groups, threads) = searches(search, inputs, formats, &start, &mut log)?;
+    let (groups, threads, numbers) = searches(search, inputs, formats, &start, &mut log)?;
     let mut searched: Vec<Searched> = Vec::new();
     // The searches of one call share one thread pool (`with_run_pool`), as the command line's
     // one search has one.
     with_run_pool(threads, search.program().name(), || -> Result<(), Error> {
+        // The joined archives whose end waits for the searches that `LOSAT_X_PSIARCH=0` runs
+        // before the archives' own search: the group after which it comes (`archive_end_group`),
+        // the group whose search collected them, and their ends.
+        let mut waiting = None;
+        // The slot in `groups[at]` of the format at `position`.
+        let slot = |at: usize, position: usize| {
+            groups[at]
+                .iter()
+                .position(|&member| member == position)
+                .expect("the archive is in its group")
+        };
         for (ordinal, group) in groups.iter().enumerate() {
             // The warnings of the first search include the reader's and the queries' warnings
             // that the next searches repeat; the command line writes them once (the next
@@ -1726,24 +1790,27 @@ pub fn run_collect(
             };
             later_html_posts(&mut log, &mut diagnostics, &later_posts)?;
             let mut collected = collected?;
-            // The joined archives' end: whole, failed on its own (the call's error), or stopped
-            // where its own run may differ (`archive_rerun`): those archives are collected in one
-            // search of them alone, and the bytes of each after those the shared search wrote are
-            // appended to its partial bytes.
-            let slot = |position: usize| {
-                group
+            if let Some(&archive) = joined.first() {
+                let ends: Vec<(usize, Option<anyhow::Error>, u64)> = joined
                     .iter()
-                    .position(|&member| member == position)
-                    .expect("the archive is in its group")
+                    .zip(std::mem::take(&mut collected.refused))
+                    .map(|(&position, refused)| {
+                        let written = collected.writers[slot(ordinal, position)].bytes.len() as u64;
+                        (position, refused, written)
+                    })
+                    .collect();
+                let after =
+                    archive_end_group(start.command_ref(), &numbers, &groups, ordinal, archive);
+                waiting = Some((after, ordinal, ends));
+            }
+            searched.push(collected);
+            let Some((_, at, ends)) = waiting.take_if(|(after, ..)| *after == ordinal) else {
+                continue;
             };
-            let ends: Vec<(usize, Option<anyhow::Error>, u64)> = joined
-                .iter()
-                .zip(std::mem::take(&mut collected.refused))
-                .map(|(&position, refused)| {
-                    let written = collected.writers[slot(position)].bytes.len() as u64;
-                    (position, refused, written)
-                })
-                .collect();
+            // The joined archives' end, where their own search runs: whole, failed on its own (the
+            // call's error), or stopped where its own run may differ (`archive_rerun`): those
+            // archives are collected in one search of them alone, and the bytes of each after
+            // those the shared search wrote are appended to its partial bytes.
             let diverged = joined_ends(ends).map_err(|error| log.failed(&error))?;
             if !diverged.is_empty() {
                 crate::utils::xreach::x_reach!("LOSAT_X_PSIARCH", false);
@@ -1766,12 +1833,11 @@ pub fn run_collect(
                 let alone = alone?;
                 for ((position, written), rest) in diverged.into_iter().zip(alone.writers) {
                     let rest = rest.bytes;
-                    collected.writers[slot(position)]
+                    searched[at].writers[slot(at, position)]
                         .bytes
                         .extend_from_slice(&rest[(written as usize).min(rest.len())..]);
                 }
             }
-            searched.push(collected);
         }
         Ok(())
     })?;

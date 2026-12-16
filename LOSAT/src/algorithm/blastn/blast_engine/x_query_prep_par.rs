@@ -10,12 +10,13 @@
 //! same, serially, before the lookup table is built (about 0.03 s for a batch of 5 Mb of
 //! queries, while no other thread works).
 //!
-//! With the switch on, and a LOSAT search pool of two or more threads current, both steps are
-//! ordered parallel maps run with `SearchPool::install`, so on the pool of the search that calls
-//! them. Rayon's global pool is never used (`SearchPool::install` runs the work on the pool the
-//! search owns). A search without a pool (one thread, a build without the `parallel` feature,
-//! WebAssembly without `wasm-threads`) runs today's serial code, and so does
-//! a batch of fewer than two queries (encoding) or two contexts (Karlin blocks).
+//! With the switch on, both steps are ordered maps over the queries (encoding) and the contexts
+//! (Karlin blocks), for every batch: on a search with a pool (two or more threads) they run with
+//! `SearchPool::install`, so on the pool of the search that calls them, and on a search without
+//! one (one thread, a build without the `parallel` feature, WebAssembly without `wasm-threads`)
+//! the same per-item work runs one item after the other on the caller. A batch of one query or
+//! one context is a map of one item. Rayon's global pool is never used (`SearchPool::install` runs
+//! the work on the pool the search owns). With the switch off (`=0`) the serial functions run.
 //!
 //! - Encoding: the buffer holds the contexts of each query between its first and last context.
 //!   When these spans are in query order and disjoint (always, in the layout of
@@ -47,30 +48,18 @@
 //!
 //! With `LOSAT_X_STATS`, `main` prints
 //! `[X_STATS] QPREPPAR encode_s= karlin_s= fallbacks=`, the summed wall times of the two steps over
-//! every batch and the number of batches with two or more queries on a pool whose spans were not
-//! in query order and disjoint, which the serial function encoded (a fallback; the layout of
-//! `search_query_batch` never causes one), with or without the switch.
+//! every batch and the number of batches whose spans were not in query order and disjoint, which
+//! the serial function encoded (a fallback; the layout of `search_query_batch` never causes one),
+//! with or without the switch.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use crate::algorithm::blastn::coordination::QueryLetters;
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
 use crate::algorithm::blastn::lookup::encode_reverse_complement_blastna_into;
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
 use crate::algorithm::blastn::pairwise::query_ungapped_karlin_blastna;
 use crate::algorithm::blastn::scoring::context_ungapped_blocks;
 use crate::config::NuclScoringSpec;
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
 use crate::core::blast_encoding::encode_iupac_to_blastna_into;
 use crate::stats::KarlinParams;
 use crate::utils::threading::SearchPool;
@@ -101,12 +90,6 @@ static CALLS: AtomicU64 = AtomicU64::new(0);
 fn timing_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOSAT_X_STATS").is_some())
-}
-
-/// Whether the work of `count` items (queries or contexts) runs on `pool`: two or more items and
-/// a LOSAT search pool of two or more threads.
-fn on_pool(pool: &SearchPool<'_>, count: usize) -> bool {
-    count > 1 && pool.enabled() && pool.threads() > 1
 }
 
 /// The serial buffer: today's `fill_query_blastna_buffer`, into `buffer` (the batch loop's).
@@ -146,25 +129,18 @@ fn serial_blocks(contexts: &[&[u8]], spec: &NuclScoringSpec) -> Vec<Option<Karli
 // Copy of the `place` closure in `fill_query_blastna_buffer` (run.rs): the serial function stays
 // untouched with the switch off, so a change of its rule must be made here too; the random
 // pool-vs-serial tests compare the two.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
 fn place(offset: i32, length: usize, query_concat_length: usize) -> Option<std::ops::Range<usize>> {
     let start = offset.max(0) as usize;
     let end = start.saturating_add(length);
     (start < end && end <= query_concat_length).then(|| start + 1..end + 1)
 }
 
-/// The parallel buffer, into `buffer`; the same bytes as `serial_fill`. Only called when
-/// `on_pool`. The flag is `true` when the queries were encoded on the pool and `false` when the
-/// spans were not in query order and disjoint and the serial function made the buffer (a
-/// fallback). `probe` is called once per query, on the thread that encodes it; production passes
-/// `|| {}`, which the compiler removes (a unit test passes a closure that looks at the thread).
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
+/// The parallel buffer, into `buffer`; the same bytes as `serial_fill`. The flag is `true` when
+/// the queries were encoded span by span (on the search's pool when it has one, else one after the
+/// other on the caller) and `false` when the spans were not in query order and disjoint and the
+/// serial function made the buffer (a fallback). `probe` is called once per query, on the thread
+/// that encodes it; production passes `|| {}`, which the compiler removes (a unit test passes a
+/// closure that looks at the thread).
 fn parallel_fill<L: QueryLetters + ?Sized, P: Fn() + Sync>(
     query_letters: &L,
     context_offsets: &[i32],
@@ -204,46 +180,37 @@ fn parallel_fill<L: QueryLetters + ?Sized, P: Fn() + Sync>(
         rest = tail;
         base = b;
     }
-    pool.install(|| {
-        parts.par_iter_mut().for_each(|(part, a, q)| {
-            probe();
-            let offsets = &context_offsets[2 * *q..2 * *q + 2];
-            // The same two calls as `fill_query_blastna_buffer` (run.rs), in its order, into the
-            // same bytes (`range` is relative to the buffer, `a` is the buffer index of the part's
-            // first byte). A copy: a change of the serial calls must be made here too.
-            query_letters.read(*q, |letters| {
-                if let Some(range) = place(offsets[0], letters.len(), query_concat_length) {
-                    encode_iupac_to_blastna_into(
-                        letters,
-                        &mut part[range.start - *a..range.end - *a],
-                    );
-                }
-                if let Some(range) = place(offsets[1], letters.len(), query_concat_length) {
-                    encode_reverse_complement_blastna_into(
-                        letters,
-                        &mut part[range.start - *a..range.end - *a],
-                    );
-                }
-            });
+    let encode = |(part, a, q): &mut (&mut [u8], usize, usize)| {
+        probe();
+        let offsets = &context_offsets[2 * *q..2 * *q + 2];
+        // The same two calls as `fill_query_blastna_buffer` (run.rs), in its order, into the
+        // same bytes (`range` is relative to the buffer, `a` is the buffer index of the part's
+        // first byte). A copy: a change of the serial calls must be made here too.
+        query_letters.read(*q, |letters| {
+            if let Some(range) = place(offsets[0], letters.len(), query_concat_length) {
+                encode_iupac_to_blastna_into(letters, &mut part[range.start - *a..range.end - *a]);
+            }
+            if let Some(range) = place(offsets[1], letters.len(), query_concat_length) {
+                encode_reverse_complement_blastna_into(
+                    letters,
+                    &mut part[range.start - *a..range.end - *a],
+                );
+            }
         });
-    });
+    };
+    // The same map on the pool's threads or on the caller: only where the work runs differs
+    // (never on rayon's global pool).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if pool.enabled() {
+        pool.install(|| parts.par_iter_mut().for_each(encode));
+        return true;
+    }
+    let _ = pool;
+    parts.iter_mut().for_each(encode);
     true
-}
-
-#[cfg(not(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-)))]
-fn parallel_fill<L: QueryLetters + ?Sized, P: Fn() + Sync>(
-    query_letters: &L,
-    context_offsets: &[i32],
-    query_concat_length: usize,
-    _pool: &SearchPool<'_>,
-    _probe: &P,
-    buffer: &mut Vec<u8>,
-) -> bool {
-    serial_fill(query_letters, context_offsets, query_concat_length, buffer);
-    false
 }
 
 /// `parallel_fill` into a buffer of its own (the tests).
@@ -267,12 +234,9 @@ fn parallel_buffer<L: QueryLetters + ?Sized, P: Fn() + Sync>(
     (buffer, on_the_pool)
 }
 
-/// The parallel blocks; the same blocks as `serial_blocks`. Only called when `on_pool`. `probe` is
-/// called once per context, on the thread that computes it (see `parallel_fill`).
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
+/// The parallel blocks; the same blocks as `serial_blocks`, computed context by context on the
+/// search's pool when it has one, else one after the other on the caller. `probe` is called once
+/// per context, on the thread that computes it (see `parallel_fill`).
 fn parallel_blocks<P: Fn() + Sync>(
     contexts: &[&[u8]],
     spec: &NuclScoringSpec,
@@ -280,34 +244,25 @@ fn parallel_blocks<P: Fn() + Sync>(
     probe: &P,
 ) -> Vec<Option<KarlinParams>> {
     let (reward, penalty) = (spec.reward, spec.penalty);
-    pool.install(|| {
-        contexts
-            .par_iter()
-            .map(|context| {
-                probe();
-                // A copy of the body of `context_ungapped_blocks` (scoring.rs): a change of the
-                // serial function must be made here too.
-                if context.is_empty() {
-                    None
-                } else {
-                    query_ungapped_karlin_blastna(context, reward, penalty)
-                }
-            })
-            .collect()
-    })
-}
-
-#[cfg(not(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-)))]
-fn parallel_blocks<P: Fn() + Sync>(
-    contexts: &[&[u8]],
-    spec: &NuclScoringSpec,
-    _pool: &SearchPool<'_>,
-    _probe: &P,
-) -> Vec<Option<KarlinParams>> {
-    serial_blocks(contexts, spec)
+    let block = |context: &&[u8]| {
+        probe();
+        // A copy of the body of `context_ungapped_blocks` (scoring.rs): a change of the serial
+        // function must be made here too.
+        if context.is_empty() {
+            None
+        } else {
+            query_ungapped_karlin_blastna(context, reward, penalty)
+        }
+    };
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if pool.enabled() {
+        return pool.install(|| contexts.par_iter().map(block).collect());
+    }
+    let _ = pool;
+    contexts.iter().map(block).collect()
 }
 
 /// Whether two blocks are the same bit for bit (`KarlinParams` has no `PartialEq`, and `==` on
@@ -358,10 +313,7 @@ fn fill_with_probe<L: QueryLetters + ?Sized, P: Fn() + Sync>(
     probe: &P,
     buffer: &mut Vec<u8>,
 ) {
-    if on {
-        crate::utils::xreach::x_reach!("LOSAT_X_QPREPPAR", on_pool(pool, query_letters.count()));
-    }
-    if !on || !on_pool(pool, query_letters.count()) {
+    if !on {
         serial_fill(query_letters, context_offsets, query_concat_length, buffer);
         return;
     }
@@ -374,8 +326,8 @@ fn fill_with_probe<L: QueryLetters + ?Sized, P: Fn() + Sync>(
         buffer,
     );
     if !on_the_pool {
-        // The serial function made it (spans not in query order and disjoint): not an encoding on
-        // a pool, nothing to compare.
+        // The serial function made it (spans not in query order and disjoint): not an encoding
+        // span by span, nothing to compare.
         FALLBACKS.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -442,10 +394,7 @@ fn blocks_with_probe<P: Fn() + Sync>(
     on: bool,
     probe: &P,
 ) -> Vec<Option<KarlinParams>> {
-    if on {
-        crate::utils::xreach::x_reach!("LOSAT_X_QPREPPAR", on_pool(pool, contexts.len()));
-    }
-    if !on || !on_pool(pool, contexts.len()) {
+    if !on {
         return serial_blocks(contexts, spec);
     }
     parallel_blocks(contexts, spec, pool, probe)

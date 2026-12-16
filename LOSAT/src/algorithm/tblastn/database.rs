@@ -1438,6 +1438,15 @@ fn parsed_shown(
         })
         .map(|format| super::tabular::tabular_spec(format.outfmt))
         .collect();
+    // What LOSAT refuses of the titles (each format's as alone) and what the call's own posts
+    // read (its first format's): `TitleReads::of_call`.
+    let (titles, title_posts) = shared::TitleReads::of_call(
+        crate::report::archive::options::RequestKind::Tblastn,
+        formats
+            .iter()
+            .map(|format| super::stage_e_report::format_number(format.outfmt)),
+        limit,
+    );
     crate::algorithm::common::database::ParsedShown {
         holder_tables: shared::HolderTables::of(
             crate::blastinput::app::Program::Tblastn,
@@ -1490,20 +1499,8 @@ fn parsed_shown(
         // `tblastn_app::search`).
         prefetched: shared::prefetches_subjects_at(Some(format), limit)
             && !shared::prefetch_always_off_at(format, limit),
-        titles: shared::TitleReads::of_outfmts(
-            crate::report::archive::options::RequestKind::Tblastn,
-            formats
-                .iter()
-                .map(|format| super::stage_e_report::format_number(format.outfmt)),
-            limit,
-        ),
-        title_posts: shared::TitleReads::of_posts(
-            crate::report::archive::options::RequestKind::Tblastn,
-            formats
-                .iter()
-                .map(|format| super::stage_e_report::format_number(format.outfmt)),
-            limit,
-        ),
+        titles,
+        title_posts,
     }
 }
 

@@ -2082,6 +2082,15 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
     let pairwise = output_formats.iter().any(|format| format.is_pairwise());
     let limit = shared::prefetch_seqs_limit();
     let prefetch = prefetch_format(output_formats);
+    // What LOSAT refuses of the titles (each format's as alone) and what the call's own posts
+    // read (its first format's): `TitleReads::of_call`.
+    let (titles, title_posts) = shared::TitleReads::of_call(
+        crate::report::archive::options::RequestKind::Blastn,
+        output_formats
+            .iter()
+            .map(|format| format.report_format() as i32),
+        limit,
+    );
     ParsedShown {
         holder_tables: shared::HolderTables::of(
             crate::blastinput::app::Program::Blastn,
@@ -2123,20 +2132,8 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
         prefetched: !output_formats.is_empty()
             && shared::prefetches_subjects_at(Some(prefetch), limit)
             && !shared::prefetch_always_off_at(prefetch, limit),
-        titles: shared::TitleReads::of_outfmts(
-            crate::report::archive::options::RequestKind::Blastn,
-            output_formats
-                .iter()
-                .map(|format| format.report_format() as i32),
-            limit,
-        ),
-        title_posts: shared::TitleReads::of_posts(
-            crate::report::archive::options::RequestKind::Blastn,
-            output_formats
-                .iter()
-                .map(|format| format.report_format() as i32),
-            limit,
-        ),
+        titles,
+        title_posts,
     }
 }
 

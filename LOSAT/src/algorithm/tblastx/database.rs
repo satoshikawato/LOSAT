@@ -1289,6 +1289,15 @@ pub(crate) fn parsed_shown(
     limit: Option<i32>,
 ) -> ParsedShown {
     let pairwise = formats.iter().any(|format| format.is_pairwise());
+    // What LOSAT refuses of the titles (each format's as alone) and what the call's own posts
+    // read (its first format's): `TitleReads::of_call`.
+    let (titles, title_posts) = shared::TitleReads::of_call(
+        crate::report::archive::options::RequestKind::Tblastx,
+        formats
+            .iter()
+            .map(|format| format.report_format().map_or(-1, |format| format as i32)),
+        limit,
+    );
     ParsedShown {
         holder_tables: shared::HolderTables::of(
             crate::blastinput::app::Program::Tblastx,
@@ -1316,20 +1325,8 @@ pub(crate) fn parsed_shown(
             .first()
             .is_some_and(|format| format.prefetches_subjects(limit))
             && !shared::prefetch_always_off_at(prefetch_format, limit),
-        titles: shared::TitleReads::of_outfmts(
-            crate::report::archive::options::RequestKind::Tblastx,
-            formats
-                .iter()
-                .map(|format| format.report_format().map_or(-1, |format| format as i32)),
-            limit,
-        ),
-        title_posts: shared::TitleReads::of_posts(
-            crate::report::archive::options::RequestKind::Tblastx,
-            formats
-                .iter()
-                .map(|format| format.report_format().map_or(-1, |format| format as i32)),
-            limit,
-        ),
+        titles,
+        title_posts,
     }
 }
 

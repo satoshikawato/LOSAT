@@ -6562,6 +6562,25 @@ impl TitleReads {
             })
     }
 
+    /// [`TitleReads::of_outfmts`] and [`TitleReads::of_posts`] of the formats `outfmts` (NCBI's
+    /// numbers, the first format first), read once: what LOSAT refuses of the titles, and what
+    /// the call's own posts read.
+    pub(crate) fn of_call(
+        app: crate::report::archive::options::RequestKind,
+        outfmts: impl IntoIterator<Item = i32>,
+        limit: Option<i32>,
+    ) -> (Self, Self) {
+        let mut outfmts = outfmts.into_iter();
+        let Some(first) = outfmts.next() else {
+            return (TitleReads::Reports, TitleReads::Reports);
+        };
+        let posts = Self::of_outfmt(app, first, limit);
+        let refused = outfmts
+            .map(|outfmt| Self::of_outfmt(app, outfmt, limit))
+            .fold(posts, Self::max);
+        (refused, posts)
+    }
+
     /// What the reports of the format `outfmt` (NCBI's number) of a run of the application `app`
     /// alone read.
     ///

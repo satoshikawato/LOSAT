@@ -932,7 +932,9 @@ fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_fo
 // (`native::SubjectRecords::resolve`) and where the batch reports it
 // (`native::check_subject_finds`). Where the formats fail alone (`FormatRefusal::FailsAlone`, LOSAT
 // Web's setting), each format that writes the find alone writes its bytes alone, and each that
-// refuses it alone holds the error of its call alone. The query pir||KCPIR7 finds the record
+// refuses it alone holds the error of its call alone; where every format fails the call
+// (`FormatRefusal::FailsCall`, the library's setting), the call fails with the alone error of the
+// first format that refuses alone (lead answer Q1). The query pir||KCPIR7 finds the record
 // pir|KCPIR7| weakly, which the pairwise report (outfmt 0) refuses where the loop takes the batch
 // and the table (outfmt 6) where the batch reports it, and which the organism report (outfmt 18)
 // and the archive (outfmt 11, row `db.x76.blastx.weak_pir.p1.f11`, line RG-XT item X7-6c)
@@ -991,6 +993,17 @@ fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
                     .map_err(|error| error.to_string())
             })
             .collect();
+        // Where every format fails the call (`FailsCall`, the library's), the call fails with
+        // the alone error of the first format that refuses alone (lead answer Q1), a run-wide
+        // refusal too.
+        assert_eq!(
+            try_run_as(&inputs, records, &formats, &extra, false)
+                .0
+                .map_err(|error| error.to_string())
+                .err(),
+            alone.iter().find_map(|each| each.as_ref().err().cloned()),
+            "{query} {formats:?}: the call fails with the first refused format's alone error"
+        );
         let formats = formats.as_slice();
         let (result, sinks, _, refused) = try_run_as(&inputs, records, formats, &extra, true);
         if run_wide {

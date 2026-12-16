@@ -3,16 +3,18 @@
 //! the Web adapter reads (`web_adapter::psiblast_search_cuts`). With the switch on (the default),
 //! psiblast's archive (outfmt 11) after a format that cuts a copy of the hit lists after the
 //! round's PSSM joins that format's search, which keeps the lists before the cut for it
-//! (`report_prep::UncutLists`), where the options' rule holds (one round, no PSSM file, no
-//! `-phi_pattern`, not `-subject` with a PSSM query; after a pairwise first format too, with the
+//! (`report_prep::UncutLists`), where the options' rule holds (any number of rounds, no PSSM file,
+//! no `-phi_pattern`, not `-subject` with a PSSM query; after a pairwise first format too, with the
 //! formatting options whose handler warnings differ by format, as the archive saves those of
 //! `-outfmt 11` alone); with `LOSAT_X_PSIARCH=0`, and where the rule does not hold, the archive
-//! has a search of its own.
+//! has a search of its own. After the first round the joined archive stops where its own run may
+//! differ from the shared search, and runs alone from there (`api::archive_rerun`,
+//! `blast_engine::archive_reads`; `ROUNDS`).
 //!
 //! The properties under test: the grouping follows the rule (so the joined search runs where it
 //! holds, `LOSAT_X_REACH` records its side), and every part of the call's outcome (the reports,
 //! the hit records, the rounds, the statistics, the diagnostics) is the same under both settings,
-//! on both sides of the rule (one round and three), with `-line_length` after formats 0 and 6,
+//! at one round and at three, with `-line_length` after formats 0 and 6,
 //! `-sorthits` after format 2 and `-sorthsps` after format 4, where the cut drops subjects
 //! (`-max_target_seqs 2`: the archive holds more alignments than the table), and with a query
 //! whose reader posts the first format writes. The switch is read at each call,
@@ -55,10 +57,9 @@ const ITERATIONS: [&str; 2] = ["1", "3"];
 const CUT_OPTIONS: [&[&str]; 3] = [&[], &["-num_iterations", "3"], &["-line_length", "80"]];
 const CUT_LISTS: [&[i32]; 4] = [&[6, 11], &[11, 6], &[6, 11, 18], &[0, 11]];
 /// The calls of `child_reach`: a call where the rule holds and one where it does not.
-/// With the sides (`LOSAT_X_REACH`) of the switch's decision that each takes (N6): the joined
-/// search, and whether the archive's own search runs besides it. Form 1 of the check's table
-/// (`archive_reads`): a database without parsed Seq-ids, whose PSSM reads each subject from its
-/// own blob.
+/// With the sides (`LOSAT_X_REACH`) of the switch's decision that each takes: the joined search,
+/// and whether the archive's own search runs besides it. A database without parsed Seq-ids, whose
+/// PSSM reads each subject from its own blob (`archive_reads`, (a)).
 const REACH_CALLS: [(&str, &str, (bool, bool)); 2] = [
     ("joined", "1", (true, false)),
     ("rounds", "3", (true, false)),
@@ -71,7 +72,10 @@ struct Rounds {
     /// The database (`Some`) or the subject file (`None`, with `subject`).
     database: Option<&'static str>,
     subject: Option<&'static str>,
-    query: &'static str,
+    /// The query files, read one after the other.
+    query: &'static [&'static str],
+    /// The PHI-BLAST pattern file (`Inputs::phi_pattern`).
+    pattern: Option<&'static str>,
     options: &'static [&'static str],
     formats: &'static [&'static str],
     /// The call ends with the archive's error (`-subject`'s second round).
@@ -84,170 +88,154 @@ struct Rounds {
     reach: (bool, bool),
 }
 
-/// The cases of the rounds after the first. F1 (`tests/db_search/ids/pweak_r_v5`,
-/// `-max_target_seqs 1`): the sequence at OID 6 falls beyond the cut, and the PSSM reads it by its
-/// own id with the prefetch and as a weak match of OID 7's without it (NCBI's outfmt 6 prefetches
-/// by default, its archive does not), so the archive's own run differs from the shared search at
-/// round 1's boundary (`ArchiveReads::boundary` says "may differ", N2(a)); E6's `-subject` search
-/// at three rounds, whose archive fails in round 2 (no read to check); the forms of the check's
-/// table that must stay one search (N1c, N6: parsed ids, taxids, the taxdb present or absent, a
-/// seqid list); and the inputs that must rerun the archive (N2b: another holder of the id; N2d:
-/// a load that posts).
-const ROUNDS: [Rounds; 12] = [
+/// What most cases of `ROUNDS` share: outfmt 6 and the archive at two rounds in one search.
+const SHARED: Rounds = Rounds {
+    name: "",
+    database: None,
+    subject: None,
+    query: &[],
+    pattern: None,
+    options: &["-num_iterations", "2"],
+    formats: &["6", "11"],
+    fails: false,
+    envs: &["plain"],
+    reach: (true, false),
+};
+
+/// The database and the query whose PSSM the archive's own run makes of other reads (`f1_*`): the
+/// sequence at OID 6 falls beyond the cut of `-max_target_seqs 1`, and the PSSM reads it by its own
+/// id with the prefetch of outfmt 6 (NCBI's default; its archive does not prefetch) and as a weak
+/// match of OID 7's without it.
+const WEAK: Rounds = Rounds {
+    database: Some("tests/db_search/ids/pweak_r_v5"),
+    query: &["tests/db_search/ids/pweak_r_q3.faa"],
+    options: &["-num_iterations", "2", "-max_target_seqs", "1"],
+    envs: &["pf0", "pf1000"],
+    reach: (true, true),
+    ..SHARED
+};
+
+/// A database of `-parse_seqids` with taxids, and its query.
+const TAXIDS: Rounds = Rounds {
+    database: Some("tests/db_search/taxfilter/tfp"),
+    query: &["tests/db_search/taxfilter/q.faa"],
+    ..SHARED
+};
+
+/// The cases of the rounds after the first: the archive's own run differs from the shared search
+/// at round 1's boundary (`f1_*`, `WEAK`); a `-subject` search, whose archive fails in round 2 (no
+/// read to check); the forms of databases that stay one search (parsed ids without and with
+/// taxids, the taxonomy database present or absent, a seqid list); the inputs that run the archive
+/// again though it may not differ (another holder of an id, a load that posts); and PHI-BLAST,
+/// which the rule leaves to the archive's own search.
+const ROUNDS: [Rounds; 13] = [
     Rounds {
         name: "f1_6_11",
-        database: Some("tests/db_search/ids/pweak_r_v5"),
-        subject: None,
-        query: "tests/db_search/ids/pweak_r_q3.faa",
-        options: &["-num_iterations", "2", "-max_target_seqs", "1"],
-        formats: &["6", "11"],
-        fails: false,
-        envs: &["pf0", "pf1000"],
-        reach: (true, true),
+        ..WEAK
     },
     Rounds {
         name: "f1_7_11",
-        database: Some("tests/db_search/ids/pweak_r_v5"),
-        subject: None,
-        query: "tests/db_search/ids/pweak_r_q3.faa",
-        options: &["-num_iterations", "2", "-max_target_seqs", "1"],
         formats: &["7", "11"],
-        fails: false,
-        envs: &["pf0", "pf1000"],
-        reach: (true, true),
+        ..WEAK
     },
     Rounds {
         name: "f1_6_11_it3",
-        database: Some("tests/db_search/ids/pweak_r_v5"),
-        subject: None,
-        query: "tests/db_search/ids/pweak_r_q3.faa",
         options: &["-num_iterations", "3", "-max_target_seqs", "1"],
-        formats: &["6", "11"],
-        fails: false,
-        envs: &["pf0", "pf1000"],
-        reach: (true, true),
+        ..WEAK
     },
     Rounds {
         name: "subject3",
-        database: None,
         subject: Some("tests/fasta/PajaWSV.faa"),
-        query: "tests/fasta/psiblast/tk.faa",
+        query: &["tests/fasta/psiblast/tk.faa"],
         options: &["-num_iterations", "3"],
         formats: &["0", "6", "7", "11"],
         fails: true,
         envs: &["pf0", "pf1000"],
-        reach: (true, false),
+        ..SHARED
     },
-    // Form 2 (`-parse_seqids`, no taxids): N2b's first database alone.
+    // The archive's own run ends at the first query's round 2: what the shared search posts after
+    // that (the warnings of the later queries' rounds) is not among its messages.
     Rounds {
-        name: "form2",
+        name: "subject3_later_posts",
+        subject: Some("tests/fasta/PajaWSV.faa"),
+        query: &[
+            "tests/fasta/psiblast/tk.faa",
+            "tests/fasta/psiblast/ps15b4_q3nh.faa",
+            "tests/fasta/psiblast/q4c_tk_pol.faa",
+        ],
+        options: &["-num_iterations", "3"],
+        fails: true,
+        ..SHARED
+    },
+    // `-parse_seqids` without taxids.
+    Rounds {
+        name: "parsed_ids",
         database: Some("tests/db_search/hr2/aH2"),
-        subject: None,
-        query: "tests/db_search/hr2/d5_qS.faa",
+        query: &["tests/db_search/hr2/d5_qS.faa"],
         options: &["-evalue", "10", "-num_iterations", "2"],
-        formats: &["6", "11"],
-        fails: false,
-        envs: &["plain"],
-        reach: (true, false),
+        ..SHARED
     },
-    // N1c, forms 4 and 3: `-parse_seqids` with taxids, the taxdb absent and present.
+    // `-parse_seqids` with taxids, the taxonomy database absent and present.
     Rounds {
-        name: "n1c_taxdb_absent",
-        database: Some("tests/db_search/taxfilter/tfp"),
-        subject: None,
-        query: "tests/db_search/taxfilter/q.faa",
-        options: &["-num_iterations", "2"],
-        formats: &["6", "11"],
-        fails: false,
-        envs: &["plain"],
-        reach: (true, false),
+        name: "taxids_taxdb_absent",
+        ..TAXIDS
     },
     Rounds {
-        name: "n1c_taxdb_good",
-        database: Some("tests/db_search/taxfilter/tfp"),
-        subject: None,
-        query: "tests/db_search/taxfilter/q.faa",
-        options: &["-num_iterations", "2"],
-        formats: &["6", "11"],
-        fails: false,
+        name: "taxids_taxdb_good",
         envs: &["taxdb"],
-        reach: (true, false),
+        ..TAXIDS
     },
     Rounds {
-        name: "n1c_seqidlist",
-        database: Some("tests/db_search/taxfilter/tfp"),
-        subject: None,
-        query: "tests/db_search/taxfilter/q.faa",
+        name: "seqidlist",
         options: &[
             "-num_iterations",
             "2",
             "-seqidlist",
             "tests/db_search/seqidlist/sl_ff.txt",
         ],
-        formats: &["6", "11"],
-        fails: false,
-        envs: &["plain"],
-        reach: (true, false),
+        ..TAXIDS
     },
-    // N2b: a database list whose volumes hold the same id (another holder: the lookup gives
-    // another sequence first).
+    // A database list whose volumes hold the same id (another holder: the lookup gives another
+    // sequence first).
     Rounds {
-        name: "n2b_two_databases",
+        name: "two_databases",
         database: Some("tests/db_search/hr2/aH2 tests/db_search/multidb/pP"),
-        subject: None,
-        query: "tests/db_search/hr2/d5_qS.faa",
+        query: &["tests/db_search/hr2/d5_qS.faa"],
         options: &["-evalue", "10", "-num_iterations", "2"],
-        formats: &["6", "11"],
-        fails: false,
-        envs: &["plain"],
         reach: (true, true),
+        ..SHARED
     },
-    // N2d: a load that posts a text (a taxonomy database whose opening or lookups write one).
+    // A load that posts a text: a taxonomy database whose opening or lookups write one.
     Rounds {
         name: "n2d_open_count",
         database: Some("tests/db_search/ids/prd_np"),
-        subject: None,
-        query: "tests/db_search/ids/prd_q.faa",
-        options: &["-num_iterations", "2"],
-        formats: &["6", "11"],
-        fails: false,
+        query: &["tests/db_search/ids/prd_q.faa"],
         envs: &["count_larger_pf0"],
         reach: (true, true),
+        ..SHARED
     },
     Rounds {
         name: "n2d_offset_last",
         database: Some("tests/db_search/ids/prd_ax"),
-        subject: None,
-        query: "tests/db_search/ids/prd_q.faa",
-        options: &["-num_iterations", "2"],
-        formats: &["6", "11"],
-        fails: false,
+        query: &["tests/db_search/ids/prd_q.faa"],
         envs: &["lastoff_pf0"],
         reach: (true, true),
+        ..SHARED
     },
     // PHI-BLAST: the rule refuses, so the archive has its own search.
     Rounds {
         name: "phi",
-        database: Some("tests/db_search/taxfilter/tfp"),
-        subject: None,
-        query: "tests/db_search/aliaskeys/q_hba_long.faa",
-        options: &[
-            "-phi_pattern",
-            "tests/fixtures/phi/gkvg.pat",
-            "-max_target_seqs",
-            "1",
-        ],
-        formats: &["6", "11"],
-        fails: false,
-        envs: &["plain"],
+        pattern: Some("tests/fixtures/phi/gkvg.pat"),
+        options: &["-num_iterations", "2", "-max_target_seqs", "1"],
         reach: (false, true),
+        ..TAXIDS
     },
 ];
 
-/// The environments `child_rounds` runs in: the reader's prefetch limit that the frozen rows of F1
-/// set (`db.id.wkb.ps.r.i2.m1.pf0.6` and `.pf1000.6`; with it unset LOSAT refuses F1, as it cannot
-/// order NCBI's loads): one-by-one reads, and the prefetch of every report; and the environments
-/// of the taxonomy database's cases.
+/// The environments `child_rounds` runs in: the reader's prefetch limit that the frozen rows of
+/// `WEAK` set (`db.id.wkb.ps.r.i2.m1.pf0.6` and `.pf1000.6`; with it unset LOSAT refuses that
+/// input, as it cannot order NCBI's loads): one-by-one reads, and the prefetch of every report; and
+/// the environments of the taxonomy database's cases.
 const ROUNDS_ENVS: [(&str, &[(&str, &str)]); 6] = [
     ("pf0", &[("PRE_FETCH_SEQS_LIMIT", "0")]),
     ("pf1000", &[("PRE_FETCH_SEQS_LIMIT", "1000")]),
@@ -458,11 +446,20 @@ fn rounds_call(dir: &Path, case: &Rounds) {
         .subject
         .map(|path| std::fs::read(path).unwrap())
         .unwrap_or_default();
-    let (records, subjects) =
-        read_inputs(&search, &std::fs::read(case.query).unwrap(), &subject).unwrap();
+    let query: Vec<u8> = case
+        .query
+        .iter()
+        .flat_map(|path| std::fs::read(path).unwrap())
+        .collect();
+    let (records, subjects) = read_inputs(&search, &query, &subject).unwrap();
+    let pattern = case.pattern.map(|path| std::fs::read(path).unwrap());
     let inputs = match case.database {
-        Some(database) => Inputs::database(&records, database).named(case.query, "ignored"),
-        None => Inputs::new(&records, &subjects).named(case.query, case.subject.unwrap()),
+        Some(database) => Inputs::database(&records, database).named(case.query[0], "ignored"),
+        None => Inputs::new(&records, &subjects).named(case.query[0], case.subject.unwrap()),
+    };
+    let inputs = match &pattern {
+        Some(pattern) => inputs.phi_pattern(pattern),
+        None => inputs,
     };
     // `run` with `Vec` writers keeps the bytes of a call that fails.
     let mut writers: Vec<Vec<u8>> = case.formats.iter().map(|_| Vec::new()).collect();
@@ -632,11 +629,11 @@ fn the_archive_joining_a_search_changes_no_output() {
 // The sides of the switch's decision (`LOSAT_X_REACH`): a call whose options keep the rule takes
 // the joined search, and the archive's own search too where the check of the PSSM's reads at a
 // round's boundary says "may differ" (`ArchiveReads::boundary`); `=0` records nothing.
-// N6: the forms of the check's table that say "same" (a database without parsed Seq-ids,
-// `-parse_seqids` with and without taxids, the taxonomy database present and absent, a list of
-// seqids) search once, and so does the `-subject` search whose archive fails alone; F1 and the
-// cases of another holder and of a load that posts take the archive's own search besides; PHI-BLAST
-// takes its own search only.
+// The databases of which the check says "same" (without parsed Seq-ids, `-parse_seqids` with and
+// without taxids, the taxonomy database present and absent, a list of seqids) are searched once,
+// and so are the `-subject` searches whose archive fails alone; `WEAK` and the cases of another
+// holder and of a load that posts take the archive's own search besides; PHI-BLAST takes its own
+// search only.
 // Their reports are those of `=0` (`the_archive_joining_a_search_changes_no_output`, whose cases
 // make these calls, and `the_archive_of_rounds_writes_the_bytes_of_its_own_run`).
 #[test]
@@ -679,10 +676,10 @@ fn the_join_runs_where_the_rule_holds() {
 
 // The archive of a search of rounds shares the search of the format before it and writes the bytes
 // of its own run (Q-PSIARCH-ROUNDS=A): every report, the diagnostics, the hit records, the rounds
-// and the statistics are those of `LOSAT_X_PSIARCH=0`, where the archive's own run may differ from
-// the shared search (F1: the PSSM reads a sequence beyond the cut by its own id with the prefetch
-// of outfmt 6, and as a weak match of another without it) and where it fails on its own (E6's `-subject` search: the call's error is the archive's, after the other
-// formats are whole).
+// and the statistics are those of `LOSAT_X_PSIARCH=0`, where the archive's own run differs from the
+// shared search (`WEAK`), where it may (the other cases that run it again) and where it fails on
+// its own (the `-subject` searches: the call's error is the archive's, after the other formats are
+// whole, and the archive ends with the error archive of its own run).
 #[test]
 fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
     for (label, vars) in ROUNDS_ENVS {

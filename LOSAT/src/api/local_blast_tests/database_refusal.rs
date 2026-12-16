@@ -51,7 +51,7 @@ fn every_program_refuses_db_in_run_local_with_one_text() {
 
 /// What [`database_call`] returns: the call's result, each format's bytes, the error of each
 /// format that failed alone and the call's posts.
-type DatabaseCall = (
+pub(super) type DatabaseCall = (
     Result<(), String>,
     Vec<Vec<u8>>,
     Vec<Option<String>>,
@@ -217,6 +217,62 @@ fn formats_of_one_call_read_a_replaced_title_as_alone_in_every_program() {
                 sinks[0] == eight && sinks[1] == six,
                 "{label}: [8, 6] as alone"
             );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// A call of several formats over a database with parsed Seq-ids whose reported sequence has a
+// stored title with a byte outside ' '..'~' (`tests/db_search/tchar/tc_ps_p` and `tc_ps_n`, the
+// title `fam#one` stored with 0xE9), whose prefetch's posts LOSAT does not model
+// (`prefetch_title_posts_known`): the table (outfmt 6), whose batches' prefetch loads the
+// subjects, refuses the title alone, and the Seq-aligns (outfmt 8), which only the Seq-aligns
+// read, write it alone. In one call each format writes or refuses as alone (`TitleNotes::refuse`),
+// in both orders: where the table fails alone (`FailsAlone`, every format's or its own) the
+// Seq-aligns write their alone bytes and the table holds its alone error; where it fails the call
+// (`FailsCall`) the call fails with that error (L2-TITLE Left 3 of line RG item X7-2h PR 2, lead
+// ruling of ad-RG-XT-81, Owner-delegated: until then the call refused the title for every
+// format, at the reading of the format that reads the most).
+#[test]
+fn formats_of_one_call_refuse_a_parsed_title_as_alone_in_every_program() {
+    for (program, db, query) in [
+        ("blastn", "tc_ps_n", "tc_q1.fna"),
+        ("blastp", "tc_ps_p", "tc_q1.faa"),
+        ("tblastn", "tc_ps_n", "tc_q1.faa"),
+        ("tblastx", "tc_ps_n", "tc_q1.fna"),
+    ] {
+        let db = format!("tests/db_search/tchar/{db}");
+        let query = format!("tests/db_search/tchar/{query}");
+        let argv = [
+            "losat",
+            program,
+            "-db",
+            db.as_str(),
+            "-query",
+            query.as_str(),
+        ];
+        let call = |formats: &[(&str, bool)]| database_call(&argv, formats);
+        let (_, eight, ..) = call(&[("8", false)]);
+        assert!(!eight[0].is_empty(), "{program}: outfmt 8 alone writes");
+        let refusal = call(&[("6", false)]).0.expect_err("outfmt 6 alone refuses");
+        assert!(
+            refusal.contains("stored title with a byte outside"),
+            "{program}: outfmt 6 alone: {refusal}"
+        );
+        for formats in [[("8", false), ("6", true)], [("6", true), ("8", false)]] {
+            super::blastp::assert_call_formats_as_alone(call, &formats);
+            let label = format!("{program} {formats:?}, every format FailsAlone");
+            let (result, sinks, refused, _) = call(&formats.map(|(outfmt, _)| (outfmt, true)));
+            assert_eq!(result, Ok(()), "{label}");
+            for ((&(outfmt, refuses), sink), refused) in formats.iter().zip(&sinks).zip(&refused) {
+                match refuses {
+                    true => assert_eq!(refused.as_ref(), Some(&refusal), "{label}: {outfmt}"),
+                    false => {
+                        assert_eq!(refused, &None, "{label}: {outfmt}");
+                        assert!(sink == &eight[0], "{label}: outfmt 8 as alone");
+                    }
+                }
+            }
         }
     }
 }

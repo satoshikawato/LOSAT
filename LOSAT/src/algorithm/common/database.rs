@@ -6567,9 +6567,8 @@ impl TitleReads {
 
     /// [`TitleReads::of_outfmts`] and [`TitleReads::of_posts`] of the formats `outfmts` (NCBI's
     /// numbers, the first format first), read once: what LOSAT refuses of the titles for some
-    /// format (`ParsedShown::titles`), what it refuses for every format (the first of their
-    /// readings, `ParsedShown::titles_every`: [`check_call_title`]), and what the call's own
-    /// posts read.
+    /// format, what it refuses for every format (the first of their readings:
+    /// [`check_call_title`]), and what the call's own posts read ([`CallTitleReads`]).
     pub(crate) fn of_call(
         app: crate::report::archive::options::RequestKind,
         outfmts: impl IntoIterator<Item = i32>,

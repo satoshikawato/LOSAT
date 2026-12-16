@@ -1432,10 +1432,20 @@ fn search_refusing(
 /// others' alone bytes; the call where every format fails the call (`FailsCall`, the library's)
 /// fails with the first marked format's alone error.
 fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
+    assert_call_formats_as_alone(|formats| search_refusing(argv, formats), formats);
+}
+
+/// [`assert_formats_as_alone`] of the library calls `call` of a command line, each of the formats
+/// it is given (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`):
+/// its result, each format's bytes, each format's error where it failed alone, and its posts.
+pub(super) fn assert_call_formats_as_alone(
+    call: impl Fn(&[(&str, bool)]) -> super::database_refusal::DatabaseCall,
+    formats: &[(&str, bool)],
+) {
     let alone: Vec<Result<Vec<u8>, String>> = formats
         .iter()
         .map(|&(outfmt, _)| {
-            let (result, mut sinks, ..) = search_refusing(argv, &[(outfmt, false)]);
+            let (result, mut sinks, ..) = call(&[(outfmt, false)]);
             result.map(|()| sinks.remove(0))
         })
         .collect();
@@ -1451,7 +1461,7 @@ fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
         .iter()
         .map(|alone| alone.as_ref().err().cloned())
         .collect();
-    let (result, sinks, refused, _) = search_refusing(argv, formats);
+    let (result, sinks, refused, _) = call(formats);
     assert_eq!(result, Ok(()), "the call");
     assert_eq!(refused, alone_errors, "the formats that failed alone");
     for ((&(outfmt, _), sink), alone) in formats.iter().zip(&sinks).zip(&alone) {
@@ -1465,7 +1475,7 @@ fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
     let fails_call: Vec<(&str, bool)> =
         formats.iter().map(|&(outfmt, _)| (outfmt, false)).collect();
     assert_eq!(
-        search_refusing(argv, &fails_call).0.err(),
+        call(&fails_call).0.err(),
         alone_errors.into_iter().flatten().next(),
         "the call that fails with the first refused format's alone error"
     );

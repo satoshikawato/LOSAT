@@ -5019,7 +5019,7 @@ where
 /// The scope that the description lines of one query's report ask for a display id
 /// (`refuse_display_ids_of_queries`): a scope of the query's batch, or, beside outfmt 5, the run's,
 /// with the batches that tell which of its queries the description lines (outfmt 0 to 4), whose
-/// scope holds that batch alone, can find (`QueryScopes::batch_of_find`; line RG item X7-2h,
+/// scope holds that batch alone, can find (`QueryScopes::batch_of_display_find`; line RG item X7-2h,
 /// review RV2H-1 B2-1).
 #[derive(Clone, Copy)]
 pub(crate) struct DisplayIdScope<'s> {
@@ -5059,24 +5059,15 @@ impl<'s> DisplayIdScope<'s> {
     /// What the scope finds by the display id of a sequence with the scope keys `keys`. Not a
     /// query of a later batch: each format writes that sequence as its command line alone (the
     /// description lines' scope does not hold the query, and outfmt 5 does not look a display id
-    /// up). A query that has the display id itself in another batch hides one of the reporting
-    /// batch that NCBI's scope of that batch matches weakly, which is asked for then.
+    /// up).
     fn find(&self, keys: &crate::seqid::relation::ReportedKeys) -> Option<DisplayFind> {
         use crate::blastinput::query_batch::BatchOfFind;
         use crate::report::query_bioseq::EarlierFind;
-        let mut found = self.finds.display_found(keys)?;
+        let found = self.finds.display_found(keys)?;
         let Some((scopes, query)) = self.run else {
             return Some(DisplayFind::Batch);
         };
-        let mut batch = scopes.batch_of_find(query, found);
-        if matches!(batch, BatchOfFind::Earlier | BatchOfFind::Later) && !found.weak() {
-            if let Some(weak) = self.finds.display_found_weakly(keys) {
-                let of_weak = scopes.batch_of_find(query, weak);
-                if matches!(of_weak, BatchOfFind::Reporting | BatchOfFind::Untold) {
-                    (found, batch) = (weak, of_weak);
-                }
-            }
-        }
+        let (found, batch) = scopes.batch_of_display_find(query, keys, found);
         let weak = found.weak();
         match batch {
             BatchOfFind::Reporting => Some(DisplayFind::Batch),

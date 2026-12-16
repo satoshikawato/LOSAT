@@ -7,7 +7,7 @@
 
 use super::blastp::drawn_protein;
 use super::support::{
-    assert_formats_as_alone, assert_refused_beside_outfmt_5, temp_path, TempFasta,
+    assert_formats_as_alone, assert_refused_beside_outfmt_5, search_refusing, temp_path, TempFasta,
 };
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
@@ -253,6 +253,118 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
                 );
             },
         );
+    }
+}
+
+// The test above where queries of several batches match the display id, one by the id itself
+// (`pir|KCPIR7|`, which finds `pir||KCPIR7` weakly) or all weakly (the versions of
+// `gb|AAQ00001|`), in BLASTP and BLASTN, whose description lines write the title of the query that
+// the scope finds (`FoundShown::note_described`). Outfmt 0 alone asks the scope of the reporting
+// batch; beside outfmt 5 it writes the same line, never the title of another batch's query. Where
+// the run's scope does not tell the batches of several weak queries and the reporting batch holds
+// none, outfmt 0 refuses the sequence (line RG item X7-2h, review RV2H-1 B2-1).
+#[test]
+fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
+    const ARGS: &[&str] = &["-parse_deflines"];
+    const PIR: &str = "pir|KCPIR7|";
+    const GB: &str = "gb|AAQ00001|";
+    // The display id, the queries, the title in outfmt 0's description line alone, and whether
+    // outfmt 0 refuses the sequence beside outfmt 5.
+    let cases = [
+        // The id itself in an earlier batch, a weak query in the reporting one.
+        (
+            PIR,
+            vec![
+                ("pir|KCPIR7| earlier", false, true),
+                ("pir||KCPIR7 reporting", true, false),
+            ],
+            "reporting",
+            false,
+        ),
+        // The id itself in a later batch, a weak query in the reporting one.
+        (
+            PIR,
+            vec![
+                ("pir||KCPIR7 reporting", true, true),
+                ("pir|KCPIR7| later", false, false),
+            ],
+            "reporting",
+            false,
+        ),
+        // The id itself in a later batch, a weak query in an earlier one.
+        (
+            PIR,
+            vec![
+                ("pir||KCPIR7 earlier", false, true),
+                ("lcl|qh", true, true),
+                ("pir|KCPIR7| later", false, false),
+            ],
+            "database sequence",
+            false,
+        ),
+        // Weak queries in an earlier batch and in the reporting one.
+        (
+            GB,
+            vec![
+                ("gb|AAQ00001.1| earlier", false, true),
+                ("gb|AAQ00001.2| reporting", true, false),
+            ],
+            "reporting",
+            false,
+        ),
+        // Weak queries in the reporting batch and in a later one.
+        (
+            GB,
+            vec![
+                ("gb|AAQ00001.1| reporting", true, true),
+                ("gb|AAQ00001.2| later", false, false),
+            ],
+            "reporting",
+            false,
+        ),
+        // Weak queries in an earlier batch and in a later one.
+        (
+            GB,
+            vec![
+                ("gb|AAQ00001.1| earlier", false, true),
+                ("lcl|qh", true, true),
+                ("gb|AAQ00001.2| later", false, false),
+            ],
+            "database sequence",
+            true,
+        ),
+    ];
+    for search in DISPLAY_ID_SEARCHES
+        .iter()
+        .filter(|search| ["blastp", "blastn"].contains(&search.program))
+    {
+        for (display_id, queries, title, refused) in &cases {
+            eprintln!("{} {queries:?}", search.program);
+            search.judged(display_id, queries, ARGS, |argv| {
+                let (result, sinks, _) = search_refusing(argv, &[("0", false)]);
+                assert_eq!(result, Ok(()), "outfmt 0 alone");
+                let report = String::from_utf8_lossy(&sinks[0]);
+                let line = report
+                    .lines()
+                    .skip_while(|line| !line.starts_with("Sequences producing"))
+                    .nth(2)
+                    .expect("outfmt 0's description line");
+                assert!(line.contains(title), "outfmt 0 alone: {line}");
+                for formats in [["0", "5"], ["5", "0"]] {
+                    if *refused {
+                        assert_refused_beside_outfmt_5(
+                            argv,
+                            &formats,
+                            "has the display id gb|AAQ00001| (the id of its description line), \
+                             which NCBI BLAST+'s scope can match weakly to the ids of several \
+                             queries of the run read with -parse_deflines",
+                        );
+                    } else {
+                        assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+                    }
+                }
+            });
+        }
     }
 }
 

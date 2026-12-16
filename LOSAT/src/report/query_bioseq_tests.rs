@@ -3073,6 +3073,48 @@ fn a_later_batch_finds_an_earlier_batchs_query_in_the_runs_span() {
     assert!(seen.of(0, 5).is_none());
 }
 
+// Review RV2H-1 B2-1 of line RG item X7-2h: beside outfmt 5, whose scope holds the run's queries,
+// a description line asks the span of one batch (`QueryScopes::batch_span_of`). The run's holders
+// that a Seq-align id's find read past the first batch (psiblast's caller gives every query of the
+// run) are not those of that batch, though both spans start at the run's first query.
+#[test]
+fn a_description_line_finds_no_query_past_its_batchs_span() {
+    let queries = [
+        (believed("gb|AAQ00001.1|"), &b"first"[..], 179),
+        (believed("lcl|qd1"), &b"second"[..], 120),
+    ];
+    let run = || 0..usize::MAX;
+    let mut seen = FoundShown::default();
+    let one = (keys("gb|AAQ00001.1|"), id("gb|AAQ00001.1|"));
+    seen.note(
+        0,
+        5,
+        (&one.0, &one.1),
+        run(),
+        run(),
+        records(&queries),
+        true,
+    )
+    .unwrap();
+    let disp = subject("gi|779|lcl|qd1");
+    for (query, span, noted) in [
+        (0, 0..1, Err(NotNoted::NoHolder)),
+        (1, 1..usize::MAX, Ok(())),
+    ] {
+        assert_eq!(
+            seen.note_described(
+                (query, 4),
+                (&disp, disp.reported_keys()),
+                (span, run()),
+                (records(&queries), &no_skipped),
+                true,
+            ),
+            noted,
+            "{query}"
+        );
+    }
+}
+
 /// The writers `writers` of a BLASTP call that writes every find (`FoundWriters`).
 fn blastp_writers(writers: Vec<FoundWriter<'static>>) -> FoundWriters<'static> {
     FoundWriters {

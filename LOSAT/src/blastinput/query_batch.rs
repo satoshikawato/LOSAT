@@ -3247,6 +3247,28 @@ impl QueryScopes {
         }
     }
 
+    /// `batch_of_find` of `found`, what the scope of the searched query `query` finds by the
+    /// display id of a sequence with the scope keys `keys` (`QueryFinds::display_found`), with the
+    /// find that it is of. A query that has the display id itself in another batch hides one that
+    /// the scope of `query`'s batch alone matches weakly: that find is given then.
+    pub(crate) fn batch_of_display_find(
+        &self,
+        query: usize,
+        keys: &crate::seqid::relation::ReportedKeys,
+        found: crate::seqid::relation::Found,
+    ) -> (crate::seqid::relation::Found, BatchOfFind) {
+        let batch = self.batch_of_find(query, found);
+        if !found.weak() && matches!(batch, BatchOfFind::Earlier | BatchOfFind::Later) {
+            if let Some(weak) = self.of_query(query).display_found_weakly(keys) {
+                let of_weak = self.batch_of_find(query, weak);
+                if matches!(of_weak, BatchOfFind::Reporting | BatchOfFind::Untold) {
+                    return (weak, of_weak);
+                }
+            }
+        }
+        (found, batch)
+    }
+
     /// The searched queries of the scope of the searched query `query` (`of_query`): those of its
     /// batch, from the batch's first to the next batch's first (the last batch's to no end), or
     /// every query with `whole_run` or one scope of the run (`QueryScopeSpan::Run`). The owner of
@@ -3255,13 +3277,19 @@ impl QueryScopes {
         if self.whole_run.is_some() {
             return 0..usize::MAX;
         }
-        let after = self.starts.partition_point(|&start| start <= query);
-        let start = after
-            .checked_sub(1)
-            .and_then(|batch| self.starts.get(batch))
-            .copied()
-            .unwrap_or(0);
-        start..self.starts.get(after).copied().unwrap_or(usize::MAX)
+        span_among(&self.starts, |&start| start, query)
+    }
+
+    /// `span_of` of a format whose scope holds the batch of the searched query `query` alone, as
+    /// its command line alone asks it: the batch's span also where the call keeps the run's scope
+    /// for its outfmt 5 (`with_batch_starts`). The description lines (outfmt 0 to 4) look a
+    /// display id up there (`report::query_bioseq::FoundShown::note_described`; line RG item
+    /// X7-2h, review RV2H-1 B2-1).
+    pub(crate) fn batch_span_of(&self, query: usize) -> std::ops::Range<usize> {
+        match &self.batch_starts {
+            Some(batches) => span_among(batches, |&(start, _)| start, query),
+            None => self.span_of(query),
+        }
     }
 
     /// The scopes of the searched queries from `first`, as one call that searches them numbers
@@ -3272,6 +3300,22 @@ impl QueryScopes {
             first,
         }
     }
+}
+
+/// The searched queries of the batch that holds the searched query `query`, of the batches
+/// `batches` (in order, by `start_of` the first searched query of each): to the next batch's
+/// first, the last batch's to no end.
+fn span_among<T>(
+    batches: &[T],
+    start_of: impl Fn(&T) -> usize,
+    query: usize,
+) -> std::ops::Range<usize> {
+    let after = batches.partition_point(|batch| start_of(batch) <= query);
+    let start = after
+        .checked_sub(1)
+        .and_then(|batch| batches.get(batch))
+        .map_or(0, &start_of);
+    start..batches.get(after).map_or(usize::MAX, start_of)
 }
 
 #[cold]
@@ -3330,6 +3374,17 @@ impl<'a> QueryScopesFrom<'a> {
         found: crate::seqid::relation::Found,
     ) -> BatchOfFind {
         self.scopes.batch_of_find(self.first + query, found)
+    }
+
+    /// `QueryScopes::batch_of_display_find` of the call's query `query`.
+    pub(crate) fn batch_of_display_find(
+        &self,
+        query: usize,
+        keys: &crate::seqid::relation::ReportedKeys,
+        found: crate::seqid::relation::Found,
+    ) -> (crate::seqid::relation::Found, BatchOfFind) {
+        self.scopes
+            .batch_of_display_find(self.first + query, keys, found)
     }
 
     /// The run's scopes, whose queries are the run's (`QueryScopes::xml_failing_query`).

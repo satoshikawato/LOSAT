@@ -105,13 +105,14 @@ impl FoundQueries {
 #[derive(Clone, Debug, Default)]
 pub struct FoundShown {
     pairs: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
-    /// By the first searched query of a scope's span (`QueryScopes::span_of`): the searched
-    /// queries of the span, and the records that a `-query_loc` range skips in its scope, as
-    /// NCBI's scope finds them ([`SpanHolders`]), made at the span's first
-    /// sequence that a query holds and read on as a later batch's caller has more of them (the
-    /// scope of the run in outfmt 5), so that each query is walked once; read again from the
-    /// first by a walk that reads the call's batches again ([`FoundShown::walk_again`]).
-    holders: rustc_hash::FxHashMap<usize, SpanHolders>,
+    /// By a scope's span (`QueryScopes::span_of`; beside outfmt 5 the run's and, for the
+    /// description lines, a batch's, `QueryScopes::batch_span_of`): the searched queries of the
+    /// span, and the records that a `-query_loc` range skips in its scope, as NCBI's scope finds
+    /// them ([`SpanHolders`]), made at the span's first sequence that a query holds and read on as
+    /// a later batch's caller has more of them (the scope of the run in outfmt 5), so that a span
+    /// walks each query once; read again from the first by a walk that reads the call's batches
+    /// again ([`FoundShown::walk_again`]).
+    holders: rustc_hash::FxHashMap<std::ops::Range<usize>, SpanHolders>,
     /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses).
     made: rustc_hash::FxHashMap<usize, Option<Arc<FoundBioseq>>>,
     /// The pairs of a searched query and a database sequence that the query's scope finds by a
@@ -423,7 +424,7 @@ impl FoundShown {
         }
         let holders = &self
             .holders
-            .entry(span.start)
+            .entry(span.clone())
             .or_insert_with(|| SpanHolders::from(span.start, skipped))
             .read(span, record)
             .index;
@@ -2381,18 +2382,20 @@ pub(crate) fn check(
         // the display id (`FoundShown::note_described`); what it does not note, the description
         // tables refuse (`common::database::refuse_display_id_of_a_query`). Only where the scope
         // finds a query by that id (`QueryFinds::display_found`, the refusal's own lookup): a
-        // sequence whose display id no query has is noted by neither.
+        // sequence whose display id no query has is noted by neither. Beside outfmt 5, the
+        // batch of the find as that refusal asks it (`QueryScopes::batch_of_display_find`).
         let display = finds
             .display_found(keys)
-            .filter(|_| run.writers.is_some_and(FoundWriters::describes_found));
-        if let Some(display) = display {
+            .filter(|_| run.writers.is_some_and(FoundWriters::describes_found))
+            .map(|found| scopes.batch_of_display_find(query, keys, found));
+        if let Some((display, batch)) = display {
             // The pairwise and query-anchored reports, which keep one batch's scope, write the
             // title that the line finds (`FoundWriters::describes_found`).
             let earlier = earlier_batch(
                 named,
                 run,
-                || batch_of(display) == BatchOfFind::Earlier,
-                |batch| batch.describes_found(),
+                || batch == BatchOfFind::Earlier,
+                |writers| writers.describes_found(),
             );
             if let (true, Named::Database(oid)) = (earlier, named) {
                 let find = EarlierFind::Display {
@@ -2400,10 +2403,13 @@ pub(crate) fn check(
                 };
                 return Err(earlier_batch_refusal(subject, oid(), program, find));
             }
+            // The query that the line finds is one of the batch's span, also where the run's
+            // scope for outfmt 5 holds others that the display id matches: none for a later
+            // batch's query, which the line's scope does not hold.
             let noted = seen.note_described(
                 (query, ordinal),
                 (subject, keys),
-                (scopes.span_of(query), run.known.clone()),
+                (scopes.batch_span_of(query), run.known.clone()),
                 (run.record, run.skipped),
                 run.protein,
             );

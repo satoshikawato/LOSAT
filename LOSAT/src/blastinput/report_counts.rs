@@ -394,8 +394,11 @@ impl HandlerLines {
 }
 
 /// The numbers of a run that writes the output formats `outfmts` (one for the command
-/// line). The formatting handler's lines of the run (`HandlerLines`) are not part of them: only
-/// the programs' option checks write those (`run_report_counts_with`, `HandlerLines::write`).
+/// line) with the formatting options `formatting` (`-line_length`, `-sorthits`, `-sorthsps`, and
+/// the hit list size that the handler starts from), with the formatting handler's lines of the
+/// run (`HandlerLines`), whose warnings come with the counts' in NCBI's order
+/// (`ReportCounts::warnings_with`): only the programs' option checks write those
+/// (`HandlerLines::write`).
 ///
 /// The search keeps one hit list per run, so output formats whose hit list sizes differ
 /// (possible only with `-num_descriptions` / `-num_alignments`, for example the formats 0
@@ -404,27 +407,6 @@ impl HandlerLines {
 /// `num_descriptions` and `num_alignments` (format 0: 500 and 250; the tabular formats: the
 /// hit list size), which only the pairwise format reads: the result carries those of the
 /// first pairwise format (the first format when there is none).
-pub fn run_report_counts(
-    program: &str,
-    outfmts: &[i32],
-    max_target_seqs: Option<usize>,
-    num_descriptions: Option<usize>,
-    num_alignments: Option<usize>,
-) -> anyhow::Result<ReportCounts> {
-    run_report_counts_with(
-        program,
-        outfmts,
-        max_target_seqs,
-        num_descriptions,
-        num_alignments,
-        &FormattingArgs::default(),
-    )
-    .map(|(counts, _)| counts)
-}
-
-/// `run_report_counts` of a run with the formatting options `formatting` (`-line_length`,
-/// `-sorthits`, `-sorthsps`), with the formatting handler's lines of the run (`HandlerLines`),
-/// whose warnings come with the counts' in NCBI's order (`ReportCounts::warnings_with`).
 pub fn run_report_counts_with(
     program: &str,
     outfmts: &[i32],
@@ -484,7 +466,7 @@ pub fn report_counts_in_run(
 }
 
 /// The counts that the formats `outfmts` (with the counts `formats`, one each) share: see
-/// `run_report_counts`.
+/// `run_report_counts_with`.
 pub fn common_report_counts(
     outfmts: &[i32],
     formats: &[ReportCounts],

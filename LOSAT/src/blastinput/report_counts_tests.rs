@@ -141,20 +141,15 @@ fn a_hit_list_of_zero_is_the_no_hits_error() {
 
 #[test]
 fn formats_share_a_run_only_with_one_hit_list_size() {
-    // -num_descriptions 3: the hit list is 250 for format 0 and 500 for format 6.
-    assert!(run_report_counts("blastp", &[0, 6], None, Some(3), None).is_err());
-    assert!(run_report_counts("blastp", &[6, 0], None, Some(3), None).is_err());
-    // Neither option: format 0 shows 500 and 250, the tabular formats read the hit list.
     let none = FormattingArgs::default();
+    // -num_descriptions 3: the hit list is 250 for format 0 and 500 for format 6.
+    assert!(run_report_counts_with("blastp", &[0, 6], None, Some(3), None, &none).is_err());
+    assert!(run_report_counts_with("blastp", &[6, 0], None, Some(3), None, &none).is_err());
+    // Neither option: format 0 shows 500 and 250, the tabular formats read the hit list.
     let (counts, warnings) =
         run_report_counts_with("blastp", &[6, 0], None, None, None, &none).unwrap();
     assert_eq!(counts, ReportCounts::default());
     assert!(warnings.shown.is_empty());
-    // The counts alone (LOSAT Web's checks, `web_adapter::run_report_counts`) are the same.
-    assert_eq!(
-        run_report_counts("blastp", &[6, 0], None, None, None).unwrap(),
-        counts
-    );
     // -num_descriptions 3 -num_alignments 500: one hit list size of 500.
     let (counts, warnings) =
         run_report_counts_with("blastp", &[6, 0], None, Some(3), Some(500), &none).unwrap();
@@ -177,7 +172,7 @@ fn formats_share_a_run_only_with_one_hit_list_size() {
         String::from_utf8(warnings.shown).unwrap(),
         "Warning: [blastn] Examining 5 or more matches is recommended\n"
     );
-    assert!(run_report_counts("blastn", &[], None, None, None).is_err());
+    assert!(run_report_counts_with("blastn", &[], None, None, None, &none).is_err());
 }
 
 /// A hit list size above 500 in the options is kept by the pairwise formats when the command line

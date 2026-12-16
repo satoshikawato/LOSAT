@@ -233,6 +233,35 @@ fn validate_reads_the_strategy_where_the_command_line_does() {
     assert!(error.contains("File is not accessible"), "{error}");
 }
 
+/// `validate` counts the hit list from an imported strategy's `HitlistSize` as the run does
+/// (WUX-3 W1 review round 2, Low-B): a size below 1 is the command line's options error after its
+/// few-matches warning (LOSAT's CLI on these strategies: that error, exit status 1, no output),
+/// not an argv that `validate` accepts and whose run then fails. BLASTN's check took 500 for it.
+#[test]
+fn validate_takes_the_hit_list_size_of_an_imported_strategy() {
+    let given = "name \"HitlistSize\",\n        value integer 500";
+    let error =
+        "LOSAT query/options error: No hits are being saved\nPlease refer to the LOSAT user manual.\n";
+    let mut failed = Vec::new();
+    for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
+        let text = std::fs::read_to_string(format!("{}/ss/{program}.sub.ss", fixtures())).unwrap();
+        assert_eq!(text.matches(given).count(), 1, "{program}");
+        for size in ["0", "-1"] {
+            let strategy = text.replace(given, &given.replace("500", size));
+            let handle = register_strategy("hitlist.ss", strategy.as_bytes());
+            for own in [&[][..], &["-outfmt", "6"]] {
+                let words = [&[program, "-import_search_strategy", "hitlist.ss"][..], own].concat();
+                let validated = crate::run::validate(&words).err();
+                if validated.as_deref() != Some(error) {
+                    failed.push(format!("{words:?} (HitlistSize {size}): {validated:?}"));
+                }
+            }
+            files::release(handle).unwrap();
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// A strategy whose subject is a database is the browser's run of `-db` (line WQA D12a): the
 /// *start* field `database` is true, the host gives no subject bytes and the run no subject
 /// handle, and the engine opens the database by the strategy's name in the run's working

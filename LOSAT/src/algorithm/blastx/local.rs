@@ -845,7 +845,7 @@ fn write_run(
         return Err(engine("Empty CBlastQueryVector"));
     }
     // The search's options are those of every format; the formats differ only in the counts of
-    // the pairwise report (`run_report_counts`).
+    // the pairwise report (`run_report_counts_with`).
     let search_options = &resolved[0];
     // The Bioseq of a cut record in the archive and the search strategy's request holds its whole
     // letters (`FastaRecord::cut_in_place`), as the command line's reader keeps them
@@ -1760,7 +1760,7 @@ fn read_format_options(args: &BlastxArgs, outfmts: &[&[u8]]) -> Result<ReadOptio
 /// gives as the run's one format and as the arguments' `-outfmt`, is read again and fails, as the
 /// command line's `native::run_inner`), the hit list size (its warnings and those of an ignored
 /// -num_descriptions, the first format's, to `diagnostics`; formats that need different hit lists
-/// are refused, `run_report_counts`), then NCBI's errors of each format's options. The formats'
+/// are refused, `run_report_counts_with`), then NCBI's errors of each format's options. The formats'
 /// choices and their options. `archive`: the run's archive (outfmt 11), which saves the handler's
 /// lines of the archive alone where another format comes first (`HandlerLines::write`).
 fn check_resolutions(

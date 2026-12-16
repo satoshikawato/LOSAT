@@ -381,6 +381,23 @@ pub(crate) struct RoundOutcome {
         Result<super::pssm::QueryPssm>,
         super::pssm::PssmReadMessages,
     )>,
+    /// The next PSSMs of the formats of a library call whose runs read other letters for it than
+    /// the call's lead walk (`next`; line RG item X7-2h PR 2, lead item b2p, option B1): the
+    /// query's later rounds run once for each, with its formats only.
+    pub(crate) apart: Vec<ApartPssm>,
+}
+
+/// A next PSSM of some formats of a round's call (`RoundOutcome::apart`): their positions in the
+/// call (`formats`), the PSSM with its read messages and deltablast's last PSSM, as
+/// `RoundOutcome::next`, `next_warnings` and `last` are of the call's other formats.
+pub(crate) struct ApartPssm {
+    pub(crate) formats: Vec<usize>,
+    pub(crate) next: Result<super::pssm::QueryPssm>,
+    pub(crate) next_warnings: super::pssm::PssmReadMessages,
+    pub(crate) last: Option<(
+        Result<super::pssm::QueryPssm>,
+        super::pssm::PssmReadMessages,
+    )>,
 }
 
 /// The PSSM files of a run (`SavePssmToFile`), written between the rounds: each option's

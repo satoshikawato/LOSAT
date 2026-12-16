@@ -341,6 +341,7 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
         listed_ordinals: None,
         parsed: &[],
         reads: &reads,
+        held: None,
     };
     let subjects = [EncodedProtein {
         aa_seq: vec![0, 1, 2, 3, 0],

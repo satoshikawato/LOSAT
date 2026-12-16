@@ -2366,249 +2366,339 @@ fn run_queries(
             // PSSM).
             let scope_first = QueryScopes::repeat(batches.query_scopes.as_ref(), query)
                 .map(|repeat| &query_records[repeat.first_input]);
-            while state.go() {
-                let round = state.number();
-                let outcome = match round_one.take() {
-                    // deltablast's round 1, searched and reported with its batch.
-                    Some(outcome) => outcome,
-                    None => {
-                        match (&pssm, input_files.as_mut()) {
-                            (Some(current), _) => write_round_pssm(args, files, current, outputs)?,
-                            (None, Some(input)) if round == 1 => {
-                                // NCBI's posts of the bytes replaced in the search strategy request
-                                // (written above, before round 1; the posts release it into the
-                                // report's stream where it is the stream of
-                                // `-export_search_strategy -`, `ostream::CoutStrategy`, after the
-                                // documents' start) come before those of the PSSM file that round 1
-                                // writes, and before a file that cannot be written, or NCBI's throw
-                                // in it, stops the run here.
-                                super::write_request_posts(args, &mut *outputs.diagnostics)?;
-                                write_file_posts(args, &input.posts, outputs)?;
-                                // NCBI's prolog comes before the rounds (`PrintProlog`), so before
-                                // a file that cannot be written, or NCBI's throw in it, stops the
-                                // run here.
-                                let object = plan.input.as_ref().and_then(|input| input.object());
-                                let written = files
-                                    .write(
-                                        input.asn_text(object),
-                                        input.ascii.as_ref(),
-                                        &mut RunDiagnostics::new(
-                                            &mut *outputs.diagnostics,
-                                            args.archive.as_ref(),
-                                        ),
-                                    )
-                                    .and_then(|()| match input.thrown.take() {
-                                        Some(thrown) => Err(thrown.into()),
-                                        None => Ok(()),
-                                    });
-                                if let Err(error) = written {
-                                    if calls == 0 {
-                                        write_unstarted_prologs(
-                                            args,
-                                            subject_source,
-                                            subject_label,
-                                            outputs,
-                                        )?;
-                                    }
-                                    return Err(error);
+            // The query's rounds run as lines (`RoundLine`, line RG item X7-2h PR 2, lead item b2p,
+            // option B1): the first for every format; where a round's next PSSM reads other
+            // letters in some formats' runs (`RoundOutcome::apart`), the later rounds of those
+            // formats run after it as a line of their own, with their PSSM, the other formats
+            // masked (`masked`, `LineMask`). `branch`: while such a line runs, what the first line
+            // ended with (`LineEnd`).
+            let mut branches: Vec<RoundLine> = Vec::new();
+            let mut masked: Vec<usize> = Vec::new();
+            let mut branch: Option<LineEnd> = None;
+            let mut converged_noted = false;
+            loop {
+                while state.go() {
+                    // A line whose formats have all failed alone searches no more.
+                    if !masked.is_empty() && LineMask::none_live(outputs, &masked) {
+                        break;
+                    }
+                    let round = state.number();
+                    let outcome = match round_one.take() {
+                        // deltablast's round 1, searched and reported with its batch.
+                        Some(outcome) => outcome,
+                        None => {
+                            match (&pssm, input_files.as_mut()) {
+                                // A line apart writes no PSSM file: the run's are its first line's.
+                                (Some(_), _) if branch.is_some() => {}
+                                (Some(current), _) => {
+                                    write_round_pssm(args, files, current, outputs)?
                                 }
-                                // Only the ASCII PSSM is written again (after a round 1 without
-                                // alignments; the ASN.1 text is then made with the write-back).
-                                input.asn = None;
+                                (None, Some(input)) if round == 1 => {
+                                    // NCBI's posts of the bytes replaced in the search strategy request
+                                    // (written above, before round 1; the posts release it into the
+                                    // report's stream where it is the stream of
+                                    // `-export_search_strategy -`, `ostream::CoutStrategy`, after the
+                                    // documents' start) come before those of the PSSM file that round 1
+                                    // writes, and before a file that cannot be written, or NCBI's throw
+                                    // in it, stops the run here.
+                                    super::write_request_posts(args, &mut *outputs.diagnostics)?;
+                                    write_file_posts(args, &input.posts, outputs)?;
+                                    // NCBI's prolog comes before the rounds (`PrintProlog`), so before
+                                    // a file that cannot be written, or NCBI's throw in it, stops the
+                                    // run here.
+                                    let object =
+                                        plan.input.as_ref().and_then(|input| input.object());
+                                    let written = files
+                                        .write(
+                                            input.asn_text(object),
+                                            input.ascii.as_ref(),
+                                            &mut RunDiagnostics::new(
+                                                &mut *outputs.diagnostics,
+                                                args.archive.as_ref(),
+                                            ),
+                                        )
+                                        .and_then(|()| match input.thrown.take() {
+                                            Some(thrown) => Err(thrown.into()),
+                                            None => Ok(()),
+                                        });
+                                    if let Err(error) = written {
+                                        if calls == 0 {
+                                            write_unstarted_prologs(
+                                                args,
+                                                subject_source,
+                                                subject_label,
+                                                outputs,
+                                            )?;
+                                        }
+                                        return Err(error);
+                                    }
+                                    // Only the ASCII PSSM is written again (after a round 1 without
+                                    // alignments; the ASN.1 text is then made with the write-back).
+                                    input.asn = None;
+                                }
+                                _ => {}
                             }
-                            _ => {}
-                        }
-                        let mut round_args = pssm_round_args(
-                            if round == 1 { args } else { later_args },
-                            modes,
-                            pssm.as_ref(),
-                            &records[0],
-                            split,
-                            round,
-                            calls,
-                            &mut round_query,
-                            cdd_query.as_ref(),
-                            delta.and(placement).map(|_| record),
-                        )?;
-                        // deltablast writes its one batch strategy request before round 1 and
-                        // notes the batch's searched space once after its rounds (`run_queries`).
-                        if delta.is_some() {
-                            round_args.strategy = None;
-                            ran_later_round = true;
-                        }
-                        let mut io = round_io(
-                            args,
-                            plan,
-                            &state,
-                            group_first,
-                            false,
-                            cdd_query.as_ref(),
-                            first_round_ancillary.filter(|_| round >= 2),
-                            phi_handle.filter(|_| round > 1),
-                        );
-                        io.scope_letters = scope_first
-                            .filter(|_| cdd_query.is_none())
-                            .map(|first| first.seq().to_vec());
-                        // The result before is the query's round before, but round 1 of the
-                        // batch's last query before deltablast's round 2 in a batch of several,
-                        // whose report round 2 joins where `QueryBatches::rounds_join`.
-                        io.follows_query = round > 1
-                            && !(delta.is_some()
-                                && round == 2
-                                && batch_queries.len() > 1
-                                && !batches.rounds_join(batch_queries.clone()));
-                        // The library's records of the round (`FormatObserver::round_begin`):
-                        // the call's hit list and HSP numbers are the round's.
-                        if let Some(observer) = outputs.observer.as_deref_mut() {
-                            observer.round_begin(query, round);
-                        }
-                        // The reader's messages of the batch come with its first round
-                        // (deltablast's before its domain search; PHI-BLAST's before NCBI's
-                        // second `SetOptions`, `phi_second_set_options`).
-                        let reader_warnings: &[Vec<u8>] =
-                            if round == 1 && delta.is_none() && args.phi_rounds.is_none() {
-                                &batches.warnings[query..query + 1]
-                            } else {
-                                &[]
-                            };
-                        let result = run_resolved_in_pool(
-                            round_args,
-                            records,
-                            subject_source,
-                            "",
-                            subject_label,
-                            outputs,
-                            pool,
-                            None,
-                            &ranges,
-                            &round_reports(
-                                reader_warnings,
-                                result_sets,
-                                &io,
-                                batches,
-                                query,
-                                searched_queries,
-                                scope_records,
-                                Some(&xml2_carries),
-                                &record_hits,
-                            ),
-                            super::x_lookup_ahead::XAheadBlock::none(),
-                        );
-                        if let Err(error) = result {
-                            return Err(round_call_error(
-                                error,
-                                args,
+                            let mut round_args = pssm_round_args(
+                                if round == 1 { args } else { later_args },
+                                modes,
+                                pssm.as_ref(),
+                                &records[0],
+                                split,
                                 round,
-                                &batches.warnings[query],
+                                calls,
+                                &mut round_query,
+                                cdd_query.as_ref(),
+                                delta.and(placement).map(|_| record),
+                            )?;
+                            // deltablast writes its one batch strategy request before round 1 and
+                            // notes the batch's searched space once after its rounds (`run_queries`).
+                            if delta.is_some() {
+                                round_args.strategy = None;
+                                ran_later_round = true;
+                            }
+                            let mut io = round_io(
+                                args,
+                                plan,
+                                &state,
+                                group_first,
+                                false,
+                                cdd_query.as_ref(),
+                                first_round_ancillary.filter(|_| round >= 2),
+                                phi_handle.filter(|_| round > 1),
+                            );
+                            io.scope_letters = scope_first
+                                .filter(|_| cdd_query.is_none())
+                                .map(|first| first.seq().to_vec());
+                            // The result before is the query's round before, but round 1 of the
+                            // batch's last query before deltablast's round 2 in a batch of several,
+                            // whose report round 2 joins where `QueryBatches::rounds_join`.
+                            io.follows_query = round > 1
+                                && !(delta.is_some()
+                                    && round == 2
+                                    && batch_queries.len() > 1
+                                    && !batches.rounds_join(batch_queries.clone()));
+                            // The library's records of the round (`FormatObserver::round_begin`):
+                            // the call's hit list and HSP numbers are the round's.
+                            if let Some(observer) = outputs.observer.as_deref_mut() {
+                                observer.round_begin(query, round);
+                            }
+                            // The reader's messages of the batch come with its first round
+                            // (deltablast's before its domain search; PHI-BLAST's before NCBI's
+                            // second `SetOptions`, `phi_second_set_options`).
+                            let reader_warnings: &[Vec<u8>] =
+                                if round == 1 && delta.is_none() && args.phi_rounds.is_none() {
+                                    &batches.warnings[query..query + 1]
+                                } else {
+                                    &[]
+                                };
+                            // The formats of other lines write nothing of this call, and a line
+                            // apart writes no diagnostics: they are the first line's run's.
+                            let mask = LineMask::apply(outputs, &masked, branch.is_some());
+                            let result = run_resolved_in_pool(
+                                round_args,
+                                records,
                                 subject_source,
+                                "",
+                                subject_label,
                                 outputs,
-                            )?);
+                                pool,
+                                None,
+                                &ranges,
+                                &round_reports(
+                                    reader_warnings,
+                                    result_sets,
+                                    &io,
+                                    batches,
+                                    query,
+                                    searched_queries,
+                                    scope_records,
+                                    Some(&xml2_carries),
+                                    &record_hits,
+                                ),
+                                super::x_lookup_ahead::XAheadBlock::none(),
+                            );
+                            mask.restore(outputs);
+                            if let Err(error) = result {
+                                return Err(round_call_error(
+                                    error,
+                                    args,
+                                    round,
+                                    &batches.warnings[query],
+                                    subject_source,
+                                    outputs,
+                                )?);
+                            }
+                            calls += 1;
+                            if round > 1 || args.phi.is_none() {
+                                formatted += 1;
+                            }
+                            let outcome = io
+                                .outcome
+                                .lock()
+                                .expect("the round's outcome")
+                                .take()
+                                .expect("every round's search reaches its outcome hook");
+                            result_sets += outcome.result_sets;
+                            if round == 1 {
+                                phi_handle = outcome.phi_handle;
+                            }
+                            outcome
                         }
-                        calls += 1;
-                        if round > 1 || args.phi.is_none() {
-                            formatted += 1;
-                        }
-                        let outcome = io
-                            .outcome
-                            .lock()
-                            .expect("the round's outcome")
-                            .take()
-                            .expect("every round's search reaches its outcome hook");
-                        result_sets += outcome.result_sets;
-                        if round == 1 {
-                            phi_handle = outcome.phi_handle;
-                        }
-                        outcome
+                    };
+                    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:507-516
+                    // deltablast's later rounds are the batch's first query's (`(*results)[0]`): the
+                    // other queries of the batch end with round 1.
+                    if !group_first {
+                        break;
                     }
-                };
-                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:507-516
-                // deltablast's later rounds are the batch's first query's (`(*results)[0]`): the
-                // other queries of the batch end with round 1.
-                if !group_first {
-                    break;
-                }
-                if round == 1 {
-                    first_round_ancillary = outcome.ancillary;
-                }
-                if !outcome.has_alignments {
                     if round == 1 {
-                        searched_input = outcome.searched;
+                        first_round_ancillary = outcome.ancillary;
                     }
+                    if !outcome.has_alignments {
+                        if round == 1 {
+                            searched_input = outcome.searched;
+                        }
+                        break;
+                    }
+                    first_round_alignments |= round == 1;
+                    last_candidate = outcome.last;
+                    state.advance(outcome.set);
+                    if delta.is_some() && plan.num_iterations == 1 {
+                        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396
+                        // One round: NCBI makes the last PSSM after the batch's reports.
+                        if group_first {
+                            batch_last =
+                                Some((outcome.next_warnings, outcome.next, outcome.ancillary));
+                        }
+                    } else if state.go() || plan.save_last {
+                        // The PSSM's warnings and the engine's error come here, after the round's report
+                        // (no epilog); those of a line apart are not the first line's run's.
+                        if branch.is_none() {
+                            outputs
+                                .diagnostics
+                                .write_all(&outcome.next_warnings.bytes())?;
+                        }
+                        pssm = Some(
+                            outcome
+                                .next
+                                .expect("the hook makes the PSSM where NCBI makes it")?,
+                        );
+                        // The formats whose runs read another next PSSM search the later rounds with
+                        // it, as a line of their own after this one.
+                        if state.go() {
+                            for apart in outcome.apart {
+                                masked.extend_from_slice(&apart.formats);
+                                branches.push(RoundLine {
+                                    formats: apart.formats,
+                                    state: state.clone(),
+                                    pssm: apart.next?,
+                                    round_query: round_query.clone(),
+                                    phi_handle,
+                                    first_round_ancillary,
+                                    first_round_alignments,
+                                    last_candidate: apart.last,
+                                    counts: [calls, formatted, result_sets],
+                                    held: LineEnd::held_of(&xml2_carries),
+                                });
+                            }
+                        }
+                    }
+                }
+                // After a round without alignments NCBI writes the PSSM it searched last, after that
+                // round's K/A write-back (psiblast_impl.cpp:150-168): an engine PSSM's own values (the
+                // same bytes), or the input PSSM's after round 1 (`InPssmRounds::written_back`), whose
+                // ASCII PSSM is round 1's (`m_AncillaryData` is still the input PSSM's).
+                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:507-510,569-577
+                // deltablast with rounds saves no last PSSM after a round 1 without alignments; after a
+                // later round without them it saves the PSSM of the alignments before with round 1's
+                // ancillary data (`RoundOutcome::last`; from round 1's alignments that is the PSSM that
+                // round searched). One round saves it after the batch (`batch_last`).
+                if branch.is_some() {
+                    // A line apart saves no PSSM: the run's files are its first line's.
+                } else if plan.save_last && group_first && delta.is_some() {
+                    if plan.num_iterations != 1 && first_round_alignments {
+                        match (last_candidate, &pssm) {
+                            (Some((last, warnings)), _) => {
+                                outputs.diagnostics.write_all(&warnings.bytes())?;
+                                write_round_pssm(args, files, &last?, outputs)?;
+                            }
+                            (None, Some(current)) => {
+                                write_round_pssm(args, files, current, outputs)?
+                            }
+                            (None, None) => {}
+                        }
+                    }
+                } else if plan.save_last && group_first {
+                    match (&pssm, &plan.input, &input_files, searched_input) {
+                        (Some(current), _, _, _) => {
+                            write_round_pssm(args, files, current, outputs)?
+                        }
+                        (None, Some(input), Some(round_1), Some((ungapped, gapped))) => {
+                            let (asn, posts, object) =
+                                input.written_back(&plan.request, ungapped, gapped)?;
+                            write_file_posts(args, &posts, outputs)?;
+                            let asn = asn.as_deref().map(|bytes| AsnText {
+                                bytes,
+                                object: object
+                                    .as_ref()
+                                    .map(|(object, karlin)| (object, Some(*karlin))),
+                                end: crate::report::ostream::DocumentEnd::Whole,
+                            });
+                            files.write(
+                                asn,
+                                round_1.ascii.as_ref(),
+                                &mut RunDiagnostics::new(
+                                    &mut *outputs.diagnostics,
+                                    args.archive.as_ref(),
+                                ),
+                            )?;
+                        }
+                        _ => {}
+                    }
+                }
+                if state.has_converged() {
+                    if let Some(observer) =
+                        outputs.observer.as_deref_mut().filter(|_| !converged_noted)
+                    {
+                        observer.rounds_converged(query);
+                    }
+                    converged_noted = true;
+                    let mask = LineMask::apply(outputs, &masked, false);
+                    let written = write_converged(outputs);
+                    mask.restore(outputs);
+                    written?;
+                }
+                // The line's end: the first line's counts and held reports are the run's; a line apart
+                // ends where it counts as the first line (`LineEnd::check`), then the next line.
+                if let Some(end) = branch.take() {
+                    end.check(
+                        outputs,
+                        &xml2_carries,
+                        &masked,
+                        [calls, formatted, result_sets],
+                    )?;
+                    [calls, formatted, result_sets] = end.counts;
+                }
+                if branches.is_empty() {
                     break;
                 }
-                first_round_alignments |= round == 1;
-                last_candidate = outcome.last;
-                state.advance(outcome.set);
-                if delta.is_some() && plan.num_iterations == 1 {
-                    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396
-                    // One round: NCBI makes the last PSSM after the batch's reports.
-                    if group_first {
-                        batch_last = Some((outcome.next_warnings, outcome.next, outcome.ancillary));
-                    }
-                } else if state.go() || plan.save_last {
-                    // The PSSM's warnings and the engine's error come here, after the round's report
-                    // (no epilog).
-                    outputs
-                        .diagnostics
-                        .write_all(&outcome.next_warnings.bytes())?;
-                    pssm = Some(
-                        outcome
-                            .next
-                            .expect("the hook makes the PSSM where NCBI makes it")?,
-                    );
-                }
-            }
-            // After a round without alignments NCBI writes the PSSM it searched last, after that
-            // round's K/A write-back (psiblast_impl.cpp:150-168): an engine PSSM's own values (the
-            // same bytes), or the input PSSM's after round 1 (`InPssmRounds::written_back`), whose
-            // ASCII PSSM is round 1's (`m_AncillaryData` is still the input PSSM's).
-            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:507-510,569-577
-            // deltablast with rounds saves no last PSSM after a round 1 without alignments; after a
-            // later round without them it saves the PSSM of the alignments before with round 1's
-            // ancillary data (`RoundOutcome::last`; from round 1's alignments that is the PSSM that
-            // round searched). One round saves it after the batch (`batch_last`).
-            if plan.save_last && group_first && delta.is_some() {
-                if plan.num_iterations != 1 && first_round_alignments {
-                    match (last_candidate, &pssm) {
-                        (Some((last, warnings)), _) => {
-                            outputs.diagnostics.write_all(&warnings.bytes())?;
-                            write_round_pssm(args, files, &last?, outputs)?;
-                        }
-                        (None, Some(current)) => write_round_pssm(args, files, current, outputs)?,
-                        (None, None) => {}
-                    }
-                }
-            } else if plan.save_last && group_first {
-                match (&pssm, &plan.input, &input_files, searched_input) {
-                    (Some(current), _, _, _) => write_round_pssm(args, files, current, outputs)?,
-                    (None, Some(input), Some(round_1), Some((ungapped, gapped))) => {
-                        let (asn, posts, object) =
-                            input.written_back(&plan.request, ungapped, gapped)?;
-                        write_file_posts(args, &posts, outputs)?;
-                        let asn = asn.as_deref().map(|bytes| AsnText {
-                            bytes,
-                            object: object
-                                .as_ref()
-                                .map(|(object, karlin)| (object, Some(*karlin))),
-                            end: crate::report::ostream::DocumentEnd::Whole,
-                        });
-                        files.write(
-                            asn,
-                            round_1.ascii.as_ref(),
-                            &mut RunDiagnostics::new(
-                                &mut *outputs.diagnostics,
-                                args.archive.as_ref(),
-                            ),
-                        )?;
-                    }
-                    _ => {}
-                }
-            }
-            if state.has_converged() {
-                if let Some(observer) = outputs.observer.as_deref_mut() {
-                    observer.rounds_converged(query);
-                }
-                write_converged(outputs)?;
+                let line = branches.remove(0);
+                branch = Some(LineEnd::of(
+                    &xml2_carries,
+                    [calls, formatted, result_sets],
+                    line.held,
+                ));
+                masked = (0..outputs.formats.len())
+                    .filter(|format| !line.formats.contains(format))
+                    .collect();
+                [calls, formatted, result_sets] = line.counts;
+                state = line.state;
+                pssm = Some(line.pssm);
+                round_query = line.round_query;
+                phi_handle = line.phi_handle;
+                first_round_ancillary = line.first_round_ancillary;
+                first_round_alignments = line.first_round_alignments;
+                last_candidate = line.last_candidate;
             }
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396
@@ -2687,6 +2777,165 @@ fn run_queries(
     Ok(())
 }
 
+/// A line of a query's rounds apart from its first (`run_queries`; line RG item X7-2h PR 2, lead
+/// item b2p, option B1): the formats of a library call whose runs read another next PSSM than the
+/// round's lead walk (`RoundOutcome::apart`) search the later rounds with it, after the first
+/// line's rounds, as their command lines alone do; the line starts from the state of the round
+/// that made its PSSM (its rounds, the query as that round searched it, round 1's data, the
+/// call's counts `calls`, `formatted` and `result_sets`, and the held reports of the XML2 and
+/// JSON documents, `LineEnd::held_of`).
+struct RoundLine {
+    formats: Vec<usize>,
+    state: IterationState,
+    pssm: QueryPssm,
+    round_query: Option<RoundQuery>,
+    phi_handle: Option<crate::report::archive::SearchedContext0>,
+    first_round_ancillary: Option<PssmAncillary>,
+    first_round_alignments: bool,
+    last_candidate: Option<(
+        Result<QueryPssm>,
+        crate::algorithm::psiblast::pssm::PssmReadMessages,
+    )>,
+    counts: [usize; 3],
+    held: [crate::report::db_subject::HeldCarry; 2],
+}
+
+/// The formats of a call that the running line of a query's rounds does not write
+/// (`RoundLine`), each refused for the line's calls (`FormatRefusal::Refused`, which every writer
+/// skips), and for a line apart its diagnostics, which are the first line's run's: taken away by
+/// `apply`, given back by `restore`. A line of every format takes nothing.
+struct LineMask<'o> {
+    saved: Vec<(usize, crate::api::local_blast::FormatRefusal)>,
+    diagnostics: Option<&'o mut (dyn std::io::Write + Send)>,
+}
+
+impl<'o> LineMask<'o> {
+    /// Masks the formats `masked` of `outputs`, and with `apart` its diagnostics.
+    fn apply(outputs: &mut ReportOutputs<'o>, masked: &[usize], apart: bool) -> Self {
+        use crate::api::local_blast::FormatRefusal;
+        let saved = masked
+            .iter()
+            .filter_map(|&format| {
+                let refusal = &mut outputs.formats[format].refusal;
+                (!refusal.refused()).then(|| {
+                    let other = FormatRefusal::Refused(anyhow::anyhow!(
+                        "LOSAT internal error: a format of another line of the query's rounds"
+                    ));
+                    (format, std::mem::replace(refusal, other))
+                })
+            })
+            .collect();
+        let diagnostics = apart.then(|| {
+            let none: &'o mut (dyn std::io::Write + Send) = Box::leak(Box::new(std::io::sink()));
+            std::mem::replace(&mut outputs.diagnostics, none)
+        });
+        Self { saved, diagnostics }
+    }
+
+    /// Gives `outputs` back what `apply` took.
+    fn restore(self, outputs: &mut ReportOutputs<'o>) {
+        for (format, refusal) in self.saved {
+            outputs.formats[format].refusal = refusal;
+        }
+        if let Some(diagnostics) = self.diagnostics {
+            outputs.diagnostics = diagnostics;
+        }
+    }
+
+    /// Whether every format of `outputs` is masked (`masked`) or failed alone.
+    fn none_live(outputs: &ReportOutputs<'_>, masked: &[usize]) -> bool {
+        (outputs.formats.iter().enumerate())
+            .all(|(format, output)| masked.contains(&format) || output.refusal.refused())
+    }
+}
+
+/// What the first line of a query's rounds ended with while a line apart runs (`RoundLine`): its
+/// counts (`calls`, `formatted`, `result_sets`), which the run goes on with, and the held reports
+/// of the XML2 and JSON documents (`HeldCarries::take_held_hits`, of `-db` and of the domain
+/// database), which the next call or the epilog makes.
+struct LineEnd {
+    counts: [usize; 3],
+    held: [crate::report::db_subject::HeldCarry; 2],
+}
+
+impl LineEnd {
+    const HELD: [crate::algorithm::blastp::held_report::HeldOf; 2] = [
+        crate::algorithm::blastp::held_report::HeldOf::Db,
+        crate::algorithm::blastp::held_report::HeldOf::Domain,
+    ];
+
+    /// The held reports that `carries` holds now, which a line apart starts from.
+    fn held_of(
+        carries: &crate::algorithm::blastp::held_report::HeldCarries,
+    ) -> [crate::report::db_subject::HeldCarry; 2] {
+        Self::HELD.map(|of| {
+            let held = carries.take_held_hits(of);
+            carries.put_held_hits(of, held.clone());
+            held
+        })
+    }
+
+    /// The end of the first line, with its `counts`, before a line apart that starts with the
+    /// held reports `line_held` in `carries`.
+    fn of(
+        carries: &crate::algorithm::blastp::held_report::HeldCarries,
+        counts: [usize; 3],
+        line_held: [crate::report::db_subject::HeldCarry; 2],
+    ) -> Self {
+        let mut line_held = line_held.into_iter();
+        let held = Self::HELD.map(|of| {
+            let first = carries.take_held_hits(of);
+            carries.put_held_hits(of, line_held.next().unwrap_or_default());
+            first
+        });
+        Self { counts, held }
+    }
+
+    /// The end of a line apart with `counts`, whose formats are those of `outputs` not in
+    /// `masked`: `carries` gets the first line's held reports back, and the run goes on with the
+    /// first line's counts. A format of the line that writes those after the query (BLAST XML's
+    /// `Iteration` numbers and end, outfmt 7's count of the rounds, the XML2 and JSON documents'
+    /// held report) where the line ended with others fails as LOSAT's refusal
+    /// (`FormatRefusal::check`): the run keeps one of each.
+    fn check(
+        self,
+        outputs: &mut ReportOutputs<'_>,
+        carries: &crate::algorithm::blastp::held_report::HeldCarries,
+        masked: &[usize],
+        counts: [usize; 3],
+    ) -> Result<()> {
+        let other_counts = counts != self.counts;
+        let mut other_held = false;
+        for (of, first) in Self::HELD.into_iter().zip(self.held) {
+            let line = carries.take_held_hits(of);
+            other_held |= !(line.hits.is_empty() && first.hits.is_empty());
+            carries.put_held_hits(of, first);
+        }
+        if !other_counts && !other_held {
+            return Ok(());
+        }
+        for (format, output) in outputs.formats.iter_mut().enumerate() {
+            if masked.contains(&format) || output.refusal.refused() {
+                continue;
+            }
+            let number = crate::blastinput::app::parse_formatting_string(output.outfmt)?.number;
+            let reads = match number {
+                5 | 7 => other_counts,
+                _ => {
+                    crate::report::db_subject::FormatThrow::is_xml2(output.outfmt)
+                        && (other_counts || other_held)
+                }
+            };
+            if reads {
+                output.refusal.check(Err(anyhow::anyhow!(
+                    "LOSAT's PSIBLAST: this format's run searches the query's later rounds with another PSSM than the call's first format (its run loads the subjects in other batches) and ends them otherwise, and LOSAT keeps one count of the rounds and one held report per call, which this format writes after the query"
+                )))?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The query of one round of a psiblast query, as NCBI's search sets it up. NCBI keeps the
 /// query's factory for all its rounds (`CPsiBlast` holds it; `SetPssm` changes the PSSM only), and
 /// the factory keeps its local query data, so every round's setup works on the same sequence
@@ -2703,6 +2952,7 @@ fn run_queries(
 /// (`s_GetFilteringLocationsForOneContext`)
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1375-1382
 /// (`BlastSetUp_MaskQuery`)
+#[derive(Clone)]
 struct RoundQuery {
     /// The letters that the round filtered: the record's, with X where the rounds before
     /// masked them.
@@ -2852,6 +3102,10 @@ fn write_converged(outputs: &mut ReportOutputs<'_>) -> Result<()> {
     use crate::blastinput::app::ReportFormat;
     use crate::report::ostream::{ncbi_endl, ReportWrite, Site};
     for format in outputs.formats.iter_mut() {
+        // A format that failed alone, or one of another line of the rounds (`LineMask`).
+        if format.refusal.refused() {
+            continue;
+        }
         let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
         if !matches!(
             ReportFormat::from_number(number),
@@ -3305,6 +3559,7 @@ pub(super) fn round_outcome(
             .is_some()
             .then(|| ancillary.expect("ancillary computed for deltablast")),
         last: None,
+        apart: Vec::new(),
     });
     Ok((found_before, next))
 }
@@ -3379,6 +3634,10 @@ pub(super) struct SubjectKeys<'a> {
     /// What the PSSM reads by those Seq-align ids where it is not the subject's own letters
     /// (`ListedTitles::pssm_reads`; empty without parsed Seq-ids).
     pub(super) reads: &'a super::database::PssmReads,
+    /// The reads that another sequence holds after the query's report, by the walk of the throw
+    /// answer whose PSSM this is (`ListedTitles::pssm_held`): `None` for the call's lead walk's
+    /// (`PssmReads::held`), else an apart answer's (`RoundOutcome::apart`).
+    pub(super) held: Option<&'a super::database::PssmHeld>,
 }
 
 impl<'a> SubjectKeys<'a> {
@@ -3399,7 +3658,7 @@ impl<'a> SubjectKeys<'a> {
     where
         'a: 's,
     {
-        self.reads.letters(query, s_idx, || {
+        self.reads.letters(self.held, query, s_idx, || {
             let letters = match shown_subjects.letters(s_idx as usize) {
                 // A subject's letters are never a query's Bioseq letters; they would read as these.
                 Some(ShownLetters::Ascii(letters) | ShownLetters::Bioseq(letters)) => {
@@ -3659,14 +3918,7 @@ impl PssmMaking<'_> {
         ),
         files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
     ) -> Result<()> {
-        let keys = SubjectKeys {
-            listed_ordinals: self
-                .listed_ordinals
-                .zip(database)
-                .map(|(ordinals, database)| (ordinals, database.oid_map())),
-            parsed: self.parsed,
-            reads,
-        };
+        let keys = self.keys(database, reads, None);
         if let (Some(aligns), Some(request)) = (&self.files, args.psi_pssm.as_ref()) {
             *files = Some(super::psiblast_pssms(
                 args,
@@ -3679,31 +3931,93 @@ impl PssmMaking<'_> {
                 (keys, found_refusal, passes),
             )?);
         }
-        if let (Some(next), Some(io)) = (&self.next, io) {
-            let pssm_of = |ancillary: PssmAncillary| {
-                let mut warnings = crate::algorithm::psiblast::pssm::PssmReadMessages::default();
-                let pssm = next_pssm(
-                    args,
-                    io,
-                    &next.aligns,
-                    ranges,
-                    self.shown_subjects,
-                    gapped,
-                    keys,
-                    ancillary,
-                    &mut warnings,
-                );
-                (pssm, warnings)
-            };
-            let (pssm, warnings) = pssm_of(next.ancillary);
-            let last = next.last.map(pssm_of);
-            if let Some(outcome) = io.outcome.lock().expect("the round's outcome").as_mut() {
-                outcome.next = Some(pssm);
-                outcome.next_warnings = warnings;
-                outcome.last = last;
+        if let Some(io) = io {
+            if let Some(made) = self.next_of(args, gapped, ranges, io, keys) {
+                if let Some(outcome) = io.outcome.lock().expect("the round's outcome").as_mut() {
+                    outcome.next = Some(made.next);
+                    outcome.next_warnings = made.next_warnings;
+                    outcome.last = made.last;
+                }
             }
         }
         Ok(())
+    }
+
+    /// The keys of the call's subjects whose PSSM reads give what `reads` and `held` say
+    /// (`SubjectKeys`), with the call's `database`.
+    fn keys<'k>(
+        &'k self,
+        database: Option<&'k super::database::BlastpDatabase>,
+        reads: &'k super::database::PssmReads,
+        held: Option<&'k super::database::PssmHeld>,
+    ) -> SubjectKeys<'k> {
+        SubjectKeys {
+            listed_ordinals: self
+                .listed_ordinals
+                .zip(database)
+                .map(|(ordinals, database)| (ordinals, database.oid_map())),
+            parsed: self.parsed,
+            reads,
+            held,
+        }
+    }
+
+    /// The round's next PSSM (`next`) whose reads give what `keys` say, with its read messages
+    /// and deltablast's last PSSM (`NextPssm::last`): the one producer of the call's next PSSM
+    /// (`make`) and of an apart answer's (`make_apart`). `None` where the call makes none.
+    fn next_of(
+        &self,
+        args: &ResolvedBlastpArgs,
+        gapped: &KarlinParams,
+        ranges: &BlastpRanges<'_>,
+        io: &PsiRoundIo,
+        keys: SubjectKeys<'_>,
+    ) -> Option<crate::algorithm::psiblast::rounds::ApartPssm> {
+        let next = self.next.as_ref()?;
+        let pssm_of = |ancillary: PssmAncillary| {
+            let mut warnings = crate::algorithm::psiblast::pssm::PssmReadMessages::default();
+            let pssm = next_pssm(
+                args,
+                io,
+                &next.aligns,
+                ranges,
+                self.shown_subjects,
+                gapped,
+                keys,
+                ancillary,
+                &mut warnings,
+            );
+            (pssm, warnings)
+        };
+        let (pssm, next_warnings) = pssm_of(next.ancillary);
+        Some(crate::algorithm::psiblast::rounds::ApartPssm {
+            formats: Vec::new(),
+            next: pssm,
+            next_warnings,
+            last: next.last.map(pssm_of),
+        })
+    }
+
+    /// The next PSSM of the round `io` whose reads another sequence holds as `held` says (the walk
+    /// of a throw answer apart from the call's lead walk, `report_prep::PssmApart`), for the
+    /// formats `formats` (`RoundOutcome::apart`, whose rounds search it apart).
+    pub(super) fn make_apart(
+        &self,
+        args: &ResolvedBlastpArgs,
+        (gapped, database): (&KarlinParams, Option<&super::database::BlastpDatabase>),
+        ranges: &BlastpRanges<'_>,
+        io: &PsiRoundIo,
+        (reads, held): (&super::database::PssmReads, &super::database::PssmHeld),
+        formats: Vec<usize>,
+    ) {
+        let keys = self.keys(database, reads, Some(held));
+        if let Some(made) = self.next_of(args, gapped, ranges, io, keys) {
+            if let Some(outcome) = io.outcome.lock().expect("the round's outcome").as_mut() {
+                outcome
+                    .apart
+                    .push(crate::algorithm::psiblast::rounds::ApartPssm { formats, ..made });
+            }
+        }
     }
 }
 

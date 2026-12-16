@@ -5892,15 +5892,17 @@ impl PssmReads {
     /// subject of rank `s_idx`: another sequence's that holds the id after the query's report
     /// (`held`), else what the lookup gives (`read`): another sequence's, `None` for no sequence,
     /// or `own()` (its own letters).
+    /// `apart`: the reads that another sequence holds by an apart answer's walk
+    /// (`ListedTitles::pssm_held`, `SubjectKeys::held`), in place of `held`.
     pub(super) fn letters<'s>(
         &'s self,
+        apart: Option<&'s PssmHeld>,
         query: usize,
         s_idx: u32,
         own: impl FnOnce() -> Result<std::borrow::Cow<'s, [u8]>>,
     ) -> Result<Option<std::borrow::Cow<'s, [u8]>>> {
-        let held = self
-            .held
-            .get()
+        let held = apart
+            .or_else(|| self.held.get())
             .and_then(|held| held.get(&(query, s_idx as usize)));
         match held.or_else(|| self.read.get(&(s_idx as usize))) {
             Some(read) => Ok(read

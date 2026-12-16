@@ -1557,80 +1557,23 @@ pub(super) fn prefetch_reported_subjects(
             held_later,
         )
     };
-    // The error of the run alone of the formats of the throw answer `answer`, whose batches
-    // prefetch by the other answer and stop at the batch of the searched queries `other_stop`
-    // (`other_call_reads`) where the call's first format goes on (lead decision ad-RG-XT-78 of
-    // line RG item X7-2h PR 2 step b2): the error with which that run ends, as that run makes it
-    // (the refusals of a table that reads nothing at the prefetches of the batches up to the
-    // stop, `ListedTitles::check_prefetched`, then the stopping batch's prefetch,
-    // `ListedTitles::batch_prefetch`), from the loads of that answer's batches before and its run
-    // record (`loaded_by`, `PrefetchQueries::of_answer`), noting nothing in the run's record (the
-    // batch unnumbered). The error alone, without the reports of the batches before it: the
-    // format writes nothing, as every format that fails in a call (`FormatRefusal`). Where that
-    // run writes texts before its stop that LOSAT models for the first format's answer only
-    // (`reports_model`: the taxonomy texts of `taxdb.bti`, NCBI's warnings of a UTF8String header
-    // and of a failed prefetch, psiblast's traceback lists), LOSAT's refusal
-    // (`ListedTitles::stop_refusal`).
-    let other_stop_error = |answer: usize| -> anyhow::Error {
+    // The error of the run alone of the formats of the throw answer `answer` whose batches'
+    // prefetch stops at `other_stop` (`other_stop_error`), with the loads of its run before.
+    let stop_error_of = |answer: usize| {
         let span = other_stop
             .clone()
             .expect("the stop of the other answer's batches");
-        let own = prep.answer_batches(true);
-        let ranks = ranks_of(own.psiblast_prefetched, span.clone());
-        let (Some(titles), Some(database)) = (listed_titles.as_ref(), database) else {
-            unreachable!("a prefetch's stop is a database's")
-        };
-        if database.taxdb_found()
-            || database.seqdb().scope_utf8_seen()
-            || own.psiblast_prefetched.is_some()
-            || own.batches.fails_somewhere()
-        {
-            return titles.stop_refusal(ranks);
-        }
-        let walk = &walks[answer];
-        let base = ranges.batch_base();
-        if answers.answers()[answer].throw == crate::report::db_subject::FormatThrow::Unread {
-            for batch in query_batches
-                .iter()
-                .take_while(|batch| batch.searched.start <= span.start)
-            {
-                let searched = batch.searched.clone();
-                if !walk.prefetches(searched.start) {
-                    break;
-                }
-                if crate::algorithm::common::database::prefetch_off(
-                    own.format,
-                    batch_seq_aligns(searched.clone()),
-                ) {
-                    continue;
-                }
-                let number = own.batches.report_read(searched.start, base).batch;
-                if let Err(error) = titles.check_prefetched(
-                    database,
-                    searched.start,
-                    &hit_lists[searched],
-                    (number, walk),
-                ) {
-                    return error;
-                }
-            }
-        }
         let first = answer_formats(&answers, format_plans.len(), answer)
             .next()
             .unwrap_or_default();
-        let scope = || batch_scope(&span);
-        let queries =
-            crate::algorithm::common::database::PrefetchQueries::new(span.start, None, &scope)
-                .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws)
-                .finding(titles.seen(), span.clone())
-                .of_answer(answer);
         let before = loaded_by(answer, rows_at(first), cuts_at(first), span.start, false);
-        match titles.batch_prefetch(database, before, (ranks.clone(), None), &queries) {
-            Err(error) => error
-                .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
-                .map_or_else(|error| error, |failure| failure.error),
-            Ok(_) => titles.stop_refusal(ranks),
-        }
+        other_stop_error(
+            prep,
+            (span, answer, &answers, &walks[answer]),
+            before,
+            (&ranks_of, &batch_scope, &batch_seq_aligns),
+            reports_unchanged_by_load_throws,
+        )
     };
     let (shown_records, answer_records) = check_call_reports(
         prep,
@@ -1640,7 +1583,7 @@ pub(super) fn prefetch_reported_subjects(
             &walks,
             other_stop
                 .is_some()
-                .then_some(&other_stop_error as &dyn Fn(usize) -> anyhow::Error),
+                .then_some(&stop_error_of as &dyn Fn(usize) -> anyhow::Error),
         ),
         (domain.as_ref(), scope_next),
         psiblast_pssms,
@@ -2013,100 +1956,14 @@ pub(super) fn prefetch_reported_subjects(
     // NCBI's posts of the titles that the batches' Seq-aligns read come before their prefetches'
     // (`query_warnings::query_posts` sorts them by the batch's first query, stably), with those
     // of the prefetches' loads where LOSAT writes the run's reads.
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
-    // rpsblast: the lines of the alias files' id lists of each batch's RPS search (at the batch's
-    // search start, `ReportedPrefetch::search_posts`) and of the scope's first read of a subject
-    // of a batch with hits (its prefetch, or where it is off the rows of its reports that read
-    // one, `shared::rps_scope_reads`; before the prefetch's own posts): `shared::rps_batch_posts`,
-    // in place of the search start's (`search_start_posts`; probes O4-5, O4-6 and O4-8 of line
-    // RG-F3). A domain section of deltablast's `-show_domain_hits` makes no RPS search: its
-    // scope's lines alone (`DomainFormatter::scope_posts`).
-    let mut search_posts = Vec::new();
-    let mut scope_posts = Vec::new();
-    if let Some(database) = database.filter(|database| database.rps_units().is_some()) {
-        for batch in query_batches {
-            if !hit_loads.reaches(batch.searched.start) {
-                break;
-            }
-            let seq_aligns = batch_seq_aligns(batch.searched.clone());
-            let loads =
-                crate::algorithm::common::database::batch_loads(prefetch_format, seq_aligns, rows);
-            // Where the prefetch is off: a row of the reports NCBI writes reads a subject (none
-            // of an outfmt 5 report that NCBI's XML stream cut before its hits, `xml_cuts`).
-            let reads =
-                crate::algorithm::common::database::rps_scope_reads(seq_aligns, loads, |rows| {
-                    loads
-                        .report_spans(xml_cuts, batch.searched.clone())
-                        .any(|span| {
-                            hit_lists.get(span).is_some_and(|hits| {
-                                database::ListedTitles::fetched_ranks(hits, rows)
-                                    .next()
-                                    .is_some()
-                            })
-                        })
-                });
-            let (search, scope) = match args.domain_formatter.as_deref() {
-                Some(section) => (
-                    crate::report::diag_log::Posts::default(),
-                    section.scope_posts(reads),
-                ),
-                None => crate::algorithm::common::database::rps_batch_posts(
-                    database.seqdb(),
-                    seq_aligns > 0,
-                    reads,
-                )
-                .joined(),
-            };
-            search_posts.push((batch.searched.start, search));
-            scope_posts.push((batch.searched.start, scope));
-        }
-    } else if let Some(lines) = args.delta.as_deref().and_then(super::DeltaRun::scope_lines) {
-        // deltablast's main report under `-show_domain_hits` with a domain loader of the scope's
-        // own: the first batch whose loads ask that loader for a subject (one that the batch's
-        // scope does not find as a query, `HitLoads::found_in`, or one it shows from the domain
-        // database: its prefetch, a row that reads it, or its PSSM's read) posts the domain
-        // database's lines that no domain section's read took (`delta_hooks::ScopeLines`),
-        // before the prefetch's own posts (probes `gxn.*` and `pg2n.f6c` of review 2 of item
-        // dlz, S2).
-        let asked = |reports: std::ops::Range<usize>, rank: usize| {
-            !hit_loads.found_in(reports, rank) || domain_ref.is_some_and(|domain| domain.has(rank))
-        };
-        for batch in query_batches {
-            if !lines.pending() || !hit_loads.reaches(batch.searched.start) {
-                break;
-            }
-            let span = batch.searched.clone();
-            let seq_aligns = batch_seq_aligns(span.clone());
-            let loads =
-                crate::algorithm::common::database::batch_loads(prefetch_format, seq_aligns, rows);
-            let reads = seq_aligns > 0
-                && match loads {
-                    crate::algorithm::common::database::BatchLoads::Prefetched => {
-                        prefetched_ranks(span.clone())
-                            .into_iter()
-                            .any(|rank| asked(span.clone(), rank))
-                    }
-                    crate::algorithm::common::database::BatchLoads::Read(rows) => {
-                        loads.report_spans(xml_cuts, span.clone()).any(|reports| {
-                            hit_lists.get(reports.clone()).is_some_and(|hits| {
-                                database::ListedTitles::fetched_ranks(hits, rows)
-                                    .any(|rank| asked(reports.clone(), rank))
-                            })
-                        })
-                    }
-                };
-            let pssm_asks = || {
-                pssm_made
-                    && span.clone().any(|query| {
-                        pssm_reads
-                            .one_by_one(query)
-                            .iter()
-                            .any(|&rank| asked(query..query + 1, rank))
-                    })
-            };
-            scope_posts.push((batch.searched.start, lines.posts(reads || pssm_asks())));
-        }
-    }
+    // rpsblast's and deltablast's lines of the scope's alias id lists of each batch
+    // (`batch_scope_posts`).
+    let (search_posts, scope_posts) = batch_scope_posts(
+        prep,
+        hit_loads,
+        (rows, xml_cuts, domain_ref),
+        (&batch_seq_aligns, &prefetched_ranks),
+    );
     let prefetch_posts: Vec<_> = scope_posts
         .into_iter()
         .filter(|(_, posts)| !posts.is_empty())
@@ -2309,6 +2166,229 @@ pub(super) fn run_answers(
         }
     }
     FormatAnswers::of_formats(own)
+}
+
+/// The posts of the scope's alias id lists of each batch of `prefetch_reported_subjects`, by
+/// the batch's first query (`ReportPrep::query_batches`): rpsblast's of each batch's RPS search
+/// (`ReportedPrefetch::search_posts`) and of its scope's first read, deltablast's of the domain
+/// loader of its main report's scope (the second list). `hit_loads`, `rows`, `xml_cuts`, the
+/// domain records, `batch_seq_aligns` and `prefetched_ranks` are those of the call's first
+/// format in `prefetch_reported_subjects`.
+#[inline(never)]
+fn batch_scope_posts(
+    prep: &ReportPrep<'_, '_>,
+    hit_loads: &crate::report::db_subject::HitLoads,
+    (rows, xml_cuts, domain_ref): (
+        crate::report::tabular::SubjectFetch,
+        crate::algorithm::common::database::XmlCuts<'_>,
+        Option<&DomainRecords>,
+    ),
+    (batch_seq_aligns, prefetched_ranks): (
+        &dyn Fn(Range<usize>) -> usize,
+        &dyn Fn(Range<usize>) -> Vec<usize>,
+    ),
+) -> (
+    Vec<(usize, crate::report::diag_log::Posts)>,
+    Vec<(usize, crate::report::diag_log::Posts)>,
+) {
+    let ReportPrep {
+        args,
+        query_batches,
+        database,
+        hit_lists,
+        prefetch_format,
+        pssm_reads,
+        ..
+    } = *prep;
+    let pssm_made = prep.pssm_making.made;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+    // rpsblast: the lines of the alias files' id lists of each batch's RPS search (at the batch's
+    // search start, `ReportedPrefetch::search_posts`) and of the scope's first read of a subject
+    // of a batch with hits (its prefetch, or where it is off the rows of its reports that read
+    // one, `shared::rps_scope_reads`; before the prefetch's own posts): `shared::rps_batch_posts`,
+    // in place of the search start's (`search_start_posts`; probes O4-5, O4-6 and O4-8 of line
+    // RG-F3). A domain section of deltablast's `-show_domain_hits` makes no RPS search: its
+    // scope's lines alone (`DomainFormatter::scope_posts`).
+    let mut search_posts = Vec::new();
+    let mut scope_posts = Vec::new();
+    if let Some(database) = database.filter(|database| database.rps_units().is_some()) {
+        for batch in query_batches {
+            if !hit_loads.reaches(batch.searched.start) {
+                break;
+            }
+            let seq_aligns = batch_seq_aligns(batch.searched.clone());
+            let loads =
+                crate::algorithm::common::database::batch_loads(prefetch_format, seq_aligns, rows);
+            // Where the prefetch is off: a row of the reports NCBI writes reads a subject (none
+            // of an outfmt 5 report that NCBI's XML stream cut before its hits, `xml_cuts`).
+            let reads =
+                crate::algorithm::common::database::rps_scope_reads(seq_aligns, loads, |rows| {
+                    loads
+                        .report_spans(xml_cuts, batch.searched.clone())
+                        .any(|span| {
+                            hit_lists.get(span).is_some_and(|hits| {
+                                database::ListedTitles::fetched_ranks(hits, rows)
+                                    .next()
+                                    .is_some()
+                            })
+                        })
+                });
+            let (search, scope) = match args.domain_formatter.as_deref() {
+                Some(section) => (
+                    crate::report::diag_log::Posts::default(),
+                    section.scope_posts(reads),
+                ),
+                None => crate::algorithm::common::database::rps_batch_posts(
+                    database.seqdb(),
+                    seq_aligns > 0,
+                    reads,
+                )
+                .joined(),
+            };
+            search_posts.push((batch.searched.start, search));
+            scope_posts.push((batch.searched.start, scope));
+        }
+    } else if let Some(lines) = args.delta.as_deref().and_then(super::DeltaRun::scope_lines) {
+        // deltablast's main report under `-show_domain_hits` with a domain loader of the scope's
+        // own: the first batch whose loads ask that loader for a subject (one that the batch's
+        // scope does not find as a query, `HitLoads::found_in`, or one it shows from the domain
+        // database: its prefetch, a row that reads it, or its PSSM's read) posts the domain
+        // database's lines that no domain section's read took (`delta_hooks::ScopeLines`),
+        // before the prefetch's own posts (probes `gxn.*` and `pg2n.f6c` of review 2 of item
+        // dlz, S2).
+        let asked = |reports: std::ops::Range<usize>, rank: usize| {
+            !hit_loads.found_in(reports, rank) || domain_ref.is_some_and(|domain| domain.has(rank))
+        };
+        for batch in query_batches {
+            if !lines.pending() || !hit_loads.reaches(batch.searched.start) {
+                break;
+            }
+            let span = batch.searched.clone();
+            let seq_aligns = batch_seq_aligns(span.clone());
+            let loads =
+                crate::algorithm::common::database::batch_loads(prefetch_format, seq_aligns, rows);
+            let reads = seq_aligns > 0
+                && match loads {
+                    crate::algorithm::common::database::BatchLoads::Prefetched => {
+                        prefetched_ranks(span.clone())
+                            .into_iter()
+                            .any(|rank| asked(span.clone(), rank))
+                    }
+                    crate::algorithm::common::database::BatchLoads::Read(rows) => {
+                        loads.report_spans(xml_cuts, span.clone()).any(|reports| {
+                            hit_lists.get(reports.clone()).is_some_and(|hits| {
+                                database::ListedTitles::fetched_ranks(hits, rows)
+                                    .any(|rank| asked(reports.clone(), rank))
+                            })
+                        })
+                    }
+                };
+            let pssm_asks = || {
+                pssm_made
+                    && span.clone().any(|query| {
+                        pssm_reads
+                            .one_by_one(query)
+                            .iter()
+                            .any(|&rank| asked(query..query + 1, rank))
+                    })
+            };
+            scope_posts.push((batch.searched.start, lines.posts(reads || pssm_asks())));
+        }
+    }
+    (search_posts, scope_posts)
+}
+
+/// The error of the run alone of the formats of the throw answer `answer`, whose batches
+/// prefetch by the other answer and stop at the batch of the searched queries `other_stop`
+/// (`other_call_reads`) where the call's first format goes on (lead decision ad-RG-XT-78 of
+/// line RG item X7-2h PR 2 step b2): the error with which that run ends, as that run makes it
+/// (the refusals of a table that reads nothing at the prefetches of the batches up to the
+/// stop, `ListedTitles::check_prefetched`, then the stopping batch's prefetch,
+/// `ListedTitles::batch_prefetch`), from the loads of that answer's batches before (`before`,
+/// of `loaded_by` in `prefetch_reported_subjects`) and its run record
+/// (`PrefetchQueries::of_answer`), noting nothing in the run's record (the batch unnumbered).
+/// The error alone, without the reports of the batches before it: the format writes nothing, as
+/// every format that fails in a call (`FormatRefusal`). Where that run writes texts before its
+/// stop that LOSAT models for the first format's answer only (`reports_model`: the taxonomy
+/// texts of `taxdb.bti`, NCBI's warnings of a UTF8String header and of a failed prefetch,
+/// psiblast's traceback lists), LOSAT's refusal (`ListedTitles::stop_refusal`). `ranks_of`,
+/// `batch_scope` and `batch_seq_aligns` are those of `prefetch_reported_subjects`.
+#[inline(never)]
+fn other_stop_error(
+    prep: &ReportPrep<'_, '_>,
+    (span, answer, answers, walk): (
+        Range<usize>,
+        usize,
+        &crate::report::db_subject::FormatAnswers,
+        &crate::report::db_subject::HitLoads,
+    ),
+    before: impl IntoIterator<Item = (usize, usize)>,
+    (ranks_of, batch_scope, batch_seq_aligns): (
+        &dyn Fn(Option<&[Vec<usize>]>, Range<usize>) -> Vec<usize>,
+        &dyn Fn(&Range<usize>) -> crate::seqid::relation::QueryIndex,
+        &dyn Fn(Range<usize>) -> usize,
+    ),
+    reports_unchanged_by_load_throws: bool,
+) -> anyhow::Error {
+    let ReportPrep {
+        ranges,
+        query_batches,
+        database,
+        listed_titles,
+        hit_lists,
+        ..
+    } = *prep;
+    let own = prep.answer_batches(true);
+    let ranks = ranks_of(own.psiblast_prefetched, span.clone());
+    let (Some(titles), Some(database)) = (listed_titles.as_ref(), database) else {
+        unreachable!("a prefetch's stop is a database's")
+    };
+    if database.taxdb_found()
+        || database.seqdb().scope_utf8_seen()
+        || own.psiblast_prefetched.is_some()
+        || own.batches.fails_somewhere()
+    {
+        return titles.stop_refusal(ranks);
+    }
+    let base = ranges.batch_base();
+    if answers.answers()[answer].throw == crate::report::db_subject::FormatThrow::Unread {
+        for batch in query_batches
+            .iter()
+            .take_while(|batch| batch.searched.start <= span.start)
+        {
+            let searched = batch.searched.clone();
+            if !walk.prefetches(searched.start) {
+                break;
+            }
+            if crate::algorithm::common::database::prefetch_off(
+                own.format,
+                batch_seq_aligns(searched.clone()),
+            ) {
+                continue;
+            }
+            let number = own.batches.report_read(searched.start, base).batch;
+            if let Err(error) = titles.check_prefetched(
+                database,
+                searched.start,
+                &hit_lists[searched],
+                (number, walk),
+            ) {
+                return error;
+            }
+        }
+    }
+    let scope = || batch_scope(&span);
+    let queries =
+        crate::algorithm::common::database::PrefetchQueries::new(span.start, None, &scope)
+            .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws)
+            .finding(titles.seen(), span.clone())
+            .of_answer(answer);
+    match titles.batch_prefetch(database, before, (ranks.clone(), None), &queries) {
+        Err(error) => error
+            .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
+            .map_or_else(|error| error, |failure| failure.error),
+        Ok(_) => titles.stop_refusal(ranks),
+    }
 }
 
 /// The call's reads `call_reads` (of the lists `reported_lists`) as the run alone of the formats

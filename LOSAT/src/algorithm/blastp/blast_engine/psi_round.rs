@@ -3025,40 +3025,62 @@ fn write_round_epilogs(
     // that throws fails the report there, and none of its `-db` `Hit`s loads. Their loads write
     // no text (`refuse_held_xml2_reports`: a domain database whose loads write texts is refused).
     // Those of a report made before (`HeldCarry::made_first`) fail none (`epilog_held_loads`).
-    let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
-        Some(side) if !ends.domain_held.hits.is_empty() => {
-            let held = ends.domain_held;
-            epilog_held_loads(side.database(), held, (None, in_scope), args.app.name())?.2
-        }
-        _ => None,
+    let make_held = || -> Result<_> {
+        let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
+            Some(side) if !ends.domain_held.hits.is_empty() => {
+                let held = ends.domain_held;
+                epilog_held_loads(side.database(), held, (None, in_scope), args.app.name())?.2
+            }
+            _ => None,
+        };
+        Ok(match subject_source.database() {
+            _ if domain_failure.is_some() => (domain_failure, None, None, Vec::new()),
+            Some(database) if !ends.held.hits.is_empty() => {
+                let (call, loads, failure, records) =
+                    epilog_made_loads(args, database, (ends.held, in_scope))?;
+                let made = loads.made().first().cloned();
+                let arrival = match made.as_ref().filter(|_| first_xml2) {
+                    Some(made) => {
+                        let hits: Vec<crate::report::db_subject::HeldHit> = made
+                            .hits
+                            .iter()
+                            .filter_map(|key| match *key {
+                                crate::report::db_subject::HeldKey::Carried(place) => {
+                                    call.held_in.get(place).cloned()
+                                }
+                                crate::report::db_subject::HeldKey::Key(_) => None,
+                            })
+                            .collect();
+                        Some(database.held_arrival(made, &hits, &call.held_found)?)
+                    }
+                    None => None,
+                };
+                (failure, arrival, made, records)
+            }
+            _ => (None, None, None, Vec::new()),
+        })
     };
-    let (held_failure, held_arrival, held_made, made_records) = match subject_source.database() {
-        _ if domain_failure.is_some() => (domain_failure, None, None, Vec::new()),
-        Some(database) if !ends.held.hits.is_empty() => {
-            let (call, loads, failure, records) =
-                epilog_made_loads(args, database, (ends.held, in_scope))?;
-            let made = loads.made().first().cloned();
-            let arrival = match made.as_ref().filter(|_| first_xml2) {
-                Some(made) => {
-                    let hits: Vec<crate::report::db_subject::HeldHit> = made
-                        .hits
-                        .iter()
-                        .filter_map(|key| match *key {
-                            crate::report::db_subject::HeldKey::Carried(place) => {
-                                call.held_in.get(place).cloned()
-                            }
-                            crate::report::db_subject::HeldKey::Key(_) => None,
-                        })
-                        .collect();
-                    Some(database.held_arrival(made, &hits, &call.held_found)?)
-                }
-                None => None,
-            };
-            (failure, arrival, made, records)
+    // Only the XML2 and JSON formats that have not failed alone make the held report, and LOSAT's
+    // refusal of its loads is theirs alone (line RG item X7-2h, review RV2H-1 A3).
+    let xml2_live = outputs.formats.iter().any(|format| {
+        !format.refusal.refused() && crate::report::db_subject::FormatThrow::is_xml2(format.outfmt)
+    });
+    let made = match xml2_live {
+        true => make_held(),
+        false => Ok(Default::default()),
+    };
+    let (held_failure, held_arrival, held_made, made_records) = match made {
+        Ok(made) => made,
+        Err(refusal) => {
+            crate::report::query_bioseq::refuse_xml2_formats(&mut outputs.formats, refusal)?;
+            Default::default()
         }
-        _ => (None, None, None, Vec::new()),
     };
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
+        // A format that failed alone writes nothing more (`FormatRefusal`).
+        if format.refusal.refused() {
+            continue;
+        }
         if let Some(spec) = super::super::tabular::custom_tabular_spec(format.outfmt, args.app) {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             super::super::tabular::write_tabular_round_epilog(
@@ -3098,10 +3120,6 @@ fn write_round_epilogs(
                 continue;
             }
             number @ 13..=16 => {
-                // A format that failed alone writes nothing more (`FormatRefusal`).
-                if format.refusal.refused() {
-                    continue;
-                }
                 let kind = crate::blastinput::app::ReportFormat::from_number(number)
                     .and_then(crate::report::blast_xml2::Xml2Kind::of)
                     .expect("outfmt 13 to 16 are the XML2 and JSON documents");

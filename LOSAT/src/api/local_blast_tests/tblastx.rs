@@ -712,6 +712,45 @@ fn hit_records_keep_the_query_masks_in_lower_case() {
     }
 }
 
+// A query of a later query batch that finds a database sequence by the Seq-id of an earlier
+// batch's query under `-parse_deflines`: lcl|kco1, padded past TBLASTX's query batch of 10002
+// nucleotides, fills the first batch alone and has no hit (its letters are lcl|qa's reversed),
+// and lcl|qa of the second batch finds the database sequence lcl|kco1. NCBI BLAST+ 2.17.0 writes
+// the database sequence in outfmt 0 and 6 alone, whose scope holds one batch ("kc12c own_lcl
+// subject", `Length=360`), and lcl|kco1's record in outfmt 5 (`Hit_def` "q first", `Hit_len`
+// 10362). Beside outfmt 5 the other formats refuse the find, until each format writes with its
+// own scope (`QueryScopes::with_batch_starts` in `run_impl::run_batch_loop`; line RG item X7-2h
+// step 6a, lead answer L17; review RV2H-1 B2-2).
+#[test]
+fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_format() {
+    let fasta = super::support::with_padded_first_record(
+        "tests/db_search/x76/qnn_batch_rev.fna",
+        b'N',
+        10_002,
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "tblastx",
+        "-query",
+        &query,
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-parse_deflines",
+        "-evalue",
+        "1e-10",
+    ];
+    for formats in [["5", "6"], ["0", "5"]] {
+        super::support::assert_refused_beside_outfmt_5(
+            &argv,
+            &formats,
+            "the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
+             keeps the run's scope, which holds that query, only for outfmt 5, and shows the \
+             sequence itself in the formats whose scope holds one batch",
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1951-1957, 1975-1991
 // (`-strand` of a nucleotide query: `both`, `plus` or `minus`)
 // The command line checks `-strand` at parsing; `run_local` takes the arguments as a struct, so it

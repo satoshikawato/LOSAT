@@ -917,6 +917,18 @@ pub fn psiblast_search_cuts(command: &Commands, numbers: &[i32]) -> Vec<ListCut>
     crate::api::search_cuts(command, numbers)
 }
 
+/// The counts (the hit list size and the pairwise format's numbers) that the command line derives
+/// for the output format `outfmt` from the options of `command`, from an imported search
+/// strategy's `HitlistSize` where it has one, as each program counts the format
+/// (`api::report_counts_of`), used by `web/adapter` to group formats into searches and for the
+/// formatting handler's warnings of a format.
+pub fn report_counts_of(
+    command: &Commands,
+    outfmt: i32,
+) -> crate::blastinput::report_counts::ReportCounts {
+    crate::api::report_counts_of(command, outfmt)
+}
+
 // The searches: each program's `run_local` over records in memory and its `run_local_database`
 // over the database of `-db` (opened by name with the run's application settings, as the command
 // line opens it: LOSAT Web's host gives the engine the run's working directory, line WQA D12a), the

@@ -1586,11 +1586,10 @@ fn num_threads(command: &Commands) -> usize {
 }
 
 /// The hit list size that the CLI derives for the output format `format` from the options
-/// of `command` (`report_counts`, NCBI `blast_args.cpp:2894-2973`).
+/// of `command`, from an imported strategy's `HitlistSize` where it has one, as the engine counts
+/// the format (`losat::web_adapter::report_counts_of`, NCBI `blast_args.cpp:2894-2973`).
 pub fn hit_list_size(command: &Commands, format: u32) -> usize {
-    let [max_target_seqs, descriptions, alignments] = count_options(command);
-    losat::web_adapter::report_counts(format as i32, max_target_seqs, descriptions, alignments)
-        .hitlist_size
+    losat::web_adapter::report_counts_of(command, format as i32).hitlist_size
 }
 
 /// The searches of a run: the output formats grouped by hit list size (and, for `psiblast`, by
@@ -1598,13 +1597,16 @@ pub fn hit_list_size(command: &Commands, format: u32) -> usize {
 /// separate, the archive after a format that cuts after the round's PSSM sharing its search
 /// where the options allow it, LOSAT_X_PSIARCH), the group of the tabular formats first. One
 /// group is one `run_local` call, and every format of it is written from that search, as the CLI
-/// writes it alone: the CLI's search depends on the hit list size, which `-num_descriptions` and
-/// `-num_alignments` (without `-max_target_seqs`) can make differ between the pairwise format 0
-/// and the tabular formats.
-/// Without those options (and with the same `ListCut` for `psiblast`) the keys are equal and the
-/// run is one search of every format. The output of the argv's `-outfmt` has the hit list size of
-/// its number's formats (that of the tabular formats above 4, that of format 0 for 1 to 4), so it
-/// joins their group: it adds no search.
+/// writes it alone: the CLI's search depends on the hit list size, which the engine counts for each
+/// format as the CLI's run of it alone (`hit_list_size`): `-num_descriptions` and
+/// `-num_alignments` (without `-max_target_seqs`) can make it differ between the pairwise format 0
+/// and the tabular formats, and so can an imported strategy's `HitlistSize` above 500, which
+/// format 0 keeps without those two options where `-max_target_seqs` sets the tabular formats'
+/// (WUX-3 W1 review A Low-3).
+/// Without those options and such a strategy (and with the same `ListCut` for `psiblast`) the keys
+/// are equal and the run is one search of every format. The output of the argv's `-outfmt` has the
+/// hit list size of its number's formats (that of the tabular formats above 4, that of format 0 for
+/// 1 to 4), so it joins their group: it adds no search.
 ///
 /// In each group the argv's own format (`Output::requested`) comes first, then the tabular
 /// formats: the first format of a search writes the warnings that its formats share (the
@@ -1616,17 +1618,11 @@ pub fn hit_list_size(command: &Commands, format: u32) -> usize {
 /// adds the lines that the other formats' handler writes where the run completes.
 pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>> {
     type GroupKey = (usize, Option<losat::web_adapter::ListCut>);
-    let [_, descriptions, alignments] = count_options(command);
     let mut ordered: Vec<Output> = formats.to_vec();
     ordered.sort_by_key(|format| format.number <= 4);
     let sizes: Vec<usize> = ordered
         .iter()
-        .map(
-            |format| match descriptions.is_none() && alignments.is_none() {
-                true => 0,
-                false => hit_list_size(command, format.number),
-            },
-        )
+        .map(|format| hit_list_size(command, format.number))
         .collect();
     // `psiblast`'s cuts, of the formats of each hit list size in the order in which their
     // searches write them (the argv's own first, below), so that the archive joins a search only
@@ -1676,12 +1672,12 @@ pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>>
 
 /// The formatting handler's warnings that the CLI writes for the output format `number` with
 /// the options of `command` (`ReportCounts::warnings_with`, which each program's option handler
-/// writes for the first format of a search): `search_all` adds those of the formats after the
-/// first where the run completes.
+/// writes for the first format of a search), of the counts that the engine takes for the format
+/// (`hit_list_size`: a strategy's kept hit list size has no few-matches line): `search_all` adds
+/// those of the formats after the first where the run completes.
 fn handler_warnings(program: Program, command: &Commands, number: u32) -> Vec<u8> {
-    let [max_target_seqs, descriptions, alignments] = count_options(command);
-    let counts =
-        losat::web_adapter::report_counts(number as i32, max_target_seqs, descriptions, alignments);
+    let [_, descriptions, _] = count_options(command);
+    let counts = losat::web_adapter::report_counts_of(command, number as i32);
     let warn = |formatting| {
         counts.warnings_with(
             program.name(),

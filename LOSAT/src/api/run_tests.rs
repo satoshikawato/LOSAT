@@ -389,7 +389,7 @@ fn query_with_posts(path: &str) -> Vec<u8> {
 // LOSAT_X_PSIARCH: psiblast's archive after a format that cuts a copy of the lists after the
 // round's PSSM shares that format's search, which keeps the lists before the cut for it. Each
 // report of such a call is the one of its format alone (its own search), the archive included,
-// at one round and at three, where the cut drops subjects (`-max_target_seqs 2`), and with a
+// at one, two and three rounds, where the cut drops subjects (`-max_target_seqs 2`), and with a
 // query whose reader posts the first format writes.
 #[test]
 fn psiblast_archive_beside_formats_that_cut_after_the_pssm_is_its_own_searchs() {
@@ -398,7 +398,7 @@ fn psiblast_archive_beside_formats_that_cut_after_the_pssm_is_its_own_searchs() 
         (std::fs::read(query_name).unwrap(), false),
         (query_with_posts(query_name), true),
     ] {
-        for iterations in ["1", "3"] {
+        for iterations in ["1", "2", "3"] {
             let options = [
                 "-num_iterations",
                 iterations,
@@ -419,7 +419,12 @@ fn psiblast_archive_beside_formats_that_cut_after_the_pssm_is_its_own_searchs() 
                     .remove(0)
                     .bytes
             };
-            for formats in [&["6", "11"][..], &["0", "6", "7", "11"], &["7", "11", "0"]] {
+            for formats in [
+                &["6", "11"][..],
+                &["0", "11"],
+                &["0", "6", "7", "11"],
+                &["7", "11", "0"],
+            ] {
                 let outcome = run_collect(&search, inputs, formats).unwrap();
                 for (report, outfmt) in outcome.reports.iter().zip(formats) {
                     assert!(
@@ -467,6 +472,11 @@ fn each_report_is_its_formats_alone(
 // (`api::archive_rerun`). Each report is the one of its format alone.
 #[test]
 fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_formats() {
+    let joined = if crate::utils::xswitch::on("LOSAT_X_PSIARCH") {
+        vec![vec![0, 1]]
+    } else {
+        vec![vec![0], vec![1]]
+    };
     let query_name = "tests/fasta/psiblast/ps5_pk.faa";
     let query = std::fs::read(query_name).unwrap();
     let cut = ["-inclusion_ethresh", "5", "-max_target_seqs", "2"];
@@ -486,6 +496,16 @@ fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_format
         let (records, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
         let inputs =
             Inputs::database(&records, "tests/db_search/paja").named(query_name, "ignored");
+        // The archive joins the search of format 0 and of outfmt 6 (the groups follow the
+        // switch's state).
+        let command = search.command_alone(inputs).unwrap();
+        for first in [0, 6] {
+            assert_eq!(
+                search_groups(&command, &[first, 11]),
+                joined,
+                "{options:?}, [{first}, 11]"
+            );
+        }
         if let Some(warning) = warning {
             let holds = |bytes: &[u8]| bytes.windows(warning.len()).any(|window| window == warning);
             let archive = run_collect(&search, inputs, &["11"]).unwrap();

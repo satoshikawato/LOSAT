@@ -329,6 +329,94 @@ fn a_found_query_carries_its_record_per_pair_and_batch() {
     assert_eq!(bioseq.length(), 179);
 }
 
+/// Review RV2H-1 A-F4 of PR #2098 (line RG item X7-2h): the walks of one call share `FoundShown`,
+/// and BLASTP's walk reads the call's batches again from the first (`per_format`). A query of the
+/// second batch that an earlier walk read is no holder where the caller does not give its record
+/// (at the first batch), and nothing of it is kept for the second batch, where it is the found
+/// query; after `walk_again`, a key that a query of each batch holds finds the first batch's query
+/// at the first batch, as the walk of that batch alone does, not the two (`Found::Several`).
+#[test]
+fn a_walk_again_reads_the_scopes_queries_as_far_as_its_batch() {
+    // The caller's records up to the end `end` of a batch (batch 1 holds query 0, batch 2 query 1).
+    fn within<'a>(
+        queries: &'a [(BelievedIds, &'static [u8], usize)],
+        end: usize,
+    ) -> impl Fn(usize) -> Option<QueryRecordRef<'a>> {
+        let all = records(queries);
+        move |h| all(h).filter(|_| h < end)
+    }
+    let run = 0..usize::MAX;
+    let queries = [
+        (believed("lcl|qa"), &b"query a"[..], 120),
+        (believed("gi|77|lcl|qx"), &b"query x"[..], 90),
+    ];
+    let batch = |end| within(&queries, end);
+    let mut seen = FoundShown::default();
+    // A walk reads the second batch.
+    seen.note(
+        1,
+        5,
+        (&keys("lcl|qa"), &id("lcl|qa")),
+        run.clone(),
+        run.clone(),
+        batch(2),
+        true,
+    )
+    .unwrap();
+    // A later walk at the first batch: the display id `lcl|qx` of a sequence names query 1, whose
+    // record the caller does not give there.
+    let disp = subject("gi|91|lcl|qx");
+    assert_eq!(
+        seen.note_described(
+            (0, 4),
+            (&disp, disp.reported_keys()),
+            (run.clone(), run.clone()),
+            (batch(1), &no_skipped),
+            true,
+        ),
+        Err(NotNoted::NoHolder)
+    );
+    assert!(!seen.describes_any());
+    // At the second batch query 1 is the found query of its own sequence `gi|77`.
+    seen.note(
+        1,
+        6,
+        (&keys("gi|77"), &id("gi|77")),
+        run.clone(),
+        run.clone(),
+        batch(2),
+        true,
+    )
+    .unwrap();
+    assert_eq!(seen.of(1, 6).map(FoundBioseq::length), Some(90));
+
+    // `lcl|qy` is an id of a query of each batch.
+    let queries = [
+        (believed("lcl|qy"), &b"query y"[..], 60),
+        (believed("gi|78|lcl|qy"), &b"query y again"[..], 75),
+    ];
+    let batch = |end| within(&queries, end);
+    let mut seen = FoundShown::default();
+    let note = |seen: &mut FoundShown, (query, ordinal), end| {
+        seen.note(
+            query,
+            ordinal,
+            (&keys("lcl|qy"), &id("lcl|qy")),
+            run.clone(),
+            run.clone(),
+            batch(end),
+            true,
+        )
+    };
+    // The first walk: query 0 at the first batch; the two at the second.
+    note(&mut seen, (0, 3), 1).unwrap();
+    assert_eq!(note(&mut seen, (1, 3), 2), Err(NotNoted::NoHolder));
+    // The next walk at the first batch finds query 0, as the first did.
+    seen.walk_again();
+    note(&mut seen, (0, 8), 1).unwrap();
+    assert_eq!(seen.of(0, 8).map(FoundBioseq::length), Some(60));
+}
+
 #[test]
 fn a_pdb_query_holds_the_chains_of_its_handle() {
     let queries = [(believed("pdb|1AB1|A"), &b"pdb query"[..], 46)];

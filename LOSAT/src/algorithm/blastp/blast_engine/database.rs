@@ -2668,6 +2668,12 @@ impl ListedTitles<'_> {
         }
     }
 
+    /// Before a walk of `refuse_ids_of_queries` over the call's batches again from its first
+    /// (`FoundShown::walk_again`).
+    pub(super) fn walk_again(&mut self) {
+        self.seen.walk_again();
+    }
+
     /// The query Bioseqs that NCBI's scope finds for the reported subjects (`seen`), as the
     /// reports of the call ask them (by the call's query).
     pub(super) fn seen(&self) -> crate::report::query_bioseq::FoundFrom<'_> {

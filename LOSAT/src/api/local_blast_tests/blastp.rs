@@ -1630,8 +1630,11 @@ fn each_format_searches_its_later_rounds_with_its_own_runs_pssm() {
     for formats in PSSM_SPLIT_CALLS {
         assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
     }
-    // Two queries, each split, with BLAST XML (its `Iteration` numbers) and outfmt 7 (its count of
-    // the rounds) on either line, and a call of three formats, two of which run apart.
+    // Two queries, each split, with outfmt 7 (its count of the rounds) on either line, and calls of
+    // three formats, two of which run apart. BLAST XML beside outfmt 8 or 6 is refused before the
+    // search (psiblast's outfmt 5 cuts the hit lists before each round's PSSM, a search of other
+    // cuts, `api::run::search_groups`); a line's counts other than the first line's are
+    // `psi_round`'s unit test `a_line_apart_keeps_its_formats_round_counts_to_the_runs_end`.
     let query = "tests/db_search/multidb/pq_11.faa";
     let argv = [
         "losat",
@@ -1644,12 +1647,10 @@ fn each_format_searches_its_later_rounds_with_its_own_runs_pssm() {
         "2",
     ];
     for formats in [
-        &["8", "5"][..],
-        &["5", "8"],
-        &["8", "7"],
+        &["8", "7"][..],
         &["7", "8"],
-        &["8", "5", "7"],
-        &["6", "8", "5"],
+        &["8", "7", "6"],
+        &["6", "8", "7"],
     ] {
         let formats: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
         assert_formats_as_alone(&argv, &formats);

@@ -406,3 +406,139 @@ fn a_deltablast_batchs_first_round_one_is_made_in_the_batchs_scope() {
     assert_eq!(dropped(true, None), Some(DroppedRun::one(0)));
     assert_eq!(dropped(true, Some(false)), Some(DroppedRun::one(0)));
 }
+
+/// What `run_queries` does at the end of a query's line apart of the formats `line` of `outputs`
+/// (`LineEnd`): the first line ended with the count of rounds `first` (`calls`, `formatted` and
+/// `result_sets`, which every round adds one to), the line apart with `end`. Returns the count
+/// that the run goes on with.
+fn end_line_apart(
+    outputs: &mut ReportOutputs<'_>,
+    apart: &mut Vec<isize>,
+    (first, line, end): (usize, &[usize], usize),
+) -> usize {
+    let carries = crate::algorithm::blastp::held_report::HeldCarries::default();
+    let masked: Vec<usize> = (0..outputs.formats.len())
+        .filter(|format| !line.contains(format))
+        .collect();
+    let first_end = LineEnd::of(&carries, [first; 3], Default::default());
+    let counts = first_end
+        .end(outputs, &carries, &masked, [end; 3], apart)
+        .expect("no held report");
+    assert_eq!(
+        counts, [first; 3],
+        "the run goes on with the first line's counts"
+    );
+    first
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238 (cited at
+// `write_round_epilogs`: outfmt 7's count of the result sets formatted)
+// Line RG item X7-2h PR 2, lead item b2p (option B1), ad-RG-XT-82: the formats of a library call
+// whose runs read another next PSSM search the query's later rounds on a line of their own
+// (`RoundLine`), which ends with more rounds than the first line or with fewer; each such format
+// then counts its own line's rounds to the run's end (`LineEnd::end`, `apart_rounds`), as its run
+// alone does: BLAST XML numbers its next `Iteration` after them
+// (`BlastpReports::x_queries_before_of`) and outfmt 7 ends with `# BLAST processed R queries`
+// (`write_round_epilogs`). No query of the multidb tests ends two lines with other counts (NCBI
+// BLAST+ 2.17.0 probes of 6 queries, 2 to 8 rounds), so the rounds of each format's run alone are
+// this test's own (`ALONE`). Without the shift, every format counted the first line's rounds.
+#[test]
+fn a_line_apart_keeps_its_formats_round_counts_to_the_runs_end() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    const OUTFMTS: [&str; 3] = ["8", "7", "7 qseqid sseqid evalue"];
+    // The rounds of each format's run alone, by query: outfmt 8's are the first line's. Query 1:
+    // after round 1 outfmt 7 and the table read another PSSM, one line apart, and go on one round
+    // longer. Query 2: after round 2 each reads a PSSM of its own, a line apart each, one two
+    // rounds shorter than the first line, the other one round longer.
+    const ALONE: [[usize; 2]; 3] = [[2, 5], [3, 3], [3, 6]];
+    let alone_before = |query: usize| ALONE.map(|rounds| rounds[..query].iter().sum::<usize>());
+    let args = match crate::cli::try_parse_from(["losat", "psiblast", "-db", "d"])
+        .expect("argv")
+        .command
+    {
+        crate::cli::Commands::Psiblast(args) => args.into_blastp_args().unwrap().resolve().unwrap(),
+        command => panic!("not psiblast: {command:?}"),
+    };
+    // The rounds that each format's reports count before a round of the run's count `calls`
+    // (BLAST XML's `Iteration` numbers follow them).
+    let before = |calls: usize, apart: &[isize]| {
+        [0, 1, 2].map(|format| {
+            BlastpReports {
+                x_queries_before: calls,
+                x_queries_apart: apart,
+                ..BlastpReports::prelim_only(false)
+            }
+            .x_queries_before_of(format)
+        })
+    };
+    let mut sinks: [Vec<u8>; 3] = Default::default();
+    let mut diagnostics: Vec<u8> = Vec::new();
+    {
+        let [eight, seven, table] = &mut sinks;
+        let formats = [eight, seven, table]
+            .into_iter()
+            .zip(OUTFMTS)
+            .map(|(sink, outfmt)| FormatOutput {
+                outfmt: outfmt.as_bytes(),
+                sink: OutputSink::Writer(sink),
+                refusal: FormatRefusal::FailsCall,
+            })
+            .collect();
+        let mut outputs = ReportOutputs {
+            formats,
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+            other_outfmts: &[],
+            html_posts: None,
+        };
+        let mut apart: Vec<isize> = Vec::new();
+        // Query 1: the first line ends after its 2 rounds, the line of outfmt 7 and the table
+        // after 3.
+        let first = ALONE[0][0];
+        let count = end_line_apart(&mut outputs, &mut apart, (first, &[1, 2], ALONE[1][0]));
+        assert_eq!(apart, [0, 1, 1]);
+        assert_eq!(before(count, &apart), alone_before(1), "query 2's round 1");
+        // Query 2's line of outfmt 7 starts from round 2 (the run's count 4), the round after
+        // which its PSSM is its own.
+        assert_eq!(
+            before(count + 2, &apart)[1],
+            ALONE[1][0] + 2,
+            "query 2's round 3"
+        );
+        let first = count + ALONE[0][1];
+        end_line_apart(&mut outputs, &mut apart, (first, &[1], count + ALONE[1][1]));
+        assert_eq!(apart, [0, -1, 1], "the table's line has not ended");
+        let count = end_line_apart(&mut outputs, &mut apart, (first, &[2], count + ALONE[2][1]));
+        assert_eq!(apart, [0, -1, 2]);
+        assert_eq!(before(count, &apart), alone_before(2), "the run's end");
+        let held = crate::report::db_subject::HeldCarry::default();
+        let ends = RoundEnds {
+            rounds: count,
+            result_sets: count,
+            apart: &apart,
+            xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries::default(),
+            held: &held,
+            domain_held: &held,
+            xml_fails_at_end: false,
+        };
+        write_round_epilogs(
+            &args,
+            BlastpSubjectSource::Fasta(&[]),
+            "",
+            &mut outputs,
+            &ends,
+        )
+        .expect("the epilogs");
+    }
+    let [rounds_eight, rounds_seven, rounds_table] = alone_before(2);
+    assert_eq!((rounds_eight, rounds_seven, rounds_table), (7, 6, 9));
+    let processed = |rounds: usize| format!("# BLAST processed {rounds} queries\n").into_bytes();
+    assert_eq!(
+        sinks,
+        [Vec::new(), processed(rounds_seven), processed(rounds_table)],
+        "outfmt 8 writes no epilog; outfmt 7 and the table count their runs' rounds alone"
+    );
+    assert!(diagnostics.is_empty());
+}

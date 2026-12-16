@@ -14001,7 +14001,7 @@ fn prefetch_call<'a>(
         subject_seen,
         subject_ids,
     };
-    Ok((searched, prefetched))
+    Ok(Some((searched, prefetched)))
 }
 
 /// A call's reports (`run_call`), from what its search and its prefetch made (`SearchedCall`,

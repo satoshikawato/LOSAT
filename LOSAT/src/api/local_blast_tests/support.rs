@@ -415,8 +415,8 @@ fn alignment_span(section: &str, label: &str) -> (usize, usize) {
     (first, last)
 }
 
-/// A library call of BLASTP's or BLASTN's engine with the command line `argv` (blastp's,
-/// psiblast's or blastn's, with `-subject` or `-db`; paths under `tests/` are the crate's) that
+/// A library call with the command line `argv` (blastp's, psiblast's, blastn's, blastx's,
+/// tblastn's or tblastx's, with `-subject` or `-db`; paths under `tests/` are the crate's) that
 /// writes the formats `formats`
 /// (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`), each to its
 /// own writer: the call's result, each format's bytes and the error of each format that failed
@@ -427,8 +427,9 @@ pub(super) fn search_refusing(
     formats: &[(&str, bool)],
 ) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>) {
     use crate::api::local_blast::{
-        run_local_blastn, run_local_blastp, run_local_database_blastn, run_local_database_blastp,
-        FormatRefusal,
+        run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
+        run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
+        run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatRefusal,
     };
     use crate::blastinput::ncbi_environment::ApplicationSettings;
     use crate::cli::{try_parse_from, Commands};
@@ -448,6 +449,9 @@ pub(super) fn search_refusing(
     let program = match command {
         Commands::Blastp(_) => crate::api::Program::Blastp,
         Commands::Blastn(_) => crate::api::Program::Blastn,
+        Commands::Blastx(_) => crate::api::Program::Blastx,
+        Commands::Tblastn(_) => crate::api::Program::Tblastn,
+        Commands::Tblastx(_) => crate::api::Program::Tblastx,
         _ => crate::api::Program::Psiblast,
     };
     let crate::api::InputRecords {
@@ -497,11 +501,29 @@ pub(super) fn search_refusing(
         Commands::Blastn(args) => {
             run_local_blastn(args, &query, &query_end, &subject, &mut outputs)
         }
+        Commands::Blastx(args) if database => {
+            run_local_database_blastx(args, &query, &query_end, settings(), &mut outputs)
+        }
+        Commands::Blastx(args) => {
+            run_local_blastx(args, &query, &query_end, &subject, &mut outputs)
+        }
+        Commands::Tblastn(args) if database => {
+            run_local_database_tblastn(args, &query, &query_end, settings(), &mut outputs)
+        }
+        Commands::Tblastn(args) => {
+            run_local_tblastn(args, &query, &query_end, &subject, &mut outputs)
+        }
+        Commands::Tblastx(args) if database => {
+            run_local_database_tblastx(args, &query, &query_end, settings(), &mut outputs)
+        }
+        Commands::Tblastx(args) => {
+            run_local_tblastx(args, &query, &query_end, &subject, &mut outputs)
+        }
         command => {
             let args = match command {
                 Commands::Blastp(args) => args,
                 Commands::Psiblast(args) => args.into_blastp_args().expect("psiblast args"),
-                _ => unreachable!("blastp's, psiblast's or blastn's arguments"),
+                _ => unreachable!("blastp's or psiblast's arguments"),
             };
             match database {
                 true => {
@@ -564,6 +586,48 @@ pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
         alone_errors.into_iter().flatten().next(),
         "the call that fails with the first refused format's alone error"
     );
+}
+
+/// [`assert_refused_beside_outfmt_5`] in a program whose outfmt 5 refuses the find alone (BLASTX
+/// and TBLASTN, whose rows do not read the found query's letters): the other format writes alone
+/// and refuses it beside outfmt 5 (`refusal`), and outfmt 5 fails with its alone error. Where the
+/// formats fail alone, each holds its refusal; where every format fails the call, the call fails
+/// with the refusal of the first format of the list (lead answer Q1).
+pub(super) fn assert_refused_beside_refused_outfmt_5(
+    argv: &[&str],
+    formats: &[&str],
+    refusal: &str,
+) {
+    let xml_error = search_refusing(argv, &[("5", false)])
+        .0
+        .expect_err("outfmt 5 alone");
+    assert!(
+        !xml_error.contains(refusal),
+        "outfmt 5 alone refuses the query that it finds: {xml_error}"
+    );
+    let assert_error = |outfmt: &str, error: &str| match outfmt {
+        "5" => assert_eq!(error, xml_error, "outfmt 5 as the call of outfmt 5 alone"),
+        _ => assert!(
+            error.contains(refusal),
+            "outfmt {outfmt} beside outfmt 5: {error}"
+        ),
+    };
+    for &outfmt in formats.iter().filter(|&&outfmt| outfmt != "5") {
+        let (result, ..) = search_refusing(argv, &[(outfmt, false)]);
+        assert_eq!(result, Ok(()), "outfmt {outfmt} alone");
+    }
+    let fails_alone: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
+    let (result, _, refused) = search_refusing(argv, &fails_alone);
+    assert_eq!(result, Ok(()), "the call where the formats fail alone");
+    for (&outfmt, refused) in formats.iter().zip(&refused) {
+        let error = refused.as_deref().unwrap_or("no refusal");
+        assert_error(outfmt, error);
+    }
+    let fails_call: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+    let error = search_refusing(argv, &fails_call)
+        .0
+        .expect_err("the call fails");
+    assert_error(formats[0], &error);
 }
 
 /// The FASTA file `fixture` (under `LOSAT/tests/`) with `pad` letters `letter` after its first

@@ -7,8 +7,9 @@ one file, decided by its `program` cell and its id. `LOSAT/tests/db_search_fixtu
 reads the files in that program order, each program's file before its family files (by name), each in its own row order,
 and refuses a row in another file than its own; `freeze` writes a row back to its file. Every file starts with the same
 header line, after its `# Rows ...` comment lines (a comment that describes rows of several programs is repeated in each
-of their files). `LOSAT/tests/check_manifest_sizes.py` fails CI when a file passes 512 KiB: move a row family of it, its
-rows and their `# Rows` comment lines, to its own file (the loader needs no change).
+of their files); `read_manifest` refuses a comment line after the header line, where a freeze would move it.
+`LOSAT/tests/check_manifest_sizes.py` fails CI when a file passes 512 KiB: move a row family of it, its rows and their
+`# Rows` comment lines, to its own file (the loader needs no change).
 
 Columns: row_id, program, kind, db, query, extra_args, outfmt, rc, stdout_sha256, stdout_bytes, stderr_sha256, covers,
 and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files and side_sha256 (a row without them has
@@ -55,9 +56,14 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   `freeze` copies ROW_ID's columns, and for a row with PSSM files ROW_ID's `side_sha256` and frozen PSSM files under
   the row's own names, and runs nothing.
 - `kind ncbi` with a part ` | ncbi-valgrind` of covers: the frozen bytes are NCBI's run under valgrind memcheck, where
-  NCBI's native run reads past its buffers (PD-LOSAT-NCBI-DEFECTS exception 3) and may crash or vary; `freeze` runs
-  such a row only with `--valgrind CMD` (for example `--valgrind "valgrind -q --log-file=/dev/null"`) and otherwise
-  keeps its columns and files.
+  NCBI's native run reads past its buffers or uses uninitialised memory, so that it may crash or write bytes that the
+  heap's layout decides, which the environment moves (for example one-hit gapped starts in
+  `BlastGetStartForGappedAlignment`, PD-LOSAT-NCBI-DEFECTS exception 3; with `-db_hard_mask`, `Blast_HSPListsMerge`,
+  the traceback's `ALIGN_EX`, `Blast_SemiGappedAlign` and reads past a block in the preliminary search). A row is
+  `ncbi-valgrind` when memcheck (`valgrind -q`) reports an error in NCBI's run of it and valgrind's stdout is the
+  frozen bytes; a row whose memcheck run is clean stays native, even where valgrind's stdout differs (valgrind's
+  floating point can change the last digit of a real number). `freeze` runs such a row only with `--valgrind CMD`
+  (for example `--valgrind "valgrind -q --log-file=/dev/null"`) and otherwise keeps its columns and files.
 - `kind ncbi` with `ncbi-stack: unlimited` in covers: `freeze` runs NCBI with no stack limit, where its default 8 MiB
   stack overflows on a PSSM's values nested thousands of levels deep (PD-LOSAT-NCBI-DEFECTS exception 15); `check`
   runs LOSAT as for any row.

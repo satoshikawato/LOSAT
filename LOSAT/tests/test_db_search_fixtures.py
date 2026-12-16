@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for db_search_fixtures.py's limits on the runs it starts and its expectation of a run that fails a write
-(no LOSAT binary is run).
+"""Tests for db_search_fixtures.py's limits on the runs it starts, its expectation of a run that fails a write and
+its reader's rule on comment lines (no LOSAT binary is run).
 
 No NCBI counterpart: the harness's process settings, not ported behavior."""
 from __future__ import annotations
@@ -13,6 +13,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
@@ -91,6 +92,40 @@ class LosatEndTests(unittest.TestCase):
         muted = {"covers": "f33 | losat-write-failure"}
         self.assertEqual(end(muted, 0, b"out", b"err"), (6, b"out", b"err\n", None))
         self.assertEqual(end({"covers": "PS3"}, 0, b"out", b"err"), (0, b"out", b"err", None))
+
+
+class ManifestCommentTests(unittest.TestCase):
+    """`read_manifest` refuses a comment line after a file's header line: `write_manifest` writes every comment line
+    before the header, so a freeze would move it (tblastx.x76.tsv, 2026-12-09 to 2026-12-17)."""
+
+    def manifest(self, directory: Path, lines: list[str]) -> None:
+        header = "\t".join(db_search_fixtures.COLUMNS)
+        row = "\t".join(["db.cm.t.6", "blastp", "ncbi"] + [""] * (len(db_search_fixtures.COLUMNS) - 3))
+        for program in db_search_fixtures.PROGRAMS:
+            (directory / f"{program}.tsv").write_text(f"{header}\n")
+        text = {"#": "# Rows db.cm.*: a comment", "H": header, "R": row}
+        (directory / "blastp.tsv").write_text("\n".join(text[line] for line in lines) + "\n")
+
+    def test_a_comment_line_after_the_header_is_refused_with_its_place(self):
+        with tempfile.TemporaryDirectory(prefix="db_search_manifest_") as name:
+            directory = Path(name)
+            with mock.patch.object(db_search_fixtures, "MANIFEST", directory):
+                self.manifest(directory, ["#", "H", "R"])
+                comments, rows = db_search_fixtures.read_manifest()
+                self.assertEqual((comments["blastp.tsv"], [row["row_id"] for row in rows]),
+                                 (["# Rows db.cm.*: a comment"], ["db.cm.t.6"]))
+                for lines, number in ((["#", "H", "#", "R"], 3), (["H", "R", "#"], 3), (["H", "#"], 2)):
+                    self.manifest(directory, lines)
+                    with self.assertRaises(SystemExit) as caught:
+                        db_search_fixtures.read_manifest()
+                    self.assertEqual(str(caught.exception),
+                                     f"blastp.tsv:{number}: a comment line after the header line (comment lines go "
+                                     "before the header, where write_manifest writes them)")
+
+    def test_the_committed_files_keep_their_comment_lines_before_the_header(self):
+        comments, rows = db_search_fixtures.read_manifest()
+        self.assertTrue(rows)
+        self.assertTrue(any(comments.values()))
 
 
 if __name__ == "__main__":

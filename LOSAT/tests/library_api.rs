@@ -2178,7 +2178,14 @@ fn the_subject_archive_beside_other_formats_writes_each_format_alone() {
         assert_eq!(outcome.reports.len(), formats.len(), "{context}");
         for (report, outfmt) in outcome.reports.iter().zip(formats) {
             assert_eq!(report.outfmt, *outfmt, "{context}");
-            let (bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
+            let (mut bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
+            if *outfmt == "17" {
+                // SAM's `@PG` line holds the command line (`CL:`), which a library call has not.
+                let sam = String::from_utf8(bytes).unwrap();
+                let (before, field) = sam.split_once("\tCL:").expect("the @PG line's CL field");
+                let (_, after) = field.split_once('\t').expect("the @PG line's PN field");
+                bytes = format!("{before}\t{after}").into_bytes();
+            }
             assert!(
                 report.bytes == bytes,
                 "{context} -outfmt {outfmt}\n--- api\n{}\n--- cli\n{}",

@@ -196,6 +196,8 @@ fn search_records(
         batch_size,
         archive.is_some() || args.strategy.is_some(),
         true,
+        // A `-subject` search keeps the run's scope for every format (`QueryScopeSpan::of`).
+        false,
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
@@ -270,6 +272,7 @@ fn search_records(
             parse_deflines: args.parse_deflines,
             batch_scope: args.batch_scope.as_ref(),
             after_calls: args.first_query_ordinal > 0,
+            batch_starts: false,
             database: None,
             archive,
             strategy: args.strategy.as_ref(),
@@ -333,6 +336,10 @@ struct RunReports<'a> {
     /// Whether the call comes after others of one run (`first_query_ordinal` above 0,
     /// `query_batch::QueryScopes::after_calls`).
     after_calls: bool,
+    /// Whether the scopes keep each batch's start (`QueryScopes::with_batch_starts`): a database
+    /// search whose formats have both spans (`query_batch::outfmts_have_both_spans`, outfmt 5
+    /// beside another format); never a `-subject` search.
+    batch_starts: bool,
     database: Option<DatabaseReports<'a>>,
     /// The BLAST archive (outfmt 11), when it is requested.
     archive: Option<&'a crate::report::archive::ArchiveHandle>,
@@ -382,7 +389,8 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
 /// as the command line's read does
 /// (`blast_xml::scan_query_stream`): LOSAT's refusal of two queries of one scope with one id stops
 /// the run at its batch (`QueryScopes::read_ahead`; line WQA D10 round 4, 2026-11-20), and the
-/// batch that a reader error ends adds nothing (review M3, 2026-11-20).
+/// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`: the
+/// scopes keep each batch's start (`RunReports::batch_starts`).
 #[allow(clippy::too_many_arguments)]
 fn scan_xml_titles(
     resolved: &[ResolvedOptions],
@@ -393,6 +401,7 @@ fn scan_xml_titles(
     batch_size: usize,
     keep_whole: bool,
     subject_set: bool,
+    batch_starts: bool,
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
     parse_deflines: bool,
     batch_scope: Option<&crate::blastinput::query_batch::BatchScope>,
@@ -423,12 +432,7 @@ fn scan_xml_titles(
             .with_query_range(query_range)
             .with_strand(strand)
             .with_xml_matrix_failure(xml_matrix)
-            // Beside outfmt 5, the other formats of a database search keep one batch's scope.
-            .with_batch_starts(
-                !subject_set
-                    && structured.contains(&5)
-                    && resolved.iter().any(|options| options.outfmt != 5),
-            )
+            .with_batch_starts(batch_starts)
     });
     let count = crate::blastinput::query_batch::BatchCount::of(query_scopes.as_ref());
     // A matrix name that NCBI's BLAST XML report data does not know fails the report data before
@@ -774,6 +778,7 @@ fn write_run(
         parse_deflines,
         batch_scope,
         after_calls,
+        batch_starts,
         ref database,
         archive,
         strategy,
@@ -817,10 +822,7 @@ fn write_run(
             .after_calls(after_calls)
             .with_query_range(query_range)
             .with_strand(strand)
-            // Beside outfmt 5, the other formats of a database search keep one batch's scope.
-            .with_batch_starts(
-                database.is_some() && xml && choices.iter().any(|choice| choice.number != 5),
-            )
+            .with_batch_starts(batch_starts)
         })
     }));
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
@@ -1603,6 +1605,10 @@ fn search_database(
         database_search_error(error, stream.as_ref(), &unreadable)
     };
     let xml_matrix = super::blast_xml::xml_matrix_failure(&resolved, false);
+    // Beside outfmt 5, the other formats of a database search keep one batch's scope.
+    let batch_starts = crate::blastinput::query_batch::outfmts_have_both_spans(
+        outputs.formats.iter().map(|format| format.outfmt),
+    );
     let xml_scan = scan_xml_titles(
         &resolved,
         query_records,
@@ -1612,6 +1618,7 @@ fn search_database(
         batch_size,
         archive.is_some() || args.strategy.is_some(),
         false,
+        batch_starts,
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
@@ -1634,6 +1641,7 @@ fn search_database(
             parse_deflines: args.parse_deflines,
             batch_scope: args.batch_scope.as_ref(),
             after_calls: args.first_query_ordinal > 0,
+            batch_starts,
             database: Some(DatabaseReports {
                 database: &database,
                 pairwise: &pairwise,

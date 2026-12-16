@@ -3459,8 +3459,10 @@ Rebuilding less:
   nr, swissprot). When it says "may differ" the joined archive stops at that boundary (`ArchiveDiverged`, a refusal of
   that format alone: the other formats go on), and the caller (`api::run`, `run_collect`, `api/archive_rerun.rs`)
   runs the archive alone as one more search and skips the bytes the joined archive already wrote (they are those of
-  the archive-alone run), so its bytes always equal those of `=0`; that call costs what the call of two searches
-  cost. With `-subject` the archive shares round 1 and fails alone at round 2 with the archive's own error
+  the archive-alone run), so its bytes are those of `=0`'s archive; that call costs what the call of two searches
+  cost. Where both settings write a call, its bytes are the same; a call that `=0` refuses because LOSAT cannot
+  decide the order of its PSSM's loads may be written joined, where the archive's own reads do not depend on that
+  order. With `-subject` the archive shares round 1 and fails alone at round 2 with the archive's own error
   (`Empty reference for CSearchDatabase.`): the other formats go on, and the call ends with that error after their
   group. A PSSM file written, `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search
   as before. The CLI writes one format per run and does not change. The holders' recount of the walk is not run again on the copy: the archive reads only

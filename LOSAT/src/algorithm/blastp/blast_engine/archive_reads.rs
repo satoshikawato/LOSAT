@@ -10,8 +10,8 @@
 //!
 //! The check is conservative: "same" only where it is proven, so a wrong "same" (bytes that
 //! NCBI's `-outfmt 11` run does not write) cannot happen, and a rare input may rerun the archive
-//! for nothing (the bytes of `LOSAT_X_PSIARCH=0`). Per read of a subject S at a boundary, "same"
-//! needs all of:
+//! for nothing (the archive alone, as `LOSAT_X_PSIARCH=0` runs it). Per read of a subject S at a
+//! boundary, "same" needs all of:
 //! - (a) or (b), on how S is read: (a) S has no parsed Seq-ids, so it is read by its ordinal id
 //!   from its own blob; (b) the lookup of its Seq-align id gives S (`found` none, no holders from
 //!   earlier calls, `ParsedSubject::found`, `has_unrecorded_holders`) and no other sequence T

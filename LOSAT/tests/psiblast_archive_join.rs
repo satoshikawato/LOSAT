@@ -139,14 +139,35 @@ const TAXIDS: Rounds = Rounds {
     ..SHARED
 };
 
+/// A database list that holds `gb|DUP00001.1|` twice (`pdo_none` at OID 0, its title a
+/// UTF8String; `pds` at OID 1), and two queries: the first hits OID 1, the second OID 0. At one
+/// round a run of the archive alone posts the warning of the UTF8String once, at the second query,
+/// where its Seq-align reads OID 0 (as NCBI BLAST+ 2.17.0's `-outfmt 11` does), while NCBI's
+/// prefetch of outfmt 6 reads OID 0's header for that id at the first query already and posts it
+/// there. The joined search must not let that read of the first format (muted for the archive)
+/// take the post from the archive. LOSAT's psiblast does not post that warning at the first query
+/// yet, so these cases pass also without such a guard; they turn red if the first format's read
+/// comes to post it there and the archive then loses its own.
+const UTF8_LATER: Rounds = Rounds {
+    database: Some("tests/db_search/t5/pdo_none tests/db_search/t5/pds"),
+    query: &[
+        "tests/db_search/t5/hd_q0.faa",
+        "tests/db_search/t5/hd_q1.faa",
+    ],
+    options: &["-evalue", "1e-5", "-num_iterations", "1"],
+    formats: &["6 qseqid evalue bitscore", "11"],
+    ..SHARED
+};
+
 /// The cases of the rounds after the first: the archive's own run differs from the shared search
 /// at round 1's boundary (`f1_*`, `WEAK`); a `-subject` search, whose archive fails in round 2 (no
 /// read to check); a search that fails after the archive ended (`*_then_search_fails`); posts after
 /// the last round that are not the archive's (`*epilog_posts`); the forms of databases that stay one search (parsed ids without and with
 /// taxids, the taxonomy database present or absent, a seqid list); the inputs that run the archive
-/// again though it may not differ (another holder of an id, a load that posts); and PHI-BLAST,
-/// which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 23] = [
+/// again though it may not differ (another holder of an id, a load that posts); a post once per
+/// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
+/// PHI-BLAST, which the rule leaves to the archive's own search.
+const ROUNDS: [Rounds; 26] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -327,6 +348,24 @@ const ROUNDS: [Rounds; 23] = [
         envs: &["taxdb_offset_error_pfmax"],
         reach: (false, false),
         ..SHARED
+    },
+    // The once-per-run post of a header's UTF8String (`UTF8_LATER`) stays where the archive's
+    // own run makes it: after outfmt 6 and 7 at one round, and at two rounds, where the first
+    // query's PSSM reads OID 0 by that id (and the archive runs again alone).
+    Rounds {
+        name: "utf8_post_later",
+        ..UTF8_LATER
+    },
+    Rounds {
+        name: "utf8_post_later_7",
+        formats: &["7 qseqid evalue bitscore", "11"],
+        ..UTF8_LATER
+    },
+    Rounds {
+        name: "utf8_post_later_rounds",
+        options: &["-evalue", "1e-5", "-num_iterations", "2"],
+        reach: (true, true),
+        ..UTF8_LATER
     },
     // PHI-BLAST: the rule refuses, so the archive has its own search.
     Rounds {
@@ -805,7 +844,7 @@ fn the_join_runs_where_the_rule_holds() {
 
 // The archive of a search of rounds shares the search of the format before it and writes the bytes
 // of its own run (Q-PSIARCH-ROUNDS=A): every report, the diagnostics, the hit records, the rounds
-// and the statistics are those of `LOSAT_X_PSIARCH=0`, where the archive's own run differs from the
+// and the statistics are those of `LOSAT_X_PSIARCH=0` (which writes each of these calls too), where the archive's own run differs from the
 // shared search (`WEAK`), where it may (the other cases that run it again) and where it fails on
 // its own (the `-subject` searches: the call's error is the archive's, after the other formats are
 // whole, and the archive ends with the error archive of its own run).

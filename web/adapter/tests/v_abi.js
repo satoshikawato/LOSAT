@@ -111,6 +111,7 @@ const CUSTOM_STREAM = 4;
 const DISCARD_STREAM = 9;
 // The BLAST archive (outfmt 11) that a run of a search writes besides its outputs (abi_v2.md §5, version 19).
 const ARCHIVE_STREAM = 13;
+const ARCHIVE_FORMAT = 11;
 const WITH_HITS = new Set(["blastp", "psiblast", "tblastn", "blastn", "tblastx", "blastx"]);
 
 function sha256(bytes) {
@@ -512,7 +513,9 @@ function searchOrder(formats) {
 // up to 4). A structured -outfmt's run does not write the queries' warnings, which the other
 // formats' runs add (line WQA's sweep, D3 review r3 M2, 2026-11-19: this harness kept only the
 // formatting handler's lines of the other formats there, and so took their loss), as they add the
-// error of a format that fails alone (§7).
+// error of a format that fails alone (§7). The run's archive (stream 13, version 19; line WUX's WUX-3 W1) is one of
+// the other formats, the CLI's run of the argv with -outfmt 11 (`nativeArchive`): its text has its place among them,
+// and where that run fails, the archive fails alone as they do.
 function nativeOutputs(native, search, scratch) {
   const outputs = new Map();
   const stderrs = new Map(), failed = new Map();
@@ -563,6 +566,14 @@ function nativeOutputs(native, search, scratch) {
     const number = parseInt(outfmt, 10);
     const size = hitListSize(search.argv, number);
     const others = FORMATS[search.program].filter((format) => format !== ownFormat);
+    // An argv whose own -outfmt is 11 writes the archive on stream 4, and no stream 13.
+    if (number !== ARCHIVE_FORMAT) {
+      const archive = nativeArchive(native, search.argv, scratch, { cwd: search.cwd, env: nativeEnv(search) });
+      outputs.set(ARCHIVE_STREAM, archive.bytes);
+      stderrs.set(ARCHIVE_FORMAT, archive.stderr);
+      failed.set(ARCHIVE_FORMAT, archive.bytes === null);
+      others.push(ARCHIVE_FORMAT);
+    }
     const same = searchOrder(others.filter((format) => hitListSize(search.argv, format) === size));
     const other = searchOrder(others.filter((format) => hitListSize(search.argv, format) !== size));
     const held = new Map();
@@ -571,9 +582,27 @@ function nativeOutputs(native, search, scratch) {
     let text = linesAfter(held, own.toString("latin1"));
     for (const format of [...same, ...other]) text += linesAfter(held, stderrs.get(format).toString("latin1"));
     stderr = Buffer.from(text, "latin1");
-    failedStreams = others.filter((format) => failed.get(format)).sort((a, b) => a - b);
+    failedStreams = others.filter((format) => failed.get(format)).map((format) => (format === ARCHIVE_FORMAT ? ARCHIVE_STREAM : format)).sort((a, b) => a - b);
   }
   return { outputs, stderr, status, own, failedStreams };
+}
+
+// The CLI's run of `argv` with -outfmt 11, whose file is the run's archive (stream 13, abi_v2.md §5): its bytes, or
+// null where that run fails (LOSAT's refusals of the archive; NCBI's error of a -subject PSSM search and of psiblast's
+// rounds after the first), the archive that fails alone: it is discarded, and its error is on stream 3.
+function nativeArchive(native, argv, scratch, options) {
+  const out = path.join(scratch, "native.archive.out");
+  const result = require("node:child_process").spawnSync(native, [...argv, "-outfmt", String(ARCHIVE_FORMAT), "-num_threads", "1", "-out", out], { ...options, maxBuffer: 1 << 30 });
+  const bytes = result.status === 0 ? fs.readFileSync(out) : null;
+  fs.rmSync(out, { force: true });
+  assert.ok(bytes !== null || result.stderr.length > 0, `native ${argv.join(" ")} -outfmt ${ARCHIVE_FORMAT}: exit ${result.status} without an error: ${result.error ?? ""}`);
+  return { bytes, stderr: result.stderr };
+}
+
+// The run's archive is the CLI's (`nativeArchive`), or is not sent where it failed alone.
+function checkArchive(run, archive, label) {
+  if (archive === null) assert.ok(!run.streams.has(ARCHIVE_STREAM), `${label}: the archive that failed alone is discarded`);
+  else assert.equal(sha256(run.streams.get(ARCHIVE_STREAM) || Buffer.alloc(0)), sha256(archive), `${label}: the archive (stream ${ARCHIVE_STREAM}) is the CLI's -outfmt ${ARCHIVE_FORMAT}`);
 }
 
 // Whether the search's `"outfmt"` writes stream 4: a format besides 0, 6 and 7, or 6 or 7 with
@@ -2264,20 +2293,10 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         }
         for (const name of fs.readdirSync(cliDir)) fs.rmSync(path.join(cliDir, name), { force: true });
       }
-      // The run's archive (stream 13, version 19) is the CLI's -outfmt 11 of the argv. Where the CLI's run of it fails
-      // (NCBI's error of a -subject PSSM search, psiblast's rounds after the first; LOSAT's refusals), the archive
-      // fails alone: it is discarded, and its error follows the CLI's standard error of the argv on stream 3.
-      const archiveOut = path.join(cliDir, "out.11");
-      const own11 = require("node:child_process").spawnSync(native, [...cliArgv, "-outfmt", "11", "-num_threads", "1", "-out", archiveOut], {
-        cwd: losatDir,
-        maxBuffer: 1 << 28,
-      });
-      const cliArchive = own11.status === 0 ? fs.readFileSync(archiveOut) : null;
-      if (cliArchive === null) {
-        const shared = own11.stderr.subarray(0, cliStderr.length).equals(cliStderr) ? cliStderr.length : 0;
-        assert.ok(own11.stderr.length > shared, `${c.id} native outfmt 11: status ${own11.status} without an error`);
-        cliStderr = Buffer.concat([cliStderr, own11.stderr.subarray(shared)]);
-      }
+      // What the archive adds to stream 3 (its error where it fails alone) follows the CLI's standard error of the argv.
+      const archive = nativeArchive(native, cliArgv, cliDir, { cwd: losatDir });
+      const held = new Map();
+      cliStderr = Buffer.from([cliStderr, archive.stderr].map((text) => linesAfter(held, text.toString("latin1"))).join(""), "latin1");
       fs.rmSync(cliDir, { recursive: true, force: true });
       const started = reactor.call("losat_web2_start", argvOf(baseArgv));
       assert.equal(started.status, 0, `${c.id}: start: ${started.error}`);
@@ -2335,8 +2354,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
           assert.equal(sha256(run.streams.get(fmt) || Buffer.alloc(0)), sha256(cliOut.get(fmt)), `${label}: outfmt ${fmt}`);
         }
         assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString("latin1"), cliStderr.toString("latin1"), `${label}: diagnostics`);
-        if (cliArchive === null) assert.ok(!run.streams.has(ARCHIVE_STREAM), `${label}: the refused archive is discarded`);
-        else assert.equal(sha256(run.streams.get(ARCHIVE_STREAM) || Buffer.alloc(0)), sha256(cliArchive), `${label}: the archive is the CLI's -outfmt 11`);
+        checkArchive(run, archive.bytes, label);
         const sentFiles = run.streams.has(8) ? storedZipEntries(run.streams.get(8)).sort((a, b) => a[0].localeCompare(b[0])) : [];
         assert.deepEqual(sentFiles.map(([n]) => n), cliPssmFiles.map(([n]) => n), `${label}: stream 8 PSSM files`);
         // Each file's option, the comment of its entry: the option whose name the file has (`F` or `F.<round>`).
@@ -2555,6 +2573,7 @@ async function main() {
         } else {
           assert.ok(!run.streams.has(CUSTOM_STREAM), `${label}: no stream ${CUSTOM_STREAM} without an -outfmt of its own`);
         }
+        checkArchive(run, expected.outputs.get(ARCHIVE_STREAM) ?? null, label);
         const diagnostics = run.streams.get(3) || Buffer.alloc(0);
         assert.equal(sha256(diagnostics), sha256(expected.stderr), `${label}: diagnostics\n${diagnostics}`);
         row.diagnostics = sha256(expected.stderr);

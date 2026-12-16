@@ -78,17 +78,27 @@ pub struct RecordFiles {
     pub archive: bool,
     /// The search writes a search strategy file (`-export_search_strategy`).
     pub strategy: bool,
+    /// The search writes the BLAST archive besides what its argv asks for (LOSAT Web's every run,
+    /// stream 13 of docs/web/abi_v2.md §5): the records keep what the archive shows of them, and
+    /// are read and refused as the argv's own reader reads and refuses them. The archive of a
+    /// record that the reader of `-outfmt 11` refuses fails alone (`archive_records_refusal`).
+    pub unasked_archive: bool,
 }
 
 impl RecordFiles {
     /// The files of a search that writes the archive (`archive`) and the strategy (`strategy`).
     pub fn new(archive: bool, strategy: bool) -> Self {
-        Self { archive, strategy }
+        Self {
+            archive,
+            strategy,
+            unasked_archive: false,
+        }
     }
 
-    /// Whether the reader keeps the deflines: the search writes the archive or the strategy.
+    /// Whether the records keep their deflines and, where a range cuts them, their whole letters:
+    /// the search writes the archive or the strategy.
     pub fn keeps_deflines(self) -> bool {
-        self.archive || self.strategy
+        self.archive || self.strategy || self.unasked_archive
     }
 }
 
@@ -557,7 +567,8 @@ fn strand_of(command: &Commands) -> Option<&str> {
 /// read in one scope of ids, the subjects first, and the query's `-strand`. `files` is whether the
 /// search writes the BLAST archive (outfmt 11) or a search strategy ([`RecordFiles`]), whose
 /// Bioseqs show the deflines as read: the reader keeps them then, and refuses an id with a range as
-/// it reads it, as the command line's reader does (`refuse_range_in_archive`); two subject records
+/// it reads it, as the command line's reader does (`refuse_range_in_archive`), but for an archive
+/// that the argv does not ask for (`RecordFiles::unasked_archive`); two subject records
 /// of one weak id family are read for the archive alone. `None` where the formats are not known yet
 /// (`read_inputs`): every defline is kept, and the search refuses such a record when it writes the
 /// archive (`check_archive_inputs`); two subject records of one weak id family are read, and the

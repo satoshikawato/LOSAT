@@ -679,7 +679,11 @@ impl<R: Read> FastaReader<R> {
                 text: defline[title_start..end].to_vec(),
             });
         }
-        if parsed.range && self.config.keep_defline && self.config.archive_known {
+        if parsed.range
+            && self.config.keep_defline
+            && self.config.archive_known
+            && !self.config.unasked_archive
+        {
             return Err(ReadError::Unsupported(refuse_range_in_archive(
                 self.config.role,
                 self.config.program,

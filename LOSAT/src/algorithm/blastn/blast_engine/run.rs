@@ -6642,10 +6642,7 @@ pub fn run(
             &args,
             &settings,
             &mut *diagnostics,
-            crate::api::input::RecordFiles {
-                archive: archive.is_some(),
-                strategy: args.strategy.is_some(),
-            },
+            crate::api::input::RecordFiles::new(archive.is_some(), args.strategy.is_some()),
         ) {
             Ok(read) => Some(read),
             Err(error) => {
@@ -7109,10 +7106,10 @@ fn search_cli(
     .acts();
     let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
     let query_config = ReaderConfig::query(args.app().name(), false, settings.data_loaders)
-        .with_record_files(crate::api::input::RecordFiles {
-            archive: args.archive.is_some(),
-            strategy: args.strategy.is_some(),
-        })
+        .with_record_files(crate::api::input::RecordFiles::new(
+            args.archive.is_some(),
+            args.strategy.is_some(),
+        ))
         .with_parse_deflines(args.parse_deflines)
         .with_strand(&args.strand);
     // Line RG-KB item 7d: under -parse_deflines, the query file to read again where a

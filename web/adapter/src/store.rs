@@ -370,9 +370,10 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
 /// the CLI reads its `-query` and `-subject` files for that argv: the library's reading of the
 /// inputs of a search (`read_search_inputs`, which the library API's `read_inputs` reads with):
 /// with `-parse_deflines` the ids of the deflines, read in one scope of ids, the subjects first,
-/// and the query's `-strand`; and as the argv's reader, which keeps the deflines when the argv
-/// writes the BLAST archive or a search strategy and then refuses a ranged id as it reads it, and
-/// reads two subject records of one weak id family only for the archive (`run::record_files`). The records are checked
+/// and the query's `-strand`; and as the argv's reader, which refuses a ranged id as it reads it
+/// when the argv writes the BLAST archive or a search strategy, and reads two subject records of
+/// one weak id family only for the archive; the records keep the deflines for the archive that
+/// every run writes (stream 13) too (`run::record_files`). The records are checked
 /// against the index scans of the same bytes, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
 /// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* response of each, with
@@ -625,13 +626,14 @@ pub fn release(handle: u32) -> Result<(), String> {
 }
 
 /// Calls `work` with the records of a query handle and a subject handle registered for
-/// `program`, for the run of the argv `words`. For a run that writes the BLAST archive or a search
-/// strategy file (`run::record_files`), every record of `register` has a source while
-/// `work` runs, as the CLI's reader gives each record when the run writes either
-/// (`ReaderConfig::with_defline`): its defline where `>` and the title do not give it
-/// (`read_deflines`), and a record that a range cuts keeps its whole letters for the Bioseq of the
-/// archive and of the strategy's request (`FastaRecord::cut`, `archive_letters`). Afterwards the records have no source again, as
-/// every other run sees them.
+/// `program`, for the run of the argv `words`. The run writes the BLAST archive, as its argv's own
+/// output or besides it (stream 13), and maybe a search strategy file (`run::record_files`), so
+/// every record of `register` has a source while `work` runs, as the CLI's reader gives each record
+/// when the run writes either (`ReaderConfig::with_defline`): its defline where `>` and the title
+/// do not give it (`read_deflines`), and a record that a range cuts keeps its whole letters for the
+/// Bioseq of the archive and of the strategy's request (`FastaRecord::cut`, `archive_letters`).
+/// Afterwards the records have no source again: between runs the store holds the deflines that the
+/// titles do not give, and none for the others.
 ///
 /// The handles of `register_inputs` are the inputs of the run of their argv alone, both of them,
 /// and the records are as its reader gave them; a run that reads the ids of the deflines

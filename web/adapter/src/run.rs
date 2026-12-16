@@ -465,17 +465,19 @@ pub fn inputs_together(words: &[&str]) -> bool {
 /// strategy file (`-export_search_strategy`), two facts the reader keeps apart: the Bioseqs of
 /// either show the whole records, as the command line's reader keeps them for either
 /// (`store::with_inputs`), and only the archive's list answers two subject records of one weak id
-/// family (`register_inputs`; review 2 of line DBID item s7wk-a11, B1, 2026-12-05). Neither for an
+/// family (`register_inputs`; review 2 of line DBID item s7wk-a11, B1, 2026-12-05). The archive that
+/// the run writes besides its argv's outputs (`outputs`, stream 13) is a third fact: its Bioseqs show
+/// the whole records too, and its records are read and refused as the argv's. None of them for an
 /// argv that the CLI's parser rejects.
 pub fn record_files(words: &[&str]) -> losat::web_adapter::RecordFiles {
     parse_run(words).map_or_else(
         |_| losat::web_adapter::RecordFiles::default(),
-        |(_, command, requested)| losat::web_adapter::RecordFiles {
-            archive: requested.custom.is_some_and(|outfmt| {
-                losat::web_adapter::parse_formatting_string(&outfmt)
-                    .is_ok_and(|choice| choice.number == losat::web_adapter::ARCHIVE_FORMAT)
-            }),
+        |(program, command, requested)| losat::web_adapter::RecordFiles {
+            archive: requested.number == Some(ARCHIVE),
             strategy: losat::web_adapter::export_search_strategy_of(&command).is_some(),
+            unasked_archive: outputs(program, &requested)
+                .iter()
+                .any(|output| output.stream == STREAM_ARCHIVE),
         },
     )
 }
@@ -5728,11 +5730,31 @@ pub(crate) mod tests {
         format!("{}{}", &text[..start], &text[end..]).into_bytes()
     }
 
+    /// The run's archive (stream 13) of the argv without -outfmt (`plain`) is that of the argv with one (`with`), or,
+    /// where that is 11, the argv's own output (`own`, stream 4), with no stream 13 beside it.
+    fn assert_the_archive_is(
+        id: &str,
+        plain: &std::collections::BTreeMap<u32, Vec<u8>>,
+        with: &std::collections::BTreeMap<u32, Vec<u8>>,
+        own: &[u8],
+    ) {
+        let archive = plain.get(&STREAM_ARCHIVE);
+        if own.starts_with(b"Blast4-archive ::= {") {
+            assert!(
+                archive.is_some_and(|archive| archive == own),
+                "{id}: stream 13 is the own 11"
+            );
+            assert!(!with.contains_key(&STREAM_ARCHIVE), "{id}: one archive");
+        } else {
+            assert!(archive == with.get(&STREAM_ARCHIVE), "{id}: stream 13");
+        }
+    }
+
     // The output of an -outfmt besides 0, 6 and 7 is stream 4, NCBI's bytes of the same command
     // line (W11), and stream 3 NCBI's standard error of it, then the lines that the run's outfmt 0,
     // 6 and 7 add (`and_the_lines_of`); the formats 0, 6 and 7 and the HSP records are those of the
-    // run without -outfmt. The archive's Bioseqs are the whole records
-    // and the deflines as read; SAM's @PG line shows the run's command line.
+    // run without -outfmt, as is the run's archive (stream 13), which is NCBI's -outfmt 11 of the argv. The archive's
+    // Bioseqs are the whole records and the deflines as read; SAM's @PG line shows the run's command line.
     #[test]
     fn every_format_is_written_as_the_cli_writes_it() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
@@ -5768,6 +5790,7 @@ pub(crate) mod tests {
                     "{id}: stream {stream}"
                 );
             }
+            assert_the_archive_is(id, &plain, &with, &ours);
         }
     }
 
@@ -5901,6 +5924,7 @@ pub(crate) mod tests {
                     "{id}: stream {stream}"
                 );
             }
+            assert_the_archive_is(id, &plain, &with, &archive);
         }
     }
 
@@ -5947,105 +5971,67 @@ pub(crate) mod tests {
                 and_the_lines_of(&stderr, &other),
                 "{id}: stream 3"
             );
-        }
-    }
-
-    /// A BLASTN argv that writes the BLAST archive (`whole`) or not.
-    fn argv_writing_archive(whole: bool) -> &'static [&'static str] {
-        if whole {
-            &["blastn", "-query", "q", "-subject", "s", "-outfmt", "11"]
-        } else {
-            &["blastn", "-query", "q", "-subject", "s"]
+            assert_the_archive_is(id, &plain, &with, &ours);
         }
     }
 
     // The store keeps the deflines that the archive cannot make from the title (a control byte, white
-    // space after the `>` or at the end; not a CRLF line end), aside from the records: only a run that
-    // writes the archive gives the records a source, which they hold no longer after it.
+    // space after the `>` or at the end; not a CRLF line end), aside from the records: a run gives
+    // the records a source for the archive that it writes, its argv's own -outfmt 11 or stream 13,
+    // which they hold no longer after it.
     #[test]
     fn the_store_keeps_the_deflines_that_the_title_does_not_give() {
-        let fasta: &[u8] = b">a one\r\nACGT\n>b\twith tab\nGG\n>  c\nTT\n>d \nAA\n>e\r\nCC\n";
-        let (handle, _) = crate::store::register("blastn", 0, true, false, fasta).unwrap();
-        let (subject, _) =
-            crate::store::register("blastn", 1, true, false, b">s\nACGTACGT\n").unwrap();
-        let sources = |whole: bool| {
+        let rejected = &["blastn", "-query", "q", "-subject", "s", "-not_an_option"][..];
+        let writing = [
+            &["blastn", "-query", "q", "-subject", "s"][..],
+            &["blastn", "-query", "q", "-subject", "s", "-outfmt", "6"],
+            &["blastn", "-query", "q", "-subject", "s", "-outfmt", "11"],
+        ];
+        let sources = |words: &[&str], query: u32, subject: u32| {
+            let deflines = |records: &[FastaRecord]| {
+                records
+                    .iter()
+                    .map(|record| record.source.as_ref().map(|source| source.defline.clone()))
+                    .collect::<Vec<_>>()
+            };
             crate::store::with_inputs(
                 Program::Blastn,
-                handle,
+                query,
                 subject,
-                argv_writing_archive(whole),
+                words,
                 Some(true),
-                |queries, _, subjects, _| {
-                    let source = |record: &FastaRecord| {
-                        record.source.as_ref().map(|source| source.defline.clone())
-                    };
-                    (
-                        queries.iter().map(source).collect::<Vec<_>>(),
-                        subjects.iter().map(source).collect::<Vec<_>>(),
-                    )
-                },
+                |queries, _, subjects, _| (deflines(queries), deflines(subjects)),
             )
             .unwrap()
         };
-        assert_eq!(sources(false), (vec![None; 5], vec![None]));
-        let kept = |line: &[u8]| Some(line.to_vec());
-        assert_eq!(
-            sources(true),
+        // A control byte, white space and a CRLF line end; a first record without a defline, a kept
+        // defline at the end of the input without a line end, and CR line ends.
+        for (fasta, kept) in [
             (
-                vec![
-                    kept(b""),
-                    kept(b">b\twith tab"),
-                    kept(b">  c"),
-                    kept(b">d "),
-                    kept(b"")
-                ],
-                vec![kept(b"")]
-            )
-        );
-        assert_eq!(sources(false), (vec![None; 5], vec![None]));
-        crate::store::release(handle).unwrap();
-        crate::store::release(subject).unwrap();
-        // A first record without a defline, a kept defline at the end of the input without a line
-        // end, and CR line ends.
-        for (fasta, kept_lines) in [
-            (
-                &b"ACGT\n>b\tx\nGG\n"[..],
-                vec![b"".to_vec(), b">b\tx".to_vec()],
+                &b">a one\r\nACGT\n>b\twith tab\nGG\n>  c\nTT\n>d \nAA\n>e\r\nCC\n"[..],
+                &[&b""[..], b">b\twith tab", b">  c", b">d ", b""][..],
             ),
-            (&b">a\nAC\n>b \t"[..], vec![b"".to_vec(), b">b \t".to_vec()]),
-            (
-                &b">a \rAC\r>b\rGG\r"[..],
-                vec![b">a ".to_vec(), b"".to_vec()],
-            ),
+            (b"ACGT\n>b\tx\nGG\n", &[b"", b">b\tx"]),
+            (b">a\nAC\n>b \t", &[b"", b">b \t"]),
+            (b">a \rAC\r>b\rGG\r", &[b">a ", b""]),
         ] {
-            let (handle, _) = crate::store::register("blastn", 0, true, false, fasta).unwrap();
+            let (query, _) = crate::store::register("blastn", 0, true, false, fasta).unwrap();
             let (subject, _) =
                 crate::store::register("blastn", 1, true, false, b">s\nACGTACGT\n").unwrap();
-            let defline = |whole: bool| {
-                crate::store::with_inputs(
-                    Program::Blastn,
-                    handle,
-                    subject,
-                    argv_writing_archive(whole),
-                    Some(true),
-                    |queries, _, _, _| {
-                        queries
-                            .iter()
-                            .map(|record| {
-                                record.source.as_ref().map(|source| source.defline.clone())
-                            })
-                            .collect::<Vec<_>>()
-                    },
-                )
-                .unwrap()
-            };
-            assert_eq!(defline(false), vec![None; kept_lines.len()], "{fasta:?}");
-            assert_eq!(
-                defline(true),
-                kept_lines.into_iter().map(Some).collect::<Vec<_>>(),
-                "{fasta:?}"
-            );
-            crate::store::release(handle).unwrap();
+            let kept: Vec<_> = kept.iter().map(|line| Some(line.to_vec())).collect();
+            for words in writing {
+                assert_eq!(
+                    sources(words, query, subject),
+                    (kept.clone(), vec![Some(Vec::new())]),
+                    "{words:?} {fasta:?}"
+                );
+                assert_eq!(
+                    sources(rejected, query, subject),
+                    (vec![None; kept.len()], vec![None]),
+                    "{fasta:?}"
+                );
+            }
+            crate::store::release(query).unwrap();
             crate::store::release(subject).unwrap();
         }
     }

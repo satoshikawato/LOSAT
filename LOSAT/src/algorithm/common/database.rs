@@ -4941,9 +4941,9 @@ fn query_with_shown_ids(program: &str) -> &'static str {
 /// and a query `lcl|abc`; review 3 of line RG item T3a). `queries` holds the ids of queries read
 /// with `-parse_deflines` (or of the PSSM query of `-in_pssm`), or, with `generated`, the local
 /// ids `Query_N` of queries read without it (`report::query_bioseq::GENERATED_QUERY_ID`; line RG
-/// item X7-1: in outfmt 0 too, probe `bp.qgi.f0`). Beside outfmt 5, whose scope is the run's, a
-/// query of an earlier batch, or several, whose batches that scope does not tell, is refused with
-/// the words of that find (`DisplayFind::Run`, `report::query_bioseq::earlier_batch_refusal`).
+/// item X7-1: in outfmt 0 too, probe `bp.qgi.f0`). Beside outfmt 5, whose scope is the run's,
+/// several queries, whose batches that scope does not tell, are refused with the words of that
+/// find (`DisplayFind::Run`, `report::query_bioseq::earlier_batch_refusal`).
 fn refuse_display_id_of_a_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: crate::seqdb::Oid,
@@ -5032,7 +5032,7 @@ pub(crate) struct DisplayIdScope<'s> {
 enum DisplayFind {
     /// A query, or several, of the batch that reports the sequence.
     Batch,
-    /// Beside outfmt 5, a query of an earlier batch, or several queries of the run.
+    /// Beside outfmt 5, several queries of the run, whose batches the scope does not tell.
     Run(crate::report::query_bioseq::EarlierFind),
 }
 
@@ -5057,9 +5057,9 @@ impl<'s> DisplayIdScope<'s> {
     }
 
     /// What the scope finds by the display id of a sequence with the scope keys `keys`. Not a
-    /// query of a later batch: each format writes that sequence as its command line alone (the
-    /// description lines' scope does not hold the query, and outfmt 5 does not look a display id
-    /// up).
+    /// query of a later or an earlier batch: each format writes that sequence as its command line
+    /// alone (the description lines' scope does not hold the query, and outfmt 5 does not look a
+    /// display id up; line RG item X7-2h kept case 2).
     fn find(&self, keys: &crate::seqid::relation::ReportedKeys) -> Option<DisplayFind> {
         use crate::blastinput::query_batch::BatchOfFind;
         use crate::report::query_bioseq::EarlierFind;
@@ -5071,12 +5071,11 @@ impl<'s> DisplayIdScope<'s> {
         let weak = found.weak();
         match batch {
             BatchOfFind::Reporting => Some(DisplayFind::Batch),
-            BatchOfFind::Earlier => Some(DisplayFind::Run(EarlierFind::Display { weak })),
             BatchOfFind::Untold => Some(DisplayFind::Run(EarlierFind::Several {
                 display: true,
                 weak,
             })),
-            BatchOfFind::Later => None,
+            BatchOfFind::Earlier | BatchOfFind::Later => None,
         }
     }
 }

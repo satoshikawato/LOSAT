@@ -303,6 +303,14 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         .collect::<Result<Vec<_>>>()?;
     let subject_length =
         |s_idx: usize| subject_placements.length(s_idx, run.subject_letters.length(s_idx));
+    // BLAST XML (outfmt 5, not `all_masks`) keeps NCBI's scope for the run: it also reads the
+    // finds of an earlier batch's query that only that scope makes (`FoundFrom::run_scope`, line
+    // RG item X7-2h kept case 2); XML2 and JSON keep one batch's.
+    let seen = if all_masks {
+        run.seen
+    } else {
+        run.seen.run_scope()
+    };
     let subjects = match &run.database {
         Some(database) => XmlSubjects::Database {
             ordinals: &database.reported.ordinals,
@@ -316,7 +324,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             parsed_taxonomy: &taxa.parsed_taxonomy,
             loads: &database.reported.loads,
             found: crate::report::blast_xml::FoundHits {
-                query_bioseqs: run.seen,
+                query_bioseqs: seen,
                 protein: false,
             },
         },
@@ -325,7 +333,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             length: &subject_length,
             protein: false,
             found: crate::report::blast_xml::FoundHits {
-                query_bioseqs: run.seen,
+                query_bioseqs: seen,
                 protein: false,
             },
         },

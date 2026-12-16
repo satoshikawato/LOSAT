@@ -11914,7 +11914,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
         }
         let run = crate::report::query_bioseq::SeenRun {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
-            shows: writers.shows_shown() && can_show,
+            can_show,
             known: known.clone(),
             record: &record,
             skipped: &skipped,
@@ -12021,7 +12021,7 @@ fn check_subject_finds(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && can_show,
+            can_show,
             known: known.clone(),
             record: &record,
             skipped: &crate::report::query_bioseq::no_skipped,

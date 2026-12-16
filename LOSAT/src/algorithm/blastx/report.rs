@@ -748,19 +748,6 @@ pub(super) fn subject_found_writers(
     found_writers_of(formats, true)
 }
 
-/// Whether the reports `writers` (`found_writers` or `subject_found_writers` of a run's formats,
-/// or the formats of them that `report::query_bioseq::per_format` walks) show NCBI's bytes for a
-/// reported sequence that the scope finds as a query of its batch by its `-parse_deflines` id,
-/// without `-query_loc` (`ranged`): `FoundWriters::shows_shown`, which keeps RPSTBLASTN's
-/// refusal and shows a find in the `-subject` archive (outfmt 11), whose finds are
-/// `SubjectFinds::resolve`'s (line RG-XT item X7-6c).
-pub(super) fn shows_query_bioseqs_in(
-    writers: &crate::report::query_bioseq::FoundWriters<'_>,
-    ranged: bool,
-) -> bool {
-    !ranged && writers.shows_shown()
-}
-
 /// The number of HSPs that the reports of `batches` show (`has_seqalign`).
 pub(super) fn reported_hsps(batches: &[BatchResults], gapped: bool) -> usize {
     batches

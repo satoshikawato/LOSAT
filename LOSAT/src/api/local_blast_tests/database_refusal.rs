@@ -210,10 +210,10 @@ impl DisplayIdSearch {
 // `-parse_deflines`: NCBI BLAST+ 2.17.0 keeps the run's scope for outfmt 5 alone and one batch's
 // for the description lines, so outfmt 0 and 5 both write alone, each with the sequence's own
 // title (line RG item X7-2h, review RV2H-1 B2-1). One call of both, in every program:
-// - of a later batch's query: each format as its command line alone;
-// - of an earlier batch's query, and of several queries, whose batches the run's scope does not
-//   tell: outfmt 0 refuses it (kept case 2 of that item) with words that say so, not those of a
-//   query of the batch that reports it.
+// - of a later or an earlier batch's query: each format as its command line alone (the earlier
+//   one's was refused before, kept case 2 of that item, lead decision ad-RG-XT-81 of 2026-12-17);
+// - of several queries, whose batches the run's scope does not tell: outfmt 0 refuses it with
+//   words that say so, not those of a query of the batch that reports it.
 #[test]
 fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
     const PARSE: &[&str] = &["-parse_deflines"];
@@ -234,14 +234,9 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
             &[("lcl|qz earlier", false, true), ("lcl|qh", true, false)],
             PARSE,
             |argv| {
-                assert_refused_beside_outfmt_5(
-                    argv,
-                    &["0", "5"],
-                    "has the display id lcl|qz (the id of its description line), the id of an \
-                     earlier query batch's query read with -parse_deflines: NCBI BLAST+ keeps the \
-                     run's scope, which holds that query, only for outfmt 5, and shows the \
-                     sequence itself in the formats whose scope holds one batch",
-                );
+                for formats in [["0", "5"], ["5", "0"]] {
+                    assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+                }
             },
         );
         search.judged(

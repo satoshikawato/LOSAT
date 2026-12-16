@@ -594,6 +594,13 @@ pub(super) fn write_structured_xml(
         } else {
             (Vec::new(), Vec::new())
         };
+    // BLAST XML (outfmt 5, no `xml2_kind`) keeps NCBI's scope for the run: it also reads the
+    // finds of an earlier batch's query that only that scope makes (`FoundFrom::run_scope`, line
+    // RG item X7-2h kept case 2); XML2 and JSON keep one batch's.
+    let seen = match xml2_kind {
+        None => report.database_seen.run_scope(),
+        Some(_) => report.database_seen,
+    };
     let xml_subjects = match (report.database_ordinals, report.database_reader) {
         (Some(ordinals), Some(reader)) if is_database => {
             crate::report::blast_xml::XmlSubjects::Database {
@@ -608,7 +615,7 @@ pub(super) fn write_structured_xml(
                 parsed_taxonomy: &xml_parsed_taxonomy,
                 loads: report.database_loads,
                 found: crate::report::blast_xml::FoundHits {
-                    query_bioseqs: report.database_seen,
+                    query_bioseqs: seen,
                     protein: false,
                 },
             }
@@ -620,7 +627,7 @@ pub(super) fn write_structured_xml(
             // The `-subject` records that the scope finds as a query (line RG-XT item X7-6),
             // numbered by subject index; none in an ordinary run.
             found: crate::report::blast_xml::FoundHits {
-                query_bioseqs: report.database_seen,
+                query_bioseqs: seen,
                 protein: false,
             },
         },

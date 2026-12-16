@@ -2650,7 +2650,12 @@ fn make_pssms(
 /// that the reports write for subjects (`ReportedPrefetch::shown_records`), whose display ids the
 /// refusals of display ids read (`ListedTitles::refuse_display_ids`). The check of the generated
 /// ids judges each format as its command line alone (`refusals`, the call's formats: line RG item
-/// X7-2h), the rest the call's.
+/// X7-2h), the rest the call's. `dropped` is the refusal of the call's XML2 and JSON reports made
+/// after NCBI dropped the call's queries (`prefetch_call`: `refuse_dropped_loads`,
+/// `refuse_dropped_hits`), made once before: each walk of those reports' writers
+/// (`FoundWriter::Structured`) ends with it, after their refusals here, as their command lines
+/// alone check it after these (review RV2H-1 A3), so such a format fails alone where its contract
+/// says so and the others go on.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1412
 pub(super) fn refuse_unreportable(
@@ -2660,7 +2665,10 @@ pub(super) fn refuse_unreportable(
         &[(usize, crate::report::shown_bioseq::ShownBioseq)],
         &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
     ),
-    refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
+    (refusals, dropped): (
+        &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
+        Option<anyhow::Error>,
+    ),
 ) -> Result<()> {
     let ReportPrep {
         args,
@@ -2765,8 +2773,9 @@ pub(super) fn refuse_unreportable(
     // ids of the queries), so a format refuses only where its command line alone refuses and the
     // call's error under `FailsCall` is the first refused format's alone (lead answer Q1). Each is
     // a writer's refusal: only the pairwise and query-anchored formats make the first two and the
-    // last (the walk of the other writers passes them). Nothing is walked where none of them can
-    // refuse (below).
+    // last (the walk of the other writers passes them); the refusal of the XML2 and JSON reports
+    // made after the drop (`dropped`) is theirs alone, after the others. Nothing is walked where
+    // none of them can refuse (below).
     // A database search whose queries are read without `-parse_deflines` (line RG item X7,
     // decision XT-X7-1b; T3a review 2 D2 and D1, PS15a-1, PS15a-2): a reported database sequence
     // whose Seq-align id is the generated id (`lcl|Query_N`, or the local id of a PSSM's query) of
@@ -2798,11 +2807,13 @@ pub(super) fn refuse_unreportable(
         // Without the check of the generated ids the walk refuses only by a query-anchored
         // format's merge or section (`anchored_view`) and by the display ids of the queries whose
         // ids the reports show (`listed_titles` with `reports.query_scopes`), each with a
-        // pairwise or query-anchored format: where the call has none of these, no walk refuses,
+        // pairwise or query-anchored format, and by the refusal of the XML2 and JSON reports
+        // made after the drop (`dropped`): where the call has none of these, no walk refuses,
         // so none is made, nor the call's writers (no heap where nothing is refused).
-        None if pairwise_views.is_empty()
-            || (anchored_view.is_none()
-                && (listed_titles.is_none() || reports.query_scopes.is_none())) =>
+        None if dropped.is_none()
+            && (pairwise_views.is_empty()
+                || (anchored_view.is_none()
+                    && (listed_titles.is_none() || reports.query_scopes.is_none()))) =>
         {
             return Ok(())
         }
@@ -2822,6 +2833,19 @@ pub(super) fn refuse_unreportable(
     // that pass. Its description lines are those of its pairwise and query-anchored formats
     // (every query-anchored view sorts the hits alike, `PairwiseView::report_sort`, so the
     // call's views of a kind stand for each of them).
+    // The walk whose error is the one that the call or a format keeps (a walk of one writer: the
+    // union of one live format, or a format alone, `per_format`) takes `dropped` itself, the
+    // first such walk; any other takes a copy of its messages.
+    let mut dropped = dropped;
+    let dropped_copy = |error: &anyhow::Error| {
+        let mut messages: Vec<String> = error.chain().map(ToString::to_string).collect();
+        let mut copy = anyhow::Error::msg(messages.pop().unwrap_or_default());
+        while let Some(outer) = messages.pop() {
+            copy = copy.context(outer);
+        }
+        copy
+    };
+    let dropped_kept = dropped.as_ref().map(dropped_copy);
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<Vec<(usize, anyhow::Error)>> {
@@ -2994,6 +3018,16 @@ pub(super) fn refuse_unreportable(
                     |q_idx| described((pairwise, anchored), q_idx),
                 )
             })?;
+        }
+        // The refusal of the XML2 and JSON reports made after the drop (`dropped`), theirs alone.
+        if let Some(kept) = dropped_kept.as_ref().filter(|_| {
+            (writers.writers.iter()).any(|writer| matches!(writer, FoundWriter::Structured))
+        }) {
+            let own = match writers.writers.len() {
+                1 => dropped.take(),
+                _ => None,
+            };
+            return Err(own.unwrap_or_else(|| dropped_copy(kept)));
         }
         Ok(after_reports)
     };

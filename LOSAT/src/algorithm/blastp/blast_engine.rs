@@ -13557,32 +13557,45 @@ fn prefetch_call<'a>(
     // The formats that these refusals fail alone (line RG item X7-2h), which fail alone once the
     // prep leaves the call's outputs (below).
     let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
-    report_prep::refuse_unreportable(
-        &prep,
-        &rows_of,
-        (&prefetched.shown_records, &prefetched.scoped_records),
-        &mut refusals,
-    )
-    .and_then(|()| {
-        refuse_dropped_loads(
+    // The refusals of the call's XML2 and JSON reports made after NCBI dropped the call's queries
+    // (`refuse_dropped_loads`, then `refuse_dropped_hits`), made once where such a report is live:
+    // the walks of the formats give them to those reports' writers (`report_prep::
+    // refuse_unreportable`), after their other refusals, so each format refuses as its command
+    // line alone does (line RG item X7-2h, review RV2H-1 A3).
+    let xml2_live = requested_formats
+        .iter()
+        .zip(&outputs.formats)
+        .any(|(format, output)| {
+            matches!(format, BlastpReport::Xml2(_)) && !output.refusal.refused()
+        });
+    let dropped_refusal = match xml2_live {
+        true => refuse_dropped_loads(
             &args,
             database,
             listed_titles.as_ref(),
             &prefetched.dropped_loads,
             reports.scope_records.is_none(),
         )
-    })
-    .and_then(|()| match &listed_titles {
-        Some(titles) if dropped => refuse_dropped_hits(
-            titles,
-            database,
-            &hit_lists,
-            &args,
-            query_records,
-            ranges.searched_base,
-        ),
-        _ => Ok(()),
-    })
+        .and_then(|()| match &listed_titles {
+            Some(titles) if dropped => refuse_dropped_hits(
+                titles,
+                database,
+                &hit_lists,
+                &args,
+                query_records,
+                ranges.searched_base,
+            ),
+            _ => Ok(()),
+        })
+        .err(),
+        false => None,
+    };
+    report_prep::refuse_unreportable(
+        &prep,
+        &rows_of,
+        (&prefetched.shown_records, &prefetched.scoped_records),
+        (&mut refusals, dropped_refusal),
+    )
     .map_err(|error| {
         // The batch's title posts before its prefetch's, as written before its report.
         let mut posts = std::mem::take(&mut prefetched.title_posts);

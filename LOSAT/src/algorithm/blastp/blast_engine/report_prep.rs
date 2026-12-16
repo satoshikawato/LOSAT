@@ -2080,83 +2080,34 @@ pub(super) fn holds_reports(args: &ResolvedBlastpArgs) -> bool {
     )
 }
 
-/// The run's throw answers (`db_subject::FormatAnswers`, line RG item X7-2h, lead answer L14):
-/// each format's own, the answer of its run alone, of the run's formats as their writers read the
-/// subjects (`read_outfmts`, `read_outfmts_of`), so that each format walks, checks and writes its
-/// subjects as its command line alone. A search of a call of several searches (`other_outfmts`,
-/// `ReportOutputs::other_outfmts`, `api::run::search_groups`) keeps the call's refusal over the
-/// formats of all of them as its one answer: where the call's formats end apart after a throw
-/// (`FormatThrow::of_search`), or where the held XML2 and JSON documents of an iterative program
-/// (`holds_reports`) mix with other formats and a throw ends the run; that refusal is the throw of
-/// every format then, and the formats still read by their own batches. `by_other`: whether the
-/// batches of the format at a position of the run's list prefetch by the other answer than the
-/// first's (`common::database::FormatBatches`: `formats_by_other` at the open, the call's
-/// `by_other` after it, at the one limit of the run). The one owner of the run's answers: the open of the run's database makes one run record per answer from them
-/// (`blast_engine::open_search_database`), and every call (`call_answers`) walks them by the same
-/// index, its inputs being the run's.
+/// The run's throw answers (`db_subject::FormatAnswers::of_run`, the one producer of every
+/// program's): of the run's formats as their writers read the subjects (`read_outfmts`,
+/// `read_outfmts_of`), with the call's other searches (`other_outfmts`,
+/// `ReportOutputs::other_outfmts`) and whether the held XML2 and JSON documents of psiblast mix
+/// with other formats (`holds_reports`). `by_other`: whether the batches of the format at a
+/// position of the run's list prefetch by the other answer than the first's
+/// (`common::database::FormatBatches`: `formats_by_other` at the open, the call's `by_other` after
+/// it, at the one limit of the run). The open of the run's database makes one run record per
+/// answer from them (`blast_engine::open_search_database`), and every call (`call_answers`) walks
+/// them by the same index, its inputs being the run's.
 pub(super) fn run_answers(
     args: &ResolvedBlastpArgs,
     other_outfmts: &[&str],
     read_outfmts: &[std::borrow::Cow<'_, [u8]>],
     by_other: impl Fn(usize) -> bool,
 ) -> crate::report::db_subject::FormatAnswers {
-    use crate::report::db_subject::{FormatAnswer, FormatAnswers, FormatThrow};
-    let iterative = holds_reports(args);
     // With `-html` where the run has its links (as the writer's `PairwiseConfig::html`). Each
     // format as its writer reads the subjects (`read_outfmts`: PHI-BLAST's archive as outfmt 0).
-    let of_outfmt = |outfmt: &[u8]| {
-        FormatThrow::of_outfmt(
-            outfmt,
+    crate::report::db_subject::FormatAnswers::of_run(
+        read_outfmts,
+        (
             crate::blastinput::app::Program::Blastp,
             args.app.request_kind(),
             args.html.is_some(),
-        )
-    };
-    let own: Vec<FormatAnswer> = read_outfmts
-        .iter()
-        .enumerate()
-        .map(|(format, outfmt)| FormatAnswer {
-            throw: of_outfmt(outfmt),
-            by_other: by_other(format),
-        })
-        .collect();
-    let refused = |refusal: FormatThrow| {
-        FormatAnswers::of_formats(own.iter().map(|answer| FormatAnswer {
-            throw: refusal,
-            ..*answer
-        }))
-    };
-    if !other_outfmts.is_empty() {
-        let xml2 = |outfmt: &[u8]| FormatThrow::is_xml2(outfmt);
-        // A held report that throws ends NCBI's run at the next query's arrival
-        // (`CallReads::held`), the other formats' runs that end there end at the throw, so the
-        // runs stop apart, which the formats' answer (`FormatThrow::and`, `RunThrow::stops_apart`)
-        // does not see.
-        let (any_xml2, all_xml2) = read_outfmts
-            .iter()
-            .map(|outfmt| xml2(outfmt))
-            .chain(other_outfmts.iter().map(|outfmt| xml2(outfmt.as_bytes())))
-            .fold((false, true), |(any, all), is| (any || is, all && is));
-        let mixes_held = iterative && any_xml2 && !all_xml2;
-        let call = FormatThrow::of_formats(own.iter().map(|answer| answer.throw)).of_search(
-            other_outfmts,
-            crate::blastinput::app::Program::Blastp,
-            args.app.request_kind(),
-            args.html.is_some(),
-        );
-        match call {
-            FormatThrow::Refused(_) => return refused(call),
-            FormatThrow::Writes(run)
-                if mixes_held && run.after == crate::report::db_subject::AfterThrow::EndsRun =>
-            {
-                return refused(FormatThrow::Refused(
-                    crate::report::db_subject::ThrowRefusal::Mixed,
-                ));
-            }
-            FormatThrow::Writes(_) | FormatThrow::Unread => {}
-        }
-    }
-    FormatAnswers::of_formats(own)
+        ),
+        (other_outfmts, holds_reports(args)),
+        by_other,
+    )
 }
 
 /// The posts of the scope's alias id lists of each batch of `prefetch_reported_subjects`, by

@@ -3200,7 +3200,13 @@ impl PssmApart {
         {
             return Ok(Vec::new());
         }
-        let first = &walks[crate::report::db_subject::FormatAnswers::FIRST];
+        // The reports that each walk's run passes (where NCBI makes a query's PSSM).
+        let passed = |walk: &crate::report::db_subject::HitLoads| -> Vec<bool> {
+            (0..prep.hit_lists.len())
+                .map(|report| walk.passes(report))
+                .collect()
+        };
+        let first_passed = passed(&walks[crate::report::db_subject::FormatAnswers::FIRST]);
         let first_text = first_refusal.map(|error| format!("{error:#}"));
         let mut apart = Vec::new();
         for (answer, walk) in walks.iter().enumerate().skip(1) {
@@ -3225,8 +3231,7 @@ impl PssmApart {
             )?;
             let same = held == *first_held
                 && refusal.as_ref().map(|error| format!("{error:#}")) == first_text
-                && (0..prep.hit_lists.len())
-                    .all(|report| walk.passes(report) == first.passes(report));
+                && passed(walk) == first_passed;
             if !same {
                 apart.push(PssmApart { answer, refusal });
             }

@@ -1650,7 +1650,7 @@ fn each_format_searches_its_later_rounds_with_its_own_runs_pssm() {
         assert!(refusal.contains("other letters"), "{formats:?}: {refusal}");
         let call = search_refusing(&argv, &formats.map(|outfmt| (outfmt, false))).0;
         assert_eq!(
-            call.as_deref().err(),
+            call.as_ref().err().map(String::as_str),
             Some(refusal),
             "{formats:?}: the call"
         );

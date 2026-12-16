@@ -2153,27 +2153,17 @@ fn run_queries(
     // run prints a later batch's with the first batch's data (or those of the last PSSM that the
     // batch before saved).
     let mut carried_ascii: Option<Vec<(&'static str, KarlinBlk)>> = None;
-    // LOSAT_X_PSIARCH: a call whose archive shares the search of the formats before it at rounds
-    // (after a format that cuts a copy of the lists after the round's PSSM, or after the organism
-    // report), whose caller lets it fail alone (`api::run::joined_archives`), keeps the reads of
-    // its rounds, over its queries, which decide at each boundary whether the archive's own run
-    // would make the same PSSM (`ArchiveReads`): where it may not, the archive stops alone. The
-    // CLI asks one format, which fails the call, and never builds it.
-    let archive_reads = outputs
-        .formats
-        .iter()
-        .any(|format| {
-            super::blastp_is_archive(format.outfmt)
-                && matches!(
-                    format.refusal,
-                    crate::api::local_blast::FormatRefusal::FailsAlone
-                )
-        })
-        .then(|| {
-            std::sync::Arc::new(std::sync::Mutex::new(
-                super::archive_reads::ArchiveReads::new(),
-            ))
-        });
+    // LOSAT_X_PSIARCH: a call whose archives share the reads of its first format at rounds under
+    // the rule (`BlastpArgs::archives_share_rounds`: after a format that cuts a copy of the lists
+    // after the round's PSSM, or after the organism report) keeps the reads of its rounds, over its
+    // queries, which decide at each boundary whether the archive's own run would make the same
+    // PSSM (`ArchiveReads`). Where it may not, the archive's refusal decides (the stop below): one
+    // that fails alone stops there (`api::run` runs it alone), one that fails the call fails it.
+    let archive_reads = args.archives_share_rounds.then(|| {
+        std::sync::Arc::new(std::sync::Mutex::new(
+            super::archive_reads::ArchiveReads::new(),
+        ))
+    });
     // The rounds searched so far, and those formatted (`m_QueriesFormatted`: each round's
     // `PrintOneResultSet`; not PHI-BLAST's round 1, `PrintPhiResult`).
     let mut calls = 0usize;
@@ -2576,8 +2566,9 @@ fn run_queries(
                 state.advance(outcome.set);
                 // The archive that shares the search stops where its own run may differ: what it
                 // wrote of rounds 1 to `round` is its own run's, and it writes nothing more, of this
-                // query or the next (`FormatRefusal`; the caller runs it alone,
-                // `api::archive_rerun`). A boundary after the last round has no archive after it.
+                // query or the next (`FormatRefusal::FailsAlone`; the caller runs it alone,
+                // `api::archive_rerun`), or the call fails (`FailsCall`). A boundary after the last
+                // round has no archive after it.
                 if outcome.archive_may_differ && state.go() {
                     for format in outputs.formats.iter_mut() {
                         if super::blastp_is_archive(format.outfmt) {

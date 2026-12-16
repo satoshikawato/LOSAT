@@ -594,9 +594,11 @@ fn hit_list_size(command: &Commands, number: i32) -> usize {
 
 /// The cuts by which the output formats `numbers` (in the order of the call's searches) are
 /// searched with others (`BlastpApp::search_cuts`: psiblast's and rpsblast's lists; the other
-/// programs' are not cut), the archive's join decided by the options of `command`
-/// (`BlastpArgs::archive_joins`; options that do not convert keep the archive's own search, which
-/// then fails as the formats' searches do). Also the Web adapter's (`web_adapter`).
+/// programs' are not cut), the archive's join, or its search apart from the organism report's,
+/// decided by the options of `command` (`BlastpArgs::archive_joins`,
+/// `BlastpArgs::archive_leaves_report`; options that do not convert keep the archive's search of
+/// its cut, which then fails as the formats' searches do). Also the Web adapter's (`web_adapter`):
+/// the one grouping of the library and the Web.
 pub(crate) fn search_cuts(
     command: &Commands,
     numbers: &[i32],
@@ -613,14 +615,22 @@ fn cuts_of(
 ) -> Vec<crate::algorithm::blastp::args::ListCut> {
     use crate::algorithm::blastp::args::{BlastpApp, ListCut};
     match command {
-        Commands::Psiblast(args) => BlastpApp::Psiblast.search_cuts(numbers, || {
-            may_join
-                && args
-                    .clone()
-                    .into_blastp_args()
-                    .is_ok_and(|args| args.archive_joins())
-        }),
-        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, || false),
+        Commands::Psiblast(args) => {
+            // The options' rule, where the archive asks it (one of the two at most).
+            let rule = |rule: fn(&crate::algorithm::blastp::args::BlastpArgs) -> bool| {
+                may_join
+                    && args
+                        .clone()
+                        .into_blastp_args()
+                        .is_ok_and(|args| rule(&args))
+            };
+            BlastpApp::Psiblast.search_cuts(
+                numbers,
+                || rule(|args| args.archive_joins()),
+                || rule(|args| args.archive_leaves_report()),
+            )
+        }
+        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, || false, || false),
         _ => vec![ListCut::Uncut; numbers.len()],
     }
 }
@@ -637,7 +647,7 @@ fn cuts_of(
 /// cuts a copy of the lists after the round's PSSM shares that format's search, which keeps the
 /// uncut lists for it, where the options allow it (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`);
 /// at rounds where they do not, an archive after the organism report keeps a search of its own
-/// (`BlastpArgs::archive_leaves_report`). Without the count options the sizes are equal, and
+/// (`ListCut::Apart`). Without the count options the sizes are equal, and
 /// formats of one cut are one group in the requested order (the first group's first format is the
 /// first requested one). With them the tabular groups go first because the warnings that the formats
 /// share belong to the first search's diagnostics, and the command line writes the tabular
@@ -652,8 +662,6 @@ pub(crate) fn search_groups(command: &Commands, numbers: &[i32]) -> Vec<Vec<usiz
 /// `search_groups`, where the archive may join a search (`may_join`, decided by the options) or
 /// keeps its own (the searches of `LOSAT_X_PSIARCH=0`, in their order).
 fn grouped(command: &Commands, numbers: &[i32], may_join: bool) -> Vec<Vec<usize>> {
-    use crate::algorithm::blastp::args::ListCut;
-    use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let [_, descriptions, alignments] = count_options(command);
     let sizes_differ = descriptions.is_some() || alignments.is_some();
     let mut ordered: Vec<usize> = (0..numbers.len()).collect();
@@ -671,27 +679,12 @@ fn grouped(command: &Commands, numbers: &[i32], may_join: bool) -> Vec<Vec<usize
             .collect::<Vec<_>>(),
         may_join,
     );
-    // An archive that would follow another format into a search of the organism report's cut
-    // keeps a search of its own where the options say so (`BlastpArgs::archive_leaves_report`,
-    // decided once, where it is asked).
-    let mut leaves: Option<bool> = None;
     let mut groups: Vec<(_, Vec<usize>)> = Vec::new();
     for (position, cut) in ordered.into_iter().zip(cuts) {
-        let number = numbers[position];
-        let mut key = (
-            sizes_differ.then(|| hit_list_size(command, number)),
+        let key = (
+            sizes_differ.then(|| hit_list_size(command, numbers[position])),
             cut,
-            false,
         );
-        if number == ARCHIVE_FORMAT
-            && cut == ListCut::Uncut
-            && groups
-                .iter()
-                .any(|(group, members)| *group == key && numbers[members[0]] != ARCHIVE_FORMAT)
-            && *leaves.get_or_insert_with(|| may_join && archive_leaves_report(command))
-        {
-            key.2 = true;
-        }
         match groups.iter_mut().find(|(group, _)| *group == key) {
             Some((_, group)) => group.push(position),
             None => groups.push((key, vec![position])),
@@ -700,29 +693,18 @@ fn grouped(command: &Commands, numbers: &[i32], may_join: bool) -> Vec<Vec<usize
     groups.into_iter().map(|(_, group)| group).collect()
 }
 
-/// `BlastpArgs::archive_leaves_report` of a psiblast `command` (false for the other programs and
-/// for options that do not convert, whose searches fail as the formats' do).
-fn archive_leaves_report(command: &Commands) -> bool {
-    let Commands::Psiblast(args) = command else {
-        return false;
-    };
-    args.clone()
-        .into_blastp_args()
-        .is_ok_and(|args| args.archive_leaves_report())
-}
-
 /// The positions in `formats` of the archives (`-outfmt 11`) that share the search of `group` (a
 /// group of `search_groups`) with the formats before them, where the search has rounds:
 /// psiblast's search of `-num_iterations` other than 1 (`BlastpArgs::archive_has_rounds`) whose
 /// first format, which decides the search's reads of the subjects, is not an archive, under the
-/// rule of `BlastpArgs::archive_joins` (LOSAT_X_PSIARCH): the archives that joined a format that
-/// cuts a copy of the lists after the round's PSSM, and those after the organism report (outfmt
-/// 18), whose search they share under the rule (`BlastpApp::search_cuts`; elsewhere they leave it,
-/// `BlastpArgs::archive_leaves_report`; `=0` keeps that search, writing them of the report's
-/// reads). Each such archive stops where its own run may differ
-/// from the shared search (`archive_rerun::ArchiveDiverged`, the round driver's check of the
-/// archive that fails alone) or fails on its own (`-subject`'s second round), so each fails
-/// alone: the other formats of the search are written whole. Every archive of the group is
+/// rule of `BlastpArgs::archive_joins` (LOSAT_X_PSIARCH; `BlastpArgs::archives_share_rounds`, which
+/// the engine reads too): the archives that joined a format that cuts a copy of the lists after
+/// the round's PSSM, and those after the organism report (outfmt 18), whose search they share
+/// under the rule (`BlastpApp::search_cuts`; elsewhere they leave it, `ListCut::Apart`; `=0` keeps
+/// that search, writing them of the report's reads). Each such archive stops where its own run may
+/// differ from the shared search (`archive_rerun::ArchiveDiverged`, the round driver's check of
+/// the archives that share the reads) or fails on its own (`-subject`'s second round), so each
+/// fails alone: the other formats of the search are written whole. Every archive of the group is
 /// treated alike: a repeated archive is one more run of `-outfmt 11` alone. The archive of a
 /// search of one round keeps its failing the call (`FormatRefusal::FailsCall`).
 fn joined_archives(command: &Commands, formats: &[&str], group: &[usize]) -> Vec<usize> {
@@ -735,23 +717,27 @@ fn joined_archives(command: &Commands, formats: &[&str], group: &[usize]) -> Vec
             .ok()
             .map(|choice| choice.number)
     };
-    let archives: Vec<usize> = group
+    let Some(numbers) = group
         .iter()
-        .copied()
-        .filter(|&position| number(position) == Some(ARCHIVE_FORMAT))
-        .collect();
-    let follows = group
-        .first()
-        .is_some_and(|&first| number(first) != Some(ARCHIVE_FORMAT));
-    // The rounds before the rule, which records its side (`x_reach!`) only where it decides.
-    let joins = !archives.is_empty()
-        && follows
+        .map(|&position| number(position))
+        .collect::<Option<Vec<i32>>>()
+    else {
+        return Vec::new();
+    };
+    // The engine's owner of the fact, which asks the rule last (it records its side, `x_reach!`,
+    // only where it decides).
+    let joins = numbers.contains(&ARCHIVE_FORMAT)
         && args
             .clone()
             .into_blastp_args()
-            .is_ok_and(|args| args.archive_has_rounds() && args.archive_joins());
+            .is_ok_and(|args| args.archives_share_rounds(&numbers));
     match joins {
-        true => archives,
+        true => group
+            .iter()
+            .zip(&numbers)
+            .filter(|&(_, &number)| number == ARCHIVE_FORMAT)
+            .map(|(&position, _)| position)
+            .collect(),
         false => Vec::new(),
     }
 }

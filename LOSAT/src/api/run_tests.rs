@@ -182,7 +182,7 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
     assert_eq!(search_groups(&pssm_file, &[6, 11]), vec![vec![0], vec![1]]);
     // The organism report (outfmt 18) keeps the lists as the archive does: at rounds the archive
     // after it shares its search under the rule and keeps a search of its own where the rule
-    // refuses (`archive_leaves_report`; `=0` shares it); an archive first, and one round, share.
+    // refuses (`ListCut::Apart`; `=0` shares it); an archive first, and one round, share.
     let organisms = [
         (&rounds, &[18, 11][..], vec![vec![0, 1]], vec![vec![0, 1]]),
         (
@@ -216,6 +216,26 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
             search_groups(command, numbers),
             joined(on, off),
             "{numbers:?}"
+        );
+    }
+    // The Web adapter groups its searches by the cuts of the same producer
+    // (`web_adapter::psiblast_search_cuts`): the archive after the organism report has a cut of
+    // its own where the library gives it a search of its own, and shares the report's elsewhere.
+    {
+        use crate::algorithm::blastp::args::ListCut::{Apart, Uncut};
+        use crate::web_adapter::psiblast_search_cuts;
+        assert_eq!(
+            psiblast_search_cuts(&pssm_file, &[18, 11, 11]),
+            if joins {
+                vec![Uncut, Apart, Apart]
+            } else {
+                vec![Uncut; 3]
+            }
+        );
+        assert_eq!(psiblast_search_cuts(&rounds, &[18, 11]), vec![Uncut, Uncut]);
+        assert_eq!(
+            psiblast_search_cuts(&pssm_file, &[11, 18]),
+            vec![Uncut, Uncut]
         );
     }
     let one_round = command(
@@ -1451,8 +1471,24 @@ fn one_search(
     inputs: Inputs<'_>,
     formats: &[&str],
 ) -> anyhow::Result<(Vec<Vec<u8>>, Vec<u8>)> {
+    let refusals = formats
+        .iter()
+        .map(|_| crate::api::local_blast::FormatRefusal::FailsCall)
+        .collect();
+    one_search_refusing(search, inputs, formats, refusals)
+        .map(|(reports, diagnostics, _)| (reports, diagnostics))
+}
+
+/// `one_search` with each format's refusal, and the refusal each failed alone with.
+fn one_search_refusing(
+    search: &Search,
+    inputs: Inputs<'_>,
+    formats: &[&str],
+    refusals: Vec<crate::api::local_blast::FormatRefusal>,
+) -> anyhow::Result<(Vec<Vec<u8>>, Vec<u8>, Vec<Option<anyhow::Error>>)> {
     let mut diagnostics: Vec<u8> = Vec::new();
     let mut reports: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+    let mut refused = Vec::new();
     let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
     let mut log = start.take_log();
     let (_, threads, _) = searches(search, inputs, formats, &start, &mut log)?;
@@ -1465,9 +1501,10 @@ fn one_search(
             formats: formats
                 .iter()
                 .zip(reports.iter_mut())
-                .map(|(outfmt, report)| FormatOutput {
+                .zip(refusals)
+                .map(|((outfmt, report), refusal)| FormatOutput {
                     outfmt: outfmt.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                    refusal,
                     sink: OutputSink::Writer(report),
                 })
                 .collect(),
@@ -1476,10 +1513,59 @@ fn one_search(
             hits: None,
             observer: None,
         };
-        run_local(command, inputs, &mut outputs, &mut start).map(|_| ())
+        let result = run_local(command, inputs, &mut outputs, &mut start).map(|_| ());
+        refused = outputs
+            .formats
+            .iter_mut()
+            .map(|format| format.refusal.take_refused())
+            .collect();
+        result
     })?;
     log.end()?;
-    Ok((reports, diagnostics))
+    Ok((reports, diagnostics, refused))
+}
+
+// LOSAT_X_PSIARCH: the round driver checks the reads of the archives that share the reads of
+// their search's first format at rounds under the rule (`BlastpArgs::archives_share_rounds`),
+// whatever their refusal, which decides only what follows where the archive's own run may differ:
+// one that fails alone stops (`api::run` runs it alone), one that fails the call fails it (a caller
+// that shares the search without the library's grouping never gets an archive of other reads).
+// An archive first in its search, and `LOSAT_X_PSIARCH=0`, get no check. Round 2's PSSM of the
+// organism report's search reads OID 6 by the report's prefetch, which the archive's own run does
+// not (`archive_reads`).
+#[test]
+fn the_archives_that_share_a_search_at_rounds_are_checked_whatever_their_refusal() {
+    use crate::api::archive_rerun::ArchiveDiverged;
+    use crate::api::local_blast::FormatRefusal::{FailsAlone, FailsCall};
+    let joins = crate::utils::xswitch::on("LOSAT_X_PSIARCH");
+    let search = validate(
+        Program::Psiblast,
+        &["-num_iterations", "2", "-max_target_seqs", "1"],
+    )
+    .unwrap();
+    let query = "tests/db_search/ids/pweak_r_q3.faa";
+    let (records, _) =
+        crate::api::read_inputs(&search, &std::fs::read(query).unwrap(), b"").unwrap();
+    let inputs =
+        Inputs::database(&records, "tests/db_search/ids/pweak_r_v5").named(query, "ignored");
+    let diverged = |error: &anyhow::Error| error.downcast_ref::<ArchiveDiverged>().is_some();
+    // The archive that fails the call: the call fails where the archive's own run may differ.
+    let call = one_search_refusing(&search, inputs, &["18", "11"], vec![FailsCall, FailsCall]);
+    match joins {
+        true => assert!(call.as_ref().is_err_and(diverged), "{:?}", call.err()),
+        false => assert!(call.is_ok(), "=0: {:?}", call.err()),
+    }
+    // The archive that fails alone stops there, and the report is written.
+    let (reports, _, refused) =
+        one_search_refusing(&search, inputs, &["18", "11"], vec![FailsCall, FailsAlone]).unwrap();
+    assert!(!reports[0].is_empty());
+    assert_eq!(refused[1].as_ref().is_some_and(diverged), joins);
+    // The archive first in its search decides its reads: no check, whatever its refusal.
+    for first in [FailsCall, FailsAlone] {
+        let (reports, _, refused) =
+            one_search_refusing(&search, inputs, &["11", "18"], vec![first, FailsCall]).unwrap();
+        assert!(refused.iter().all(Option::is_none) && !reports[0].is_empty());
+    }
 }
 
 // Q-PSIARCH-H=A (the Owner's answer of 2026-12-10): psiblast's archive after a first format 0 to 4

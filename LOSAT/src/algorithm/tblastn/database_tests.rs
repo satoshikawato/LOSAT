@@ -824,19 +824,21 @@ fn held_batch_reads_the_first_staying_format_alone() {
     let mut titles = DatabaseTitles::new();
     read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
     let spans = [0..1, 1..2];
-    let make_reading = |formats: &'_ [FormatOutput<'static>]| ReportReading {
-        formats: RunPrefetch::at(formats, None).with(formats),
-        call: (&[], false),
-        pairwise: Some(crate::report::pairwise::PairwiseReading {
-            sort: Default::default(),
-            shown: crate::report::db_subject::Shown {
-                descriptions: 500,
-                alignments: 250,
-            },
-        }),
-        gapped: true,
-        seen: Default::default(),
-    };
+    fn make_reading(formats: &[FormatOutput<'static>]) -> ReportReading<'_, 'static> {
+        ReportReading {
+            formats: RunPrefetch::at(formats, None).with(formats),
+            call: (&[], false),
+            pairwise: Some(crate::report::pairwise::PairwiseReading {
+                sort: Default::default(),
+                shown: crate::report::db_subject::Shown {
+                    descriptions: 500,
+                    alignments: 250,
+                },
+            }),
+            gapped: true,
+            seen: Default::default(),
+        }
+    }
     let cut = (&hitlists[..], &spans[..], Some(1..2), false);
     let only_zero = [FormatOutput {
         outfmt: b"0",

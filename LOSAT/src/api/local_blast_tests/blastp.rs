@@ -14,7 +14,7 @@ use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
 use crate::cli::{try_parse_from, Cli, Commands};
 
 #[path = "../../../tests/lib_child_support/mod.rs"]
-mod lib_child_support;
+pub(super) mod lib_child_support;
 
 const CUSTOM: &str =
     "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore qseq sseq btop";

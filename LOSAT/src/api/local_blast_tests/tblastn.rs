@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::blastp::lib_child_support;
 use super::support::{
     assert_observer_ranges, assert_tabular_ranges, reader_records, run_formats, temp_path, Run,
     TempFasta,
@@ -20,9 +21,6 @@ use crate::api::local_blast::{
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::{try_parse_from, Cli, Commands};
-
-#[path = "../../../tests/lib_child_support/mod.rs"]
-mod lib_child_support;
 
 /// The last three are the custom tabular reports of the shared writer (line CLI C2, PR 2).
 const FORMATS: [&str; 13] = [

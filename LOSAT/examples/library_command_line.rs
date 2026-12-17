@@ -32,9 +32,9 @@
 //! `-outfmt`, or with `-outfmt_own` where the call does not write the argv's own format (LOSAT
 //! Web's call of the other hit list size); `-outfmt_own` alone makes no format. A format that
 //! failed alone has its error in the file `<out>.<n>.refused`; what the call wrote of it stays in
-//! `<out>.<n>`, which the caller drops. The records are read as for `run` (`read_input_records`),
-//! and no check of the records for the formats (`run`'s) comes before the call, as LOSAT Web's
-//! adapter makes none of the library's.
+//! `<out>.<n>`, which the caller drops. The records are read as LOSAT Web's adapter reads them
+//! (`read_search_inputs` with what the argv writes of them), and no check of the records for the
+//! formats (`run`'s) comes before the call, as the adapter makes none of the library's.
 
 use std::io::Write;
 use std::path::Path;
@@ -43,7 +43,7 @@ use std::process::ExitCode;
 use losat::api::{
     read_input_file, read_input_records, run, run_blast_formatter, run_blastdbcmd,
     run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_segmasker,
-    run_to_file, run_windowmasker, validate, Error, InputRecords, Inputs, Program, Role,
+    run_to_file, run_windowmasker, validate, Error, Inputs, Program, Role,
 };
 
 fn main() -> ExitCode {
@@ -195,9 +195,6 @@ fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
         Some(subject) => read(Role::Subject, subject)?,
         None => Vec::new(),
     };
-    // The query records before a reader's error, with the error, which the search meets in its
-    // query batch as the command line does (`read_input_records`).
-    let records = read_input_records(&search, &query_bytes, &subject_bytes)?;
     if alone.contains(&true) || own.is_some() {
         let path = out.ok_or_else(|| Error::Argv("-outfmt_alone needs -out".into()))?;
         let own = own.or_else(|| {
@@ -211,14 +208,16 @@ fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
             alone: &alone,
             path,
         };
-        return web_call(
-            program,
-            &web_words(argv_words, own),
-            &records,
-            db.is_some(),
-            call,
-        );
+        let inputs = WebInputs {
+            query: &query_bytes,
+            subject: &subject_bytes,
+            database: db.is_some(),
+        };
+        return web_call(program, &web_words(argv_words, own), own, inputs, call);
     }
+    // The query records before a reader's error, with the error, which the search meets in its
+    // query batch as the command line does (`read_input_records`).
+    let records = read_input_records(&search, &query_bytes, &subject_bytes)?;
     let inputs = match (db, subject, query_file) {
         (Some(db), _, Some((file, true))) => Inputs::pssm_database(Path::new(file), db),
         (Some(db), _, Some((file, false))) => Inputs::msa_database(Path::new(file), db),
@@ -327,6 +326,14 @@ fn web_words(words: &[String], own: Option<&str>) -> Vec<String> {
     kept
 }
 
+/// The inputs of a call of LOSAT Web's form: the bytes of the query and subject files, and
+/// whether the search is of `-db`.
+struct WebInputs<'a> {
+    query: &'a [u8],
+    subject: &'a [u8],
+    database: bool,
+}
+
 /// The registry files of the process's file system, which the command line's start reads
 /// (`.ncbirc`, the file of `-conffile`).
 struct FileSystem;
@@ -373,17 +380,19 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// application start in the process's environment and file system (`web_adapter::start_run`) and
 /// the argv `words` parsed after it (`try_parse_cli`); psiblast's search as BLASTP's arguments,
 /// BLASTN's repeat filter looked up with the start's settings, the ids of the records' reading
-/// (`set_id_scope`); then one call, in the run's pool, of the program's entry that the adapter
-/// calls (`run_local_database_<program>` for `-db`, else `run_local_<program>` with the records
-/// `records`), whose formats fail alone or fail the call as `call` gives them. The reports go to
+/// (`set_id_scope`) of the records `inputs`, read as the adapter reads them (`read_search_inputs`,
+/// the reader of the argv's own format `own`: the archive where it is 11, the search strategy of
+/// `-export_search_strategy`); then one call, in the run's pool, of the program's entry that the
+/// adapter calls (`run_local_database_<program>` for `-db`, else `run_local_<program>` with the
+/// records), whose formats fail alone or fail the call as `call` gives them. The reports go to
 /// `<path>.<n>` (outfmt 13 and 14 as the command line's `-out`, with their side files next to
 /// it), and the error of each format that failed alone to `<path>.<n>.refused`. The call's error
 /// is the run's.
 fn web_call(
     program: Program,
     words: &[String],
-    records: &InputRecords,
-    database: bool,
+    own: Option<&str>,
+    inputs: WebInputs<'_>,
     call: WebCall<'_>,
 ) -> Result<(), Error> {
     use losat::web_adapter::{
@@ -420,6 +429,19 @@ fn web_call(
         .map_err(|message| Error::Argv(message.into()))?
         .clone();
     let mut command = cli.command;
+    let record_files = losat::web_adapter::RecordFiles::new(
+        own.and_then(|own| own.split_whitespace().next()) == Some("11"),
+        losat::web_adapter::export_search_strategy_of(&command).is_some(),
+    );
+    let records = losat::web_adapter::read_search_inputs(
+        program,
+        &command,
+        Some(record_files),
+        settings.data_loaders,
+        inputs.query,
+        inputs.subject,
+    )?;
+    let database = inputs.database;
     if let Commands::Psiblast(psi) = command {
         let mut blastp = psi
             .into_blastp_args()
@@ -434,7 +456,7 @@ fn web_call(
     if let Commands::Blastn(args) = &mut command {
         losat::web_adapter::resolve_blastn_repeat_filter(args, &settings);
     }
-    let scope = losat::web_adapter::input_id_scope(records);
+    let scope = losat::web_adapter::input_id_scope(&records);
     losat::web_adapter::set_id_scope(&mut command, scope.as_ref());
     let threads = match &command {
         Commands::Blastp(args) => args.num_threads,

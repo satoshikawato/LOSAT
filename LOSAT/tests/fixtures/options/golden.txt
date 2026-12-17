@@ -1429,6 +1429,7 @@ batch_scope = None
 pssm_versions.asn = 1
 pssm_versions.ascii = 1
 pssm_check = Call
+pssm_run_files = Disk
 [psiblast -export_search_strategy x]
 - export_search_strategy = None
 + export_search_strategy = "x"

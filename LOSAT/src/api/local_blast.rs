@@ -596,8 +596,44 @@ pub enum FormatRefusal {
     /// What the call wrote of it before (outfmt 0's prolog to a writer before the search, the
     /// rows before the error, those of BLASTX's earlier query batches) is the caller's to drop.
     FailsAlone,
-    /// The error of a format that failed alone.
+    /// The error of a format that failed alone. One that `check` made carries the place of its
+    /// refusal in the order of the process's refusals inside it (`OrderedRefusal`), which the
+    /// methods below take off.
     Refused(anyhow::Error),
+}
+
+/// The count of the formats that failed alone so far in the process (`FormatRefusal::check`): the
+/// order of the refusals, by which a caller of several formats that fail alone takes the error
+/// that the first of them failed with (`take_refusal`; the joined archives of `api::run`, whose
+/// own search, under `LOSAT_X_PSIARCH=0`, stops at the first). It starts at 1: 0 is the place of a
+/// refusal that the caller made before the call (a `Refused` that `check` did not make).
+static REFUSALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The error of a format that `FormatRefusal::check` refused, with the place of the refusal in
+/// the order of the process's refusals (`REFUSALS`). It is made only where a format fails alone,
+/// so the variant keeps the size of the error that it holds and the formats of a call that fails
+/// nothing do no work for the order.
+struct OrderedRefusal {
+    order: u64,
+    error: anyhow::Error,
+}
+
+impl std::fmt::Debug for OrderedRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.error, f)
+    }
+}
+
+impl std::fmt::Display for OrderedRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.error, f)
+    }
+}
+
+impl std::error::Error for OrderedRefusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.error.source()
+    }
 }
 
 impl FormatRefusal {
@@ -611,7 +647,8 @@ impl FormatRefusal {
             (Ok(()), _) => Ok(true),
             (Err(error), FormatRefusal::FailsCall) => Err(error),
             (Err(error), FormatRefusal::FailsAlone) => {
-                *self = FormatRefusal::Refused(error);
+                let order = REFUSALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                *self = FormatRefusal::Refused(anyhow::Error::new(OrderedRefusal { order, error }));
                 Ok(false)
             }
         }
@@ -622,10 +659,32 @@ impl FormatRefusal {
         matches!(self, FormatRefusal::Refused(_))
     }
 
+    /// The error of a format that failed alone (`Refused`), before the caller takes it.
+    pub(crate) fn refused_error(&self) -> Option<&anyhow::Error> {
+        match self {
+            FormatRefusal::Refused(error) => Some(
+                error
+                    .downcast_ref::<OrderedRefusal>()
+                    .map_or(error, |ordered| &ordered.error),
+            ),
+            _ => None,
+        }
+    }
+
     /// The refusal of a format that failed alone, taken by the caller after the call.
     pub fn take_refused(&mut self) -> Option<anyhow::Error> {
+        self.take_refusal().map(|(_, error)| error)
+    }
+
+    /// `take_refused` with the place of the refusal in the order of the process's refusals (0 for
+    /// one that the caller made before the call): of several formats of a call that failed alone,
+    /// the first failed with the error of the least.
+    pub(crate) fn take_refusal(&mut self) -> Option<(u64, anyhow::Error)> {
         match std::mem::take(self) {
-            FormatRefusal::Refused(error) => Some(error),
+            FormatRefusal::Refused(error) => Some(match error.downcast::<OrderedRefusal>() {
+                Ok(OrderedRefusal { order, error }) => (order, error),
+                Err(error) => (0, error),
+            }),
             other => {
                 *self = other;
                 None
@@ -1047,7 +1106,8 @@ pub struct ReportOutputs<'a> {
     /// hit list size, `search_groups`), which this search does not write: the refusal of a
     /// subject whose lookup throws where its batch's prefetch is off is the call's, decided over
     /// all of its formats (`report::db_subject::FormatThrow::of_search`; review 3 of line DBID
-    /// pfoff-3, N2). Empty where the call is one search (the command line, every other caller).
+    /// pfoff-3, N2). Empty where the call is one search (the command line, every other caller),
+    /// and in the rerun of a joined archive, the archive's call alone (`api::archive_rerun`).
     pub other_outfmts: &'a [&'a str],
     /// Receives the posts of the `-html` reports' reads of NCBI's formatter registries
     /// (`report::html_ids::HtmlPost`: `./.ncbirc` and `InitConfig`'s file) where `diagnostics`
@@ -1180,13 +1240,22 @@ impl<'a> ReportOutputs<'a> {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:913-916
     /// `handle` with the `-outfmt` text of the requested archive format: an error archive
-    /// follows that text (`ArchiveHandle::with_outfmt_text`).
+    /// follows that text (`ArchiveHandle::with_outfmt_text`). Each archive format of the call
+    /// takes the messages of a run of it alone (`ArchiveHandle::with_archives`).
     pub(crate) fn with_archive_outfmt(
         &self,
         handle: crate::report::archive::ArchiveHandle,
     ) -> crate::report::archive::ArchiveHandle {
+        let archives = self
+            .formats
+            .iter()
+            .enumerate()
+            .filter(|(_, format)| format.is_archive())
+            .map(|(index, _)| index);
         match self.formats.iter().find(|format| format.is_archive()) {
-            Some(format) => handle.with_outfmt_text(format.outfmt),
+            Some(format) => handle
+                .with_outfmt_text(format.outfmt)
+                .with_archives(archives),
             None => handle,
         }
     }
@@ -1211,22 +1280,42 @@ impl<'a> ReportOutputs<'a> {
     ) -> anyhow::Result<()> {
         let mut result = self.finish_out(result);
         let _ = self.diagnostics.flush();
-        let lines = match &result {
-            // The errors of `Run`, the files' among them (`run_local_database` opens no file
-            // that the argument handling opens).
-            Err(error) => crate::report::archive::error_lines(error, true)
-                .or_else(|| crate::report::archive::silent_end_lines(handle, error)),
-            Ok(()) if no_query => None,
-            Ok(()) => handle.has_messages().then(Vec::new),
-        };
-        // An archive that failed alone (`FormatRefusal::refused`) gets no error archive: the
-        // call writes no more of it.
-        if let (Some(lines), Some(format)) = (
-            lines,
-            self.formats
-                .iter_mut()
-                .find(|format| format.is_archive() && !format.refusal.refused()),
-        ) {
+        // Each archive format ends as a run of it alone (`ArchiveHandle::with_archives`), in the
+        // order of the formats; a failed write of an error archive is the call's error where the
+        // call ended whole, the first in that order.
+        let archives: Vec<usize> = self
+            .formats
+            .iter()
+            .enumerate()
+            .filter(|(_, format)| format.is_archive())
+            .map(|(index, _)| index)
+            .collect();
+        let mut write_error = None;
+        for index in archives {
+            handle.set_format(index, true);
+            let format = &mut self.formats[index];
+            // `PrintErrorArchive` reads this archive's `-outfmt` text.
+            let handle = &handle.clone().with_outfmt_text(format.outfmt);
+            // The error that failed the archive alone (`FormatRefusal::FailsAlone`: the joined
+            // archive of psiblast's rounds, `api::archive_rerun`) ended the archive's own run
+            // there: the error archive is that run's, whatever `result` is (another format's, or a
+            // later query's). An archive that the round driver stopped writes none
+            // (`ArchiveDiverged` is no error of a run, so it has no lines): its own run does.
+            let refused = format.refusal.refused_error();
+            let failed_alone = refused.is_some();
+            let lines = match (refused, &result) {
+                // The errors of `Run`, the files' among them (`run_local_database` opens no file
+                // that the argument handling opens).
+                (Some(error), _) | (None, Err(error)) => {
+                    crate::report::archive::error_lines(error, true)
+                        .or_else(|| crate::report::archive::silent_end_lines(handle, error))
+                }
+                (None, Ok(())) if no_query => None,
+                (None, Ok(())) => handle.has_messages().then(Vec::new),
+            };
+            let Some(lines) = lines else {
+                continue;
+            };
             // `PrintErrorArchive` opens `-out` before the archive's encoding is read
             // (`ARCHIVE_FORMAT`, which can write nothing), and ignores a file it cannot open: the
             // file of `run_to_file` is made here when the search ended before making it.
@@ -1245,9 +1334,16 @@ impl<'a> ReportOutputs<'a> {
                     native.message.extend_from_slice(&after);
                 }
             }
-            if result.is_ok() {
-                written?;
+            // The archive that failed alone ends with its own error (the caller takes it from the
+            // refusal), not with a failed write after it.
+            if result.is_ok() && !failed_alone {
+                if let Err(error) = written {
+                    write_error.get_or_insert(error);
+                }
             }
+        }
+        if let Some(error) = write_error {
+            return Err(error);
         }
         result
     }

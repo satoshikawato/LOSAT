@@ -393,6 +393,79 @@ fn the_archive_saves_the_held_posts_of_its_queries_once_in_their_batch() {
     );
 }
 
+/// The archives of a call with several archive formats each take the messages of a run of that
+/// archive alone: the same at each batch, without the posts made while another archive was
+/// written; where the write of one of them fails, its error archive has its own messages until
+/// then, and the other goes on.
+#[test]
+fn every_archive_of_a_call_takes_the_messages_of_a_run_of_it_alone() {
+    let message = |text: &str| (1, format!("Warning: [blastn] {text}").into_bytes());
+    for fails in [1, 2] {
+        let handle = hold_test_handle().with_archives([1, 2]);
+        let post = |text: &str| handle.feed(format!("Warning: [blastn] {text}\n").as_bytes());
+        // A post after the first archive's write (after its reset, before the second archive
+        // writes the copy of its turn): the log keeps it over the second archive's write, so it
+        // opens the next batch's messages of both archives.
+        let mut after_first: Option<String> = None;
+        let mut failed_own = Vec::new();
+        for batch in ["a", "b", "c"] {
+            let opened: Vec<_> = after_first
+                .take()
+                .iter()
+                .map(|text| message(text))
+                .collect();
+            post(batch);
+            let formats = handle.formats();
+            handle.set_format(0, false);
+            post("another format's");
+            for index in [1, 2] {
+                if index == fails && batch == "c" {
+                    continue;
+                }
+                let context = format!("{fails} fails, archive {index}, batch {batch}");
+                handle.set_format(index, true);
+                assert!(handle.has_messages(), "{context}");
+                let messages = handle.archive_messages();
+                let expected: Vec<_> = opened.iter().cloned().chain([message(batch)]).collect();
+                assert_eq!(messages, expected, "{context}");
+                post(&format!("written with {index}"));
+                if index == fails && batch == "b" {
+                    failed_own = expected;
+                    failed_own.push(message(&format!("written with {fails}")));
+                    handle.restore_messages(messages);
+                    handle.end_run();
+                } else {
+                    handle.reset_messages();
+                    if index == 1 {
+                        let text = format!("after the first in {batch}");
+                        post(&text);
+                        after_first = Some(text);
+                    }
+                }
+            }
+            formats.end();
+        }
+        post("end");
+        for index in [1, 2] {
+            handle.set_format(index, true);
+            assert!(handle.has_messages(), "{fails} fails, end of {index}");
+            let own = match index == fails {
+                true => failed_own.clone(),
+                false => after_first
+                    .iter()
+                    .map(|text| message(text))
+                    .chain([message("end")])
+                    .collect(),
+            };
+            assert_eq!(
+                handle.archive_messages(),
+                own,
+                "{fails} fails, end of {index}"
+            );
+        }
+    }
+}
+
 /// Where an error returns before the end of the formats (`SearchFormats` dropped), the posts held
 /// for the archive that it did not reach are dropped, in every program alike: the archive alone
 /// saves a query's posts only where it reaches the query; and what is written after is the

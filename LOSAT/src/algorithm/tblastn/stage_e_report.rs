@@ -901,7 +901,7 @@ pub(super) fn render(
         // that the first format writes and a run of the archive alone writes too, which the
         // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = archive.map(|render| render.handle) {
-            handle.set_muted(format_number(format.outfmt) != ARCHIVE_FORMAT);
+            handle.set_format(format_index, format_number(format.outfmt) == ARCHIVE_FORMAT);
         }
         let mut probe = observer
             .as_deref_mut()

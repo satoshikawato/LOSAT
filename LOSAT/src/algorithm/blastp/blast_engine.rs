@@ -13173,7 +13173,7 @@ fn pass_subjects(
             batch_scopes,
             ranges.query_input.range_length.is_none(),
         )?;
-        report_prep::note_generated_ids(Some(&mut titles), hit_lists, batch_scopes);
+        report_prep::note_generated_ids(Some(&mut titles), hit_lists, batch_scopes, formats);
         let found = titles.found_keys(hit_lists, &[]);
         let (records, ordinals) = match args.delta.as_deref().and_then(DeltaRun::scope_domain) {
             Some(side) => {
@@ -13347,7 +13347,12 @@ fn prefetch_call<'a>(
             ranges.query_input.range_length.is_none(),
         )?;
     }
-    report_prep::note_generated_ids(listed_titles.as_mut(), &hit_lists, batch_scopes);
+    report_prep::note_generated_ids(
+        listed_titles.as_mut(),
+        &hit_lists,
+        batch_scopes,
+        &outputs.formats,
+    );
     let mut record_titles = report_prep::shown_record_titles(&listed_titles);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
     // titles' `shown` alone: the holders' records go in their `parsed` after the checks

@@ -448,14 +448,25 @@ impl<'a> MakingScope<'a> {
 /// (`ListedTitles::note_generated_ids`, the batch's scope of `scopes` as the check of line RG item
 /// X7 makes it, `refuse_unreportable`), before the holders of the reported subjects are decided
 /// (`ListedTitles::check_parsed_reports`; line DBID hr-2a, review 2 of phase B, H1): NCBI's scope
-/// answers such an id with the query, never with another sequence's Bioseq.
+/// answers such an id with the query, never with another sequence's Bioseq. The call's formats
+/// (`formats`) are read at a find of an earlier batch's query only: beside outfmt 5 a format of
+/// one batch's scope does not find it (line RG item X7-2h kept case 2).
 pub(super) fn note_generated_ids(
     titles: Option<&mut database::ListedTitles<'_>>,
     hit_lists: &[Option<BlastpHitList>],
     scopes: BatchScopes<'_>,
+    formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) {
     let (Some(titles), None) = (titles, scopes.reports.query_scopes) else {
         return;
+    };
+    let spans = std::cell::OnceCell::new();
+    let both_spans = || {
+        *spans.get_or_init(|| {
+            crate::blastinput::query_batch::outfmts_have_both_spans(
+                formats.iter().map(|format| format.outfmt),
+            )
+        })
     };
     for batch in scopes.query_batches {
         let scope = || scopes.batch_scope(&batch.searched, true);
@@ -468,7 +479,7 @@ pub(super) fn note_generated_ids(
             )
             .with_records(&record, true),
         );
-        titles.note_generated_ids(hit_lists, batch.searched.clone(), &queries);
+        titles.note_generated_ids(hit_lists, batch.searched.clone(), &queries, &both_spans);
     }
 }
 

@@ -3912,18 +3912,40 @@ pub(crate) fn database_may_hold_generated(lookup: &EarlierLookup<'_>, local_id: 
 /// the scope answers the id with that query, never with another sequence's Bioseq,
 /// `common::database::ShownHolders::shown`): the first step of `check`, which BLASTP also takes
 /// before it decides the holders of its reported subjects
-/// (`blast_engine::report_prep::note_generated_ids`). Every find counts for the refusal (outfmt 5
-/// refuses each: `XML_EFFECT`).
+/// ([`note_generated_find_of_call`]). Every find counts for the refusal (outfmt 5 refuses each:
+/// `XML_EFFECT`).
 pub(crate) fn note_generated_find(
+    seen: &mut FoundShown,
+    subject: &ParsedSubject,
+    pair: (usize, u32),
+    generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
+) -> bool {
+    note_generated_find_of_call(seen, subject, pair, generated, || false)
+}
+
+/// [`note_generated_find`] as BLASTP takes it before it decides the holders of its reported
+/// subjects (`blast_engine::report_prep::note_generated_ids`, ahead of `check`), in a call whose
+/// formats have both spans where `both_spans()` (outfmt 5 beside a format of one batch's scope,
+/// `query_batch::outfmts_have_both_spans`; asked at a find of an earlier batch's query only): such
+/// a find (`GeneratedQueries::earlier_batch`), which only outfmt 5's scope of the run holds, is
+/// noted in the notes of that scope (`FoundShown::run`), as [`check_apart`] notes it, and the
+/// formats of one batch's scope write the sequence itself, as their command lines alone (line RG
+/// item X7-2h kept case 2; until then BLASTP's batch formats wrote that query's record there).
+pub(crate) fn note_generated_find_of_call(
     seen: &mut FoundShown,
     subject: &ParsedSubject,
     (query, ordinal): (usize, u32),
     generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
+    both_spans: impl FnOnce() -> bool,
 ) -> bool {
     let Some(found) = generated.found(subject) else {
         return false;
     };
     if generated.held_at_prefetch(subject) {
+        let seen = match generated.earlier_batch(subject) && both_spans() {
+            true => seen.run_layer(),
+            false => seen,
+        };
         let record = generated.found_record(found);
         seen.note_generated(
             (query, ordinal),

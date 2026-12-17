@@ -2635,13 +2635,15 @@ impl ListedTitles<'_> {
     /// Queries read without `-parse_deflines`: notes in `seen` each subject with parsed Seq-ids of
     /// the final hit lists `hit_lists` of the batch's searched queries `searched` whose Seq-align
     /// id the batch's scope finds as a generated id (`queries`,
-    /// `report::query_bioseq::note_generated_find`), before `check_parsed_reports` decides the
-    /// holders (`report_prep::note_generated_ids`).
+    /// `report::query_bioseq::note_generated_find_of_call`: an earlier batch's query in the notes
+    /// of outfmt 5's scope of the run where the call's formats have both spans, `both_spans`),
+    /// before `check_parsed_reports` decides the holders (`report_prep::note_generated_ids`).
     pub(super) fn note_generated_ids(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
         searched: std::ops::Range<usize>,
         queries: &crate::blastinput::query_batch::BatchQueries<'_>,
+        both_spans: &dyn Fn() -> bool,
     ) {
         let crate::blastinput::query_batch::BatchQueries::Generated(generated) = queries else {
             return;
@@ -2657,11 +2659,12 @@ impl ListedTitles<'_> {
             for hsp_list in &hit_list.hsplist_array[..count] {
                 let rank = hsp_list.oid as usize;
                 if let Some(Some(subject)) = self.parsed.get(rank) {
-                    crate::report::query_bioseq::note_generated_find(
+                    crate::report::query_bioseq::note_generated_find_of_call(
                         &mut self.seen,
                         subject,
                         (query, self.listed.ordinals[rank]),
                         generated,
+                        both_spans,
                     );
                 }
             }

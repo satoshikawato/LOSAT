@@ -2395,15 +2395,6 @@ fn the_pssm_files_are_the_command_lines() {
     let error = run_collect(&one_round, inputs, &["6", "11"]).unwrap_err();
     assert!(refused(&error), "one round, [6, 11]: {error}");
     assert!(take_files(&directory).is_empty(), "one round, [6, 11]");
-    // The archive after the organism report keeps its own search at rounds where a PSSM file is
-    // written (`BlastpArgs::archive_leaves_report`; with `LOSAT_X_PSIARCH=0` it shares the
-    // report's search).
-    let switch = std::env::var("LOSAT_X_PSIARCH");
-    if !switch.is_ok_and(|value| value.trim() == "0") {
-        let error = run_collect(&other_cuts, inputs, &["18", "11"]).unwrap_err();
-        assert!(refused(&error), "[18, 11]: {error}");
-        assert!(take_files(&directory).is_empty(), "[18, 11]");
-    }
     // One format, or formats of one hit list size, search once.
     run_collect(&search, inputs, &["6", "7"]).unwrap();
     assert!(!take_files(&directory).is_empty());

@@ -3787,14 +3787,14 @@ The outfmt 0 rows `db.kb12ic.blastp.al4.f0` and `db.kb12ic.deltablast.g2.f0` ref
 reported subjects before the reports, after the search, so they first write the prolog that NCBI writes before the first
 batch: their stdout cells are the first bytes of NCBI's run of the row's own command (`ncbi-first: N bytes`).
 
-## `psir_ob4/`: an id that two sequences hold, read by psiblast's PSSM in the archive's own run
+## `psiblast_held_reads/`: an id that two sequences hold, read by psiblast's PSSM in the archive's own run
 
 Rows `HELD_ID` and `HELD_PRF` of `ROUNDS` in `tests/psiblast_archive_join.rs` (`held_*_18_11`: outfmt
 0 or 1, then 18 and 11). Each folder holds a database list `aH2` (`aH2.pal`) of databases made by
 `makeblastdb -dbtype prot -parse_seqids -taxid_map vN.map` of NCBI BLAST+ 2.17.0 from `vN.fa`, and its
-queries `d5_qS.faa`. `s3953/` (`v0 v1`, `-blastdb_version 4`): database sequences 4 and 16 both hold
+queries `d5_qS.faa`. `sp/` (`v0 v1`, `-blastdb_version 4`): database sequences 4 and 16 both hold
 `sp|P00000|NM0_X`; one query, `-num_iterations 2 -evalue 1 -inclusion_ethresh 0.1 -max_target_seqs 1`
-with `PRE_FETCH_SEQS_LIMIT=1000`. `s4256/` (`v0 v1 v2`, version 5): sequences 12 and 26 both hold
+with `PRE_FETCH_SEQS_LIMIT=1000`. `prf/` (`v0 v1 v2`, version 5): sequences 12 and 26 both hold
 `prf||NM1_X`; three queries, `-num_iterations 0 -evalue 1 -inclusion_ethresh 1e-5`. The archive
 shares the search of the organism report, stops at round 1's boundary and runs alone again: that
 run is the archive's call alone, without the call's other formats, whose PSSM reads then walk the

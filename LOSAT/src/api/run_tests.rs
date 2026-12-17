@@ -105,6 +105,12 @@ fn the_joined_archive_of_a_search_with_rounds_fails_alone() {
         &["-num_iterations", "3", "-out_pssm", "p.asn"],
     );
     assert_eq!(archive_of(&pssm_file, &["6", "11"]), none);
+    // After the organism report the archive shares its search whatever the rule, and fails alone:
+    // where the rule refuses, the engine stops it before round 1 (`ArchiveShare::Alone`).
+    for command in [&rounds, &pssm_file] {
+        assert_eq!(archive_of(command, &["18", "11"]), expected(&[1]));
+        assert_eq!(archive_of(command, &["7", "18", "11"]), expected(&[2]));
+    }
     // Not psiblast.
     assert_eq!(
         archive_of(&command(Program::Blastp, &[]), &["6", "11"]),
@@ -180,57 +186,29 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
         &["-num_iterations", "2", "-out_pssm", "p.asn"],
     );
     assert_eq!(search_groups(&pssm_file, &[6, 11]), vec![vec![0], vec![1]]);
-    // The organism report (outfmt 18) keeps the lists as the archive does: at rounds the archive
-    // after it shares its search under the rule and keeps a search of its own where the rule
-    // refuses (`ListCut::Apart`; `=0` shares it); an archive first, and one round, share.
+    // The organism report (outfmt 18) keeps the lists as the archive does: the archive after it
+    // shares its search whatever the rule (at rounds, where the rule refuses, the engine stops it
+    // before round 1 and the call runs it alone, `ArchiveShare::Alone`); an archive first, and one
+    // round, share too. The groups are those of `=0`.
     let organisms = [
-        (&rounds, &[18, 11][..], vec![vec![0, 1]], vec![vec![0, 1]]),
-        (
-            &pssm_file,
-            &[18, 11],
-            vec![vec![0], vec![1]],
-            vec![vec![0, 1]],
-        ),
-        (
-            &pssm_file,
-            &[18, 11, 11],
-            vec![vec![0], vec![1, 2]],
-            vec![vec![0, 1, 2]],
-        ),
-        (
-            &pssm_file,
-            &[7, 18, 11],
-            vec![vec![0], vec![1], vec![2]],
-            vec![vec![0], vec![1, 2]],
-        ),
-        (&pssm_file, &[11, 18], vec![vec![0, 1]], vec![vec![0, 1]]),
-        (
-            &pssm_file,
-            &[11, 18, 11],
-            vec![vec![0, 1, 2]],
-            vec![vec![0, 1, 2]],
-        ),
+        (&rounds, &[18, 11][..], vec![vec![0, 1]]),
+        (&pssm_file, &[18, 11], vec![vec![0, 1]]),
+        (&pssm_file, &[18, 11, 11], vec![vec![0, 1, 2]]),
+        (&pssm_file, &[7, 18, 11], vec![vec![0], vec![1, 2]]),
+        (&pssm_file, &[11, 18], vec![vec![0, 1]]),
+        (&pssm_file, &[11, 18, 11], vec![vec![0, 1, 2]]),
     ];
-    for (command, numbers, on, off) in organisms {
-        assert_eq!(
-            search_groups(command, numbers),
-            joined(on, off),
-            "{numbers:?}"
-        );
+    for (command, numbers, groups) in organisms {
+        assert_eq!(search_groups(command, numbers), groups, "{numbers:?}");
     }
     // The Web adapter groups its searches by the cuts of the same producer
-    // (`web_adapter::psiblast_search_cuts`): the archive after the organism report has a cut of
-    // its own where the library gives it a search of its own, and shares the report's elsewhere.
+    // (`web_adapter::psiblast_search_cuts`): the archive after the organism report has its cut.
     {
-        use crate::algorithm::blastp::args::ListCut::{Apart, Uncut};
+        use crate::algorithm::blastp::args::ListCut::Uncut;
         use crate::web_adapter::psiblast_search_cuts;
         assert_eq!(
             psiblast_search_cuts(&pssm_file, &[18, 11, 11]),
-            if joins {
-                vec![Uncut, Apart, Apart]
-            } else {
-                vec![Uncut; 3]
-            }
+            vec![Uncut; 3]
         );
         assert_eq!(psiblast_search_cuts(&rounds, &[18, 11]), vec![Uncut, Uncut]);
         assert_eq!(
@@ -1526,7 +1504,7 @@ fn one_search_refusing(
 }
 
 // LOSAT_X_PSIARCH: the round driver checks the reads of the archives that share the reads of
-// their search's first format at rounds under the rule (`BlastpArgs::archives_share_rounds`),
+// their search's first format at rounds under the rule (`BlastpArgs::archive_share`, `Checked`),
 // whatever their refusal, which decides only what follows where the archive's own run may differ:
 // one that fails alone stops (`api::run` runs it alone), one that fails the call fails it (a caller
 // that shares the search without the library's grouping never gets an archive of other reads).

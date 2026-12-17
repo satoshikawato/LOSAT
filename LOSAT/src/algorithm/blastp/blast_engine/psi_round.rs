@@ -32,7 +32,9 @@ use super::{
     write_pairwise_prologs, write_reports_without_queries, BlastpRanges, BlastpReports,
     BlastpSubjectSource, ShownLetters, ShownSubjects, SubjectSet,
 };
-use crate::algorithm::blastp::args::{BlastpApp, BlastpCompositionMode, ResolvedBlastpArgs};
+use crate::algorithm::blastp::args::{
+    ArchiveShare, BlastpApp, BlastpCompositionMode, ResolvedBlastpArgs,
+};
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::psiblast::pssm::{
     ncbistdaa_letters, query_pssm, seqalign_pssm_evalue, PssmAlignment, PssmAncillary,
@@ -74,6 +76,13 @@ pub(super) fn search_rounds(
     subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // LOSAT_X_PSIARCH: where the rule refuses the archives the reads of the search's first format
+    // (`ArchiveShare::Alone`, after the organism report), they stop before anything of the search
+    // is written, so that they write nothing of it: the caller runs them alone
+    // (`api::archive_rerun`), or the call fails where an archive fails it.
+    if args.archive_share == Some(ArchiveShare::Alone) {
+        stop_archives(outputs)?;
+    }
     let epilog = batches.stop.is_none();
     // The end of the rounds' PSSM files (`RoundFiles::end`).
     let mut files_end = Ok(());
@@ -244,6 +253,20 @@ fn start_round_documents(
             if writer.report_handle().is_none() {
                 writer.flush()?;
             }
+        }
+    }
+    Ok(())
+}
+
+/// The stop of the archives (outfmt 11) of a search that their own run may not write as it does
+/// (`api::archive_rerun::ArchiveDiverged`): an archive that fails alone writes no more of it
+/// (`FormatRefusal::FailsAlone`), one that fails the call fails it.
+fn stop_archives(outputs: &mut ReportOutputs<'_>) -> Result<()> {
+    for format in outputs.formats.iter_mut() {
+        if super::blastp_is_archive(format.outfmt) {
+            format
+                .refusal
+                .check(Err(crate::api::archive_rerun::ArchiveDiverged.into()))?;
         }
     }
     Ok(())
@@ -2154,12 +2177,13 @@ fn run_queries(
     // batch before saved).
     let mut carried_ascii: Option<Vec<(&'static str, KarlinBlk)>> = None;
     // LOSAT_X_PSIARCH: a call whose archives share the reads of its first format at rounds under
-    // the rule (`BlastpArgs::archives_share_rounds`: after a format that cuts a copy of the lists
-    // after the round's PSSM, or after the organism report) keeps the reads of its rounds, over its
-    // queries, which decide at each boundary whether the archive's own run would make the same
-    // PSSM (`ArchiveReads`). Where it may not, the archive's refusal decides (the stop below): one
-    // that fails alone stops there (`api::run` runs it alone), one that fails the call fails it.
-    let archive_reads = args.archives_share_rounds.then(|| {
+    // the rule (`BlastpArgs::archive_share`, `Checked`: after a format that cuts a copy of the
+    // lists after the round's PSSM, or after the organism report) keeps the reads of its rounds,
+    // over its queries, which decide at each boundary whether the archive's own run would make the
+    // same PSSM (`ArchiveReads`). Where it may not, the archive's refusal decides (the stop below):
+    // one that fails alone stops there (`api::run` runs it alone), one that fails the call fails
+    // it.
+    let archive_reads = (args.archive_share == Some(ArchiveShare::Checked)).then(|| {
         std::sync::Arc::new(std::sync::Mutex::new(
             super::archive_reads::ArchiveReads::new(),
         ))
@@ -2567,16 +2591,15 @@ fn run_queries(
                 // The archive that shares the search stops where its own run may differ: what it
                 // wrote of rounds 1 to `round` is its own run's, and it writes nothing more, of
                 // this query or the next (`FormatRefusal::FailsAlone`; the caller runs it alone,
-                // `api::archive_rerun`), or the call fails (`FailsCall`). A boundary after the
-                // last round has no archive after it.
-                if outcome.archive_may_differ && state.go() {
-                    for format in outputs.formats.iter_mut() {
-                        if super::blastp_is_archive(format.outfmt) {
-                            format
-                                .refusal
-                                .check(Err(crate::api::archive_rerun::ArchiveDiverged.into()))?;
-                        }
-                    }
+                // `api::archive_rerun`), or the call fails (`FailsCall`). The boundary after the
+                // last round is one where the PSSM made there is saved
+                // (`-save_pssm_after_last_round`): that PSSM's reads post the archive's messages
+                // after its last round (its error archive at the run's end). No archive shares a
+                // search that saves it today: the option needs a PSSM file, and an archive whose
+                // search writes one runs alone (`writes_files` in `BlastpArgs::archive_joins`);
+                // the term keeps that boundary for a rule without that term.
+                if outcome.archive_may_differ && (state.go() || plan.save_last) {
+                    stop_archives(outputs)?;
                 }
                 if delta.is_some() && plan.num_iterations == 1 {
                     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396

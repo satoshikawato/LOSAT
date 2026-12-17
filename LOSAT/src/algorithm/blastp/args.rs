@@ -27,10 +27,21 @@ pub enum ListCut {
     AfterPssm,
     /// The round's lists cut in place before its PSSM and inclusion set are made (psiblast's XML).
     BeforePssm,
-    /// The lists as the search made them, in a search apart from the formats before it that keep
-    /// them too: no format's `list_cut`, but the search of psiblast's archive after the organism
-    /// report at rounds where the options refuse it a shared one (`BlastpApp::search_cuts`).
-    Apart,
+}
+
+/// How psiblast's archives (outfmt 11) take part, at rounds, in a search whose first format is
+/// another (`BlastpArgs::archive_share`, LOSAT_X_PSIARCH): that format's reads of the subjects
+/// make each next round's PSSM, which can differ from the archive's own run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveShare {
+    /// The rule of `BlastpArgs::archive_joins` holds: the archives share the search while each
+    /// round's reads are those of their own run (the round driver's check at each round
+    /// boundary, `blast_engine::archive_reads`) and stop at the first where they may differ.
+    Checked,
+    /// The rule refuses (the search is the organism report's, outfmt 18, which keeps the lists as
+    /// the archive's does): the archives stop before round 1, writing nothing, and the caller runs
+    /// them alone (`api::archive_rerun`).
+    Alone,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:877-886
@@ -129,60 +140,39 @@ impl BlastpApp {
     }
 
     /// The cut by which each format of `numbers` (a call's `-outfmt` numbers in the order of its
-    /// searches' formats) is searched with others: formats of one value share one search, and
-    /// this is the one owner of that grouping (`api::run::search_groups`, the Web adapter's
-    /// `search_groups`, the engine's check in `resolve_for_formats`). It is the format's
-    /// `list_cut`, except for psiblast's archive (outfmt 11) under the rule of
-    /// `BlastpArgs::archive_joins` (LOSAT_X_PSIARCH), where the search's first format, which
-    /// decides its reads of the subjects, is another:
-    /// - after a format that cuts a copy of the lists after the round's PSSM, without the organism
-    ///   report (outfmt 18), the archive joins that format's search where `joins` says so (asked
-    ///   once, and only there): such a search keeps the lists before the cut for the archive
-    ///   (`report_prep::report_values`);
-    /// - after the organism report, whose search keeps the lists as the archive's does (the two
-    ///   are one search, which keeps no copy), the archive keeps a search of its own (`Apart`)
-    ///   where `leaves` says so (`BlastpArgs::archive_leaves_report`: at rounds, where the rule
-    ///   refuses it the report's reads; asked once, and only there).
-    ///
-    /// An archive that comes first, or after other archives only, keeps the search of its cut.
-    /// `joins` and `leaves` false give each format's `list_cut`.
-    pub fn search_cuts(
-        self,
-        numbers: &[i32],
-        joins: impl FnOnce() -> bool,
-        leaves: impl FnOnce() -> bool,
-    ) -> Vec<ListCut> {
+    /// searches' formats) is searched with others: formats of one value share one search
+    /// (`api::run::search_groups`, the Web adapter's `search_groups`, the engine's check in
+    /// `resolve_for_formats`). It is the format's `list_cut`, except that the archive (outfmt 11)
+    /// joins the formats that cut a copy of the lists after the round's PSSM where one of them
+    /// comes before it and `joins` says so (`BlastpArgs::archive_joins`, LOSAT_X_PSIARCH; asked
+    /// once, and only there): such a search keeps the lists before the cut for the archive
+    /// (`report_prep::report_values`). The first of them is the search's first format, which
+    /// decides its reads of the subjects, so an archive that comes first keeps its own search;
+    /// and the archive does not join where the organism report (outfmt 18) is asked, whose search
+    /// keeps the lists as the archive's does (the two stay one search, which keeps no copy).
+    /// `joins` false gives each format's `list_cut`.
+    pub fn search_cuts(self, numbers: &[i32], joins: impl FnOnce() -> bool) -> Vec<ListCut> {
         use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TAX_FORMAT};
         let organism_report = numbers.contains(&TAX_FORMAT);
-        let (mut joins, mut leaves) = (Some(joins), Some(leaves));
-        // The archives' cut, decided at the first archive that asks (the archives of a call are
-        // one format, and only one of the two questions arises: the report is asked or not).
-        let mut decided: Option<ListCut> = None;
+        let mut joins = Some(joins);
+        let mut joined: Option<bool> = None;
         let mut after_pssm = false;
-        // The first format of the lists' own cut (`Uncut`), which decides that search's reads.
-        let mut first_uncut: Option<i32> = None;
         numbers
             .iter()
             .map(|&number| {
                 let cut = self.list_cut(number);
                 after_pssm |= cut == ListCut::AfterPssm;
-                if cut == ListCut::Uncut {
-                    first_uncut.get_or_insert(number);
-                }
                 match cut {
-                    ListCut::Uncut if number != ARCHIVE_FORMAT => cut,
-                    ListCut::Uncut if after_pssm && !organism_report => *decided
-                        .get_or_insert_with(|| match joins.take().is_some_and(|joins| joins()) {
+                    ListCut::Uncut
+                        if after_pssm && number == ARCHIVE_FORMAT && !organism_report =>
+                    {
+                        let joined = *joined
+                            .get_or_insert_with(|| joins.take().is_some_and(|joins| joins()));
+                        match joined {
                             true => ListCut::AfterPssm,
                             false => ListCut::Uncut,
-                        }),
-                    ListCut::Uncut if first_uncut == Some(TAX_FORMAT) => *decided
-                        .get_or_insert_with(|| {
-                            match leaves.take().is_some_and(|leaves| leaves()) {
-                                true => ListCut::Apart,
-                                false => ListCut::Uncut,
-                            }
-                        }),
+                        }
+                    }
                     cut => cut,
                 }
             })
@@ -773,10 +763,11 @@ pub struct ResolvedBlastpArgs {
     pub outfmt: std::ffi::OsString,
     /// The run's BLAST archive (outfmt 11), shared by the blocks and batches of the run.
     pub archive: Option<crate::report::archive::ArchiveHandle>,
-    /// LOSAT_X_PSIARCH: the archives of the call share the reads of its first format at rounds
-    /// (`BlastpArgs::archives_share_rounds` of the call's formats, set by the engine with them), so
-    /// the round driver checks their reads at each round boundary (`blast_engine::archive_reads`).
-    pub archives_share_rounds: bool,
+    /// LOSAT_X_PSIARCH: how the archives of the call share the search of its first format at
+    /// rounds (`BlastpArgs::archive_share` of the call's formats, set by the engine with them):
+    /// the round driver checks their reads at each round boundary (`ArchiveShare::Checked`,
+    /// `blast_engine::archive_reads`) or stops them before round 1 (`ArchiveShare::Alone`).
+    pub archive_share: Option<ArchiveShare>,
     /// The run's search strategy export (`BlastpArgs::strategy`), shared as the archive is.
     pub strategy: Option<crate::report::archive::strategy::StrategyExport>,
     /// The application whose search this is (`BlastpArgs::app`).
@@ -1114,7 +1105,10 @@ impl BlastpArgs {
     /// round boundary, `blast_engine::archive_reads`) and stops at the first boundary where they
     /// may differ (`api::archive_rerun::ArchiveDiverged`): the caller then runs the archive
     /// alone and skips the bytes already written. `-subject` rounds share round 1 and the
-    /// archive fails alone at round 2 (NCBI's `Empty reference for CSearchDatabase.`).
+    /// archive fails alone at round 2 (NCBI's `Empty reference for CSearchDatabase.`). The
+    /// archive after the organism report (outfmt 18), whose search keeps the lists as the
+    /// archive's does, is in that search whatever the rule; at rounds where the rule refuses, it
+    /// stops before round 1 and the caller runs it alone (`archive_share`, `ArchiveShare::Alone`).
     ///
     /// Records the side taken while the switch is on (`x_reach!`).
     pub fn archive_joins(&self) -> bool {
@@ -1123,7 +1117,8 @@ impl BlastpArgs {
 
     /// The decision of `archive_joins` while the switch is on (psiblast): `Some(true)` where the
     /// archive may share a search whose first format is another, `Some(false)` where it keeps a
-    /// search of its own; `None` with the switch off and for the other apps, whose archive keeps
+    /// search of its own (or, in the organism report's search at rounds, runs alone after it,
+    /// `archive_share`); `None` with the switch off and for the other apps, whose archive keeps
     /// the search of its cut (`BlastpApp::list_cut`). Records the side taken (`x_reach!`).
     pub fn archive_join(&self) -> Option<bool> {
         if self.app != BlastpApp::Psiblast || !crate::utils::xswitch::on("LOSAT_X_PSIARCH") {
@@ -1134,34 +1129,30 @@ impl BlastpArgs {
         Some(joins)
     }
 
-    /// Whether the archive (outfmt 11) leaves the search of the organism report (outfmt 18)
-    /// before it, which keeps the lists as the archive's does, for a search of its own
-    /// (`BlastpApp::search_cuts`, `ListCut::Apart`): at rounds (`archive_has_rounds`), where the
-    /// rule of `archive_joins` refuses it a search that another format's reads decide. That search
-    /// makes each next round's PSSM of the report's reads, which can differ from the archive's own
-    /// run, and the check at the round boundaries runs only under the rule
-    /// (`archives_share_rounds`). With the switch off the archive shares the report's search.
-    pub fn archive_leaves_report(&self) -> bool {
-        self.archive_has_rounds() && self.archive_join() == Some(false)
-    }
-
-    /// Whether the archives (outfmt 11) of one search of the formats `numbers` (in the order in
-    /// which it writes them) share the reads of its first format at rounds: the first is not an
-    /// archive, the search has rounds (`archive_has_rounds`), and the rule of `archive_joins`
-    /// holds (asked last, so that it records its side only where it decides). The one owner of
-    /// that fact for the library (`api::run::joined_archives`) and the engine, whose round driver
-    /// then checks at each round boundary whether the archive's own run would make the same PSSM
-    /// (`blast_engine::archive_reads`), whatever the archive's `FormatRefusal`: that decides only
-    /// what follows where it may not (`FailsAlone`: the archive stops alone; `FailsCall`: the call
-    /// fails).
-    pub fn archives_share_rounds(&self, numbers: &[i32]) -> bool {
+    /// How the archives (outfmt 11) of one search of the formats `numbers` (in the order in which
+    /// it writes them) share it at rounds, where its first format is not an archive and the search
+    /// has rounds (`archive_has_rounds`): under the rule of `archive_joins` (asked last, so that
+    /// it records its side only where it decides), `Checked`, else `Alone`; `None` otherwise (the
+    /// archive keeps the search of its formats, or the switch is off). The one owner of that fact
+    /// for the library (`api::run::joined_archives`: each such archive fails alone) and the
+    /// engine, whose round driver checks at each round boundary whether the archive's own run
+    /// would make the same PSSM (`Checked`, `blast_engine::archive_reads`) or stops the archives
+    /// before round 1 (`Alone`), whatever the archive's `FormatRefusal`: that decides only what
+    /// follows where they stop (`FailsAlone`: the archive stops alone; `FailsCall`: the call
+    /// fails). The search is the organism report's (outfmt 18) or one that cuts a copy of the
+    /// lists after the round's PSSM (`BlastpApp::search_cuts`, which groups the archive with
+    /// such a format only under the rule).
+    pub fn archive_share(&self, numbers: &[i32]) -> Option<ArchiveShare> {
         use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
-        numbers
+        let shares = numbers
             .first()
             .is_some_and(|&first| first != ARCHIVE_FORMAT)
             && numbers.contains(&ARCHIVE_FORMAT)
-            && self.archive_has_rounds()
-            && self.archive_joins()
+            && self.archive_has_rounds();
+        match shares.then(|| self.archive_join()).flatten()? {
+            true => Some(ArchiveShare::Checked),
+            false => Some(ArchiveShare::Alone),
+        }
     }
 
     /// Whether the search runs rounds after the first (`-num_iterations` other than 1, with
@@ -1803,7 +1794,7 @@ impl BlastpArgs {
             query_range,
             outfmt: self.outfmt.clone(),
             archive: self.archive.clone(),
-            archives_share_rounds: false,
+            archive_share: None,
             strategy: self.strategy.clone(),
             first_query_ordinal: self.first_query_ordinal,
             batch_scope: self.batch_scope.clone(),

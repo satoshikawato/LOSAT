@@ -119,9 +119,13 @@ struct Rounds {
     /// says "may differ").
     reach: (bool, bool),
     /// With `LOSAT_X_PSIARCH=0` the archive shares the search of the organism report (outfmt 18)
-    /// before it at every round, which writes it of the report's reads (the path of dev, review
-    /// r1b2 F-B1): each format is compared with a call of that format alone, not with `=0`.
+    /// before it at every round, which writes it of the report's reads (the path of dev): each
+    /// format is compared with a call of that format alone, not with `=0`.
     own_shares: bool,
+    /// The options of the PSSM files (`-out_pssm`, `-out_ascii_pssm`), each given a file in the
+    /// case's own folder (`pssm_folder`): the files of each call are those of a call of its first
+    /// format alone (`pssm_files`).
+    pssm_files: &'static [&'static str],
 }
 
 /// What most cases of `ROUNDS` share: outfmt 6 and the archive at two rounds in one search.
@@ -140,6 +144,7 @@ const SHARED: Rounds = Rounds {
     envs: &["plain"],
     reach: (true, false),
     own_shares: false,
+    pssm_files: &[],
 };
 
 /// The database and the query whose PSSM the archive's own run makes of other reads (`f1_*`): the
@@ -199,12 +204,12 @@ const UTF8_LATER: Rounds = Rounds {
 };
 
 /// A list of two databases whose sequences 4 and 16 both hold the Seq-align id `sp|P00000|NM0_X`,
-/// and its query, at two rounds (`tests/db_search/psir_ob4/s3953`): a pairwise report searched
+/// and its query, at two rounds (`tests/db_search/psiblast_held_reads/sp`): a pairwise report searched
 /// first, then the organism report and the archive in one search, which stops the archive at
 /// round 1's boundary, and the archive alone again.
 const HELD_ID: Rounds = Rounds {
-    database: Some("tests/db_search/psir_ob4/s3953/aH2"),
-    query: &["tests/db_search/psir_ob4/s3953/d5_qS.faa"],
+    database: Some("tests/db_search/psiblast_held_reads/sp/aH2"),
+    query: &["tests/db_search/psiblast_held_reads/sp/d5_qS.faa"],
     options: &[
         "-num_iterations",
         "2",
@@ -222,10 +227,10 @@ const HELD_ID: Rounds = Rounds {
 };
 
 /// `HELD_ID` with a list of three databases whose sequences 12 and 26 both hold `prf||NM1_X`, three
-/// queries and rounds until convergence (`tests/db_search/psir_ob4/s4256`).
+/// queries and rounds until convergence (`tests/db_search/psiblast_held_reads/prf`).
 const HELD_PRF: Rounds = Rounds {
-    database: Some("tests/db_search/psir_ob4/s4256/aH2"),
-    query: &["tests/db_search/psir_ob4/s4256/d5_qS.faa"],
+    database: Some("tests/db_search/psiblast_held_reads/prf/aH2"),
+    query: &["tests/db_search/psiblast_held_reads/prf/d5_qS.faa"],
     options: &[
         "-num_iterations",
         "0",
@@ -247,7 +252,7 @@ const HELD_PRF: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 46] = [
+const ROUNDS: [Rounds; 48] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -501,7 +506,7 @@ const ROUNDS: [Rounds; 46] = [
     },
     // The archive after the organism report (outfmt 18), whose search it shares at any setting: at
     // rounds it stops where its own run may differ, as after a format that cuts a copy of the
-    // lists after the PSSM (`=0` writes it of the report's reads, review r1b2 F-B1). Round 2's
+    // lists after the PSSM (`=0` writes it of the report's reads). Round 2's
     // PSSM reads OID 6 with the report's prefetch (`WEAK`), and the report's reads of the taxonomy
     // database take its message from the archive (`organisms_count_larger`).
     Rounds {
@@ -548,9 +553,10 @@ const ROUNDS: [Rounds; 46] = [
         ..WEAK
     },
     // Where the rule refuses the archive a search that another format's reads decide (PHI-BLAST;
-    // `-subject` with `-in_msa`), the archive after the organism report keeps a search of its own
-    // at rounds: the report's reads of the taxonomy database take its message from the archive,
-    // and the archive's error at round 2 does not cut the report.
+    // `-subject` with `-in_msa`; a PSSM file), the archive after the organism report stops before
+    // round 1 of the report's search and runs alone: the report's reads of the taxonomy database
+    // take its message from the archive, and the archive's error at round 2 does not cut the
+    // report.
     Rounds {
         name: "organisms_phi",
         pattern: Some("tests/fixtures/phi/cx12c.pat"),
@@ -573,6 +579,34 @@ const ROUNDS: [Rounds; 46] = [
         reach: (false, true),
         own_shares: true,
         ..SHARED
+    },
+    // A PSSM file at rounds: the report and the archive are one search, which writes the call's
+    // PSSM file (that of a call of the report alone); the archive's run alone writes none, here
+    // where its own PSSMs differ from the report's (`WEAK`), so the file is written once.
+    Rounds {
+        name: "organisms_weak_out_pssm",
+        formats: &["18", "11"],
+        envs: &["pf1000"],
+        reach: (false, true),
+        own_shares: true,
+        pssm_files: &["-out_pssm"],
+        ..WEAK
+    },
+    Rounds {
+        name: "organisms_weak_ascii_pssm_last",
+        options: &[
+            "-num_iterations",
+            "2",
+            "-max_target_seqs",
+            "1",
+            "-save_pssm_after_last_round",
+        ],
+        formats: &["18", "11"],
+        envs: &["pf1000"],
+        reach: (false, true),
+        own_shares: true,
+        pssm_files: &["-out_ascii_pssm"],
+        ..WEAK
     },
     // The archive's run alone again after the shared search has none of the call's other
     // formats: with them, its PSSM reads would walk the subjects out of their order and refuse
@@ -795,6 +829,21 @@ impl Child {
     fn text(&self, name: &str) -> String {
         String::from_utf8_lossy(&self.file(name)).into_owned()
     }
+
+    /// The names and bytes of the files in the folder `name`, in the order of their names.
+    fn files(&self, name: &str) -> Vec<(String, Vec<u8>)> {
+        let folder = self.dir.join(name);
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&folder)
+            .unwrap_or_else(|error| panic!("{name}: {error}"))
+            .map(|entry| {
+                let path = entry.expect(name).path();
+                let file = path.file_name().unwrap().to_string_lossy().into_owned();
+                (file, std::fs::read(&path).expect(name))
+            })
+            .collect();
+        files.sort();
+        files
+    }
 }
 
 fn child_test_name(test: &str) -> String {
@@ -840,13 +889,32 @@ fn child_outcomes() {
     write("done", b"");
 }
 
-/// One call of `ROUNDS`: the reports (`<name>-report<i>`; of a call that fails, what the writers
-/// hold), the diagnostics, the error text (`<name>-error`, empty without one), of a call that
-/// succeeds the rest of the outcome (`<name>-rest`), and the archive of a call of outfmt 11 alone
-/// (`<name>-alone`).
-/// Calls `call` with the search and the inputs of `case`.
-fn with_inputs<R>(case: &Rounds, call: impl FnOnce(&Search, Inputs<'_>) -> R) -> R {
-    let search = validate(Program::Psiblast, case.options).unwrap();
+/// The folder of the PSSM files that the calls of `case` write (`Rounds::pssm_files`), in the
+/// folder `dir` of the child process.
+fn pssm_folder(dir: &Path, case: &Rounds) -> std::path::PathBuf {
+    dir.join(format!("{}-pssm", case.name))
+}
+
+/// Calls `call` with the search and the inputs of `case`, whose PSSM files go into its folder in
+/// `dir` (`pssm_folder`).
+fn with_inputs<R>(case: &Rounds, dir: &Path, call: impl FnOnce(&Search, Inputs<'_>) -> R) -> R {
+    let folder = pssm_folder(dir, case);
+    let files: Vec<String> = case
+        .pssm_files
+        .iter()
+        .map(|option| {
+            let name = folder.join(option.trim_start_matches('-'));
+            name.to_str().expect("a UTF-8 folder").to_string()
+        })
+        .collect();
+    let mut options = case.options.to_vec();
+    for (option, file) in case.pssm_files.iter().zip(&files) {
+        options.extend([*option, file.as_str()]);
+    }
+    if !files.is_empty() {
+        std::fs::create_dir_all(&folder).expect("the PSSM files' folder");
+    }
+    let search = validate(Program::Psiblast, &options).unwrap();
     let subject = case
         .subject
         .map(|path| std::fs::read(path).unwrap())
@@ -902,14 +970,29 @@ fn reports_of(
     (writers, diagnostics, result)
 }
 
-/// The calls of `case` (`run`, `run_collect`, and each format alone), their bytes into `dir`.
+/// The calls of `case` (`run`, `run_collect`, and each format alone), their bytes into `dir`: the
+/// reports (`<name>-report<i>`; of a call that fails, what the writers hold), the diagnostics, the
+/// error text (`<name>-error`, empty without one), of a call that succeeds the rest of the outcome
+/// (`<name>-rest`), the archive of a call of outfmt 11 alone (`<name>-alone`), and the folder of
+/// each call's PSSM files (`<name>-pssm-<call>`: `run`, `collect`, `alone`, `alone<i>`).
 fn rounds_call(dir: &Path, case: &Rounds) {
     let write = |name: &str, bytes: &[u8]| {
         std::fs::write(dir.join(format!("{}-{name}", case.name)), bytes).expect(name)
     };
-    with_inputs(case, |search, inputs| {
+    // The PSSM files of the call just made, into a folder of their own.
+    let keep_pssm_files = |call: &str| {
+        if case.pssm_files.is_empty() {
+            return;
+        }
+        let folder = pssm_folder(dir, case);
+        let kept = dir.join(format!("{}-pssm-{call}", case.name));
+        std::fs::rename(&folder, kept).expect("the call's PSSM files");
+        std::fs::create_dir(&folder).expect("the PSSM files' folder");
+    };
+    with_inputs(case, dir, |search, inputs| {
         let reports_of = |formats: &[&str]| reports_of(search, inputs, formats);
         let (writers, diagnostics, result) = reports_of(case.formats);
+        keep_pssm_files("run");
         match (&result, case.end) {
             (Err(error), End::ArchiveFails | End::SearchFails(_)) => {
                 write("error", error.to_string().as_bytes())
@@ -922,14 +1005,17 @@ fn rounds_call(dir: &Path, case: &Rounds) {
         }
         write("diagnostics", &diagnostics);
         let collected = run_collect(search, inputs, case.formats);
+        keep_pssm_files("collect");
         // The archive of a call of outfmt 11 alone.
         let (archive, _, _) = reports_of(&["11"]);
         write("alone", &archive[0]);
+        keep_pssm_files("alone");
         if case.own_shares {
             // Each format of a call of it alone.
             for (index, outfmt) in case.formats.iter().enumerate() {
                 let (alone, _, _) = reports_of(&[outfmt]);
                 write(&format!("alone{index}"), &alone[0]);
+                keep_pssm_files(&format!("alone{index}"));
             }
         }
         if case.end != End::Whole {
@@ -985,10 +1071,12 @@ fn child_reach() {
     if let Some(case) = ROUNDS.iter().find(|case| *case.name == *call) {
         let entry = std::env::var(REACH_ENTRY).expect("the entry point");
         // The call's end is checked by `the_archive_of_rounds_writes_the_bytes_of_its_own_run`.
-        with_inputs(case, |search, inputs| match entry.as_str() {
-            "run" => drop(reports_of(search, inputs, case.formats)),
-            "run_collect" => drop(run_collect(search, inputs, case.formats)),
-            _ => panic!("{REACH_ENTRY}={entry}"),
+        with_inputs(case, Path::new(&dir), |search, inputs| {
+            match entry.as_str() {
+                "run" => drop(reports_of(search, inputs, case.formats)),
+                "run_collect" => drop(run_collect(search, inputs, case.formats)),
+                _ => panic!("{REACH_ENTRY}={entry}"),
+            }
         });
         losat::write_reach_report();
         std::fs::write(Path::new(&dir).join("done"), b"").expect("done");
@@ -1221,6 +1309,31 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                     );
                 }
             }
+            // The call's PSSM files, through `run` and `run_collect`, are those of a call of its
+            // first format alone at both settings: its search writes them once, and the archive's
+            // run alone writes none (where its own run writes other files, as here).
+            if !case.pssm_files.is_empty() {
+                assert!(case.own_shares, "{context}: each format alone");
+                let files =
+                    |child: &Child, call: &str| child.files(&format!("{}-pssm-{call}", case.name));
+                for (child, setting) in [(&joined, "joined"), (&own, "own")] {
+                    let first = files(child, "alone0");
+                    assert!(!first.is_empty(), "{context}: {setting}: no PSSM file");
+                    for call in ["run", "collect"] {
+                        assert!(
+                            files(child, call) == first,
+                            "{context}: {setting}: the PSSM files of {call}"
+                        );
+                    }
+                }
+                // The archive alone writes PSSM files of its own reads, so a run of it that wrote
+                // them after the search would change the call's files.
+                let archive = files(&joined, "alone");
+                assert!(
+                    !archive.is_empty() && archive != files(&joined, "alone0"),
+                    "{context}: the archive's own run writes the first format's PSSM files"
+                );
+            }
             for part in ["diagnostics", "error"] {
                 let name = format!("{}-{part}", case.name);
                 assert_eq!(joined.text(&name), own.text(&name), "{context}: {part}");
@@ -1313,7 +1426,7 @@ fn a_failed_write_of_the_error_archive_keeps_the_archives_error() {
 // Two archives of one search end each as its own run: `11 <spec>` has no error archive (NCBI's
 // `PrintErrorArchive`), whichever comes first, and the one whose writer fails stops alone. The
 // call's error is the first in the order of `LOSAT_X_PSIARCH=0`, whose archives' own search stops
-// at the writer's failure in round 1, before either archive's error of round 2 (review r1b2 F-B3).
+// at the writer's failure in round 1, before either archive's error of round 2.
 #[test]
 fn each_archive_of_a_search_ends_as_its_own_run() {
     let case = ROUNDS.iter().find(|case| case.name == "subject3").unwrap();

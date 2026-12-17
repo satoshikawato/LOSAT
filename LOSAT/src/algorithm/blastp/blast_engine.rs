@@ -6539,17 +6539,12 @@ fn resolve_for_formats(
     // The hit lists are cut once for every report of the search (`report_prep::report_values`),
     // so its formats' cuts must be one (`BlastpApp::search_cuts`: the archive after a format that
     // cuts a copy after the round's PSSM reads the lists that the search keeps before the cut,
-    // under the rule of `BlastpArgs::archive_joins`; the archive after the organism report keeps a
-    // search of its own at rounds where the rule refuses, `ListCut::Apart`): the library and the
-    // Web adapter search formats of other cuts apart (`api::run::search_groups`).
-    let cuts = args.app.search_cuts(
-        &numbers,
-        || args.archive_joins(),
-        || args.archive_leaves_report(),
-    );
+    // under the rule of `BlastpArgs::archive_joins`): the library searches formats of other cuts
+    // apart (`api::run::search_groups`).
+    let cuts = args.app.search_cuts(&numbers, || args.archive_joins());
     if cuts.iter().any(|&cut| cut != cuts[0]) {
         bail!(
-            "output formats that cut the hit lists differently in one search (outfmt 11 and 18 keep the search's lists, psiblast's outfmt 5 and 13 to 16 cut them before each round's PSSM, and its outfmt 11 after 18 at rounds keeps a search of its own where its options do not let it share the report's) are not supported by LOSAT's {}; request them in separate runs",
+            "output formats that cut the hit lists differently in one search (outfmt 11 and 18 keep the search's lists, psiblast's outfmt 5 and 13 to 16 cut them before each round's PSSM) are not supported by LOSAT's {}; request them in separate runs",
             args.app.name()
         );
     }
@@ -6584,9 +6579,9 @@ fn resolve_for_formats(
     }
     first.num_descriptions = shared.num_descriptions;
     first.num_alignments = shared.num_alignments;
-    // The archives that share the reads of the call's first format at rounds, which the round
-    // driver checks whatever their refusal (`BlastpArgs::archives_share_rounds`).
-    first.archives_share_rounds = args.archives_share_rounds(&numbers);
+    // How the archives share the search of the call's first format at rounds, which the round
+    // driver checks or stops whatever their refusal (`BlastpArgs::archive_share`).
+    first.archive_share = args.archive_share(&numbers);
     Ok(first)
 }
 

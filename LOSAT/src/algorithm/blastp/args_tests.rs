@@ -651,16 +651,13 @@ fn the_apps_masks_and_cuts() {
 
 // LOSAT_X_PSIARCH: the archive (11) joins the search of the formats that cut a copy of the lists
 // after the round's PSSM where one of them comes before it, no organism report (18) is asked and
-// the rule says so (`BlastpApp::search_cuts`, asked once and only there); after the organism
-// report, a search of its own (`ListCut::Apart`) where the options refuse it the report's (asked
-// once and only there). Where neither applies (as `=0`), each format's `list_cut`, as every call
-// without such a format.
+// the rule says so (`BlastpApp::search_cuts`, asked once and only there); where it says no (as
+// `=0`), each format's `list_cut`, as every call without such a format.
 #[test]
 fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
-    use ListCut::{AfterPssm as After, Apart, BeforePssm as Before, Uncut};
+    use ListCut::{AfterPssm as After, BeforePssm as Before, Uncut};
     let psiblast = BlastpApp::Psiblast;
-    // `(formats, cuts where both answers are yes)`: after a pairwise format (0 to 4) as after a
-    // tabular one.
+    // `(formats, joined)`: after a pairwise format (0 to 4) as after a tabular one.
     let cases: &[(&[i32], &[ListCut])] = &[
         (&[6, 11], &[After, After]),
         (&[0, 11], &[After, After]),
@@ -675,14 +672,15 @@ fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
         (&[5, 11], &[Before, Uncut]),
         (&[5, 11, 6], &[Before, Uncut, After]),
         (&[5, 6, 11], &[Before, After, After]),
-        // The organism report keeps the lists as the archive does: the archive after it leaves
-        // where the options say so, and an archive before it decides their search.
-        (&[18, 11], &[Uncut, Apart]),
-        (&[18, 11, 11], &[Uncut, Apart, Apart]),
-        (&[6, 18, 11], &[After, Uncut, Apart]),
-        (&[18, 6, 11], &[Uncut, After, Apart]),
-        (&[0, 18, 11], &[After, Uncut, Apart]),
+        // The organism report keeps the lists as the archive does: the two stay one search,
+        // before or after it (the round driver stops the archive after it where the rule refuses,
+        // `BlastpArgs::archive_share`).
         (&[6, 11, 18], &[After, Uncut, Uncut]),
+        (&[6, 18, 11], &[After, Uncut, Uncut]),
+        (&[18, 6, 11], &[Uncut, After, Uncut]),
+        (&[0, 18, 11], &[After, Uncut, Uncut]),
+        (&[18, 11], &[Uncut, Uncut]),
+        (&[18, 11, 11], &[Uncut, Uncut, Uncut]),
         (&[11, 18], &[Uncut, Uncut]),
         (&[11, 18, 11], &[Uncut, Uncut, Uncut]),
         (&[11], &[Uncut]),
@@ -690,40 +688,25 @@ fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
         (&[6], &[After]),
         (&[], &[]),
     ];
-    for &(numbers, cuts) in cases {
-        let (mut joins, mut leaves) = (0, 0);
+    for &(numbers, joined) in cases {
+        let mut asked = 0;
         assert_eq!(
-            psiblast.search_cuts(
-                numbers,
-                || {
-                    joins += 1;
-                    true
-                },
-                || {
-                    leaves += 1;
-                    true
-                }
-            ),
-            cuts,
+            psiblast.search_cuts(numbers, || {
+                asked += 1;
+                true
+            }),
+            joined,
             "{numbers:?}"
         );
-        // Each asked once, where the archive follows a format that cuts after the PSSM, or the
-        // organism report.
-        let asked = |kind| {
-            usize::from(
-                cuts.iter()
-                    .zip(numbers)
-                    .any(|(&cut, &number)| number == 11 && cut == kind),
-            )
-        };
-        assert_eq!(
-            (joins, leaves),
-            (asked(After), asked(Apart)),
-            "{numbers:?} asked"
-        );
+        // Asked once, where the archive follows a format that cuts after the PSSM.
+        let follows = joined
+            .iter()
+            .zip(numbers)
+            .any(|(&cut, &number)| number == 11 && cut == After);
+        assert_eq!(asked, usize::from(follows), "{numbers:?} asked");
         let own: Vec<ListCut> = numbers.iter().map(|&n| psiblast.list_cut(n)).collect();
         assert_eq!(
-            psiblast.search_cuts(numbers, || false, || false),
+            psiblast.search_cuts(numbers, || false),
             own,
             "{numbers:?} =0"
         );
@@ -732,11 +715,11 @@ fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
     // cut after the PSSM (its callers never let the archive join: `BlastpArgs::archive_joins`);
     // BLASTP's lists are never cut, so its archive is one search with the others anyway.
     assert_eq!(
-        BlastpApp::Rpsblast.search_cuts(&[6, 11], || true, || true),
+        BlastpApp::Rpsblast.search_cuts(&[6, 11], || true),
         [After, After]
     );
     assert_eq!(
-        BlastpApp::Blastp.search_cuts(&[11, 6, 5], || true, || true),
+        BlastpApp::Blastp.search_cuts(&[11, 6, 5], || true),
         [Uncut, Uncut, Uncut]
     );
 }

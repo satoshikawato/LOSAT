@@ -1,7 +1,7 @@
 //! The reads of the subjects that psiblast's PSSMs make at the boundaries between rounds, kept
 //! for the archive that shares another format's search (`LOSAT_X_PSIARCH`,
 //! `BlastpArgs::archive_joins`; every archive after its search's first format at rounds under
-//! the rule, whatever its refusal, `BlastpArgs::archives_share_rounds`).
+//! the rule, whatever its refusal, `BlastpArgs::archive_share`, `ArchiveShare::Checked`).
 //!
 //! The joined search writes the archive round by round. At each boundary after a round the
 //! search's PSSM is made of the reads that the first format's reports leave; the archive's own

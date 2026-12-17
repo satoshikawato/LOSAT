@@ -960,8 +960,9 @@ pub trait FormatObserver {
     /// `q_idx` counts as `Hit::q_idx` of the final hit list. The call comes once per query,
     /// before the reports of the query are written, and only with an observer (the program does
     /// not make these values otherwise). Where a call searches the formats of outfmt 5's scope
-    /// apart from those of one batch's (`ReportOutputs::search_spans_apart`), they are outfmt 5's
-    /// search's, as its run alone shows them, and come with the other search's events.
+    /// apart from those of one batch's (`ReportOutputs::search_spans_apart`), they are the
+    /// statistics of the search of the latter formats, whose events the observer gets, and
+    /// outfmt 5 may show others.
     fn query_stats(&mut self, _q_idx: usize, _stats: XmlStats) {}
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-259
@@ -1137,39 +1138,12 @@ impl Write for Copied<'_> {
     }
 }
 
-/// The observer of the search of outfmt 5's scope in `ReportOutputs::search_apart`: each query's
-/// statistics (`FormatObserver::query_stats`), by the round of the round driver that they came in
-/// (`FormatObserver::round_begin`; none without rounds) and the query, which the observer of the
-/// other search gives in place of its own (`PlacedObserver`). Its other events are not the call's.
-#[derive(Default)]
-struct XmlStatsTaken {
-    round: Option<(usize, u32)>,
-    stats: std::collections::HashMap<(Option<(usize, u32)>, usize), XmlStats>,
-}
-
-impl FormatObserver for XmlStatsTaken {
-    fn hsp_begin(&mut self, _format: usize, _hsp: HspIndex) {}
-
-    fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
-
-    fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
-        self.stats.insert((self.round, q_idx), stats);
-    }
-
-    fn round_begin(&mut self, query: usize, round: u32) {
-        self.round = Some((query, round));
-    }
-}
-
 /// The observer of the search of the formats of one batch's scope in
 /// `ReportOutputs::search_apart`: the events of its format `i` are those of the call's format
-/// `places[i]`, and a query's statistics are outfmt 5's (`taken`, of the same round and query)
-/// where that search gave them.
+/// `places[i]`.
 struct PlacedObserver<'a> {
     observer: &'a mut (dyn FormatObserver + Send),
     places: &'a [usize],
-    taken: &'a XmlStatsTaken,
-    round: Option<(usize, u32)>,
 }
 
 impl PlacedObserver<'_> {
@@ -1200,12 +1174,6 @@ impl FormatObserver for PlacedObserver<'_> {
     }
 
     fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
-        let stats = self
-            .taken
-            .stats
-            .get(&(self.round, q_idx))
-            .copied()
-            .unwrap_or(stats);
         self.observer.query_stats(q_idx, stats);
     }
 
@@ -1230,7 +1198,6 @@ impl FormatObserver for PlacedObserver<'_> {
     }
 
     fn round_begin(&mut self, query: usize, round: u32) {
-        self.round = Some((query, round));
         self.observer.round_begin(query, round);
     }
 
@@ -1291,8 +1258,8 @@ pub struct ReportOutputs<'a> {
     /// format come in that format's write order; those of different formats may interleave in
     /// any order (blastp's query blocks write every format block by block). Where a call
     /// searches the formats of outfmt 5's scope apart from those of one batch's
-    /// (`search_spans_apart`), its events are the latter search's (outfmt 5 marks no row), with
-    /// outfmt 5's statistics of each query (`FormatObserver::query_stats`).
+    /// (`search_spans_apart`), its events are the latter search's, each query's statistics among
+    /// them (`FormatObserver::query_stats`; outfmt 5 marks no row and may show other statistics).
     pub observer: Option<&'a mut (dyn FormatObserver + Send)>,
     /// The `-outfmt` values of the call's other searches (`api::run`'s searches, one for each
     /// hit list size, `search_groups`), which this search does not write: the refusal of a
@@ -1726,13 +1693,12 @@ impl<'a> ReportOutputs<'a> {
     /// the first's but for the lines that only its formats post (a later format's writer's own
     /// lines, the archive's posts where it has no receiver): those follow the first search's in
     /// the call's diagnostics, each line of the first search's matching one repeat (`new_lines`),
-    /// then its `-html` posts. The hit list and the observer's events are those of the search of
-    /// the formats of one batch's scope, whose rows they mark, but for each query's statistics,
-    /// which are outfmt 5's (`FormatObserver::query_stats`): the search of the run's scope runs
-    /// first and gives them (`XmlStatsTaken`). Each format's refusal is its own search's. An error
-    /// of the first format's search is the call's; an error of the other is the call's where the
-    /// first format's search ends well (the error of the formats' lowest place that fails the
-    /// call, as one search's).
+    /// then its `-html` posts. The hit list and the observer's events, each query's statistics
+    /// among them (`FormatObserver::query_stats`), are those of the search of the formats of one
+    /// batch's scope, whose rows they mark. Each format's refusal is its own search's. The search
+    /// of the call's first format runs first: its error is the call's, and the other search does
+    /// not run; an error of the other is the call's where the first format's search ends well (the
+    /// error of the formats' lowest place that fails the call, as one search's).
     fn search_apart(
         &mut self,
         search: &mut dyn FnMut(usize, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
@@ -1751,14 +1717,12 @@ impl<'a> ReportOutputs<'a> {
             observer,
             html_posts,
         } = self;
-        let mut taken = XmlStatsTaken::default();
         // The first search's diagnostics, and the later search's diagnostics and `-html` posts.
         let mut first_copy = Vec::new();
         let (mut later_lines, mut later_posts) = (Vec::new(), Vec::new());
-        let mut later_error = None;
-        // The search of the run's scope first, for its statistics.
-        for span in [true, false] {
-            let later = span != run_span[0];
+        for later in [false, true] {
+            // The formats of this search: those of the first format's span, then the others.
+            let span = run_span[0] != later;
             let places: Vec<usize> = (0..formats.len())
                 .filter(|&at| run_span[at] == span)
                 .collect();
@@ -1781,21 +1745,14 @@ impl<'a> ReportOutputs<'a> {
                 copy: &mut first_copy,
             };
             let (result, refusals) = {
-                let mut placed: PlacedObserver<'_>;
-                let view_observer: Option<&mut (dyn FormatObserver + Send)> =
-                    match (span, observer.as_deref_mut()) {
-                        (_, None) => None,
-                        (true, Some(_)) => Some(&mut taken),
-                        (false, Some(observer)) => {
-                            placed = PlacedObserver {
-                                observer,
-                                places: &places,
-                                taken: &taken,
-                                round: None,
-                            };
-                            Some(&mut placed)
-                        }
-                    };
+                let mut placed =
+                    observer
+                        .as_deref_mut()
+                        .filter(|_| !span)
+                        .map(|observer| PlacedObserver {
+                            observer,
+                            places: &places,
+                        });
                 let mut view = ReportOutputs {
                     other_outfmts: &others,
                     formats: formats
@@ -1818,7 +1775,9 @@ impl<'a> ReportOutputs<'a> {
                         .as_mut()
                         .filter(|_| !span)
                         .map(|hits| &mut **hits as &mut HitsSink<'_>),
-                    observer: view_observer,
+                    observer: placed
+                        .as_mut()
+                        .map(|placed| placed as &mut (dyn FormatObserver + Send)),
                     html_posts: match later {
                         false => html_posts
                             .as_deref_mut()
@@ -1839,35 +1798,19 @@ impl<'a> ReportOutputs<'a> {
                     }
                 }
             }
-            match (later, result) {
-                (_, Ok(())) => {}
-                // The first format's search's error ends the call, after the later search's
-                // lines where that search came first.
-                (false, Err(error)) => {
-                    let ended = Self::later_lines(
-                        &mut **diagnostics,
-                        html_posts,
-                        &first_copy,
-                        &later_lines,
-                        &later_posts,
-                    );
-                    ended?;
-                    return Err(error);
-                }
-                (true, Err(error)) => later_error = Some(error),
+            // The later search's lines, after its search and before its error.
+            if later {
+                Self::later_lines(
+                    &mut **diagnostics,
+                    html_posts,
+                    &first_copy,
+                    &later_lines,
+                    &later_posts,
+                )?;
             }
+            result?;
         }
-        Self::later_lines(
-            &mut **diagnostics,
-            html_posts,
-            &first_copy,
-            &later_lines,
-            &later_posts,
-        )?;
-        match later_error {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
+        Ok(())
     }
 
     /// The later search's lines that the call's diagnostics take after the first search's

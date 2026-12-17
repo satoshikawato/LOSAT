@@ -5922,15 +5922,17 @@ fn post_process_hits_and_write(
         .collect();
     let pairwise_hits = (0..reports.len())
         .map(|at| -> Result<_> {
-            Ok(if (at == 0 && hit_records) || (observed && pairwise_of(at)) {
-                Some(Arc::new(rows_of(
-                    at,
-                    0..hit_lists.len(),
-                    html_masks[at].as_mut(),
-                )?))
-            } else {
-                None
-            })
+            Ok(
+                if (at == 0 && hit_records) || (observed && pairwise_of(at)) {
+                    Some(Arc::new(rows_of(
+                        at,
+                        0..hit_lists.len(),
+                        html_masks[at].as_mut(),
+                    )?))
+                } else {
+                    None
+                },
+            )
         })
         .collect::<Result<Vec<_>>>()?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411

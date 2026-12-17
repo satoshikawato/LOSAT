@@ -1460,3 +1460,128 @@ fn a_formats_answer_of_its_outfmt_is_its_writers() {
         }
     }
 }
+
+fn blastn_format(outfmt: &str) -> crate::algorithm::blastn::hsp::BlastnOutputFormat {
+    use crate::blastinput::app::{parse_formatting_string, ReportFormat};
+    let choice = parse_formatting_string(outfmt).unwrap();
+    crate::algorithm::blastn::hsp::BlastnOutputFormat::of(
+        ReportFormat::from_number(choice.number).unwrap(),
+        &choice,
+    )
+    .unwrap()
+}
+
+// Line RG item X7-2h kept case 3 (lead answer L14): a call whose reported subjects have parsed
+// Seq-ids walks the run's answers (outfmt 6 and 15 end apart after a throw); a call without one
+// has one answer that reads nothing (no lookup throws there), every format's.
+#[test]
+fn a_call_walks_the_runs_answers_only_with_a_parsed_subject() {
+    use crate::report::db_subject::{FormatAnswers, FormatThrow};
+    let run = || run_answers(&["6", "15"], &[], false);
+    assert_eq!(run().answers().len(), 2, "outfmt 6 and 15 alone end apart");
+    let hr2dl = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/hr2dl/dlnA");
+    let parsed = BlastnDatabase::open(hr2dl.to_str().unwrap(), &ApplicationSettings::default())
+        .expect("dlnA");
+    for (database, parsed) in [(open("nucl_mv"), false), (parsed, true)] {
+        let hit_lists = vec![hit_list(vec![(0, 1e-9)], 1)];
+        let mut titles = DatabaseTitles::new();
+        read_titles(
+            &database,
+            &hit_lists,
+            Default::default(),
+            &mut titles,
+            false,
+        )
+        .unwrap();
+        let answers = call_answers(run(), &titles);
+        match parsed {
+            true => assert_eq!(answers, run(), "a subject with parsed Seq-ids"),
+            false => assert_eq!(
+                answers,
+                FormatAnswers::one(FormatThrow::Unread),
+                "no subject with parsed Seq-ids"
+            ),
+        }
+    }
+}
+
+// By throw answer: the rows of its first format that read the subjects where a batch's prefetch is
+// off, and whether that format is outfmt 5 (`BlastnDatabase::before_batch`).
+#[test]
+fn each_answers_rows_are_its_first_formats() {
+    let table = "6 qseqid sacc";
+    let fetch = match blastn_format(table) {
+        crate::algorithm::blastn::hsp::BlastnOutputFormat::CustomTabular(spec) => {
+            spec.subject_fetch(crate::blastinput::app::Program::Blastn)
+        }
+        _ => unreachable!("a field list"),
+    };
+    for (outfmts, rows) in [
+        (
+            [table, "15"],
+            vec![(fetch, false), (SubjectFetch::Every, false)],
+        ),
+        (
+            [table, "5"],
+            vec![(fetch, false), (SubjectFetch::Every, true)],
+        ),
+        (
+            ["5", table],
+            vec![(SubjectFetch::Every, true), (fetch, false)],
+        ),
+    ] {
+        let answers = run_answers(&outfmts, &[], false);
+        assert_eq!(answers.answers().len(), 2, "{outfmts:?} alone end apart");
+        let formats: Vec<_> = outfmts.iter().map(|outfmt| blastn_format(outfmt)).collect();
+        assert_eq!(answer_rows(&answers, &formats), rows, "{outfmts:?}");
+    }
+    // One answer: the first format's.
+    let formats = [blastn_format(table), blastn_format("5")];
+    assert_eq!(
+        answer_rows(
+            &crate::report::db_subject::FormatAnswers::one(
+                crate::report::db_subject::FormatThrow::Unread
+            ),
+            &formats
+        ),
+        vec![(fetch, false)]
+    );
+}
+
+// The writers' subjects (`writer_subjects`): each live answer's, the first format's first (the
+// run-wide reads), each format's index in them; a format of an answer whose formats all failed
+// alone (`None`) points at the first, and writes nothing.
+#[test]
+fn each_format_writes_its_answers_subjects() {
+    let subjects = |mark: u32| ReportedSubjects {
+        ordinals: vec![7],
+        records: Vec::new(),
+        stores: None,
+        held: vec![mark],
+        parsed: Vec::new(),
+        sources: Vec::new(),
+        loads: Default::default(),
+    };
+    let answers = run_answers(&["6", "15", "6"], &[], false);
+    assert_eq!(answers.answers().len(), 2);
+    let marks = |reported: &[ReportedSubjects]| -> Vec<u32> {
+        reported.iter().map(|subjects| subjects.held[0]).collect()
+    };
+    let (reported, report_of) =
+        writer_subjects(vec![Some(subjects(0)), Some(subjects(1))], &answers, 3);
+    assert_eq!((marks(&reported), report_of), (vec![0, 1], vec![0, 1, 0]));
+    // The first format's answer failed alone: the run-wide reads take the first live answer's.
+    let (reported, report_of) = writer_subjects(vec![None, Some(subjects(1))], &answers, 3);
+    assert_eq!((marks(&reported), report_of), (vec![1], vec![0, 0, 0]));
+    let (reported, report_of) = writer_subjects(vec![Some(subjects(0)), None], &answers, 3);
+    assert_eq!((marks(&reported), report_of), (vec![0], vec![0, 0, 0]));
+    // No live answer: no subjects.
+    let (reported, report_of) = writer_subjects(vec![None, None], &answers, 3);
+    assert_eq!((reported.len(), report_of), (0, vec![0, 0, 0]));
+    // A call of no format: its one answer.
+    let one = crate::report::db_subject::FormatAnswers::one(
+        crate::report::db_subject::FormatThrow::Unread,
+    );
+    let (reported, report_of) = writer_subjects(vec![Some(subjects(4))], &one, 0);
+    assert_eq!((marks(&reported), report_of), (vec![4], vec![]));
+}

@@ -390,6 +390,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             &seq_ranges,
             masked,
             kind,
+            (),
             |kmer_start, s_range, kmer| {
                 lookup.for_each_hit(kmer, |q_off_1| {
                     seed_of_pair(&x, q_off_1 as usize - 1, kmer_start, s_range, &mut seeds);

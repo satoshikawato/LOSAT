@@ -3682,8 +3682,8 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     // itself, weakly (by NCBI's rule or by the weak keys alone), by the display id, by several
     // queries' id or by a generated id, and writes the sequence itself; it notes the batch's own
     // query as before.
-    for writers in [&table, &pairwise] {
-        let alone = writers.alone_view(1);
+    let alone_views = [table.alone_view(1), pairwise.alone_view(1)];
+    for alone in &alone_views {
         let finds = [
             "gb|AY000001.1|",
             "gb|AY000001|",
@@ -3693,18 +3693,18 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         ];
         for id in finds {
             let mut seen = FoundShown::default();
-            assert_eq!(checked(&mut seen, id, &alone, false), Ok(()), "{id}");
+            assert_eq!(checked(&mut seen, id, alone, false), Ok(()), "{id}");
             assert!(
                 seen.of(6, 1).is_none() && seen.described_query(6, 1).is_none(),
                 "{id}"
             );
         }
         assert_eq!(
-            checked(&mut FoundShown::default(), "lcl|Query_1", &alone, true),
+            checked(&mut FoundShown::default(), "lcl|Query_1", alone, true),
             Ok(())
         );
         let mut own = FoundShown::default();
-        assert_eq!(checked(&mut own, "gb|AY000007.1|", &alone, false), Ok(()));
+        assert_eq!(checked(&mut own, "gb|AY000007.1|", alone, false), Ok(()));
         assert!(own.of(6, 1).is_some());
     }
 }

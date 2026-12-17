@@ -830,15 +830,20 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch, as each
 /// format's run alone ended with its refusal (line RG item X7-2h PR 1, review RV2H-2 N1): LOSAT
 /// Web's call of outfmt 0 alone (FailsAlone) of `program` against `hr2dl`'s A (with the holder
-/// line), B and C and `pdbdualx` (`pdbndualx` where the database is nucleotide) for one batch of
-/// the query `qz` (`>ref|XX_000009.1|`, the holder line's display id, which outfmt 0 refuses: rows
-/// `db.hr2.dl.*.qz.f0.reject`) and `q_dualx`, whose hit stops the prefetch at the dual record (row
-/// `db.pdbchain.pf9b.blastp.on.6slen`); until then the call prefetched that batch and failed with
-/// the prefetch's error in place of 0's refusal.
+/// line), B and C and `ids/pshare_v5` (`ids/nordtag_v5` where the database is nucleotide; all of
+/// version 5) for one batch of the query `qz` (`>ref|XX_000009.1|`, the holder line's display id,
+/// which outfmt 0 refuses: rows `db.hr2.dl.*.qz.f0.reject`) and `qt` (the letters of
+/// `ids/pshare_q2.faa`, BLASTX `ids/ids_q.fna`'s, TBLASTN `ids/nordtag_q.faa`'s, else
+/// `ids/nordtag_q.fna`'s), whose hit of `gnl|BL_ORD_ID|0`, which makeblastdb stores with a text
+/// tag, fails the batch's prefetch lookup, which posts `Error pre-fetching sequence data` (rows
+/// `db.im.bp.text0.12`, `db.id.pfb.*.pf1.b1.6`); until then the call prefetched that batch and
+/// posted the prefetch's warning, which the run alone, ended at 0's refusal, does not post.
 pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
-    let ext = match program {
-        "blastp" | "tblastn" => "faa",
-        _ => "fna",
+    let (ext, kind, tagged, tag_query) = match program {
+        "blastp" => ("faa", 'p', "pshare_v5", "pshare_q2.faa"),
+        "blastx" => ("fna", 'p', "pshare_v5", "ids_q.fna"),
+        "tblastn" => ("faa", 'n', "nordtag_v5", "nordtag_q.faa"),
+        _ => ("fna", 'n', "nordtag_v5", "nordtag_q.fna"),
     };
     let fasta = TempFasta::new(
         &format!("found_all_failed_{program}.fa"),
@@ -848,27 +853,21 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
                 &fixture_letters(&format!("tests/db_search/hr2dl/qz.{ext}")),
             ),
             (
-                "qx",
-                &fixture_letters(&format!("tests/db_search/pdbchain/q_dualx.{ext}")),
+                "qt",
+                &fixture_letters(&format!("tests/db_search/ids/{tag_query}")),
             ),
         ],
     );
     let query = fasta.0.display().to_string();
-    let db = match program {
-        "blastp" | "blastx" => {
-            "tests/db_search/hr2dl/dlpAq tests/db_search/hr2dl/dlpB tests/db_search/hr2dl/dlpC \
-             tests/db_search/pdbchain/pdbdualx"
-        }
-        _ => {
-            "tests/db_search/hr2dl/dlnAq tests/db_search/hr2dl/dlnB tests/db_search/hr2dl/dlnC \
-             tests/db_search/pdbchain/pdbndualx"
-        }
-    };
+    let db = format!(
+        "tests/db_search/hr2dl/dl{kind}Aq tests/db_search/hr2dl/dl{kind}B \
+         tests/db_search/hr2dl/dl{kind}C tests/db_search/ids/{tagged}"
+    );
     let argv = [
         "losat",
         program,
         "-db",
-        db,
+        &db,
         "-query",
         &query,
         "-parse_deflines",

@@ -2783,7 +2783,7 @@ fn write_tblastx_outputs(
                             &config,
                             &queries,
                             range,
-                            &subject_titles,
+                            subject_titles,
                             &pairwise_report,
                             run.database.map(|database| database.pairwise),
                             probe.as_mut(),
@@ -2817,7 +2817,7 @@ fn write_tblastx_outputs(
                                 &run.ranges.input.placements,
                                 run.query_lengths,
                                 run.ranges.subject_placements,
-                                || report::row_pairs(&hits, run.queries, &seqalign_subjects(run)),
+                                || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                             );
                             // The final list is in report order, queries in input order: each batch's
                             // lists come in query order (`HitCollector::finish`, `culled_hit_order`)
@@ -2825,7 +2825,7 @@ fn write_tblastx_outputs(
                             // the subjects only (`reported_subjects`).
                             debug_assert!(hits.is_sorted_by_key(|hsp| hsp.hit.q_idx));
                             let windows = report::pairwise_windows(
-                                &hits,
+                                hits,
                                 queries.len(),
                                 run.x_pairwise_pool,
                                 config.line_length,
@@ -2894,8 +2894,8 @@ fn write_tblastx_outputs(
                     crate::algorithm::tblastx::seqalign::write_tblastx_seqalign(
                         serial,
                         &mut writer,
-                        &hits,
-                        &engine_counts,
+                        hits,
+                        engine_counts,
                         run.queries,
                         &run.ranges.input.placements,
                         &match &run.database {
@@ -2932,7 +2932,7 @@ fn write_tblastx_outputs(
                     let subjects = seqalign_subjects(run);
                     crate::algorithm::tblastx::archive::write_tblastx_archives(
                         handle,
-                        &archive_data(run, &hits, &engine_counts, &subjects),
+                        &archive_data(run, hits, engine_counts, &subjects),
                         warnings
                             .as_mut()
                             .expect("the BLAST archive writes its posts to the diagnostics"),
@@ -2947,7 +2947,7 @@ fn write_tblastx_outputs(
                     false,
                     xml_only_xml2,
                     &mut writer,
-                    (&hits, seqalign_identities.as_deref()),
+                    (hits, seqalign_identities.as_deref()),
                     run,
                     warnings.as_mut(),
                 )?,
@@ -2965,7 +2965,7 @@ fn write_tblastx_outputs(
                         true,
                         xml_only_xml2,
                         &mut writer,
-                        (&hits, None),
+                        (hits, None),
                         run,
                         warnings.as_mut(),
                     )?
@@ -2976,11 +2976,11 @@ fn write_tblastx_outputs(
                     super::super::tabular::write_tblastx_tabular(
                         &super::super::tabular::TblastxTabular {
                             spec,
-                            hits: &hits,
+                            hits: hits,
                             run,
                             query_titles: &query_titles,
                             database: &database,
-                            subject_ids: &subject_ids,
+                            subject_ids: subject_ids,
                             unsearched: &unsearched,
                         },
                         &mut writer,
@@ -3001,7 +3001,7 @@ fn write_tblastx_outputs(
                         spec,
                         run.args.command_line.clone(),
                         &mut writer,
-                        &hits,
+                        hits,
                         run.queries,
                         &run.ranges.input.placements,
                         run.queries_before,
@@ -3033,13 +3033,13 @@ fn write_tblastx_outputs(
                     {
                         crate::algorithm::tblastx::x_rpt_par::write_tabular(
                             pool,
-                            &hits,
+                            hits,
                             &mut writer,
                             output_format == report::TblastxOutputFormat::TabularWithComments,
                             &query_titles,
                             &database,
                             run.query_ids,
-                            &subject_ids,
+                            subject_ids,
                             &unsearched,
                             run.epilog.then_some(run.queries_before),
                             warnings.as_mut(),
@@ -3047,13 +3047,13 @@ fn write_tblastx_outputs(
                     }
                     _ => {
                         if let Some(stop) = report::write_tabular(
-                            &hits,
+                            hits,
                             &mut writer,
                             output_format == report::TblastxOutputFormat::TabularWithComments,
                             &query_titles,
                             &database,
                             run.query_ids,
-                            &subject_ids,
+                            subject_ids,
                             found_ids(run),
                             loads,
                             &unsearched,

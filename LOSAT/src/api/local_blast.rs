@@ -592,9 +592,11 @@ pub enum FormatRefusal {
     #[default]
     FailsCall,
     /// The error fails this format alone: the call writes no more of its report and writes the
-    /// other formats (LOSAT Web's formats that the argv does not ask for, docs/web/abi_v2.md §7).
-    /// What the call wrote of it before (outfmt 0's prolog to a writer before the search, the
-    /// rows before the error, those of BLASTX's earlier query batches) is the caller's to drop.
+    /// other formats (LOSAT Web's formats that the argv does not ask for, docs/web/abi_v2.md §7);
+    /// an archive (outfmt 11) ends with the error archive of its own refusal, as its run alone
+    /// does, whatever the call's result (`ReportOutputs::finish_archive`). What the call wrote of
+    /// it (outfmt 0's prolog to a writer before the search, the rows before the error, those of
+    /// BLASTX's earlier query batches, an archive's error archive) is the caller's to drop.
     FailsAlone,
     /// The error of a format that failed alone. One that `check` made carries the place of its
     /// refusal in the order of the process's refusals inside it (`OrderedRefusal`), which the
@@ -654,7 +656,8 @@ impl FormatRefusal {
         }
     }
 
-    /// Whether the format failed alone (`Refused`): the call writes no more of it.
+    /// Whether the format failed alone (`Refused`): the call writes no more of its report
+    /// (`FailsAlone`).
     pub(crate) fn refused(&self) -> bool {
         matches!(self, FormatRefusal::Refused(_))
     }

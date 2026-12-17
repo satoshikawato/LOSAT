@@ -2367,6 +2367,23 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub loads_found: bool,
     pub load_texts: bool,
     pub found: &'s FoundCompare<'s>,
+    /// The queries of the batches after the reporting one, which only outfmt 5's scope holds at
+    /// the report ([`LaterQueries`]); `None` where the caller has none (BLASTX's and TBLASTN's
+    /// queries, of the other molecule, are never a database sequence's own record) or the check
+    /// keeps LOSAT's refusal of such a find.
+    pub later: Option<LaterQueries<'s, 'r>>,
+}
+
+/// `SeenRun::later`: what `check` reads of a query of a batch after the one that reports a
+/// database sequence, found by the run's scope of outfmt 5 (NCBI keeps that scope for the run,
+/// `query_batch::BatchOfFind::Later`): the record that the run's scope numbers `item`
+/// (`record(item)`, whole under `-query_loc`) and the letters of the database sequence `ordinal`
+/// as [`compare_found`] reads them (`letters(ordinal)`, [`found_letters`]), to tell whether that
+/// query is the sequence's own record (`own_record`).
+#[derive(Clone, Copy)]
+pub(crate) struct LaterQueries<'s, 'r> {
+    pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
+    pub letters: &'s dyn Fn(u32) -> Option<Vec<u8>>,
 }
 
 /// `SeenRun::found`: how the query record found by the generated id of a reported sequence
@@ -2414,6 +2431,7 @@ impl SeenRun<'static, 'static> {
         loads_found: true,
         load_texts: true,
         found: NOT_COMPARED,
+        later: None,
     };
 }
 
@@ -2742,6 +2760,9 @@ pub(crate) fn check(
         };
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
+    if later_own_record(named, (subject, ordinal), (found, batch), run.later) {
+        return Ok(());
+    }
     match named {
         Named::Database(oid) => crate::algorithm::common::database::refuse_id_of_a_query(
             subject,
@@ -2751,6 +2772,72 @@ pub(crate) fn check(
         ),
         Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-740, 2295-2314
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
+/// Whether `check` lets through a database sequence (`named`; `subject`, ordinal id `ordinal`)
+/// that the run's scope of outfmt 5 finds by its own Seq-align id as one query of a batch after
+/// the reporting one (`found`, of the batch `batch`, `QueryScopes::batch_of_find`), where that
+/// query is the sequence's own record ([`own_record`] of `later`'s record and letters): NCBI's
+/// formatter writes the reporting query's XML before its reader reads the later batch, so that
+/// report shows the sequence itself (its prefetch loads it from the database), and its scope,
+/// kept for the run, then takes that Bioseq for the later query, which it searches and shows as
+/// the database sequence (decision XT-X7-2c-6); of one record (Owner decision 15: the same id,
+/// title and letters) every report is the query's own run, so the reports write the sequence
+/// itself, nothing noted. Probe `self3` of line RG-XT item X7-2h (h/lead90/SELF.md, NCBI BLAST+
+/// 2.17.0): a self-search of more than one batch against a database made of the query file
+/// writes outfmt 5 (blastp, blastn, tblastx, psiblast). A record that differs (another title, ids,
+/// letters, a taxid), a weak find and a find of several queries keep LOSAT's refusal
+/// (`refuse_id_of_a_query`).
+fn later_own_record(
+    named: Named<'_>,
+    (subject, ordinal): (&ParsedSubject, u32),
+    (found, batch): (crate::seqid::relation::Found, BatchOfFind),
+    later: Option<LaterQueries<'_, '_>>,
+) -> bool {
+    let (Named::Database(_), BatchOfFind::Later, Some(later)) = (named, batch, later) else {
+        return false;
+    };
+    let crate::seqid::relation::Found::Query { item, weak: false } = found else {
+        return false;
+    };
+    (later.record)(item)
+        .is_some_and(|record| own_record(subject, record, || (later.letters)(ordinal)))
+}
+
+/// Whether the query record `record` (read under `-parse_deflines`) is the database sequence
+/// `subject`'s own record, as NCBI's formatters read a Bioseq of either: the sequence has one
+/// definition line, without a taxid and without a UTF8String read, whose Seq-ids are the
+/// record's ids in their order and whose title is the record's title, and `letters()` (the
+/// sequence's letters, [`found_letters`]) are the record's whole letters as [`compare_found`]
+/// compares them (a record whose letters the caller dropped is not the sequence's).
+fn own_record(
+    subject: &ParsedSubject,
+    record: QueryRecordRef<'_>,
+    letters: impl FnOnce() -> Option<Vec<u8>>,
+) -> bool {
+    let Some(believed) = record.believed else {
+        return false;
+    };
+    let set = subject.defline_set();
+    let [line] = set.deflines.as_slice() else {
+        return false;
+    };
+    if set.utf8
+        || line.taxid.is_some_and(|taxid| taxid != 0)
+        || line.ids != believed.ids
+        || line.title.as_deref().unwrap_or_default() != record.title
+    {
+        return false;
+    }
+    let whole = compare_found_letters(
+        record.letters,
+        record.length,
+        letters().as_deref(),
+        &[0..record.length],
+    );
+    whole.length && whole.aligned
 }
 
 /// What the Seq-align id of a reported sequence (its scope keys `keys`, reported by the searched

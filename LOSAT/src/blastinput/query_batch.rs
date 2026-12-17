@@ -1452,9 +1452,8 @@ pub(crate) struct QueryScopes {
     /// and the keys of its records' ids alone, the scope of one batch that NCBI's formatter of
     /// those formats keeps (`of_query_batch`).
     batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
-    /// With `QueryScopeSpan::Run` in a database search whose call also writes formats of the
-    /// batch's span beside outfmt 5 (`with_batch_starts`): each batch's first searched query and
-    /// the number of its first record in the scope (`batch_of_find`).
+    /// With `QueryScopeSpan::Run` in a database search (`with_batch_starts`): each batch's first
+    /// searched query and the number of its first record in the scope (`batch_of_find`).
     batch_starts: Option<Vec<(usize, usize)>>,
     /// The ids of every query of the run, for the reported database sequences where they come
     /// before the batches add theirs (`with_whole_run`).
@@ -2689,13 +2688,18 @@ impl QueryScopes {
         self
     }
 
-    /// With `both_spans` (a database search whose call writes outfmt 5, whose scope NCBI keeps for
-    /// the run, beside a format whose scope holds one batch, `report::query_bioseq::FoundWriters::
-    /// span_of`) and the run's span: each batch keeps its first searched query and the number of
-    /// its first record in the scope, for the formats of one batch, which do not find an earlier
-    /// batch's query (`batch_of_find`; line RG item X7-2h, lead answer L17). Other calls keep none.
-    pub(crate) fn with_batch_starts(mut self, both_spans: bool) -> Self {
-        if both_spans && self.span == QueryScopeSpan::Run {
+    /// With `keep` and the run's span (a database search whose call writes outfmt 5, whose scope
+    /// NCBI keeps for the run): each batch keeps its first searched query and the number of its
+    /// first record in the scope (`batch_of_find`), for the formats beside outfmt 5 whose scope
+    /// holds one batch (`report::query_bioseq::FoundWriters::span_of`), which do not find an
+    /// earlier batch's query (line RG item X7-2h, lead answer L17), and for outfmt 5's find of a
+    /// later batch's query that is the reported sequence's own record
+    /// (`report::query_bioseq::SeenRun::later`, line RG-XT item X7-2h-V3). BLASTP, BLASTN and
+    /// TBLASTX keep them in every database search; BLASTX and TBLASTN, whose queries are never a
+    /// database sequence's own record, only beside another format (`outfmts_have_both_spans`).
+    /// Other calls keep none.
+    pub(crate) fn with_batch_starts(mut self, keep: bool) -> Self {
+        if keep && self.span == QueryScopeSpan::Run {
             self.batch_starts = Some(Vec::new());
         }
         self

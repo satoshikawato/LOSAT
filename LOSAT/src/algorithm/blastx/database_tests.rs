@@ -476,6 +476,58 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
             .is_some(),
         "expected damaged-header ErrorAfterBatchReports to win over shown-source refusal, got: {err_damaged_after:#}"
     );
+    // Line RG item X7-2h PR 2, L2-TITLE: a call of a format that refuses the 0xE9 title alone (its
+    // reports read it) and one that writes it (only its Seq-aligns read it) gives each format its
+    // own first refusal in the reads, as its run alone: the title noted after the shown-source
+    // refusal is cut (`shared::TitleNotes::cut_after`), the one before it is the first format's.
+    use crate::api::local_blast::FormatRefusal;
+    let reads = [shared::TitleReads::Reports, shared::TitleReads::SeqAligns];
+    let read_call = |lists: &[(usize, i32)], refusals: &mut [FormatRefusal]| {
+        let notes = shared::TitleNotes::default();
+        let made = ReportedSubjects::read_titles(
+            &database,
+            &one_query(lists),
+            true,
+            (
+                true,
+                shared::CallTitleReads {
+                    any: reads[0],
+                    every: reads[1],
+                    posts: reads[0],
+                },
+            ),
+            Default::default(),
+            &notes,
+        );
+        notes.refuse(
+            &database.db,
+            made.map(|_| ()),
+            |_, format| reads[format],
+            refusals,
+            database.program,
+        )
+    };
+    let titled = |error: &anyhow::Error| {
+        format!("{error:#}").contains("has a stored title with a byte outside ' ' to '~'")
+    };
+    let source_first = read_call(
+        &[(bare_oid, 90), (bad_title_oid, 80)],
+        &mut [FormatRefusal::FailsCall, FormatRefusal::FailsCall],
+    )
+    .expect_err("shown-source refusal");
+    assert!(!titled(&source_first), "every format's: {source_first:#}");
+    let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
+    let title_first = read_call(&[(bad_title_oid, 90), (bare_oid, 80)], &mut refusals)
+        .expect_err("every format failed alone");
+    assert!(!titled(&title_first), "{title_first:#}");
+    assert!(
+        matches!(&refusals[0], FormatRefusal::Refused(error) if titled(error)),
+        "{refusals:?}"
+    );
+    assert!(
+        matches!(&refusals[1], FormatRefusal::Refused(error) if !titled(error)),
+        "{refusals:?}"
+    );
     std::fs::remove_dir_all(&cwd).unwrap();
 }
 

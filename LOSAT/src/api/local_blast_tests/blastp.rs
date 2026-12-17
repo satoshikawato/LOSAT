@@ -1539,32 +1539,70 @@ fn a_psiblast_call_whose_formats_all_failed_at_a_batch_end_ends_there() {
 
 // A psiblast call whose formats all failed alone at the epilog ends there, as the format's run
 // alone ends with its refusal: without the write failure of an `-out_ascii_pssm` file that cannot
-// be opened, which ends a run whose reports are all written (`RoundFiles::end`). Outfmt 15 or 16
-// alone of one query's two rounds against a database, with the matrix name `blosum62`, which
-// NCBI's XML report data does not know, fails where the epilog makes the held report
-// (`XmlMatrixFailure::SecondQueryOrEnd`) (line RG item X7-2h PR 1, F7h; until then the call failed
-// with the write failure).
+// be opened, which ends a run whose reports are all written (`RoundFiles::end`; in one round
+// `PssmFiles::end`, which BLASTP's `report_call` reaches after its formats). Outfmt 15 or 16
+// alone of one query's one or two rounds against a database, with the matrix name `blosum62`,
+// which NCBI's XML report data does not know, fails where the epilog makes the held report
+// (`XmlMatrixFailure::SecondQueryOrEnd`), after the query's PSSM save (line RG item X7-2h PR 1,
+// F7h; until then the call failed with the write failure).
 #[test]
 fn a_psiblast_call_whose_formats_all_failed_at_the_epilog_ends_there() {
     let missing = temp_path("all_failed_epilog_no_dir").join("p.txt");
     let missing = missing.display().to_string();
+    for rounds in ["1", "2"] {
+        let argv = [
+            "losat",
+            "psiblast",
+            "-db",
+            "tests/db_search/paja",
+            "-query",
+            "tests/fasta/psiblast/tk.faa",
+            "-num_iterations",
+            rounds,
+            "-matrix",
+            "blosum62",
+            "-save_pssm_after_last_round",
+            "-out_ascii_pssm",
+            &missing,
+        ];
+        for outfmt in ["15", "16"] {
+            assert_failed_alone_as_alone(&argv, outfmt, &[]);
+        }
+    }
+}
+
+// A psiblast call whose formats all failed alone in the reports of the queries up to a PSSM that
+// stops the run (`psiblast::pssm::PssmStop`: the search again of those queries, BLASTP's `search`)
+// ends as the format's run alone ends with its refusal: the PSSM file as that run left it, its
+// posts, and not the stop's refusal after it. One round of qo, then qx, whose database copy
+// `lcl|Query_2` NCBI's scope finds as that query, so that LOSAT refuses qx's saved PSSM (as
+// `one_round_saves_the_pssm_of_the_query_before_a_found_query` of tests/psiblast_pssm_files.rs),
+// with the matrix name `blosum62`, which NCBI's XML report data does not know: outfmt 5 alone
+// refuses that copy (NCBI's BLAST XML takes the query for it) before qo's PSSM is saved, and
+// outfmt 15 or 16 alone fails where qx's report is held (`XmlMatrixFailure::SecondQueryOrEnd`),
+// after it. The call ends at `report_call`'s raise after its formats, or else at `search`'s after
+// the search again (line RG item X7-2h PR 1, F7h).
+#[test]
+fn a_psiblast_call_whose_formats_all_failed_before_a_pssm_stop_ends_as_alone() {
+    let file = temp_path("all_failed_pssm_stop.pssm");
+    let path = file.display().to_string();
     let argv = [
         "losat",
         "psiblast",
         "-db",
-        "tests/db_search/paja",
+        "tests/db_search/x7r/r4pexact2",
         "-query",
-        "tests/fasta/psiblast/tk.faa",
+        "tests/db_search/x7r/r4qox.fa",
         "-num_iterations",
-        "2",
+        "1",
         "-matrix",
         "blosum62",
         "-save_pssm_after_last_round",
         "-out_ascii_pssm",
-        &missing,
+        &path,
     ];
-    for outfmt in ["15", "16"] {
-        assert_failed_alone_as_alone(&argv, outfmt, &[]);
+    for outfmt in ["5", "15", "16"] {
+        assert_failed_alone_as_alone(&argv, outfmt, &[file.as_path()]);
     }
 }
 

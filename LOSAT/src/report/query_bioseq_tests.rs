@@ -2089,6 +2089,40 @@ fn a_generated_id_find_is_noted_for_the_holders() {
     assert!(seen.scope_finds([0, 1], 3).every);
 }
 
+// BLASTP's notes before its checks (`note_generated_find_of_call`): a generated id that finds an
+// earlier batch's query, which only outfmt 5's scope of the run holds, is noted in the notes of
+// that scope (`FoundShown::run`) where the call's formats have both spans (outfmt 5 beside a
+// format of one batch's scope), which the formats of one batch's scope, the holders and the
+// prefetch do not read; in a call of outfmt 5 alone in the notes of every format, as before. A
+// find of the batch's own query is noted there either way (line RG item X7-2h kept case 2:
+// `a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone`).
+#[test]
+fn an_earlier_batchs_generated_query_is_noted_for_outfmt_5s_scope_beside_a_batch_format() {
+    use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
+    // Outfmt 5's scope at the second batch (record 1, `Query_2`): the run's records up to it.
+    let make = || index_of_generated_ids(["Query_1", "Query_2"]);
+    let batch = GeneratedQueries::new(&make, None, 1..2);
+    for both_spans in [true, false] {
+        let mut seen = FoundShown::default();
+        let mut asked = 0;
+        let mut note = |id: &str, ordinal: u32| {
+            note_generated_find_of_call(&mut seen, &subject(id), (1, ordinal), &batch, || {
+                asked += 1;
+                both_spans
+            })
+        };
+        assert!(note("lcl|Query_1", 4), "{both_spans}");
+        assert!(note("lcl|Query_2", 3), "{both_spans}");
+        // The call's formats are asked at the earlier batch's find only.
+        assert_eq!(asked, 1, "{both_spans}");
+        assert_eq!(seen.finds(4), !both_spans, "{both_spans}");
+        assert!(seen.finds(3), "{both_spans}");
+        let layer = seen.numbered_from(0).run_layer();
+        assert_eq!(layer.is_some(), both_spans, "{both_spans}");
+        assert!(layer.is_none_or(|layer| layer.finds(4) && !layer.finds(3)));
+    }
+}
+
 /// A database record of the lines `lines` (ids in FASTA form, title, taxid).
 fn db_record(lines: &[(&str, &str, Option<i32>)]) -> ParsedSubject {
     let deflines = lines

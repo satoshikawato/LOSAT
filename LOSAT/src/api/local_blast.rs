@@ -1023,10 +1023,21 @@ impl<'a> ReportOutputs<'a> {
     // `FormatOutput::writes_query_warnings`): a structured report returns before the warnings.
     /// Whether the first format writes the queries' result warnings with its reports (a call
     /// without formats too): a structured format does not (`ReportFormat::writes_query_warnings`).
+    /// The first format is the first that has not failed alone (`FormatRefusal::refused`): one
+    /// that failed in an earlier call or batch writes no more, and its run alone never reaches the
+    /// queries (line RG item X7-2h PR 2, lead item L2L4, Left 5 of ad-RG-XT-82).
     pub(crate) fn first_writes_query_warnings(&self) -> bool {
+        self.first_live_writes_query_warnings(&|format| self.formats[format].refusal.refused())
+    }
+
+    /// `first_writes_query_warnings` where the formats that failed alone are those that `refused`
+    /// names (a program's refusals held during its call, `query_bioseq::HeldRefusals`).
+    pub(crate) fn first_live_writes_query_warnings(&self, refused: &dyn Fn(usize) -> bool) -> bool {
         self.formats
-            .first()
-            .is_none_or(FormatOutput::writes_query_warnings)
+            .iter()
+            .enumerate()
+            .find(|&(format, _)| !refused(format))
+            .is_none_or(|(_, format)| format.writes_query_warnings())
     }
 
     /// Whether the queries' result warnings are kept for the formats after the first
@@ -1036,7 +1047,13 @@ impl<'a> ReportOutputs<'a> {
     ///
     /// NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
     pub(crate) fn keeps_later_query_warnings(&self) -> bool {
-        self.later_warnings.is_some() && !self.first_writes_query_warnings()
+        self.keeps_live_later_query_warnings(&|format| self.formats[format].refusal.refused())
+    }
+
+    /// `keeps_later_query_warnings` where the formats that failed alone are those that `refused`
+    /// names (`first_live_writes_query_warnings`).
+    pub(crate) fn keeps_live_later_query_warnings(&self, refused: &dyn Fn(usize) -> bool) -> bool {
+        self.later_warnings.is_some() && !self.first_live_writes_query_warnings(refused)
     }
 
     /// Makes the `-out` file of `run_to_file` (`OutputSink::Out`) where the command line opens its

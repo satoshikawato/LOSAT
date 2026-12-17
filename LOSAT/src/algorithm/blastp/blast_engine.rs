@@ -13882,7 +13882,7 @@ fn prefetch_call<'a>(
         contexts: &contexts,
         gapped_params: &gapped_params,
     };
-    let (mut query_warning_lines, kept) = report_prep::query_warning_lines(&prep);
+    let (mut query_warning_lines, mut kept) = report_prep::query_warning_lines(&prep);
     // PHI-BLAST's reports (`report_write::write_phi_report`) with each query's messages.
     let phi_messages = phi_call
         .as_ref()
@@ -13903,6 +13903,16 @@ fn prefetch_call<'a>(
     .map_err(|error| {
         crate::blastinput::app::ErrorAfterBatchReports::after_reads(error, reads.utf8())
     })?;
+    // The result warnings of the queries that the first format's kind no longer reaches after its
+    // stop go with the formats that go on, as their runs alone (line RG item X7-2h PR 2, L2L4).
+    if let Some(stop) = prefetched.kind_stop {
+        report_prep::stopped_query_warnings(
+            &prep,
+            &|format| crate::report::query_bioseq::FormatRefusals::refused(&refusals, format),
+            stop,
+            (&mut query_warning_lines, &mut kept),
+        );
+    }
     // An ungapped HSP of length 0 at the first letter of a `-subject`'s searched part ends the call
     // with NCBI's exception in the search of its query's batch (`empty_alignments`).
     let subject_start_exception = empty_alignments::subject_start_exception(
@@ -14623,20 +14633,24 @@ fn report_call(
     // query's after its report, before the epilog (psiblast_app.cpp:304-308, 319-321 and 562,
     // `PrintEpilog`; review 2 of line DBID pssmread, H4), where the first format's writer puts them
     // (`QueryWarnings::after_last_query`, `BlastpReport::writes_after_last_query`; the others have
-    // no epilog, or psiblast refuses them: after the reports).
+    // no epilog, or psiblast refuses them: after the reports). The first format is the first that
+    // has not failed alone, which takes the warnings (line RG item X7-2h PR 2, L2L4).
     let mut pssm_posts_after = crate::report::diag_log::Posts::new();
     // Those posts at the start of each query's posts, before the reader's messages of its batch
     // (`query_posts` below).
     let mut pssm_posts_before: Vec<crate::report::diag_log::Posts> = Vec::new();
     if let Some(files) = psiblast_pssms.as_mut() {
         let queries = query_warning_lines.len();
+        let first_live_plan = outputs
+            .formats
+            .iter()
+            .zip(format_plans.iter())
+            .find(|(format, _)| !format.refusal.refused())
+            .map(|(_, plan)| plan);
         for (query, posts) in files.take_read_warnings() {
             let before = if query + 1 < queries {
                 query + 1
-            } else if format_plans
-                .first()
-                .is_some_and(|outfmt| outfmt.writes_after_last_query())
-            {
+            } else if first_live_plan.is_some_and(|outfmt| outfmt.writes_after_last_query()) {
                 query_warning_lines.resize(queries + 1, Vec::new());
                 queries
             } else {

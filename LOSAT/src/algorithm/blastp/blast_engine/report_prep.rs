@@ -495,6 +495,15 @@ pub(super) fn note_generated_ids(
 pub(super) fn query_warning_lines(
     prep: &ReportPrep<'_, '_>,
 ) -> (Vec<Vec<u8>>, Option<Vec<Vec<u8>>>) {
+    let refused = |format: usize| prep.outputs.formats[format].refusal.refused();
+    warning_lines_with(prep, warning_flags(prep, &refused))
+}
+
+/// `query_warning_lines` with its flags `flags` (`warning_flags`).
+fn warning_lines_with(
+    prep: &ReportPrep<'_, '_>,
+    flags: (bool, bool, bool),
+) -> (Vec<Vec<u8>>, Option<Vec<Vec<u8>>>) {
     let ReportPrep {
         args,
         reports,
@@ -506,7 +515,7 @@ pub(super) fn query_warning_lines(
         rps_multi_volume,
         ..
     } = *prep;
-    let (result_warnings, later, later_subject) = warning_flags(prep);
+    let (result_warnings, later, later_subject) = flags;
     let mut later_lines = Vec::new();
     let mut lines: Vec<Vec<u8>> = query_records
         .iter()
@@ -543,16 +552,17 @@ pub(super) fn query_warning_lines(
     // A query whose ids repeat an earlier record's has the messages of its read: out of line,
     // so that only the values of the return stay live past the pass of the queries.
     if reports.query_scopes.is_some() {
-        fix_repeat_warnings(prep, &mut lines, &mut later_lines);
+        fix_repeat_warnings(prep, flags, &mut lines, &mut later_lines);
     }
     (lines, later.then_some(later_lines))
 }
 
 /// `query_warning_lines`' flags: whether the first format writes the warnings
 /// (`result_warnings`), whether they are kept for the later formats (`later`), and whether the
-/// call is a later subject's of deltablast's round 1 (`later_subject`).
+/// call is a later subject's of deltablast's round 1 (`later_subject`). The first format is the
+/// first that has not failed alone (`refused`, `ReportOutputs::first_live_writes_query_warnings`).
 #[inline(always)]
-fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
+fn warning_flags(prep: &ReportPrep<'_, '_>, refused: &dyn Fn(usize) -> bool) -> (bool, bool, bool) {
     let ReportPrep {
         args,
         outputs,
@@ -563,10 +573,53 @@ fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
     // the warnings go with the first format, or, where it is structured, they are kept for the
     // later formats that write them (`later`).
     // PHI-BLAST's report writes them on its output (`phi_result_warnings`).
-    let result_warnings = outputs.first_writes_query_warnings() && args.phi.is_none();
-    let later = outputs.keeps_later_query_warnings() && args.phi.is_none();
+    let result_warnings = outputs.first_live_writes_query_warnings(refused) && args.phi.is_none();
+    let later = outputs.keeps_live_later_query_warnings(refused) && args.phi.is_none();
     let later_subject = reports.psi_round.is_some_and(|io| io.later_subject);
     (result_warnings, later, later_subject)
+}
+
+/// The result warnings of the call's queries from `stop` on (`ReportedPrefetch::kind_stop`), where
+/// the prefetch of the first format's batches failed there and its kind's formats failed alone
+/// (`query_bioseq::stop_kind`; `refused`, the call's held refusals) while others go on: those runs
+/// reach none of these queries, whose warnings go with the first format that goes on, as its run
+/// alone writes them (`query_warning_lines`: in `lines` where it writes them, else kept for the
+/// later formats that do, `kept`), each line after the posts that the prep added to it; the
+/// queries before `stop` keep the stopped first format's (line RG item X7-2h PR 2, lead item L2L4,
+/// Left 5 of ad-RG-XT-82). Nothing changes where that format writes them as the first did.
+#[cold]
+#[inline(never)]
+pub(super) fn stopped_query_warnings(
+    prep: &ReportPrep<'_, '_>,
+    refused: &dyn Fn(usize) -> bool,
+    stop: usize,
+    (lines, kept): (&mut [Vec<u8>], &mut Option<Vec<Vec<u8>>>),
+) {
+    let made = warning_flags(prep, &|format| {
+        prep.outputs.formats[format].refusal.refused()
+    });
+    let live = warning_flags(prep, refused);
+    if made == live {
+        return;
+    }
+    let (made_lines, _) = warning_lines_with(prep, made);
+    let (live_lines, live_later) = warning_lines_with(prep, live);
+    for ((line, made), live) in lines.iter_mut().zip(made_lines).zip(live_lines).skip(stop) {
+        debug_assert!(
+            line.starts_with(&made),
+            "the prep adds posts after the warnings"
+        );
+        line.splice(..made.len(), live);
+    }
+    if let Some(mut later) = live_later {
+        let mut made_kept = kept.take();
+        for (query, line) in later.iter_mut().enumerate().take(stop) {
+            *line = made_kept
+                .as_mut()
+                .map_or_else(Vec::new, |made| std::mem::take(&mut made[query]));
+        }
+        *kept = Some(later);
+    }
 }
 
 /// In `query_warning_lines`, the warnings of the call's queries whose ids repeat an earlier
@@ -577,6 +630,7 @@ fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
 #[inline(never)]
 fn fix_repeat_warnings(
     prep: &ReportPrep<'_, '_>,
+    (result_warnings, later, later_subject): (bool, bool, bool),
     lines: &mut [Vec<u8>],
     later_lines: &mut [Vec<u8>],
 ) {
@@ -591,7 +645,6 @@ fn fix_repeat_warnings(
         rps_multi_volume,
         ..
     } = *prep;
-    let (result_warnings, later, later_subject) = warning_flags(prep);
     if (result_warnings || later) && !rps_multi_volume {
         let call_queries = lines.len();
         crate::blastinput::query_batch::fix_call_repeats(
@@ -813,6 +866,10 @@ pub(super) struct ReportedPrefetch {
     /// The call's throw answers (`call_answers`), whose checks of each answer's formats
     /// `refuse_unreportable` makes apart (`query_bioseq::per_answer`).
     pub(super) answers: crate::report::db_subject::FormatAnswers,
+    /// The first query of the batch at whose failed prefetch the runs of the first format's kind
+    /// ended while other formats go on (`query_bioseq::stop_kind`): those runs reach no query from
+    /// there, whose result warnings follow the formats that go on (`stopped_query_warnings`).
+    pub(super) kind_stop: Option<usize>,
     /// With more than one throw answer, each answer's records (`shown_records` and
     /// `scoped_records` of its formats' reports, `check_call_reports`), by answer; `None` for an
     /// answer none of whose formats stays. Empty with one answer (`shown_records`).
@@ -1576,9 +1633,9 @@ pub(super) fn prefetch_reported_subjects(
         psiblast_pssms,
         refusals,
     )?;
-    // Whether a prefetch of the first format's batches failed and its formats' runs ended there
-    // (`stop_kind`, below).
-    let mut kind_stopped = false;
+    // The first query of the batch whose prefetch of the first format's batches failed, where its
+    // formats' runs ended (`stop_kind`, below; `ReportedPrefetch::kind_stop`).
+    let mut kind_stop: Option<usize> = None;
     if let (Some(titles), Some(database)) = (listed_titles.as_ref(), database) {
         // The call's first read of a UTF8String header among its batches' own reads
         // (`Utf8Read::reach`): no load of its batch or a later one posts NCBI's warning.
@@ -1598,7 +1655,7 @@ pub(super) fn prefetch_reported_subjects(
         // batches prefetch as its, which fail as their runs alone where a format of the other
         // answer goes on (`query_bioseq::stop_kind`; line RG item X7-2h PR 2, lead item L2L4):
         // the first format with this error, its run's, the others with their runs' alone errors
-        // (`alone_stop_error`); no load of the call's walk comes after it (`kind_stopped`).
+        // (`alone_stop_error`); no load of the call's walk comes after it (`kind_stop`).
         let by_other = |format: usize| answers.answers()[answers.answer_of(format)].by_other;
         let mut stop_kind = |span: std::ops::Range<usize>, error: anyhow::Error| {
             crate::report::query_bioseq::stop_kind(
@@ -1638,7 +1695,7 @@ pub(super) fn prefetch_reported_subjects(
             );
             if let Err(error) = stopped {
                 stop_kind(span.clone(), error)?;
-                kind_stopped = true;
+                kind_stop = Some(span.start);
             }
         }
         // What the batches' prefetches and reports load is modelled here where it can write a
@@ -1653,7 +1710,7 @@ pub(super) fn prefetch_reported_subjects(
             || scope_loads
             || prefetch_fails;
         let pssm_loads = pssm_made && database.taxdb_found();
-        if (reports_model || pssm_loads) && !kind_stopped {
+        if (reports_model || pssm_loads) && kind_stop.is_none() {
             // A custom tabular report with a plural name looks every taxid of its rows up, taxid 0
             // too, and the XML2 and JSON `Hit`s each taxid that is not 0, a negative one too,
             // which the prefetch does not: the rows of a batch with hits may open the taxonomy
@@ -1949,15 +2006,15 @@ pub(super) fn prefetch_reported_subjects(
                     .map(|batch| batch.searched.clone())
                     .find(|searched| searched.start == start)
                     .unwrap_or(start..start + 1);
+                kind_stop = Some(span.start);
                 stop_kind(span, error)?;
-                kind_stopped = true;
             }
         }
     }
     // The held reports that the batch loop did not make: at the call's epilog (after the last
     // PSSM's reads), and those of a call without listed subjects or whose loads write no text;
     // none after a stop of the first format's batches (`stop_kind`).
-    if !kind_stopped {
+    if kind_stop.is_none() {
         for made in hit_loads.made() {
             arrive(made, made.at >= reported_lists.len())?;
         }
@@ -2058,6 +2115,7 @@ pub(super) fn prefetch_reported_subjects(
         domain,
         dropped_loads,
         answers,
+        kind_stop,
     })
 }
 

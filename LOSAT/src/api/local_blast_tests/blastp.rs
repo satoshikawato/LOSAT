@@ -2149,8 +2149,11 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
 // the title with 0xE9 in the second batch and write, with NCBI's post 803.7. The call where the
 // stopping formats fail alone writes the later format's alone bytes and posts its alone posts,
 // once: none of the stopped formats' reads of the later batches (their prefetches' loads and
-// title posts, psiblast's PSSM reads and run records) shows; the call where they fail the call
-// fails with the first format's alone error and posts what its run alone posts.
+// title posts, psiblast's PSSM reads and run records) shows, nor the result warnings of the
+// queries that they never reach (the second query's O read as X; psiblast's later rounds'
+// composition-based statistics with a PSSM), which the later format alone does not write; the
+// call where they fail the call fails with the first format's alone error and posts what its run
+// alone posts.
 #[test]
 fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp() {
     let test = "the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp";
@@ -2188,7 +2191,13 @@ fn assert_reads_after_first_stop(program: &str, more: &[&str]) {
     let (second, database) = match program {
         "blastp" => {
             let qv5 = std::fs::read_to_string(tchar.join("tc_qv5.faa")).expect("tc_qv5.faa");
-            let qv5: Vec<u8> = qv5.lines().skip(1).flat_map(str::bytes).collect();
+            // An O at the end, which the query's set-up reads as X with a result warning.
+            let qv5: Vec<u8> = qv5
+                .lines()
+                .skip(1)
+                .flat_map(str::bytes)
+                .chain([b'O'])
+                .collect();
             let volumes = multidb_volumes(&["lda", "ldp"]);
             (
                 qv5,

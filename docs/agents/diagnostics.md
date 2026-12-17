@@ -3425,7 +3425,9 @@ Rebuilding less:
   `api::run` (`run_collect`), which asks several formats of a search at once; speed; in the strict set from the pull
   request that added it, 2026-12-07; `=0` runs the previous path: the archive has a search of its own, so the call
   runs two psiblast searches with all their rounds; conditional: it acts where a format that cuts after the PSSM comes
-  before the archive and outfmt 18 is not asked, in a search of one round (`-num_iterations 1`) that writes no PSSM
+  before the archive and outfmt 18 is not asked, and at rounds where outfmt 18 comes before the archive, in a search,
+  at any number of rounds since #2097 (the Owner's answer of
+  2026-12-15, Q-PSIARCH-ROUNDS=A; it was one round, `-num_iterations 1`, before), that writes no PSSM
   file (`-out_pssm` and `-out_ascii_pssm` write one at one round only with `-save_pssm_after_last_round`, `-in_pssm`
   or `-in_msa`) and has no `-phi_pattern`, not of `-subject` with `-in_pssm` or `-in_msa`, and also after formats 0 to
   4 with `-num_descriptions`, `-line_length`, `-sorthits` or `-sorthsps` (#2014 removed the clause that kept the
@@ -3439,21 +3441,53 @@ Rebuilding less:
   before it that cuts after the PSSM: that search keeps a copy of the round's lists taken just before the cut,
   recounts and shifts it as it does the cut lists, and the archive writes the copy; the copy is dropped when the
   round's reports are written. The search's first format decides its reads of the subjects (the prefetch, the reads
-  of the PSSM), so the archive keeps a search of its own where they can change
-  what it writes: where it is the call's first format; at rounds after the first and with a PSSM file (the PSSM is
-  made of the subjects' reads that the first format's prefetch and reports leave, as NCBI's own run of each format
-  makes it, so the next round's lists can differ); with `-phi_pattern` (the PHI-BLAST round is written of the lists
-  that the first format reads); with `-subject` and `-in_pssm` or `-in_msa` (that archive is an error, which in the
-  joined search would stop the other formats); and where the organism report (outfmt 18) is asked (that search keeps
-  the lists whole already). The first format also decides the formatting handler's warnings, which differ by format
-  with `-num_descriptions`, `-line_length`, `-sorthits` and `-sorthsps`, but the archive saves those of `-outfmt 11`
-  alone whichever format comes first (`blastinput::report_counts::HandlerLines`, #2014), so they are not a term of the
-  rule; nor is the hit list size of formats 0 to 4, which the formats of one search share (`api::run::search_groups`
-  groups the formats by it). XML and JSON (outfmt 5, 13 to 16), which
-  cut before the PSSM and so change the next round, stay apart as before. The Web adapter groups its formats by the
-  same rule (`web_adapter::psiblast_search_cuts`), but it writes the archive only as the format that the argv asks,
-  which comes first in its search, so no Web run joins until the Web writes the archive beside every search (wux3
-  DESIGN 5.1, STREAM_ARCHIVE). The holders' recount of the walk is not run again on the copy: the archive reads only
+  of the PSSM), so the archive keeps a search of its own where they can change what it writes: where it is the call's
+  first format; with a PSSM file; with `-phi_pattern` (the PHI-BLAST round is written of the lists that the first
+  format reads); with `-subject` and `-in_pssm` or `-in_msa` (that archive is an error, which in the joined search
+  would stop the other formats); and where the organism report (outfmt 18) is asked (that search keeps the lists whole
+  already). At more than one round (#2097) an archive after outfmt 18 in its search is treated as a joined archive:
+  the next rounds' PSSMs are made of the report's reads, so it takes the same check at each round boundary under the
+  rule, and where the rule refuses (a PSSM file, `-phi_pattern`, `-subject` with `-in_pssm` or `-in_msa`) it stays in
+  the report's search (the one grouping of the library's `api::run::search_groups`, the Web adapter's and the
+  engine's check) but is stopped before round 1, writing nothing (`BlastpArgs::archive_share`,
+  `ArchiveShare::Alone`), and the archive's run alone below writes it whole: the report is written whole before the
+  archive's error of a `-subject` search, and a call that writes a PSSM file is one search, whose PSSM file is the
+  report's. `=0` keeps it in the report's search, written of the report's reads. The first format also decides
+  the formatting handler's warnings, which differ by format with `-num_descriptions`, `-line_length`, `-sorthits` and
+  `-sorthsps`, but the archive saves those of `-outfmt 11` alone whichever format comes first
+  (`blastinput::report_counts::HandlerLines`, #2014), so they are not a term of the rule; nor is the hit list size of
+  formats 0 to 4, which the formats of one search share (`api::run::search_groups` groups the formats by it). XML and
+  JSON (outfmt 5, 13 to 16), which cut before the PSSM and so change the next round, stay apart as before. The Web
+  adapter groups its formats by the same rule (`web_adapter::psiblast_search_cuts`), but it writes the archive only as
+  the format that the argv asks, which comes first in its search, so no Web run joins until the Web writes the archive
+  beside every search (wux3 DESIGN 5.1, STREAM_ARCHIVE). At more than one round (#2097) the archive shares round 1
+  always. At each round boundary a reads-independence check, made from the reads the PSSM makes and without a search,
+  decides whether the archive-alone run would read the same subjects and make the same PSSM; it says "same" only where
+  that is proven (it errs towards "may differ"), and it does for the common databases (with and without
+  `-parse_seqids`, with taxids, nr, swissprot). The check runs for every archive that shares the reads of its search's
+  first format at rounds under the rule (`BlastpArgs::archive_share`, the one owner of that fact for
+  `api::run::joined_archives` and the round driver), whatever the archive's refusal, and for no other archive (one
+  first in its search, `=0`); the refusal decides only what follows "may differ". When it says "may differ" the joined
+  archive stops at that boundary (`ArchiveDiverged`, a refusal of that format alone, `FormatRefusal::FailsAlone`: the
+  other formats go on; an archive that fails the call, `FailsCall`, which only a caller that shares the search without
+  the library's grouping could give it, fails the call there), and the caller (`api::run`, `run_collect`,
+  `api/archive_rerun.rs`) runs the archive alone as one more search and skips the bytes the joined archive already
+  wrote (they are those of the archive-alone run), so its bytes are those of `=0`'s archive. That run is the archive's
+  call alone: none of the call's other formats (their reads would walk its PSSM's loads out of their order), and the
+  PSSM files it would write are dropped (`archive_rerun::rerun_command`), so a call's PSSM files are those of its
+  first search; that call costs what the
+  call of two searches cost. Where both settings write a call, its bytes are the same; a call that `=0` refuses
+  because LOSAT cannot decide the order of its PSSM's loads may be written joined, where the archive's own reads do
+  not depend on that order. With `-subject` the archive shares round 1 and fails alone at round 2 with the archive's
+  own error (`Empty reference for CSearchDatabase.`): the other formats go on, and the call ends with that error where
+  `=0` runs the archive's own search, after the searches of the formats before it (a search of psiblast's XML, XML2 or
+  JSON between them still runs; `api::run::archive_end_group`); the archive's run alone after a boundary goes there
+  too. Where several joined archives of a search fail, the call's error is the first to fail, as with `=0`, whose
+  archives' own search stops there (`FormatRefusal::take_refusal`, `api::run::joined_ends`). A PSSM file written,
+  `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search as before (after outfmt 18
+  at rounds, its run alone after the report's search). The CLI writes
+  one format per run and does not change. The holders' recount of the walk is not run again on the copy: the archive
+  reads only
   the identities and positives of the first recount, which a second one never overwrites. The same bytes in every
   report: `tests/psiblast_archive_join.rs` (a member of the blastp suite) runs `run_collect` with the formats [6, 11],
   [0, 6, 7, 11] and [7, 11, 0], with `-line_length 80` [0, 11] and [6, 11], `-sorthits 1` [2, 11] and `-sorthsps 1`
@@ -3461,7 +3495,12 @@ Rebuilding less:
   `-max_target_seqs 2` (the cut drops subjects: the joined archive holds more alignments than the table's rows), with
   a query whose reader posts the first format writes, by default and with `=0` (each in a child process), and
   compares every report, the diagnostics, the hit records, the rounds and the statistics; it also shows the grouping
-  on each side of the rule and the sides that `LOSAT_X_REACH` records (a joined call, a call of three rounds). The
+  on each side of the rule and the sides that `LOSAT_X_REACH` records (a joined call, a call of three rounds). At
+  rounds it also runs [0, 18, 11] and [1, 18, 11] on two small lists of databases whose sequences share a Seq-align id,
+  where the archive stops at round 1's boundary and runs alone (each format as alone, through `run` and
+  `run_collect`), and [18, 11] with `-out_pssm` and with
+  `-out_ascii_pssm -save_pssm_after_last_round` (the report and its PSSM file as the report alone writes them, once;
+  the archive as alone). The
   library's unit tests (`api/run_tests.rs`) compare each report of such calls with its format's alone with
   `-line_length` and `-sorthits` after formats 0 and 6, with `-line_length`, `-sorthits`, `-sorthsps` and
   `-num_descriptions` after each format 0 to 4 (the archive is the one of `-outfmt 11` alone), at two rounds, with
@@ -3473,10 +3512,12 @@ Rebuilding less:
   later query batch on a refusal that only the first format's reads make, the archive's writer holds the archives
   of the batches before it, where `=0` leaves it empty (its search never starts); the error is the same, and
   `run_collect` returns no report on either side. With a PSSM file the archive joins no search, so a call of two
-  searches that writes one is refused, as before (`api::run`, `pssm_file_option`).
-  Gain: a call at one round that asks the archive after format 0, 6 or 7 runs one search instead of two: about half
-  the instructions and wall time; the calls that do not join (more rounds, no archive) take dev's instructions:u (within
-  0.005 %) and wall time (within 1 %). Memory: the copy of one round's lists, from its cut to the end of its reports;
+  searches that writes one is refused, as before (`api::run`, `pssm_file_option`); after outfmt 18 at rounds such a
+  call is one search, whose PSSM file is the report's, and the archive's run alone writes none.
+  Gain at the pull request that added the switch (one round only then): a call at one round that asks the archive
+  after format 0, 6 or 7 runs one search instead of two: about half the instructions and wall time; the calls that did
+  not join (more rounds, no archive) took dev's instructions:u (within 0.005 %) and wall time (within 1 %); the
+  numbers of #2097 for more rounds are in its pull request. Memory: the copy of one round's lists, from its cut to the end of its reports;
   max RSS 100 % (1/1.0) of dev in every case measured (medians of 21 runs), the joined ones included, up to 995
   subjects (pdbaa with `-evalue 1000 -max_target_seqs 20000`): the copy does not raise the peak there; larger lists
   were not measured. Evidence: line WUX-3a M2, release builds of the native Web adapter harness (formats from
@@ -3484,7 +3525,7 @@ Rebuilding less:
   in one tree path; psiblast with the formats 0, 6, 7 and 11, 1 thread; arms dev / head / head with `=0`. Every
   stream, stderr, exit code and written file equal in 39 cases of the serial build and 13 of the parallel build at 4
   threads. Callgrind Ir at one round: `prot_q.fa -db protdb` 1,626.9 M -> 864.5 M (x0.531), pdbaa 4,533.2 M ->
-  2,288.6 M (x0.505); at three rounds (no join) 15,103.9 / 15,104.0 M and 17,658.1 / 17,657.8 M (x1.000); `=0` within 0.04 % of dev.
+  2,288.6 M (x0.505); at three rounds (no join then) 15,103.9 / 15,104.0 M and 17,658.1 / 17,657.8 M (x1.000); `=0` within 0.04 % of dev.
   Wall time on ws (one pinned core of node 0, median of 5 interleaved runs): 0.220 / 0.110 / 0.220 s and 0.450 / 0.230
   / 0.450 s; three rounds 1.680 / 1.670 / 1.680 s and 1.690 / 1.690 / 1.690 s. Max RSS: 19,456 / 19,456 / 19,456 KiB
   and 17,408 / 17,408 / 17,408 KiB; the 995 subjects 21,504 / 21,504 / 22,528 KiB at 1.460 / 0.740 / 1.450 s (one

@@ -3721,6 +3721,9 @@ fn search(
             // prefetches' (a stable sort by the batch's first query) and are the archive's too.
             reads.take_title_posts(),
             prefetch_posts,
+            // tblastn writes its archive without calling the prefetch: its posts are the first
+            // format's own (`PrefetchFormat::reads_at`).
+            false,
             |query| batches.warnings[query].len(),
             reads.header_read(queries.len()),
             first_search_start(database, &query_batch_skipped),

@@ -188,6 +188,10 @@ pub struct PsiblastArgs {
     /// (`pssm::PssmCheckScope`): the call's on the command line; the run's in the first of the
     /// library's query batches, none in the later ones (`api::batches`).
     pub pssm_check: crate::algorithm::psiblast::pssm::PssmCheckScope,
+    /// Where the run's PSSM files go (`PsiblastPssmOptions::run_files`): the file system, but in
+    /// the rerun of a joined archive, which keeps none (`api::archive_rerun::rerun_command`). Not
+    /// a public option.
+    pub(crate) pssm_run_files: crate::report::run_files::RunFiles,
 }
 
 impl PsiblastArgs {
@@ -261,6 +265,7 @@ impl PsiblastArgs {
             batch_scope: Default::default(),
             pssm_versions: Default::default(),
             pssm_check: Default::default(),
+            pssm_run_files: Default::default(),
         })
     }
 }
@@ -375,7 +380,7 @@ impl PsiblastArgs {
                     }),
                 versions: self.pssm_versions,
                 check_scope: self.pssm_check,
-                run_files: crate::report::run_files::RunFiles::Disk,
+                run_files: self.pssm_run_files,
                 phi_pattern: self.phi_pattern,
                 phi_pattern_bytes: self.phi_pattern_bytes,
             }),

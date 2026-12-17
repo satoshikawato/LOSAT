@@ -419,6 +419,30 @@ impl FoundShown {
         ),
         find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
     ) -> Result<(usize, bool), NotNoted> {
+        let found = self.span_find(span, known, (record, skipped), find)?;
+        // Several queries of the span (`Found::Several`): which Bioseq the scope gives is not
+        // determined, LOSAT keeps its refusal (decision XT-X7-2g); a query found weakly is
+        // written as one found by its own id where NCBI's exact rule of the pair takes it, else
+        // LOSAT keeps its refusal (decision XT-X7-2b-2).
+        match found {
+            Some(crate::seqid::relation::Found::Query { item, weak }) => Ok((item, weak)),
+            _ => Err(NotNoted::NoHolder),
+        }
+    }
+
+    /// What `find` of the queries of `span` finds ([`SpanHolders`], as [`Self::span_holder`]
+    /// reads them; a query by its holder's number, never a later batch's): `Err` where `known`
+    /// does not hold the whole span.
+    fn span_find<'r>(
+        &mut self,
+        span: std::ops::Range<usize>,
+        known: std::ops::Range<usize>,
+        (record, skipped): (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
+        find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
+    ) -> Result<Option<crate::seqid::relation::Found>, NotNoted> {
         if span.start < known.start || span.end > known.end {
             return Err(NotNoted::NoHolder);
         }
@@ -428,14 +452,7 @@ impl FoundShown {
             .or_insert_with(|| SpanHolders::from(span.start, skipped))
             .read(span, record)
             .index;
-        // Several queries of the span (`Found::Several`): which Bioseq the scope gives is not
-        // determined, LOSAT keeps its refusal (decision XT-X7-2g); a query found weakly is
-        // written as one found by its own id where NCBI's exact rule of the pair takes it, else
-        // LOSAT keeps its refusal (decision XT-X7-2b-2).
-        match find(holders) {
-            Some(crate::seqid::relation::Found::Query { item, weak }) => Ok((item, weak)),
-            _ => Err(NotNoted::NoHolder),
-        }
+        Ok(find(holders))
     }
 
     /// The Bioseq of the query `holder` (`span_holder`'s number, `record(holder)` its record) that
@@ -956,6 +973,10 @@ pub(crate) struct FoundWriters<'s> {
     pub search_reads: SearchReads,
     /// Which finds the reports may write as the found query (the program's rule).
     pub finds: WrittenFinds,
+    /// Whether the walk stands for each format's command line alone past LOSAT's refusals of a
+    /// find of an earlier batch's query beside outfmt 5 ([`is_interim`]; [`Self::alone_view`]):
+    /// a report whose scope holds one batch finds what that batch's scope alone finds (`check`).
+    pub alone: bool,
 }
 
 impl FoundWriters<'_> {
@@ -1408,6 +1429,16 @@ impl<'s> FoundWriters<'s> {
                 .collect(),
             search_reads: self.search_reads,
             finds: self.finds,
+            alone: self.alone,
+        }
+    }
+
+    /// [`Self::view`] of the report at `format` alone, walked as its command line alone past
+    /// LOSAT's interim refusals ([`Self::alone`]; [`per_format`] where the call fails).
+    fn alone_view(&self, format: usize) -> FoundWriters<'s> {
+        FoundWriters {
+            alone: true,
+            ..self.view(|other| other == format)
         }
     }
 }
@@ -1549,21 +1580,31 @@ pub(crate) fn apply_alone(
 /// format) and that has not failed alone, in the order of the list, makes that format's refusals
 /// in the order of its command line alone and is given to its `FormatRefusal::check`. A format
 /// refuses only where its command line alone refuses, the call's error (`FailsCall`) is the first
-/// refused format's alone error (lead answer Q1), and a format that fails alone (`FailsAlone`,
-/// LOSAT Web's) leaves the others to write. BLASTX makes these refusals in each format's report
-/// of a batch (`blastx::report::render_queries_with`), whose error its `FormatRefusal` takes.
+/// refused format's alone error (lead answer Q1; a refusal that the format's command line alone
+/// does not make, [`is_interim`], only where no format's refuses so: review RV2H-2 N3), and a
+/// format that fails alone (`FailsAlone`, LOSAT Web's) leaves the others to write. BLASTX makes
+/// these refusals in each format's report of a batch (`blastx::report::render_queries_with`),
+/// whose error its `FormatRefusal` takes.
 pub(crate) fn refuse_pairwise_formats(
     formats: &mut [crate::api::local_blast::FormatOutput<'_>],
     views: impl IntoIterator<Item = Option<crate::report::pairwise::PairwiseView>>,
     mut refuse: impl FnMut(crate::report::pairwise::PairwiseView) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
+    let mut interim = None;
     for (format, view) in formats.iter_mut().zip(views) {
         let Some(view) = view.filter(|_| !format.refusal.refused()) else {
             continue;
         };
-        format.refusal.check(refuse(view))?;
+        match format.refusal.check(refuse(view)) {
+            Err(error) if is_interim(&error) => {
+                interim.get_or_insert(error);
+            }
+            checked => {
+                checked?;
+            }
+        }
     }
-    Ok(())
+    interim.map_or(Ok(()), Err)
 }
 
 /// A refusal that the call makes once and that each format it concerns fails with, as its command
@@ -1647,7 +1688,13 @@ pub(crate) enum FormatWalk {
 /// 3. Else each live format is walked alone (the union's error stands for the one live format of
 ///    a call with one): `FormatRefusal::check` of its error, which fails the call
 ///    (`FailsCall`: the error of that format's command line alone) or the format only
-///    (`FailsAlone`: dropped from now on).
+///    (`FailsAlone`: dropped from now on). Where the call fails, a refusal that the format's
+///    command line alone does not make ([`is_interim`]) is the call's error only where no format's
+///    walk refuses alone: the format is walked again as its command line alone
+///    ([`FoundWriters::alone_view`]), and the first format whose walk refuses so gives the error
+///    (lead answer Q1, review RV2H-2 N3). Only this batch's walk goes on so: a refusal of the
+///    format's command line alone in a later report of the batch or in a later batch is not
+///    reached, as the call ends here.
 /// 4. `walk` of the formats that stay is returned, its notes being the ones their reports read;
 ///    where none stays (every format failed alone, here or before this walk), nothing is walked
 ///    and `T::default()` is returned: the call writes no report, so a refusal that no format's
@@ -1688,6 +1735,7 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
     let mut stays = vec![false; formats];
     let mut union = Some(union);
     let mut after_round = None;
+    let mut interim = None;
     let mut any_failed = false;
     for &format in &live {
         let alone = if live.len() == 1 {
@@ -1710,12 +1758,23 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
                     Err(error) if error.is::<AfterRoundReport>() => {
                         after_round.get_or_insert(error);
                     }
+                    // Not the format's alone refusal: its walk goes on as its command line alone.
+                    Err(error) if is_interim(&error) => {
+                        match walk(&writers.alone_view(format), FormatWalk::Alone(format)) {
+                            Err(alone) if alone.is::<AfterRoundReport>() => {
+                                after_round.get_or_insert(alone);
+                            }
+                            Err(alone) if !is_interim(&alone) => return Err(alone),
+                            _ => {}
+                        }
+                        interim.get_or_insert(error);
+                    }
                     Err(error) => return Err(error),
                 }
             }
         }
     }
-    if let Some(error) = after_round {
+    if let Some(error) = after_round.or(interim) {
         return Err(error);
     }
     match union {
@@ -2344,10 +2403,12 @@ pub(crate) fn check(
             // A later batch's query (`GeneratedQueries::held_at_prefetch`), which the call's scope
             // holds for its outfmt 5: the reports that keep one batch's scope do not find it, as
             // their command lines alone, whose reader has not read it yet, and write the sequence
-            // itself (line RG item X7-2h, review RV2H-1 F1).
+            // itself (line RG item X7-2h, review RV2H-1 F1). A walk of each format as its command
+            // line alone (`FoundWriters::alone`) finds no earlier batch's query either.
             if matches!(named, Named::Database(_))
                 && !writers.keeps_run_scope()
-                && !generated.held_at_prefetch(subject)
+                && (!generated.held_at_prefetch(subject)
+                    || writers.alone && generated.earlier_batch(subject))
             {
                 return Ok(());
             }
@@ -2425,31 +2486,17 @@ pub(crate) fn check(
     };
     let keys = subject.reported_keys();
     let finds = scopes.of_query(query);
-    // Beside outfmt 5, a report whose scope holds one batch does not find an earlier batch's
-    // query (line RG item X7-2h, lead answers L17 and L18: refused where such a report shows the
-    // found query apart from the sequence itself, until the call writes each format's own finds;
-    // `earlier_batch_refusal`, by the Seq-align id or the display id).
-    let batch_of = |found| scopes.batch_of_find(query, found);
-    // Beside outfmt 5, a walk of formats that keep one batch's scope alone (none is outfmt 5,
-    // `FoundWriters::keeps_run_scope`) finds no later batch's query, which only outfmt 5's scope
-    // of the run holds, as their command lines alone (line RG item X7-2h, review RV2H-1 B2-1): it
-    // finds by the Seq-align id what the reporting batch's scope finds, a query that the later
-    // one hides there (`QueryScopes::batch_of_seq_align_find`, noted in that batch's span), else
-    // nothing.
-    let one_batch = matches!(named, Named::Database(_))
-        && run
-            .writers
-            .is_some_and(|writers| !writers.keeps_run_scope());
+    let alone = run.writers.is_some_and(|writers| writers.alone);
+    let one_batch = || {
+        matches!(named, Named::Database(_))
+            && run
+                .writers
+                .is_some_and(|writers| !writers.keeps_run_scope())
+    };
     // One lookup of the scope per reported sequence: the note and the refusal read the same find
     // (`common::database::refuse_id_of_a_query`).
-    let seq_align = finds.found(keys).and_then(|found| match batch_of(found) {
-        BatchOfFind::Later if one_batch => {
-            let (found, batch) = scopes.batch_of_seq_align_find(query, keys, found);
-            (batch != BatchOfFind::Later).then(|| (found, scopes.batch_span_of(query)))
-        }
-        _ => Some((found, scopes.span_of(query))),
-    });
-    let Some((found, span)) = seq_align else {
+    let seq_align = seq_align_find(seen, scopes, (query, keys, finds), (run, alone), one_batch);
+    let Some((found, span, batch)) = seq_align else {
         // Line RG item X7-3: the pairwise report's description line looks the title up again by
         // the display id (`FoundShown::note_described`); what it does not note, the description
         // tables refuse (`common::database::refuse_display_id_of_a_query`). Only where the scope
@@ -2459,7 +2506,10 @@ pub(crate) fn check(
         let display = finds
             .display_found(keys)
             .filter(|_| run.writers.is_some_and(FoundWriters::describes_found))
-            .map(|found| scopes.batch_of_display_find(query, keys, found));
+            .map(|found| scopes.batch_of_display_find(query, keys, found))
+            // A walk of each format as its command line alone: its scope of one batch does not
+            // hold an earlier batch's query.
+            .filter(|&(_, batch)| !(alone && batch == BatchOfFind::Earlier));
         if let Some((display, batch)) = display {
             // The pairwise and query-anchored reports, which keep one batch's scope, write the
             // title that the line finds (`FoundWriters::describes_found`).
@@ -2518,7 +2568,7 @@ pub(crate) fn check(
         if !earlier_batch(
             named,
             run,
-            || batch_of(found) == BatchOfFind::Earlier,
+            || batch == BatchOfFind::Earlier,
             |batch| {
                 seen.of(query, ordinal).is_none_or(|bioseq| {
                     batch
@@ -2545,10 +2595,10 @@ pub(crate) fn check(
     // with the batches' starts, `BatchOfFind::Untold`): the words of both outcomes of
     // such a report (`EarlierFind::Several`, lead decision ad-RG-XT-78). Every other find keeps
     // the refusal of the batch's scope (`refuse_id_of_a_query`), as outfmt 5 alone does.
-    let beside = || matches!(batch_of(found), BatchOfFind::Earlier | BatchOfFind::Untold);
+    let beside = || matches!(batch, BatchOfFind::Earlier | BatchOfFind::Untold);
     if earlier_batch(named, run, beside, |_| true) {
         let weak = found.weak();
-        let find = match batch_of(found) {
+        let find = match batch {
             BatchOfFind::Untold => EarlierFind::Several {
                 display: false,
                 weak,
@@ -2565,6 +2615,71 @@ pub(crate) fn check(
             program,
         ),
         Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
+    }
+}
+
+/// What the Seq-align id of a reported sequence (its scope keys `keys`, reported by the searched
+/// query `query`, whose scope is `finds`) finds for `check`: the find, the span of the queries whose Bioseqs
+/// `FoundShown::note_found` walks for it, and its batch (`QueryScopes::batch_of_find`), else
+/// `None` (the display id's lookup follows). Beside outfmt 5, a report whose scope holds one batch
+/// does not find an earlier batch's query (line RG item X7-2h, lead answers L17 and L18: refused
+/// where such a report shows the found query apart from the sequence itself, until the call writes
+/// each format's own finds; `earlier_batch_refusal`). A walk of formats that keep one batch's
+/// scope alone (`one_batch`: none is outfmt 5, `FoundWriters::keeps_run_scope`; asked only for a
+/// find of a later batch's query or of several queries) finds what the reporting batch's scope
+/// finds, as their command lines alone: no later batch's query, which only outfmt 5's scope of the
+/// run holds, but a query that the later one hides there (`QueryScopes::batch_of_seq_align_find`;
+/// review RV2H-1 B2-1), and of several queries of the run, the batch's one query, or its several,
+/// else nothing, as the display id's lookup finds (`FoundShown::note_described`; review RV2H-2
+/// N2). Where the walk's notes do not hold the batch's span (`run.known`), a find of several
+/// queries stays the run's (`BatchOfFind::Untold`). A walk of each format as its command line
+/// alone (`alone`, `FoundWriters::alone`) finds so an earlier batch's query too.
+fn seq_align_find(
+    seen: &mut FoundShown,
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    (query, keys, finds): (
+        usize,
+        &crate::seqid::relation::ReportedKeys,
+        crate::seqid::relation::QueryFinds<'_>,
+    ),
+    (run, alone): (&SeenRun<'_, '_>, bool),
+    one_batch: impl FnOnce() -> bool,
+) -> Option<(
+    crate::seqid::relation::Found,
+    std::ops::Range<usize>,
+    BatchOfFind,
+)> {
+    let found = finds.found(keys)?;
+    let batch = scopes.batch_of_find(query, found);
+    let of_batch = match batch {
+        BatchOfFind::Reporting => false,
+        BatchOfFind::Earlier => alone && one_batch(),
+        BatchOfFind::Later | BatchOfFind::Untold => one_batch(),
+    };
+    if !of_batch {
+        return Some((found, scopes.span_of(query), batch));
+    }
+    let span = scopes.batch_span_of(query);
+    let (found, batch) = match batch {
+        BatchOfFind::Later => scopes.batch_of_seq_align_find(query, keys, found),
+        _ => (found, batch),
+    };
+    match batch {
+        BatchOfFind::Later => None,
+        BatchOfFind::Reporting => Some((found, span, batch)),
+        BatchOfFind::Earlier | BatchOfFind::Untold => {
+            let batch_find = seen.span_find(
+                span.clone(),
+                run.known.clone(),
+                (&run.record, run.skipped),
+                |holders| holders.found(keys),
+            );
+            match batch_find {
+                Ok(None) => None,
+                Ok(Some(own)) => Some((own, span, BatchOfFind::Reporting)),
+                Err(_) => Some((found, scopes.span_of(query), batch)),
+            }
+        }
     }
 }
 
@@ -3986,14 +4101,29 @@ pub(crate) fn earlier_batch_refusal(
         EarlierFind::Several { display: false, .. } => SEVERAL_QUERIES_EFFECT,
         EarlierFind::Several { display: true, .. } => SEVERAL_DISPLAY_EFFECT,
     };
-    crate::algorithm::common::database::parsed_refusal(
-        oid,
-        &format!(
-            "has the {line} {}{of_line}, {query}: NCBI BLAST+ {effect}",
-            String::from_utf8_lossy(&id)
-        ),
-        program,
-    )
+    let reason = format!(
+        "has the {line} {}{of_line}, {query}: NCBI BLAST+ {effect}",
+        String::from_utf8_lossy(&id)
+    );
+    // A find of one query: that report alone shows the sequence itself. Of several queries, the
+    // report alone may refuse (the batch's find of several), so the refusal is not interim.
+    match find {
+        EarlierFind::Several { .. } => {
+            crate::algorithm::common::database::parsed_refusal(oid, &reason, program)
+        }
+        _ => crate::algorithm::common::database::interim_refusal(oid, &reason, program),
+    }
+}
+
+/// Whether `error` is LOSAT's refusal of a find of one query of an earlier batch beside outfmt 5
+/// ([`earlier_batch_refusal`], `common::database::interim_refusal`): the format's command line
+/// alone shows the sequence itself there, so where the call fails (`FailsCall`) its error is that
+/// of the first format whose command line alone refuses, this refusal only where none does
+/// ([`per_format`], [`refuse_pairwise_formats`]; lead answer Q1, review RV2H-2 N3).
+pub(crate) fn is_interim(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<crate::algorithm::common::database::ParsedRefusal>()
+        .is_some_and(crate::algorithm::common::database::ParsedRefusal::interim)
 }
 
 #[cfg(test)]

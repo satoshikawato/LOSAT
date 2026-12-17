@@ -2446,6 +2446,7 @@ impl BlastpReport {
                 crate::report::query_bioseq::SearchReads::None
             },
             finds: Self::written_finds(args),
+            alone: false,
         }
     }
 
@@ -7806,6 +7807,9 @@ fn search(
         // queries made after NCBI drops each query from its scope (`refuse_held_xml2_reports`).
         if args.app == BlastpApp::Psiblast {
             refuse_held_xml2_reports(&args, outputs, database, None, &searched_queries, &batches)?;
+            // A call whose formats all failed alone there ends before the search, where each
+            // one's run alone ended (`ReportOutputs::end_if_all_failed`; review RV2H-2 N8).
+            outputs.end_if_all_failed()?;
         }
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523

@@ -426,6 +426,22 @@ pub(super) fn search_refusing(
     argv: &[&str],
     formats: &[(&str, bool)],
 ) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>) {
+    let (result, sinks, refused, _) = search_refusing_posts(argv, formats);
+    (result, sinks, refused)
+}
+
+/// `search_refusing`, with the run's posts (its diagnostics stream). An `-export_search_strategy`
+/// file of `argv` is made as LOSAT Web makes it (`web_adapter::open_strategy_file` on the disk,
+/// `web_adapter::give_strategy` with the first format's number).
+pub(super) fn search_refusing_posts(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+) -> (
+    Result<(), String>,
+    Vec<Vec<u8>>,
+    Vec<Option<String>>,
+    Vec<u8>,
+) {
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
         run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -446,6 +462,13 @@ pub(super) fn search_refusing(
         None => Vec::new(),
     };
     let mut command = try_parse_from(&argv).expect("argv").command;
+    let strategy =
+        crate::web_adapter::open_strategy_file(&command, &crate::report::run_files::RunFiles::Disk)
+            .expect("the strategy file");
+    if let Some(file) = strategy {
+        let outfmt = formats.first().and_then(|(outfmt, _)| outfmt.parse().ok());
+        crate::web_adapter::give_strategy(&mut command, file, outfmt);
+    }
     let program = match command {
         Commands::Blastp(_) => crate::api::Program::Blastp,
         Commands::Blastn(_) => crate::api::Program::Blastn,
@@ -539,7 +562,12 @@ pub(super) fn search_refusing(
         .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
         .collect();
     drop(outputs);
-    (result.map_err(|error| error.to_string()), sinks, refused)
+    (
+        result.map_err(|error| error.to_string()),
+        sinks,
+        refused,
+        diagnostics,
+    )
 }
 
 /// Each format of `formats` (outfmt, whether its command line alone refuses) of the command line
@@ -670,8 +698,7 @@ pub(super) fn assert_all_failed_call_ends_run(program: &str, (letter, pad): (u8,
             .flat_map(|line| line.trim().bytes())
             .collect()
     };
-    let mut protein = read("tests/db_search/ids/pdup.faa");
-    protein[30] = if protein[30] == b'W' { b'Y' } else { b'W' };
+    let protein = pdbnorm_1ab8_letters();
     let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
     let back = |residue: &u8| -> &'static [u8] {
         match residue {
@@ -731,6 +758,55 @@ pub(super) fn assert_all_failed_call_ends_run(program: &str, (letter, pad): (u8,
         "1",
     ];
     assert_formats_as_alone(&argv, &[("0", true)]);
+}
+
+/// The letters of `pdbnorm`'s 1AB8 (record_letters(pdup, 2) of `make_pdbchain.py`; chain 200, no
+/// Bioseq), whose description line `-show_gis` refuses (rows `db.pdbchain.norm.blastp.0gs`).
+pub(super) fn pdbnorm_1ab8_letters() -> Vec<u8> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text =
+        std::fs::read_to_string(manifest.join("tests/db_search/ids/pdup.faa")).expect("pdup");
+    let mut protein: Vec<u8> = text
+        .lines()
+        .filter(|line| !line.starts_with('>'))
+        .flat_map(|line| line.trim().bytes())
+        .collect();
+    protein[30] = if protein[30] == b'W' { b'Y' } else { b'W' };
+    protein
+}
+
+/// The call of the one format `outfmt` of the command line `argv` where it fails alone
+/// (`FailsAlone`, LOSAT Web's call of a format alone) ends as the format's run alone ended with its
+/// refusal (line RG item X7-2h PR 1, F7h, lead ruling 2026-12-17 04:53): it holds the run's
+/// refusal and ends well, its format holds the bytes that the run wrote, the call posts what the
+/// run posted, and the files `files` (a search strategy file, PSSM files) hold what the run left
+/// in them (each is read, then removed, after each run).
+pub(super) fn assert_failed_alone_as_alone(argv: &[&str], outfmt: &str, files: &[&Path]) {
+    let take = || -> Vec<Option<String>> {
+        files
+            .iter()
+            .map(|path| {
+                let bytes = std::fs::read(path).ok();
+                let _ = std::fs::remove_file(path);
+                bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            })
+            .collect()
+    };
+    let _ = take();
+    let (alone, alone_bytes, _, alone_posts) = search_refusing_posts(argv, &[(outfmt, false)]);
+    let alone_files = take();
+    let refusal = alone.expect_err("the format's run alone refuses");
+    let (call, bytes, refused, posts) = search_refusing_posts(argv, &[(outfmt, true)]);
+    let call_files = take();
+    assert_eq!(call, Ok(()), "the call");
+    assert_eq!(refused, [Some(refusal)], "the call's refusal");
+    assert!(bytes == alone_bytes, "outfmt {outfmt}'s bytes as alone");
+    assert_eq!(
+        String::from_utf8_lossy(&posts),
+        String::from_utf8_lossy(&alone_posts),
+        "the call's posts as alone"
+    );
+    assert_eq!(call_files, alone_files, "the files as alone");
 }
 
 /// The formats `formats` (outfmt 5 and another) of the `-db` command line `argv` each write

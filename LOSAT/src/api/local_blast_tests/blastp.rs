@@ -5,10 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
-    assert_observer_ranges, assert_refused_beside_outfmt_5, assert_tabular_ranges, field,
-    read_records, reader_records, run_formats, run_formats_with, search_refusing, temp_path,
-    with_padded_first_record, Run, TempFasta,
+    assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
+    assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
+    assert_tabular_ranges, field, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
+    run_formats_with, search_refusing, temp_path, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1655,4 +1655,88 @@ fn a_later_batchs_query_met_by_a_display_id_leaves_outfmt_5_as_alone() {
 #[test]
 fn a_call_whose_formats_all_failed_alone_ends_the_run() {
     assert_all_failed_call_ends_run("blastp", (b'X', 10_000));
+}
+
+/// The `-db` command line (`-show_gis`, one description and alignment) of BLASTP's search of
+/// `db` for a first query of `pdbnorm`'s 1AB8 letters (`pdbnorm_1ab8_letters`, whose description
+/// line `-show_gis` refuses), padded past the first query batch with 10,000 `X`, and the second
+/// query `second` (the first of the second batch), with `extra` words; the query file is kept in
+/// the returned `TempFasta`.
+fn all_failed_blastp_argv(
+    name: &str,
+    db: &str,
+    second: &[u8],
+    extra: &[&str],
+) -> (TempFasta, Vec<String>) {
+    let mut first = pdbnorm_1ab8_letters();
+    first.extend(std::iter::repeat_n(b'X', 10_000));
+    let fasta = TempFasta::new(
+        name,
+        &[("q8 the letters of pdbnorm's 1AB8", &first), ("q2", second)],
+    );
+    let query = fasta.0.display().to_string();
+    let mut argv: Vec<String> = [
+        "losat",
+        "blastp",
+        "-db",
+        db,
+        "-query",
+        &query,
+        "-show_gis",
+        "-num_descriptions",
+        "1",
+        "-num_alignments",
+        "1",
+    ]
+    .iter()
+    .map(|word| (*word).to_owned())
+    .collect();
+    argv.extend(extra.iter().map(|word| (*word).to_owned()));
+    (fasta, argv)
+}
+
+// BLASTP: a call whose formats all failed alone in the reports of the batches before a batch whose
+// prefetch fails (`assert_all_failed_call_ends_run`'s queries) writes the search strategy file as
+// the format's run alone, which ends with its refusal: without the failed batch's request, which
+// the search again of the batches before released after their reports (`NextRequest`), nor
+// anything else (line RG item X7-2h PR 1, F7h, lead ruling 2026-12-17 04:53).
+#[test]
+fn an_all_failed_call_writes_the_search_strategy_as_alone() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(manifest.join("tests/db_search/pdbchain/q_dualx.faa"))
+        .expect("q_dualx");
+    let second: Vec<u8> = text
+        .lines()
+        .filter(|line| !line.starts_with('>'))
+        .flat_map(|line| line.trim().bytes())
+        .collect();
+    let strategy = temp_path("all_failed_strategy.asn");
+    let strategy_path = strategy.display().to_string();
+    let (_fasta, argv) = all_failed_blastp_argv(
+        "all_failed_strategy.fa",
+        "tests/db_search/pdbchain/pdbnorm tests/db_search/pdbchain/pdbdualx",
+        &second,
+        &["-export_search_strategy", &strategy_path],
+    );
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert_failed_alone_as_alone(&argv, "0", &[strategy.as_path()]);
+}
+
+// BLASTP: a call of two query batches (no batch fails) whose formats all failed alone at the
+// first batch's report posts as the format's run alone, which ends with its refusal: not the
+// reader messages of the second batch (a hyphen and an invalid residue in its query) (line RG
+// item X7-2h PR 1, F7h, lead ruling 2026-12-17 04:53).
+#[test]
+fn an_all_failed_call_of_two_batches_posts_as_alone() {
+    let mut second = pdbnorm_1ab8_letters()[..60].to_vec();
+    second.extend_from_slice(b"-1");
+    second.extend_from_slice(&pdbnorm_1ab8_letters()[60..120]);
+    let (_fasta, argv) = all_failed_blastp_argv(
+        "all_failed_two_batches.fa",
+        "tests/db_search/pdbchain/pdbnorm",
+        &second,
+        &[],
+    );
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert_failed_alone_as_alone(&argv, "0", &[]);
 }

@@ -595,14 +595,32 @@ def ordinary_records(program: str) -> dict[str, list[tuple[bytes, bytes]]]:
         return [(defline + b"\x01" + (others[number] if others else defline.split(b" ")[0] + b"b second name"),
                  body) for number, (defline, body) in enumerate(records)]
 
-    return {"subjects": subjects, "subjects-ctrla": ctrla(subjects, alternatives), "queries": queries,
-            "queries-ctrla": ctrla(queries), "multi": multi, "multi-ctrla": ctrla(multi)}
+    def titled(records: list[tuple[bytes, bytes]], tail: bytes) -> list[tuple[bytes, bytes]]:
+        return [(defline + tail, body) for defline, body in records]
+
+    # Two queries of one id (the first query's, with another title and letters): in one batch, and in a later
+    # batch of the multi-batch set.
+    twin = (queries[0][0].split(b" ")[0] + b" second of the name", queries[3][1])
+    records = {"subjects": subjects, "subjects-ctrla": ctrla(subjects, alternatives), "queries": queries,
+               "queries-ctrla": ctrla(queries), "multi": multi, "multi-ctrla": ctrla(multi),
+               "queries-dupq": [*queries[:3], twin], "multi-dupq": [*multi[:-1], twin]}
+    for kind, tail in TITLE_BYTES.items():
+        records[f"subjects-{kind}"] = titled(subjects, tail)
+        records[f"queries-{kind}"] = titled(queries, tail)
+        records[f"multi-{kind}"] = titled(multi, tail)
+    return records
+
+
+# The definition lines of an ordinary search: as made, nr-style (Ctrl-A) in the subjects or the queries, two
+# queries of one id, UTF-8 or Latin-1 bytes in the subjects' or the queries' titles. Each value names the records it
+# changes (-s subjects, -q queries).
+ORDINARY_LINES = ("plain", "ctrla-s", "ctrla-q", "dupq-q", "utf8-s", "utf8-q", "latin1-s", "latin1-q")
 
 
 def add_ordinary(matrix: Matrix, tools: Tools, programs: set[str]) -> None:
     """The variants of ordinary use (`ORDINARY_*`): program x form (`ORDINARY_FORMS`: a version 5 database with taxids
-    9606 and -parse_seqids, with -parse_seqids, plain, version 4 with -parse_seqids, -subject) x nr-style lines (none,
-    in the subjects, in the queries) x range (none, -query_loc, -subject_loc with -subject) x -parse_deflines x
+    9606 and -parse_seqids, with -parse_seqids, plain, version 4 with -parse_seqids, -subject) x definition lines
+    (`ORDINARY_LINES`) x range (none, -query_loc, -subject_loc with -subject) x -parse_deflines x
     taxonomy database (absent, good; -db only) x query set (one batch, several) x psiblast rounds (1, 3; -db only)."""
     absent, good = tools.taxdb("tax-absent"), tools.taxdb("tax-ok")
     for program in PROGRAMS_ORDER:
@@ -613,8 +631,9 @@ def add_ordinary(matrix: Matrix, tools: Tools, programs: set[str]) -> None:
         query_range = "21-280" if SIDES[program][0] == "p" else "61-840"
         subject_range = "11-290" if molecule == "p" else "31-870"
         for form in ORDINARY_FORMS:
-            for lines in ("plain", "ctrla-s", "ctrla-q"):
-                subjects = fasta_bytes(records["subjects-ctrla" if lines == "ctrla-s" else "subjects"])
+            for lines in ORDINARY_LINES:
+                kind, _, side = lines.partition("-")
+                subjects = fasta_bytes(records[f"subjects-{kind}" if side == "s" else "subjects"])
                 if form == "sub":
                     target = ["-subject", str(tools.file("subject", subjects))]
                 else:
@@ -627,7 +646,7 @@ def add_ordinary(matrix: Matrix, tools: Tools, programs: set[str]) -> None:
                     target = ["-db", name]
                 for qset in ("one", "multi"):
                     key = "queries" if qset == "one" else "multi"
-                    query = tools.file("query", fasta_bytes(records[f"{key}-ctrla" if lines == "ctrla-q" else key]))
+                    query = tools.file("query", fasta_bytes(records[f"{key}-{kind}" if side == "q" else key]))
                     ranges = {"all": [], "qloc": ["-query_loc", query_range]}
                     if form == "sub":
                         ranges["sloc"] = ["-subject_loc", subject_range]

@@ -170,6 +170,42 @@ fn tblastn_posts_the_stopping_batch_seq_align_title_before_the_stop() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Where the prefetch does not stop, the check of its loads among the posts of their titles still
+/// refuses a load that writes a text of the run's taxonomy database (the rows
+/// `db.tchar.{blastn,tblastx,tblastn}.tax.r6`, `tests/db_search_manifest/`): BLASTN and TBLASTX
+/// hold the refusal until their prefetch does not stop, TBLASTN asks it as the batch's prefetch
+/// begins.
+#[test]
+fn a_prefetch_that_does_not_stop_refuses_a_load_that_writes_a_taxonomy_text() {
+    let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let db = fixtures().join("tchar/tc_tax_n");
+    for (program, query) in [
+        ("blastn", "tchar/tc_q1.fna"),
+        ("tblastx", "tchar/tc_q1.fna"),
+        ("tblastn", "tchar/tc_q1.faa"),
+    ] {
+        let output = losat()
+            .env("BLASTDB", &bad_magic)
+            .arg(program)
+            .arg("-query")
+            .arg(fixtures().join(query))
+            .arg("-db")
+            .arg(&db)
+            .args(["-num_threads", "1", "-outfmt", "6"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(
+                "a load of the batch's prefetch writes a text of the run's taxonomy database"
+            ),
+            "{program}: {stderr}"
+        );
+        assert!(output.stdout.is_empty(), "{program}");
+        assert_eq!(output.status.code(), Some(1), "{program}");
+    }
+}
+
 /// PSIBLAST with one query, `ldo_c`'s letters then `qv5`'s (one batch): the batch reports the
 /// title and stops; LOSAT refuses it as it refuses that title where it writes the report alone.
 #[test]

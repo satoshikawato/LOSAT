@@ -234,6 +234,20 @@ impl<'a> ShownSubjects<'a> {
     }
 }
 
+/// What the formats of one throw answer read of the subjects (line RG item X7-2h kept case 3,
+/// step B): the records and letters of its reported sequences, how the reports name them, the
+/// taxonomy of the XML2 and JSON `Hit`s and the custom tabular rows' inputs, each made of that
+/// answer's reported subjects as its run alone makes them (`tblastn_app::subject_reports`). A call
+/// has one per answer with subjects, the run-wide reads' first (`render`'s `reports`,
+/// `db_subject::FormatAnswers::writer_reports`); `-subject` has one.
+pub(super) struct SubjectReport<'a> {
+    pub records: &'a [FastaRecord],
+    pub letters: SubjectLetters<'a>,
+    pub shown: ShownSubjects<'a>,
+    pub xml_taxa: super::database::XmlTaxa,
+    pub tabular: super::tabular::TabularInputs,
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:759-835,1411-1458:
 // The formatter receives already sorted query hitlists from Stage D.
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:429-467:
@@ -393,6 +407,8 @@ pub(super) fn xml_matrix_failure(
 /// report (`query_batch::QueryScopes::xml_failing_query`).
 pub(super) struct ReportRanges<'a> {
     pub queries: &'a crate::blastinput::seq_range::Placements,
+    /// `-subject_loc`'s; a database report's are its holders' (`ShownSubjects::placements`,
+    /// which `render` gives each report).
     pub subjects: &'a crate::blastinput::seq_range::Placements,
     pub epilog: bool,
     pub query_scopes: Option<&'a crate::blastinput::query_batch::QueryScopes>,
@@ -402,9 +418,11 @@ pub(super) struct ReportRanges<'a> {
 pub(super) fn render(
     outputs: &mut ReportOutputs<'_>,
     query_records: &[FastaRecord],
-    subject_records: &[FastaRecord],
-    subject_letters: SubjectLetters<'_>,
-    shown: &ShownSubjects<'_>,
+    // The reports of the call's throw answers with subjects (`SubjectReport`; one for
+    // `-subject`), the run-wide reads' first, and the index in them of each format's report
+    // (`db_subject::FormatAnswers::writer_reports`, line RG item X7-2h kept case 3): each format
+    // writes its answer's, as its run alone.
+    (mut reports, report_of): (Vec<SubjectReport<'_>>, &[usize]),
     subject_set: SubjectSetNumbers,
     hitlists: &mut [KappaResultHitList],
     parameters: &LocalSubjectParameters,
@@ -429,10 +447,8 @@ pub(super) fn render(
     query_reads: &[crate::report::query_warnings::QueryReads],
     ranges: &ReportRanges<'_>,
     xml_values: super::blast_xml::XmlValues,
-    xml_taxa: super::database::XmlTaxa,
     out: Option<&std::path::Path>,
     archive: Option<&super::archive::ArchiveRender<'_>>,
-    tabular: &super::tabular::TabularInputs,
     // `-in_pssm` (PSI-TBLASTN): the query's PSSM, whose reports (outfmt 0, 6, 7 and 10) name the
     // program PSITBLASTN, show no query masks and print the PSSM's gapped Karlin-Altschul values.
     pssm: Option<&crate::algorithm::pssm_search::PsiSearch>,
@@ -446,6 +462,34 @@ pub(super) fn render(
         query_records.len() == hitlists.len(),
         "TBLASTN report query count mismatch"
     );
+    ensure!(
+        !reports.is_empty() && report_of.len() == outputs.formats.len(),
+        "TBLASTN report without subjects"
+    );
+    // The taxonomy of each report's XML2 and JSON `Hit`s, which their documents take
+    // (`blast_xml::prepare`); the run-wide reads' report (the caller's hit records, the observer,
+    // `-subject`'s remapping) is the first, and each report's ranges show its subjects' lengths.
+    let mut xml_taxa: Vec<_> = (reports.iter_mut())
+        .map(|report| std::mem::take(&mut report.xml_taxa))
+        .collect();
+    let reports = &reports[..];
+    let first = &reports[0];
+    let report_ranges: Vec<ReportRanges<'_>> = (reports.iter())
+        .map(|report| ReportRanges {
+            subjects: report.shown.placements(ranges.subjects),
+            ..*ranges
+        })
+        .collect();
+    // The formats that write (not those that failed alone), with their reports, and whether one
+    // of report `at` is of the kind `of`: each report makes what its formats write, as its
+    // answer's run alone; one report makes each once, as before.
+    let written: Vec<(&[u8], usize)> = (outputs.formats.iter().zip(report_of))
+        .filter(|&(format, _)| !format.refusal.refused())
+        .map(|(format, &at)| (format.outfmt, at))
+        .collect();
+    let writes = |at: usize, of: &dyn Fn(&[u8]) -> bool| {
+        (written.iter()).any(|&(outfmt, report)| report == at && of(outfmt))
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:94
     let program = if pssm.is_some() {
         super::in_pssm::PROGRAM
@@ -455,9 +499,9 @@ pub(super) fn render(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1572-1577:
     // Sorts each HSP list by E-value (`Blast_HSPListSortByEvalue`) during Seq-align conversion.
     // `-subject`'s Seq-loc mapper maps the HSPs then, once, before any format reads them.
-    let remaps = matches!(shown, ShownSubjects::Fasta { .. });
+    let remaps = matches!(first.shown, ShownSubjects::Fasta { .. });
     for hitlist in hitlists.iter_mut() {
-        hitlist.put_in_report_order(remaps, |oid| subject_letters.length(oid));
+        hitlist.put_in_report_order(remaps, |oid| first.letters.length(oid));
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:270,327
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:2901-2905
@@ -467,17 +511,17 @@ pub(super) fn render(
     if super::nullb_report::has_mapped_empty(hitlists) {
         write_mapped_empty_prologs(
             outputs,
-            subject_records,
-            subject_letters,
-            shown,
+            first.records,
+            first.letters,
+            &first.shown,
             subject_set,
             parameters,
             scoring,
             matrix_name,
             report_counts,
             formatting,
-            ranges,
-            tabular,
+            &report_ranges[0],
+            &first.tabular,
             pssm,
             archive,
         )?;
@@ -488,24 +532,22 @@ pub(super) fn render(
     // counts are the rows' where its reports read other letters than its search and a report
     // reads the subjects' letters (`reads_subject_letters`; the Seq-aligns keep the search's).
     let query_bioseq = pssm.and_then(|psi| psi.bioseq_letters.as_deref());
-    let hard_masked = shown.hard_masked();
+    let hard_masked = first.shown.hard_masked();
     let has_nullb = pssm.is_some() && super::nullb_report::hitlists_have_nullb(hitlists);
     // A held subject's counts are counted again wherever a report prints them (its stores are
-    // kept, `database::ReportedSubjects::recounted`); the other subjects' where a report reads
-    // the subjects' letters (`reads`).
-    let held = shown.recounted();
+    // kept, `database::ReportedSubjects::recounted`), each report's as its answer's run alone
+    // (`recount_reports`); the other subjects' where a report reads the subjects' letters
+    // (`reads`).
     let reads = reads_subject_letters(outputs, pssm, hard_masked, has_nullb);
-    if !held.is_empty() || (recounts_shown_counts(pssm, hard_masked) || has_nullb) && reads {
-        recount_shown_counts(
-            query_records,
-            query_bioseq,
-            shown.recounted_letters().unwrap_or(subject_letters),
-            hitlists,
-            genetic_code,
-            (hard_masked, has_nullb, held),
-            reads,
-        )?;
-    }
+    let recounted = recount_reports(
+        reports,
+        hitlists,
+        (query_records, query_bioseq, genetic_code),
+        (hard_masked, has_nullb, recounts_shown_counts(pssm, hard_masked)),
+        reads,
+    )?;
+    let hitlists: &[KappaResultHitList] = hitlists;
+    let hitlists_of = |at: usize| recounted[at].as_deref().unwrap_or(hitlists);
     // BLAST XML (outfmt 5, and the XML2 and JSON documents of 15 and 16): its texts are made,
     // and a title that NCBI crashes on (`names::Refusal`) is refused, before any format writes
     // (`-out` is already created, empty, as NCBI's).
@@ -526,7 +568,7 @@ pub(super) fn render(
     if let Some(failure) = xml_matrix_failure(
         &outputs.formats,
         matrix_name,
-        matches!(shown, ShownSubjects::Database { .. }),
+        matches!(first.shown, ShownSubjects::Database { .. }),
         pssm.is_some(),
     )
     .map(|failure| {
@@ -560,115 +602,108 @@ pub(super) fn render(
     // writes part of a row for and then stops at (RP-20) is rejected first
     // (`tabular_subject_ids`). The tabular formats 6, 7, 10 and 20 show them, not the organism
     // report (`report::tabular::writes_rows`).
-    let shows_ids = |format: &crate::api::local_blast::FormatOutput<'_>| {
-        matches!(format_number(format.outfmt), 6 | 7 | 10 | 18 | 20)
-            && crate::report::tabular::writes_rows(
-                super::tabular::tabular_spec(format.outfmt).as_ref(),
-            )
+    let shows_ids = |outfmt: &[u8]| {
+        matches!(format_number(outfmt), 6 | 7 | 10 | 18 | 20)
+            && crate::report::tabular::writes_rows(super::tabular::tabular_spec(outfmt).as_ref())
     };
-    let subject_ids = if outputs.formats.iter().any(shows_ids) {
-        match shown {
-            ShownSubjects::Fasta { .. } => tabular_subject_ids(subject_records),
+    let subject_ids = (0..reports.len())
+        .map(|at| match &reports[at].shown {
+            _ if !writes(at, &shows_ids) => Ok(Vec::new()),
+            ShownSubjects::Fasta { .. } => Ok(tabular_subject_ids(reports[at].records)),
             ShownSubjects::Database { reported, oids, .. } => reported.tabular_subject_ids(
                 *oids,
-                outputs.formats.iter().any(|format| {
-                    shows_ids(format)
+                writes(at, &|outfmt| {
+                    shows_ids(outfmt)
                         && crate::report::tabular::reads_subject(
-                            super::tabular::tabular_spec(format.outfmt).as_ref(),
+                            super::tabular::tabular_spec(outfmt).as_ref(),
                             crate::blastinput::app::Program::Tblastn,
                         )
                 }),
-            )?,
-        }
-    } else {
-        Vec::new()
-    };
-    let hitlists: &[KappaResultHitList] = hitlists;
-    let xml_is_xml2 = outputs
-        .formats
-        .iter()
-        .any(|format| xml2_kind(format.outfmt).is_some());
-    // Every structured format is XML2 or JSON (outfmt 5 is not among them; the library takes
+            ),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // The XML documents of each report with a structured format: whether one of its formats is
+    // XML2 or JSON, and whether every one is (outfmt 5 is not among them; the library takes
     // several formats).
-    let xml_only_xml2 = outputs
-        .formats
-        .iter()
-        .filter(|format| is_structured_xml(format.outfmt))
-        .all(|format| xml2_kind(format.outfmt).is_some());
-    let xml = if outputs
-        .formats
-        .iter()
-        .any(|format| is_structured_xml(format.outfmt))
-    {
-        Some(super::blast_xml::prepare(
-            xml_values,
-            query_records,
-            subject_records,
-            subject_letters,
-            shown,
-            hitlists,
-            parameters,
-            ungapped_karlin,
-            query_validity,
-            query_batch_skipped,
-            scoring,
-            matrix_name,
-            seg_filter,
-            ranges,
-            xml_is_xml2,
-            xml_only_xml2,
-            xml_taxa,
-            pssm,
-        )?)
-    } else {
-        None
-    };
+    let xml = (0..reports.len())
+        .map(|at| {
+            if !writes(at, &|outfmt| is_structured_xml(outfmt)) {
+                return Ok(None);
+            }
+            let report = &reports[at];
+            super::blast_xml::prepare(
+                xml_values,
+                query_records,
+                report.records,
+                report.letters,
+                &report.shown,
+                hitlists_of(at),
+                parameters,
+                ungapped_karlin,
+                query_validity,
+                query_batch_skipped,
+                scoring,
+                matrix_name,
+                seg_filter,
+                &report_ranges[at],
+                writes(at, &|outfmt| xml2_kind(outfmt).is_some()),
+                !writes(at, &|outfmt| {
+                    is_structured_xml(outfmt) && xml2_kind(outfmt).is_none()
+                }),
+                std::mem::take(&mut xml_taxa[at]),
+                pssm,
+            )
+            .map(Some)
+        })
+        .collect::<Result<Vec<_>>>()?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411:
     // The alignments are rendered once from the final result, for outfmt 0 and for
-    // the caller's hit records, in the order of the tabular rows.
-    let anchored_formats = outputs
-        .formats
-        .iter()
-        .any(|format| (1..=4).contains(&format_number(format.outfmt)));
+    // the caller's hit records (the first report's), in the order of the tabular rows.
+    let anchored_of = |at: usize| writes(at, &|outfmt| (1..=4).contains(&format_number(outfmt)));
     // The masks of the rows, kept for the sections of outfmt 1 to 4 only (`pairwise_hits`), and
-    // under `-html` those of each hit's rows (the spans of outfmt 0).
-    let mut section_masks: Vec<Vec<(usize, usize)>> = Vec::new();
-    let mut html_masks = tabular.html.is_some().then(Vec::new);
-    let pairwise_hits = if outputs.hits.is_some()
-        || outputs
-            .formats
-            .iter()
-            .any(|format| (0..=4).contains(&format_number(format.outfmt)))
+    // under `-html` those of each hit's rows (the spans of outfmt 0), by report.
+    let mut section_masks: Vec<Vec<Vec<(usize, usize)>>> = vec![Vec::new(); reports.len()];
+    let mut html_masks: Vec<_> = (reports.iter())
+        .map(|report| report.tabular.html.is_some().then(Vec::new))
+        .collect();
+    let hit_records = outputs.hits.is_some();
+    let pairwise_hits = (0..reports.len())
+        .map(|at| {
+            if !(at == 0 && hit_records
+                || writes(at, &|outfmt| (0..=4).contains(&format_number(outfmt))))
+            {
+                return Ok(None);
+            }
+            let report = &reports[at];
+            Ok(Some(Arc::new(pairwise_hits(
+                query_records,
+                report.records,
+                &report.shown,
+                report.letters,
+                hitlists_of(at),
+                scoring,
+                genetic_code,
+                seg,
+                mask_lowercase,
+                &report_ranges[at],
+                crate::report::record::carries_query_masks(super::in_pssm::program_type(
+                    pssm.is_some(),
+                )),
+                query_bioseq,
+                anchored_of(at).then_some(&mut section_masks[at]),
+                html_masks[at].as_mut(),
+            )?)))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if let (Some(hits_sink), Some(pairwise_hits)) =
+        (outputs.hits.as_mut(), pairwise_hits[0].as_ref())
     {
-        Some(std::sync::Arc::new(pairwise_hits(
-            query_records,
-            subject_records,
-            shown,
-            subject_letters,
-            hitlists,
-            scoring,
-            genetic_code,
-            seg,
-            mask_lowercase,
-            ranges,
-            crate::report::record::carries_query_masks(super::in_pssm::program_type(
-                pssm.is_some(),
-            )),
-            query_bioseq,
-            anchored_formats.then_some(&mut section_masks),
-            html_masks.as_mut(),
-        )?))
-    } else {
-        None
-    };
-    if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
-    {
-        hits_sink(std::sync::Arc::clone(pairwise_hits));
+        hits_sink(Arc::clone(pairwise_hits));
         // A database sequence that the scope finds as a query of the report has that query's id
         // and length in the tables (`common::tabular::TabularSubjects`), and so in the caller's
         // records (`FormatObserver::found_subjects`).
         if let (ShownSubjects::Database { reported, seen, .. }, Some(observer)) =
-            (shown, outputs.observer.as_deref_mut())
+            (&first.shown, outputs.observer.as_deref_mut())
         {
             if seen.any() {
                 let subjects =
@@ -686,21 +721,22 @@ pub(super) fn render(
     // and of a reported database sequence whose display id NCBI's scope finds as a query of its
     // batch (`common::database::refuse_display_ids_of_queries`, as BLASTN's, line RG T3b and
     // item X7-1): NCBI shows the query's title in its description line. The Seq-align ids are
-    // checked per batch (`report::query_bioseq::check`).
-    let pairwise_views: Vec<crate::report::pairwise::PairwiseView> = outputs
-        .formats
-        .iter()
-        .filter_map(|format| {
-            crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
-                .and_then(crate::report::pairwise::PairwiseView::of)
-        })
-        .collect();
+    // checked per batch (`report::query_bioseq::check`). Each pairwise format with its report.
+    let pairwise_views: Vec<(usize, crate::report::pairwise::PairwiseView)> = (written.iter())
+            .filter_map(|&(outfmt, at)| {
+                crate::blastinput::app::ReportFormat::from_number(format_number(outfmt))
+                    .and_then(crate::report::pairwise::PairwiseView::of)
+                    .map(|view| (at, view))
+            })
+            .collect();
     // The description lines of the `-subject` records whose ids `-parse_deflines` read
     // (`common::database::refuse_described_records`, review 2 of line RG-KB item 12): each pairwise
     // format's refusal (`FormatRefusal`), as the refusal of their titles
     // (`db_subject::check_pairwise_records`). The records shown in one hit
     // (`db_subject::joins_in_hit`) show one description line, the first's.
-    if let (ShownSubjects::Fasta { parsed, .. }, Some(rows)) = (shown, pairwise_hits.as_deref()) {
+    if let (ShownSubjects::Fasta { parsed, .. }, Some(rows)) =
+        (&first.shown, pairwise_hits[0].as_deref())
+    {
         if !parsed.is_empty() {
             for format in outputs.formats.iter_mut() {
                 let Some(view) =
@@ -744,9 +780,17 @@ pub(super) fn render(
             }
         }
     }
-    if let (ShownSubjects::Database { reported, .. }, Some(rows)) =
-        (shown, pairwise_hits.as_deref())
-    {
+    // Each pairwise format of a database search, in the call's order, with its report's
+    // sequences and rows.
+    let mut batches = None;
+    for &(at, view) in &pairwise_views {
+        let shown = &reports[at].shown;
+        let (ShownSubjects::Database { reported, .. }, Some(rows)) =
+            (shown, pairwise_hits[at].as_deref())
+        else {
+            continue;
+        };
+        let hitlists = hitlists_of(at);
         let parsed = &reported.parsed;
         let reported_ranks = |q_idx: usize| -> Vec<u32> {
             hitlists[q_idx]
@@ -777,69 +821,74 @@ pub(super) fn render(
                 .oid(rank as usize)
                 .expect("a database search names its sequences by OID")
         };
-        let mut batches = None;
-        for &view in &pairwise_views {
-            crate::algorithm::common::database::refuse_described_lines(
-                query_records.len(),
-                reported_ranks,
-                |q_idx| Ok(described(view, q_idx)),
-                parsed,
-                |rank| reported.loads.load(rank as usize),
-                oid_of,
-                false,
-                program,
-            )?;
-            let batches = batches.get_or_insert_with(|| {
-                crate::blastinput::query_batch::AnchoredBatchScopes::of_starts(
-                    query_records,
-                    batch_starts,
-                )
-            });
-            crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
-                0..query_records.len(),
-                reported_ranks,
-                |q_idx| Ok(described(view, q_idx)),
-                parsed,
-                oid_of,
-                (
-                    ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
-                    &*batches,
-                ),
-                program,
-            )?;
-        }
+        crate::algorithm::common::database::refuse_described_lines(
+            query_records.len(),
+            reported_ranks,
+            |q_idx| Ok(described(view, q_idx)),
+            parsed,
+            |rank| reported.loads.load(rank as usize),
+            oid_of,
+            false,
+            program,
+        )?;
+        let batches = batches.get_or_insert_with(|| {
+            crate::blastinput::query_batch::AnchoredBatchScopes::of_starts(
+                query_records,
+                batch_starts,
+            )
+        });
+        crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
+            0..query_records.len(),
+            reported_ranks,
+            |q_idx| Ok(described(view, q_idx)),
+            parsed,
+            oid_of,
+            (
+                ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
+                &*batches,
+            ),
+            program,
+        )?;
     }
-    // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3b), made once.
-    let anchored = if anchored_formats {
-        let code = GeneticCode::try_from_id(genetic_code).map_err(anyhow::Error::msg)?;
-        Some(super::anchored::AnchoredSequences {
-            queries: query_records,
-            query_bioseq,
-            query_placements: ranges.queries,
-            subject_records,
-            subject_letters,
-            subject_placements: ranges.subjects,
-            shown,
-            show_gis,
-            // The masks of outfmt 0's rows (`pairwise_hits`), half-open in the searched letters.
-            query_masks: (0..query_records.len())
-                .map(|q_idx| {
-                    let offset = ranges.queries.offset(q_idx) as u32;
-                    section_masks
-                        .get(q_idx)
-                        .map(Vec::as_slice)
-                        .unwrap_or_default()
-                        .iter()
-                        .filter(|&&(left, right)| left < right)
-                        .map(|&(left, right)| (left as u32 + offset, right as u32 - 1 + offset))
-                        .collect()
-                })
-                .collect(),
-            code: crate::algorithm::tblastx::report::DisplayCode::new(&code),
+    // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3b), made once
+    // for each report that a format of them writes.
+    let anchored = (0..reports.len())
+        .map(|at| {
+            if !anchored_of(at) {
+                return Ok(None);
+            }
+            let report = &reports[at];
+            let code = GeneticCode::try_from_id(genetic_code).map_err(anyhow::Error::msg)?;
+            Ok(Some(super::anchored::AnchoredSequences {
+                queries: query_records,
+                query_bioseq,
+                query_placements: ranges.queries,
+                subject_records: report.records,
+                subject_letters: report.letters,
+                subject_placements: report_ranges[at].subjects,
+                shown: &report.shown,
+                show_gis,
+                // The masks of outfmt 0's rows (`pairwise_hits`), half-open in the searched
+                // letters.
+                query_masks: (0..query_records.len())
+                    .map(|q_idx| {
+                        let offset = ranges.queries.offset(q_idx) as u32;
+                        section_masks[at]
+                            .get(q_idx)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default()
+                            .iter()
+                            .filter(|&&(left, right)| left < right)
+                            .map(|&(left, right)| {
+                                (left as u32 + offset, right as u32 - 1 + offset)
+                            })
+                            .collect()
+                    })
+                    .collect(),
+                code: crate::algorithm::tblastx::report::DisplayCode::new(&code),
+            }))
         })
-    } else {
-        None
-    };
+        .collect::<Result<Vec<_>>>()?;
     // The warnings of each query are written before its report, once, with the first
     // format (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
     // diagnostics at every format.
@@ -864,13 +913,13 @@ pub(super) fn render(
             observer.query_stats(q_idx, stats);
         }
     }
-    // What the archive reads of the report's data.
-    let archive_data = || super::archive::ArchiveData {
+    // What the archive reads of its report's data.
+    let archive_data = |at: usize| super::archive::ArchiveData {
         queries: query_records,
-        subject_records,
-        subject_letters,
-        shown,
-        hitlists,
+        subject_records: reports[at].records,
+        subject_letters: reports[at].letters,
+        shown: &reports[at].shown,
+        hitlists: hitlists_of(at),
         parameters,
         ungapped_karlin,
         query_validity,
@@ -884,7 +933,7 @@ pub(super) fn render(
         }),
         seg,
         mask_lowercase,
-        ranges,
+        ranges: &report_ranges[at],
         program_type: super::in_pssm::program_type(pssm.is_some()),
     };
     // The formats mute the archive's handle in turn; their end, or an error that returns before
@@ -896,6 +945,12 @@ pub(super) fn render(
         if format.refusal.refused() {
             continue;
         }
+        // The format's report: its throw answer's subjects and hit lists (`report_of`).
+        let at = report_of[format_index];
+        let report = &reports[at];
+        let (subject_records, subject_letters, shown) = (report.records, report.letters, &report.shown);
+        let (tabular, hitlists, ranges) = (&report.tabular, hitlists_of(at), &report_ranges[at]);
+        let (subject_ids, pairwise_hits) = (&subject_ids[at], &pairwise_hits[at]);
         // The warnings that a format other than the archive writes are not the archive's
         // messages (a call with several formats, `run_local`), except the posts of its queries
         // that the first format writes and a run of the archive alone writes too, which the
@@ -963,7 +1018,7 @@ pub(super) fn render(
                             queries: query_records,
                             query_bioseq,
                             letters: subject_letters,
-                            subject_ids: &subject_ids,
+                            subject_ids,
                             subject_records,
                             shown,
                             query_batch_skipped,
@@ -986,7 +1041,7 @@ pub(super) fn render(
                     query_records,
                     subject_records,
                     subject_letters,
-                    &subject_ids,
+                    subject_ids,
                     shown,
                     hitlists,
                     query_batch_skipped,
@@ -1022,13 +1077,13 @@ pub(super) fn render(
                             .expect("a format number 0 to 4"),
                     )
                     .expect("a pairwise view of formats 0 to 4"),
-                    anchored.as_ref(),
+                    anchored[at].as_ref(),
                     tabular.html.as_ref(),
-                    html_masks.as_deref(),
+                    html_masks[at].as_deref(),
                 )?,
                 // BLAST XML: one document per run, a header before the first query and a
                 // trailer after the last (`blast_xml`).
-                5 => xml
+                5 => xml[at]
                     .as_ref()
                     .expect("XML prepared for TBLASTN outfmt 5")
                     .write(
@@ -1048,7 +1103,7 @@ pub(super) fn render(
                 // `Xml2Writer`.
                 13..=16 => {
                     let kind = xml2_kind(format.outfmt).expect("a checked XML2 or JSON format");
-                    let xml = xml
+                    let xml = xml[at]
                         .as_ref()
                         .expect("XML prepared for TBLASTN outfmt 13 to 16");
                     xml.write(
@@ -1099,7 +1154,7 @@ pub(super) fn render(
                     super::archive::write_tblastn_archives(
                         render.handle,
                         render,
-                        &archive_data(),
+                        &archive_data(at),
                         warnings
                             .as_mut()
                             .expect("the BLAST archive writes its posts to the diagnostics"),
@@ -2127,6 +2182,49 @@ pub(super) fn recounts_shown_counts(
         || pssm.is_some_and(|psi| {
             QueryLetters::new(psi.query.seq(), psi.bioseq_letters.as_deref()).shows_other_letters()
         })
+}
+
+/// The hit lists that each report of `reports` reads (`render`), with the report counts of the
+/// subjects that it counts again (`recount_shown_counts`) as its answer's run alone counts them
+/// (line RG item X7-2h kept case 3): a report counts its own holders again
+/// (`ShownSubjects::recounted`, by its answer's writers and walk), the others as the call does
+/// (`hard_masked`, `has_nullb`, `recounts`, `reads`). The first report counts in `hitlists`, in
+/// place; a report whose recounted ranks are not the first's counts in a copy of them made before
+/// (`Some`), each other reads `hitlists` (`None`). A call of one report, or of reports that count
+/// the same ranks again, counts once, in place, and copies nothing.
+fn recount_reports(
+    reports: &[SubjectReport<'_>],
+    hitlists: &mut [KappaResultHitList],
+    (query_records, query_bioseq, genetic_code): (&[FastaRecord], Option<&[u8]>, u8),
+    (hard_masked, has_nullb, recounts): (bool, bool, bool),
+    reads: bool,
+) -> Result<Vec<Option<Vec<KappaResultHitList>>>> {
+    let held = |at: usize| reports[at].shown.recounted();
+    let mut copies: Vec<Option<Vec<KappaResultHitList>>> = (0..reports.len())
+        .map(|at| (held(at) != held(0)).then(|| hitlists.to_vec()))
+        .collect();
+    let recount = |at: usize, hitlists: &mut [KappaResultHitList]| {
+        let report = &reports[at];
+        if held(at).is_empty() && !((recounts || has_nullb) && reads) {
+            return Ok(());
+        }
+        recount_shown_counts(
+            query_records,
+            query_bioseq,
+            report.shown.recounted_letters().unwrap_or(report.letters),
+            hitlists,
+            genetic_code,
+            (hard_masked, has_nullb, held(at)),
+            reads,
+        )
+    };
+    for (at, copy) in copies.iter_mut().enumerate() {
+        if let Some(copy) = copy {
+            recount(at, copy)?;
+        }
+    }
+    recount(0, hitlists)?;
+    Ok(copies)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:996-1022 (cited at

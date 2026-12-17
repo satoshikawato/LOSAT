@@ -1742,6 +1742,7 @@ fn answers_reported(
     (batches, has_nullb): (&[std::ops::Range<usize>], bool),
 ) -> Result<(
     Vec<super::database::ReportedSubjects>,
+    Vec<usize>,
     Vec<Option<anyhow::Error>>,
     crate::report::db_subject::FormatThrow,
 )> {
@@ -1772,11 +1773,117 @@ fn answers_reported(
     let throw = answers.answers()
         [run_wide.unwrap_or(crate::report::db_subject::FormatAnswers::FIRST)]
     .throw;
-    // STEP A (line RG item X7-2h kept case 3, L2K3): the writers read the run-wide reads' report;
-    // step B part 2 gives each format its answer's (the index of each format's report, dropped
-    // here until then).
-    let (reports, _) = answers.writer_reports(by_answer, outputs.formats.len());
-    Ok((reports, alone, throw))
+    // Each format writes its answer's report (line RG item X7-2h kept case 3, step B):
+    // `report_of` is the index of each format's in `reports`.
+    let (reports, report_of) = answers.writer_reports(by_answer, outputs.formats.len());
+    Ok((reports, report_of, alone, throw))
+}
+
+/// What the writers read of the subjects (`stage_e_report::SubjectReport`, line RG item X7-2h
+/// kept case 3, step B): of `-db`, one report per throw answer with subjects (`reports`, the
+/// run-wide reads' first, `answers_reported`), each made for the formats that write it
+/// (`report_of`; not those that failed alone) as their run alone makes it: the taxonomy of the
+/// XML2 and JSON `Hit`s, the custom tabular rows' taxonomy and the names of the first tabular
+/// format's fields, read here so that their refusals come before any byte, and the posts of the
+/// reads of the reported sequences' titles; of `-subject`, one, of the records `fasta` (path,
+/// the records whose ids `-parse_deflines` read, the archive's listing). `seen`: the query
+/// Bioseqs that NCBI's scope finds for the reported subjects.
+fn subject_reports<'a>(
+    (outputs, args, resolved): (&ReportOutputs<'_>, &TblastnArgs, &ResolvedTblastnArgs),
+    database: Option<(
+        &'a TblastnDatabase,
+        &'a crate::report::pairwise::PairwiseDatabase,
+        bool,
+    )>,
+    (reports, report_of, results): (
+        &'a [super::database::ReportedSubjects],
+        &[usize],
+        &[super::stage_d_results::KappaResultHitList],
+    ),
+    fasta: (
+        (&'a [FastaRecord], SubjectLetters<'a>),
+        Option<&'a std::path::Path>,
+        &'a [Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+        &'a crate::report::db_subject::ArchiveListing,
+    ),
+    seen: crate::report::query_bioseq::FoundFrom<'a>,
+) -> Result<Vec<super::stage_e_report::SubjectReport<'a>>> {
+    use super::stage_e_report::SubjectReport;
+    // The outfmts of the formats of report `at` that write.
+    let outfmts = |at: usize| {
+        (outputs.formats.iter().zip(report_of))
+            .filter(move |&(format, &report)| report == at && !format.refusal.refused())
+            .map(|(format, _)| format.outfmt)
+    };
+    let tabular = |taxonomy, names, title_decodes| super::tabular::TabularInputs {
+        taxdb_found: args.tabular_taxdb.unwrap_or(false),
+        taxonomy,
+        names,
+        range_length: resolved
+            .query_range
+            .as_ref()
+            .map(crate::blastinput::seq_range::SequenceRange::length),
+        ungapped: args.ungapped,
+        html: resolved.html.clone(),
+        is_html: args.html,
+        title_decodes,
+    };
+    let Some((database, pairwise, hard_masked)) = database else {
+        let ((records, letters), path, parsed, listing) = fasta;
+        // A `-subject` search's organism report (outfmt 18) looks names up in the run's
+        // database.
+        let names = (outputs.formats.iter())
+            .any(|format| super::tabular::tabular_spec(format.outfmt).is_some())
+            .then(|| args.subject_taxdb.as_ref())
+            .flatten()
+            .map(|taxdb| taxdb.report_names(Some("TBLASTN")));
+        return Ok(vec![SubjectReport {
+            records,
+            letters,
+            shown: ShownSubjects::Fasta {
+                path: path.expect("a search of -subject has its path"),
+                parsed,
+                seen,
+                listing,
+            },
+            xml_taxa: Default::default(),
+            tabular: tabular(Vec::new(), names, Default::default()),
+        }]);
+    };
+    (reports.iter().enumerate())
+        .map(|(at, reported)| {
+            let xml_taxa = if outfmts(at).any(|outfmt| super::stage_e_report::xml2_kind(outfmt).is_some()) {
+                database.read_taxids(reported, results)?
+            } else {
+                Default::default()
+            };
+            let specs: Vec<_> = outfmts(at).filter_map(super::tabular::tabular_spec).collect();
+            let taxonomy = if specs.iter().any(|spec| spec.needs().taxonomy) {
+                database.tabular_taxonomy(reported, results)?
+            } else {
+                Vec::new()
+            };
+            let names = match specs.first() {
+                Some(spec) => database.tabular_names(spec, &taxonomy)?,
+                None => None,
+            };
+            let title_decodes = super::database::title_decodes(Some(database), Some(reported));
+            Ok(SubjectReport {
+                records: reported.records.as_slice(),
+                letters: reported.letters(),
+                shown: ShownSubjects::Database {
+                    name: database.name(),
+                    pairwise,
+                    reported,
+                    oids: database.oid_map(),
+                    hard_masked,
+                    seen,
+                },
+                xml_taxa,
+                tabular: tabular(taxonomy, names, title_decodes),
+            })
+        })
+        .collect()
 }
 
 /// The query records that NCBI's scope holds for the batch whose input records are `input`, the
@@ -3363,9 +3470,9 @@ fn search(
         // subjects where a report reads their letters; the database's other sequences are dropped
         // before the reports.
         let has_nullb = pssm.is_some() && super::nullb_report::hitlists_have_nullb(&results);
-        let (reported, run_throw) = match database {
+        let (reports, report_of, run_throw) = match database {
             Some(database) => {
-                let (reports, alone, run_throw) = answers_reported(
+                let (reports, report_of, alone, run_throw) = answers_reported(
                     database,
                     (&titles, &mut results),
                     (&*outputs, &resolved),
@@ -3374,17 +3481,19 @@ fn search(
                     (&batch_spans, has_nullb),
                 )?;
                 crate::report::query_bioseq::apply_alone(&mut outputs.formats, alone)?;
-                (reports.into_iter().next(), run_throw)
+                (reports, report_of, run_throw)
             }
-            None => (None, Default::default()),
+            None => (Vec::new(), Vec::new(), Default::default()),
         };
         // Every format failed alone (no answer has subjects): the call writes none of them.
-        if database.is_some() && reported.is_none() {
+        if database.is_some() && reports.is_empty() {
             return Ok(());
         }
+        // The run-wide reads' report (the first, `answers_reported`).
+        let reported = reports.first();
         // The library's records name a database's sequences through this event.
         if let (Some(reported), Some(database), true, Some(observer)) = (
-            &reported,
+            reported,
             database,
             outputs.hits.is_some(),
             outputs.observer.as_deref_mut(),
@@ -3398,11 +3507,8 @@ fn search(
         // prefetched, so a stop of a later batch's prefetch is never reached
         // (`HitLoads::reaches`; review 3 of line DBID pfoff-3, N1). The writer ends the run at
         // that report with its error, before `failed` (the stop's, above) is asked.
-        let reaches = |query: usize| {
-            reported
-                .as_ref()
-                .is_none_or(|reported| reported.loads.reaches(query))
-        };
+        let reaches =
+            |query: usize| reported.is_none_or(|reported| reported.loads.reaches(query));
         let prefetch_stop = prefetch_stop.filter(|(span, _)| reaches(span.start));
         // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:298-302
         // Before the reports of a batch NCBI fetches every subject that the batch reports, and
@@ -3432,7 +3538,7 @@ fn search(
             });
         // The batch whose loads NCBI crashes in, and LOSAT's refusal of it (below).
         let mut load_stop: Option<(std::ops::Range<usize>, anyhow::Error)> = None;
-        if let (Some(reported), Some(database)) = (&reported, database) {
+        if let (Some(reported), Some(database)) = (reported, database) {
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-725
             // Outfmt 10 and 20 prefetch as the tabular 6 and 7 do (a name of the taxonomy
             // database that the prefetch would look up is LOSAT's refusal, `tabular`).
@@ -3659,10 +3765,10 @@ fn search(
             let xml_before = xml_cuts.reports_before(subject_reads.queries(), &prefetched);
             let scope = || batch_scope(&span);
             let error = database.prefetch_stop_error(
-                reported.as_ref(),
+                reported,
                 prefetch.loaded_before((&results, &batch_spans), first_rows, xml_cuts),
                 &subjects,
-                &prefetch_queries(reported.as_ref(), span.start, &scope)
+                &prefetch_queries(reported, span.start, &scope)
                     .after_xml_reports(xml_before.as_ref()),
             );
             match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
@@ -3670,64 +3776,11 @@ fn search(
                 Err(error) => return Err(error),
             }
         }
-        // `-db`, XML2 and JSON: the taxid of each reported sequence, and what the taxonomy
-        // database says about it (the refusals of both come before any byte).
-        let xml_taxa = match (&reported, database) {
-            (Some(reported), Some(database))
-                if outputs
-                    .formats
-                    .iter()
-                    .any(|format| super::stage_e_report::xml2_kind(format.outfmt).is_some()) =>
-            {
-                database.read_taxids(reported, &results)?
-            }
-            _ => Default::default(),
-        };
-        // The custom tabular reports (`tabular`): whether `taxdb.bti` was found, the taxids of the
-        // reported database sequences where a field shows them and the taxonomy database's names
-        // that the rows look up (read here, before any byte, so that their refusals come before
-        // it), and the `-query_loc` range's length (`qlen`, `qcovs`).
-        let tabular_specs: Vec<_> = outputs
-            .formats
-            .iter()
-            .filter_map(|format| super::tabular::tabular_spec(format.outfmt))
-            .collect();
-        let taxonomy = match (&reported, database) {
-            (Some(reported), Some(database))
-                if tabular_specs.iter().any(|spec| spec.needs().taxonomy) =>
-            {
-                database.tabular_taxonomy(reported, &results)?
-            }
-            _ => Vec::new(),
-        };
-        // A `-subject` search's organism report (outfmt 18) looks names up in the run's
-        // database.
-        let names = match (tabular_specs.first(), database) {
-            (Some(spec), Some(database)) => database.tabular_names(spec, &taxonomy)?,
-            (Some(_), None) => args
-                .subject_taxdb
-                .as_ref()
-                .map(|taxdb| taxdb.report_names(Some("TBLASTN"))),
-            _ => None,
-        };
-        let tabular_inputs = super::tabular::TabularInputs {
-            taxdb_found: args.tabular_taxdb.unwrap_or(false),
-            taxonomy,
-            names,
-            range_length: resolved
-                .query_range
-                .as_ref()
-                .map(crate::blastinput::seq_range::SequenceRange::length),
-            ungapped: args.ungapped,
-            html: resolved.html.clone(),
-            is_html: args.html,
-            title_decodes: super::database::title_decodes(database, reported.as_ref()),
-        };
         // The records of a subject set whose ids `-parse_deflines` read, by subject index (read
         // already where the scope finds a record as a query, `resolve_subject_finds`).
         let records_parsed = if let Some(found) = subject_found {
             found.parsed
-        } else if args.parse_deflines && reported.is_none() {
+        } else if args.parse_deflines && database.is_none() {
             crate::report::db_subject::parsed_records(
                 subjects
                     .iter()
@@ -3750,31 +3803,27 @@ fn search(
                 outputs,
             )?;
         }
-        let (report_records, report_letters, shown) = match (&reported, database) {
-            (Some(reported), Some(database)) => (
-                reported.records.as_slice(),
-                reported.letters(),
-                ShownSubjects::Database {
-                    name: database.name(),
-                    pairwise: pairwise_database
-                        .as_ref()
-                        .expect("a database search has its Database: lines"),
-                    reported,
-                    oids: database.oid_map(),
-                    hard_masked,
-                    seen: query_bioseqs.numbered_from(0),
-                },
+        // What each format's report reads of the subjects (`subject_reports`).
+        let subject_reports = subject_reports(
+            (&*outputs, args, &resolved),
+            database.map(|database| {
+                let pairwise = pairwise_database.as_ref();
+                let pairwise = pairwise.expect("a database search has its Database: lines");
+                (database, pairwise, hard_masked)
+            }),
+            (&reports, &report_of, &results),
+            (
+                (subjects, subject_letters),
+                subject_path.map(|path| path.as_path()),
+                &records_parsed,
+                &listing,
             ),
-            _ => (
-                subjects,
-                subject_letters,
-                ShownSubjects::Fasta {
-                    path: subject_path.expect("a search of -subject has its path"),
-                    parsed: &records_parsed,
-                    seen: query_bioseqs.numbered_from(0),
-                    listing: &listing,
-                },
-            ),
+            query_bioseqs.numbered_from(0),
+        )?;
+        let report_of = if database.is_some() {
+            report_of
+        } else {
+            vec![0; outputs.formats.len()]
         };
         // The BLAST archive (outfmt 11): one document per query batch that was read and searched
         // (`batch_spans`).
@@ -3809,9 +3858,7 @@ fn search(
         render(
             outputs,
             queries,
-            report_records,
-            report_letters,
-            &shown,
+            (subject_reports, &report_of),
             subject_set,
             &mut results,
             &lengths,
@@ -3834,7 +3881,7 @@ fn search(
             subject_reads.queries(),
             &super::stage_e_report::ReportRanges {
                 queries: &query_input.placements,
-                subjects: shown.placements(subject_placements),
+                subjects: subject_placements,
                 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:342
                 // A run that stops at a query batch writes no epilog.
                 epilog: batches.stop.is_none() && failed.is_none(),
@@ -3855,10 +3902,8 @@ fn search(
                 filtered_empty,
                 pssm: pssm.is_some(),
             },
-            xml_taxa,
             args.out.as_deref(),
             archive_render.as_ref(),
-            &tabular_inputs,
             pssm.as_deref(),
             args.show_gis,
             &batches

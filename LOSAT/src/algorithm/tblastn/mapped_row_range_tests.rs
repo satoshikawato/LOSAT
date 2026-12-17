@@ -13,7 +13,7 @@ use super::stage_d_linking::{LinkedHsp, LinkedHspList};
 use super::stage_d_pipeline::{LocalStageDScoring, SubjectSetNumbers};
 use super::stage_d_results::{KappaHspPayload, KappaResultHitList, KappaResultList};
 use super::stage_d_stats::{LocalContextCutoffs, LocalContextLength, LocalSubjectParameters};
-use super::stage_e_report::{render, ReportRanges, ShownSubjects};
+use super::stage_e_report::{render, ReportRanges, ShownSubjects, SubjectReport};
 use super::x_subject_store::SubjectLetters;
 
 /// The outcome of running a TBLASTN `-subject` report writer on one synthetic gapped HSP.
@@ -143,14 +143,21 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
         render(
             &mut outputs,
             &queries,
-            &subjects,
-            SubjectLetters::Records(&subject_seqs),
-            &ShownSubjects::Fasta {
-                path: Path::new("subject.fna"),
-                parsed: &[],
-                seen: Default::default(),
-                listing: crate::report::db_subject::ArchiveListing::own(),
-            },
+            (
+                vec![SubjectReport {
+                    records: &subjects,
+                    letters: SubjectLetters::Records(&subject_seqs),
+                    shown: ShownSubjects::Fasta {
+                        path: Path::new("subject.fna"),
+                        parsed: &[],
+                        seen: Default::default(),
+                        listing: crate::report::db_subject::ArchiveListing::own(),
+                    },
+                    xml_taxa: Default::default(),
+                    tabular: Default::default(),
+                }],
+                &vec![0; 1],
+            ),
             SubjectSetNumbers::default(),
             &mut hitlists,
             &parameters,
@@ -183,10 +190,8 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
                 filtered_empty: false,
                 pssm: false,
             },
-            Default::default(),
             None,
             None,
-            &Default::default(),
             None,
             false,
             &[],

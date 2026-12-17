@@ -294,6 +294,7 @@ pub(super) fn found_writers(
             .collect(),
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
+        alone: false,
     }
 }
 
@@ -693,15 +694,17 @@ pub(super) fn render(
     // as BLASTN's, line RG T3b and item X7-1): NCBI shows the query's title in its description
     // line. The Seq-align ids are checked per batch (`report::query_bioseq::check`). The records
     // shown in one hit (`db_subject::joins_in_hit`) show one description line, the first's.
-    let pairwise_views: Vec<Option<crate::report::pairwise::PairwiseView>> = outputs
-        .formats
-        .iter()
-        .map(|format| {
-            crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
-                .and_then(crate::report::pairwise::PairwiseView::of)
-        })
-        .collect();
     if let Some(rows) = pairwise_hits.as_deref() {
+        // Made only where a format writes the rows (review RV2H-2 N7): one view or none per
+        // format, by position, read while the formats' refusals are borrowed mutably.
+        let pairwise_views: Vec<Option<crate::report::pairwise::PairwiseView>> = outputs
+            .formats
+            .iter()
+            .map(|format| {
+                crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
+                    .and_then(crate::report::pairwise::PairwiseView::of)
+            })
+            .collect();
         let reported_ranks = |q_idx: usize| -> Vec<u32> {
             hitlists[q_idx]
                 .lists()

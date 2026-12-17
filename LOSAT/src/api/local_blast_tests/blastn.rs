@@ -1111,13 +1111,15 @@ fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_blas
     }
 }
 
-// The same subject after a first format whose batches do not prefetch (outfmt 8, 9, 11, 12): the
-// second format is another throw answer, and writes with its own answer's reported subjects, as
-// its command line alone (line RG item X7-2h kept case 3, step B: each writer reads its answer's
-// subjects, `FormatAnswers::writer_reports`; every writer read the first format's before).
-// Outfmt 17 after these waits for the batches by format (PORT_DESIGN P-bn).
+// The same subject beside a format whose batches do not prefetch (outfmt 8, 9, 11, 12), before or
+// after it: the other format is another throw answer, and each writes with its own answer's
+// reported subjects, as its command line alone (line RG item X7-2h kept case 3, step B: each
+// format writes the report of its answer, `FormatAnswers::writer_reports`; every format wrote the
+// first format's before, whose subjects are not the other format's; the reverse orders as
+// tblastx's twin, which stopped there). Outfmt 17 after these waits for the batches by format
+// (PORT_DESIGN P-bn).
 #[test]
-fn a_format_after_one_that_does_not_prefetch_writes_its_own_answers_subjects_in_blastn() {
+fn a_format_beside_one_that_does_not_prefetch_writes_its_own_answers_subjects_in_blastn() {
     let db = "tests/db_search/hr2dl/dlnA tests/db_search/hr2dl/dlnB tests/db_search/hr2dl/dlnC";
     let argv = [
         "losat",
@@ -1131,9 +1133,47 @@ fn a_format_after_one_that_does_not_prefetch_writes_its_own_answers_subjects_in_
         ["8", "0"],
         ["8", "15"],
         ["9", "5"],
+        ["9", "6"],
         ["11", "16"],
         ["12", "1"],
+        ["0", "8"],
+        ["5", "9"],
+        ["16", "11"],
+        ["6", "12"],
+        ["18", "8"],
     ] {
+        super::support::assert_database_formats_as_alone(&argv, &outfmts);
+    }
+}
+
+// A format that fails alone is read by no other (review RV-L2K3TX B1): kb12i's pn4 reports
+// pdb|1ABC| after pdb|1ABC|AB, whose subject id LOSAT refuses where a tabular format prints it
+// (line RG-KB item 12i). Outfmt "6 qseqid sseqid evalue" refuses alone, "6 qseqid evalue" writes
+// alone; in one call each does as alone, in both orders, failing alone or the call (line RG item
+// X7-2h kept case 3): the refused format's subject ids are not read for its report.
+#[test]
+fn a_format_that_fails_alone_on_its_subject_ids_is_read_by_no_other_in_blastn() {
+    let argv = [
+        "losat",
+        "blastn",
+        "-db",
+        "tests/db_search/kb12i/pn4",
+        "-query",
+        "tests/db_search/kb12i/zq.fna",
+    ];
+    let (reads, plain) = ("6 qseqid sseqid evalue", "6 qseqid evalue");
+    assert!(
+        super::support::database_refusing(&argv, &[(reads, false)])
+            .0
+            .is_err(),
+        "{reads} refuses alone"
+    );
+    assert_eq!(
+        super::support::database_refusing(&argv, &[(plain, false)]).0,
+        Ok(()),
+        "{plain} writes alone"
+    );
+    for outfmts in [[plain, reads], [reads, plain]] {
         super::support::assert_database_formats_as_alone(&argv, &outfmts);
     }
 }

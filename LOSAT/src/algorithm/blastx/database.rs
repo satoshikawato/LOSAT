@@ -98,19 +98,27 @@ impl BlastxDatabase {
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
     /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
     /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`).
+    /// (`shared::TaxdbRun::set_separate_xml2`), and whether the run record of each of the run's
+    /// throw answers keeps earlier batches' scopes (`record_keeps`, by answer: `run_record_keeps`).
     pub(crate) fn keeping_scope(
         mut self,
         keeps: bool,
         separate_xml2: bool,
-        record_keeps: Option<bool>,
+        record_keeps: Vec<Option<bool>>,
     ) -> Self {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope([record_keeps]);
+        self.taxdb.set_record_keeps_scope(record_keeps);
         self.taxdb.set_single_round_scope(true);
         self
+    }
+
+    /// The number of the run's throw answers that it has records of, after those of a call of
+    /// `answers` answers (`shared::TaxdbRun::answer_records`): a call of one answer notes its walk
+    /// in each (`native::reported_batch`).
+    pub(crate) fn answer_records(&self, answers: usize) -> usize {
+        self.taxdb.answer_records(answers)
     }
 
     /// Mirrors `CBlastFormat::ResetScopeHistory` at the end of a query batch
@@ -633,6 +641,115 @@ impl BatchTitles {
 /// (`read_oid`), the gap residue past the end of a holder shorter than the aligned range
 /// (`report::row_letters::shown_subject_letter`), on which every table counts its identities
 /// (from its rows, `tabular::write_tabular`), as NCBI.
+/// The rank of each reported sequence of a batch (`BatchTitles::listed`), by ordinal id: ranks
+/// keep the order of the ordinal ids, so every tie broken by subject index is broken as before.
+fn ranks(listed: &BTreeMap<usize, Option<Arc<[u8]>>>) -> BTreeMap<usize, usize> {
+    listed
+        .keys()
+        .enumerate()
+        .map(|(rank, &oid)| (oid, rank))
+        .collect()
+}
+
+/// The throw answers of the run of the formats whose `-outfmt` values are `outfmts`
+/// (`db_subject::FormatAnswers::of_run`, the one producer of every program's; line RG item X7-2h,
+/// lead answer L14), in the application `app` (`ResolvedOptions::request_kind`), with the call's
+/// refusal over the `-outfmt` values of its other searches, `others`
+/// (`ReportOutputs::other_outfmts`); `html`: the run has `-html` links. BLASTX holds no report
+/// (`holds_reports` false), and its formats' batches prefetch as the first format's (the batches
+/// by format, `FormatAnswer::by_other`, are not taken here: lead decision PORT Q2 of
+/// ad-RG-XT-82), as BLASTN's (`blastn::blast_engine::database::run_answers`). Made from the
+/// formats alone, at the open of the database (`run_record_keeps`) and in each call alike
+/// (`outputs_answers`), so that an answer is the index of its run record.
+pub(crate) fn run_answers<O: AsRef<[u8]>>(
+    outfmts: &[O],
+    (app, others, html): (crate::report::archive::options::RequestKind, &[&str], bool),
+) -> crate::report::db_subject::FormatAnswers {
+    crate::report::db_subject::FormatAnswers::of_run(
+        outfmts,
+        (crate::blastinput::app::Program::Blastx, app, html),
+        (others, false),
+        |_| false,
+    )
+}
+
+/// The call's throw answers (`db_subject::FormatAnswers`) for a batch's walks
+/// (`native::reported_batch`): the run's (`run`, `run_answers`), or one answer that reads nothing
+/// where no reported subject of the batch has parsed Seq-ids (`parsed`, `BatchTitles::parsed`):
+/// no lookup throws there, and the one walk is every answer's, which every run record takes
+/// (`ReportedSubjects::note_loaded`), as BLASTN's (`blastn::blast_engine::database::call_answers`).
+pub(crate) fn call_answers(
+    run: &crate::report::db_subject::FormatAnswers,
+    titles: &BatchTitles,
+) -> crate::report::db_subject::FormatAnswers {
+    if titles.parsed.is_empty() {
+        crate::report::db_subject::FormatAnswers::one(
+            crate::report::db_subject::FormatThrow::Unread,
+        )
+    } else {
+        run.clone()
+    }
+}
+
+/// [`run_answers`] of the run's formats `outputs` (their `-outfmt` values, with the call's other
+/// searches', `ReportOutputs::other_outfmts`), whose options are `resolved` (1:1 with them: the
+/// application of the first, `-html` where any has it). The one maker of the run's answers in a
+/// library call: the open's records (`run_record_keeps`) and each batch's walks
+/// (`native::RunAsks`) take it.
+pub(crate) fn outputs_answers(
+    outputs: &crate::api::local_blast::ReportOutputs<'_>,
+    resolved: &[super::args::ResolvedOptions],
+) -> crate::report::db_subject::FormatAnswers {
+    let outfmts: Vec<&[u8]> = outputs.formats.iter().map(|format| format.outfmt).collect();
+    run_answers(
+        &outfmts,
+        (
+            resolved.first().map_or(
+                crate::report::archive::options::RequestKind::Blastx,
+                super::args::ResolvedOptions::request_kind,
+            ),
+            outputs.other_outfmts,
+            resolved.iter().any(|options| options.html.is_some()),
+        ),
+    )
+}
+
+/// Whether each run record of the run of the formats `outputs` (whose options are `resolved`)
+/// keeps earlier batches' scopes, by throw answer of the run (`outputs_answers`): each answer's
+/// formats alone (`FormatThrow::record_keeps_scope`; one answer: all the formats), as BLASTN's
+/// (`blastn::blast_engine::database::run_record_keeps`).
+pub(crate) fn run_record_keeps(
+    outputs: &crate::api::local_blast::ReportOutputs<'_>,
+    resolved: &[super::args::ResolvedOptions],
+) -> Vec<Option<bool>> {
+    let answers = outputs_answers(outputs, resolved);
+    (0..answers.answers().len())
+        .map(|answer| {
+            crate::report::db_subject::FormatThrow::record_keeps_scope(
+                (outputs.formats.iter().enumerate())
+                    .filter(|&(format, _)| answers.answer_of(format) == answer)
+                    .map(|(_, format)| format.outfmt),
+            )
+        })
+        .collect()
+}
+
+/// What the reports of one throw answer of a query batch read of its database sequences
+/// (`ReportedSubjects::of_answer`, whose `for_batch` names each: `native::ReportedAsks` of the
+/// answer's formats, with the batches' prefetch of the call's first).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AnswerReads {
+    pub(crate) tabular: bool,
+    pub(crate) tabular_reads: bool,
+    pub(crate) pairwise: bool,
+    pub(crate) structured: bool,
+    pub(crate) taxids: bool,
+    pub(crate) joined: bool,
+    pub(crate) taxonomy: bool,
+    pub(crate) words: crate::report::tabular::PrintedIds,
+    pub(crate) prefetched: bool,
+}
+
 fn shown_records(
     database: &BlastxDatabase,
     parsed: &BTreeMap<usize, Arc<ParsedSubject>>,
@@ -892,18 +1009,60 @@ impl ReportedSubjects {
         holder_tables: shared::HolderTables,
         prefetch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ) -> Result<Self> {
-        let BatchTitles {
-            listed,
-            parsed,
-            mut sources,
-            utf8: _,
-        } = titles;
+        let reports = Self::batch_reports(
+            database,
+            batches,
+            &titles,
+            (gapped, prefetched),
+            read,
+            prefetch_scope,
+        );
+        let reported = Self::of_answer(
+            (database, subjects),
+            batches,
+            &titles,
+            (reports, gapped),
+            AnswerReads {
+                tabular,
+                tabular_reads,
+                pairwise,
+                structured,
+                taxids,
+                joined,
+                taxonomy,
+                words,
+                prefetched,
+            },
+            (read, cut),
+            after,
+            holder_tables,
+            (
+                prefetch_scope,
+                crate::report::db_subject::FormatAnswers::FIRST,
+            ),
+        )?;
+        Self::rank_lists(batches, &titles);
+        Ok(reported)
+    }
+
+    /// Whether the reports of the batches `batches` (one query batch, whose titles are `titles`)
+    /// are made: not where the batch's prefetch (`prefetched`, the call's first format's) stops
+    /// the run before them (`shared::batch_stops`). Run-wide: every throw answer of the call
+    /// (`of_answer`) takes it.
+    pub(crate) fn batch_reports(
+        database: &BlastxDatabase,
+        batches: &[BatchResults],
+        titles: &BatchTitles,
+        (gapped, prefetched): (bool, bool),
+        read: crate::report::db_subject::ReportRead,
+        prefetch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+    ) -> bool {
+        let parsed = &titles.parsed;
         // A batch whose prefetch looks up a Seq-align id whose lookup or Bioseq load fails stops
         // the run there (`shared::batch_prefetch`; the batch's one answer, `shared::batch_stops`,
         // of the subjects that its prefetch reads, `prefetch_subjects`), before any of its
         // reports: none of their checks and reads is made.
-        let scope = std::cell::OnceCell::new();
-        let reports = !(prefetched
+        !(prefetched
             && !parsed.is_empty()
             && shared::batch_stops(
                 &database.db,
@@ -918,7 +1077,52 @@ impl ReportedSubjects {
                         ))
                     }),
                 &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
-            ));
+            ))
+    }
+
+    /// The reported sequences of the batches `batches` for the throw answer `answer` of the call
+    /// (`db_subject::FormatAnswers`, line RG item X7-2h, lead answer L14), as `for_batch` makes
+    /// them for the reports that `reads` names (the formats of the answer that a walk keeps,
+    /// `native::reported_batch`), in the answer's run record (`TaxdbRun::loads_before`), where
+    /// the batch's reports are made (`reports`, `batch_reports`): the refusals of the answer's
+    /// formats, in NCBI's order (the joined hits before the formatter's cut), each walk's own.
+    /// The hit lists keep their ordinal ids (`rank_lists` renames them once, after every
+    /// answer's walk), so that a walk may be made again (`query_bioseq::per_answer`: the union,
+    /// each format alone, the ones that stay); the cut sets `BatchResults::shown` to the same
+    /// counts each time.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn of_answer(
+        (database, subjects): (&BlastxDatabase, Subjects<'_>),
+        batches: &mut [BatchResults],
+        titles: &BatchTitles,
+        (reports, gapped): (bool, bool),
+        reads: AnswerReads,
+        (read, cut): (crate::report::db_subject::ReportRead, usize),
+        after: (
+            crate::report::db_subject::FormatThrow,
+            Option<crate::report::pairwise::PairwiseReading>,
+        ),
+        holder_tables: shared::HolderTables,
+        (prefetch_scope, answer): (&dyn Fn() -> crate::seqid::relation::QueryIndex, usize),
+    ) -> Result<Self> {
+        let BatchTitles {
+            listed,
+            parsed,
+            sources,
+            utf8: _,
+        } = titles;
+        let AnswerReads {
+            tabular,
+            tabular_reads,
+            pairwise,
+            structured,
+            taxids,
+            joined,
+            taxonomy,
+            words,
+            prefetched,
+        } = reads;
+        let scope = std::cell::OnceCell::new();
         if reports && joined && !parsed.is_empty() {
             for batch in batches.iter() {
                 for (qidx, lists) in batch.queries.iter().enumerate() {
@@ -1008,9 +1212,7 @@ impl ReportedSubjects {
         // note (`note_loaded`); the lines of a holder that no report names are read from the
         // database.
         let (loads, walk) = HitLoads::of_noted(
-            database
-                .taxdb
-                .loads_before(crate::report::db_subject::FormatAnswers::FIRST, read.batch),
+            database.taxdb.loads_before(answer, read.batch),
             after,
             report_lists.iter().map(|lists| {
                 let keys = match pairwise_reads.next() {
@@ -1061,11 +1263,11 @@ impl ReportedSubjects {
             walk: walk.filter(|_| reads || prefetched),
             ..ReportedSubjects::default()
         };
-        for (&oid, title) in &listed {
+        for (&oid, title) in listed {
             let ordinal = u32::try_from(oid)?;
             let shown = title.is_some();
             let title = title.clone().unwrap_or_else(|| Arc::from(&b""[..]));
-            let source = sources.remove(&oid).unwrap_or_default();
+            let source = sources.get(&oid).cloned().unwrap_or_default();
             if reports && pairwise && shown && !parsed.contains_key(&oid) {
                 shared::check_shown_protein_title(
                     &title,
@@ -1217,20 +1419,7 @@ impl ReportedSubjects {
             reported.ordinals.push(ordinal);
             reported.oids.push(db_oid);
         }
-        // Ranks keep the order of the ordinal ids, so every tie broken by subject index
-        // is broken as before.
-        let rank: BTreeMap<usize, usize> = listed
-            .keys()
-            .enumerate()
-            .map(|(rank, &oid)| (oid, rank))
-            .collect();
-        for batch in batches.iter_mut() {
-            for lists in &mut batch.queries {
-                for list in lists.iter_mut() {
-                    list.oid = rank[&list.oid];
-                }
-            }
-        }
+        let rank = ranks(listed);
         reported.loads = loads.renamed(|oid| rank.get(&oid).copied());
         if reports && taxids {
             // The taxid of each reported sequence, read apart from the titles for the XML2 and
@@ -1256,6 +1445,20 @@ impl ReportedSubjects {
                 shared::title_decodes(&database.db, &reported.ordinals, database.program);
         }
         Ok(reported)
+    }
+
+    /// The hit lists of the batches `batches` renamed from ordinal ids to the ranks of the
+    /// batch's reported sequences (`titles`, `ranks`), once, after every throw answer's walk
+    /// (`of_answer`), before the checks and reports that read the lists by rank.
+    pub(crate) fn rank_lists(batches: &mut [BatchResults], titles: &BatchTitles) {
+        let rank = ranks(&titles.listed);
+        for batch in batches.iter_mut() {
+            for lists in &mut batch.queries {
+                for list in lists.iter_mut() {
+                    list.oid = rank[&list.oid];
+                }
+            }
+        }
     }
 
     /// NCBI's prefetch of the query batch whose hit lists are `batches` (renamed to ranks by
@@ -1317,10 +1520,12 @@ impl ReportedSubjects {
     /// F2: without an order, a handle that another sequence of the batch registers is unknown in
     /// the recorded scope, where the walk knows the answer). Not where NCBI's XML stream cut a
     /// report of the batch before its hits: the walk makes that report's loads, which NCBI does
-    /// not, so its order is not NCBI's there. The walk's `m_Ids` is dropped here.
+    /// not, so its order is not NCBI's there. The walk's `m_Ids` is dropped here. The note goes
+    /// into the run record `record` (`TaxdbRun::note_loaded_with`): that of the throw answer
+    /// whose walk this is, or each record where the call has one answer (`native::reported_batch`).
     pub(crate) fn note_loaded(
         &mut self,
-        (database, batch): (&BlastxDatabase, usize),
+        (database, batch, record): (&BlastxDatabase, usize, usize),
         batches: &[BatchResults],
         gapped: bool,
         loads: shared::BatchLoads,
@@ -1346,7 +1551,7 @@ impl ReportedSubjects {
             };
             let order = walk.filter(|_| uncut);
             database.taxdb.note_loaded_with(
-                crate::report::db_subject::FormatAnswers::FIRST,
+                record,
                 batch,
                 || {
                     loaded_lists(batches, gapped, loads, cuts)

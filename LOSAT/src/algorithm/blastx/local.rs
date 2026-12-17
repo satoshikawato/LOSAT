@@ -13,7 +13,7 @@ use super::{
     input_source::{from_shared_ref, BatchCutter, CutSettings},
     native::{
         archive_error, database_search_error, engine, options_error, report_error, reported_batch,
-        run_query_batches, write_empty_subject_warnings, ReportedAsks,
+        run_query_batches, write_empty_subject_warnings, RunAsks,
     },
     query_setup::BATCH_SIZE,
     report::{self, LocalReport, RecordsParsed, ShownSubjects},
@@ -305,6 +305,9 @@ pub(super) fn subject_taxonomy(
 struct DatabaseReports<'a> {
     database: &'a BlastxDatabase,
     pairwise: &'a crate::report::pairwise::PairwiseDatabase,
+    /// The run's throw answers (`database::outputs_answers`, the open's too), by which each
+    /// batch walks its reports' checks and loads (`native::reported_batch`).
+    answers: crate::report::db_subject::FormatAnswers,
 }
 
 /// What `report_batches` reports: the checks of the options and of the inputs are done.
@@ -916,7 +919,18 @@ fn write_run(
     // The pairs of the run's hit list whose sequence the scope finds as a query.
     let mut run_found: Vec<FoundSubject> = Vec::new();
     let mut first_hsp = 0;
-    let asks = ReportedAsks::of_all(resolved, other_outfmts);
+    let asks = RunAsks::of_all(
+        resolved,
+        other_outfmts,
+        database.as_ref().map_or_else(
+            || {
+                crate::report::db_subject::FormatAnswers::one(
+                    crate::report::db_subject::FormatThrow::Unread,
+                )
+            },
+            |run| run.answers.clone(),
+        ),
+    );
     // Each format as line RG item X7 sorts its report: the checks of the batches' finds judge each
     // as its command line alone (`native::reported_batch`, `native::check_subject_finds`).
     let found_formats: Vec<_> = resolved
@@ -954,7 +968,7 @@ fn write_run(
                 search_subjects,
                 results,
                 search_options.gapped,
-                asks,
+                asks.call,
                 (&mut *diagnostics, archive),
             )?,
             // `-subject`: the remap of the batch's Seq-aligns may stop the run here
@@ -991,8 +1005,8 @@ fn write_run(
                 run.database,
                 search_subjects,
                 titles,
-                (search_options, &found_formats, &mut *refusals),
-                asks,
+                (resolved, &found_formats, &mut *refusals),
+                &asks,
                 results,
                 (queries, queries_before, Some(query_records.len())),
                 query_scopes
@@ -1427,9 +1441,7 @@ fn search_database(
     .keeping_scope(
         keeps_scope,
         separate_xml2,
-        crate::report::db_subject::FormatThrow::record_keeps_scope(
-            outputs.formats.iter().map(|format| format.outfmt),
-        ),
+        super::database::run_record_keeps(outputs, &resolved),
     );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:99-174
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
@@ -1579,6 +1591,7 @@ fn search_database(
         args.first_query_ordinal > 0,
         None,
     )?;
+    let answers = super::database::outputs_answers(outputs, &resolved);
     report_batches(
         RunReports {
             lowercase: args.lcase_masking,
@@ -1598,6 +1611,7 @@ fn search_database(
             database: Some(DatabaseReports {
                 database: &database,
                 pairwise: &pairwise,
+                answers,
             }),
             archive,
             // The search strategy file of LOSAT Web's run (`web_adapter::give_strategy`); the

@@ -245,9 +245,10 @@ pub(super) fn open_database(
     .keeping_scope(
         keeps_scope,
         separate_xml2,
-        crate::report::db_subject::FormatThrow::record_keeps_scope(std::iter::once(
-            crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-        )),
+        // The run's one throw answer, its one format's.
+        vec![crate::report::db_subject::FormatThrow::record_keeps_scope(
+            std::iter::once(crate::utils::os_bytes::os_str_bytes(&args.outfmt)),
+        )],
     );
     // RPSTBLASTN: each batch's `EffectiveSearchSpace` option is its last search unit's own
     // (`BatchResults::request_space`), and its units read `-dbsize` themselves

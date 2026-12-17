@@ -799,3 +799,27 @@ fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_tbla
         super::support::assert_database_formats_as_alone(&argv, &outfmts);
     }
 }
+
+// Two formats of two throw answers whose batches prefetch alike (outfmt 5 and a field list that
+// reads no subject), where outfmt 5 refuses alone the joined hits of database sequences 1 and 0
+// of njoined (`refuse_joined_hits`) and the field list writes: each format writes or refuses as
+// its command line alone, in either order, through the checks of each answer
+// (`query_bioseq::per_answer`, line RG item X7-2h, lead answer L14; until then the call failed
+// whole, outfmt 5's refusal stopping the field list too). Outfmt 5 after outfmt 8, whose batches
+// do not prefetch, waits for the batches by format (PORT_DESIGN P-bn).
+#[test]
+fn formats_of_two_answers_write_or_refuse_as_alone() {
+    let argv = [
+        "losat",
+        "tblastx",
+        "-db",
+        "tests/db_search/ids/njoined",
+        "-query",
+        "tests/seqid/fasta/qnucl.fa",
+        "-max_hsps",
+        "1",
+    ];
+    for outfmts in [["6 qseqid evalue", "5"], ["5", "6 qseqid evalue"]] {
+        super::support::assert_database_formats_as_alone(&argv, &outfmts);
+    }
+}

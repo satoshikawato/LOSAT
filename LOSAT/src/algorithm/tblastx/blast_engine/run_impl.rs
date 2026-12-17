@@ -1399,9 +1399,7 @@ fn open_search_database(
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,
-                crate::report::db_subject::FormatThrow::record_keeps_scope(
-                    outputs.formats.iter().map(|format| format.outfmt),
-                ),
+                super::super::database::run_record_keeps(outputs, args.html_links.is_some()),
             )
             // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:191-194
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:142-154
@@ -5678,40 +5676,56 @@ impl BatchReports<'_> {
                     crate::utils::genetic_code::GeneticCode::from_id(self.args.query_gencode),
                     crate::utils::genetic_code::GeneticCode::from_id(self.args.db_gencode),
                 );
+                // The call's throw answers (`database::call_answers`): each format walks, checks
+                // and writes the subjects as its run alone (line RG item X7-2h, lead answer L14).
+                let run_answers = super::super::database::outputs_answers(
+                    outputs,
+                    self.args.html_links.is_some(),
+                );
+                let titles = self.titles.borrow();
                 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-205
                 // The loads of NCBI's data loader before this call's reports: those of the
                 // batches before where each batch's reports are a call of their own (the stream,
-                // or the held writes), which this call then records for the next
-                // (`database::batch_loads_before`).
+                // or the held writes), in the record of each throw answer of the run, which this
+                // call then records for the next (`database::batch_loads_before`).
                 let before = super::super::database::batch_loads_before(
                     database,
                     first,
-                    (self.prefetch_limit, first_format_rows(outputs)),
+                    super::super::database::answer_rows(&run_answers, &formats),
                     self.writes.get() != report_stream::Writes::Whole,
                 );
-                reported_subjects = super::super::database::reported_subjects(
+                let answers = super::super::database::call_answers(run_answers, &titles);
+                // The pairwise reports' reads (as `run_batch_loop`'s), of the formats of each
+                // answer.
+                let report_formats: Vec<Option<crate::blastinput::app::ReportFormat>> = outputs
+                    .formats
+                    .iter()
+                    .map(crate::api::local_blast::FormatOutput::report_format)
+                    .collect();
+                let (sort, counts) = (self.args.formatting.report_sort(), self.args.report_counts);
+                let by_answer = super::super::database::reported_subjects(
                     database,
-                    &self.titles.borrow(),
+                    &titles,
                     &mut hits,
                     (
                         self.reads_letters.then_some(&*self.stores.borrow()),
                         &self.lengths.borrow(),
                         *stream,
                     ),
-                    (shown, prefetch_format, &found_writers(&formats, false)),
                     (
-                        super::super::database::after_throw(
-                            outputs.formats.iter().map(|format| format.outfmt),
-                            outputs.other_outfmts,
-                            self.args.html_links.is_some(),
-                        ),
-                        // The pairwise reports' reads (as `run_batch_loop`'s).
-                        super::super::database::pairwise_reading(
-                            &outputs.formats,
-                            self.args.formatting.report_sort(),
-                            self.args.report_counts,
-                        ),
+                        shown,
+                        (prefetch_format, self.prefetch_limit),
+                        &found_writers(&formats, false),
                     ),
+                    (&answers, &formats, &mut outputs.formats[..]),
+                    &|kept| {
+                        super::super::database::pairwise_reading_of(
+                            report_formats.iter().copied(),
+                            kept,
+                            sort,
+                            counts,
+                        )
+                    },
                     &|hsp| {
                         super::super::database::hit_identities(
                             &self.stores.borrow(),
@@ -5726,6 +5740,16 @@ impl BatchReports<'_> {
                     seen.numbered_from(first),
                     before,
                 )?;
+                drop(titles);
+                // STEP A (line RG item X7-2h kept case 3, L2K3): the writers read the first
+                // answer's subjects that a format keeps; step B picks each format's answer.
+                // None: every format of the call failed alone in these checks, so no report is
+                // written (`query_bioseq::per_format`).
+                let Some(first_answer) = by_answer.into_iter().flatten().next() else {
+                    self.queries_written.set(reported.end);
+                    return Ok(());
+                };
+                reported_subjects = first_answer;
                 // The texts of the reads, made before the hits named the subjects by rank, by
                 // rank as the writers name them.
                 query_reads = crate::report::query_warnings::reads_by_rank(

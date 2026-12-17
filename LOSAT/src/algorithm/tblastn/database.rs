@@ -1376,12 +1376,13 @@ fn title_stop_formats(
             let stop = title_stop_one((database, titles, one, pssm), hitlists, spans, before)?;
             stop.filter(|(span, _)| {
                 span.start == 0
-                    || reported_cut_ok(
+                    || reported_cut_result(
                         (database, titles, stores, one, pssm),
                         hitlists,
                         spans,
                         span.start,
                     )
+                    .is_ok()
             })
         };
         let Some((span, refusal)) = stop else {
@@ -1391,29 +1392,33 @@ fn title_stop_formats(
             let _ = formats[index].refusal.check(Err(refusal));
             continue;
         }
-        let earlier_fails = (0..index).any(|earlier| {
-            matches!(formats[earlier].refusal, FormatRefusal::FailsCall) && {
+        for earlier in 0..index {
+            if formats[earlier].refusal.refused() {
+                continue;
+            }
+            let err = {
                 let one = context.single(&formats[earlier..=earlier]);
-                !reported_cut_ok(
+                reported_cut_result(
                     (database, titles, stores, one, pssm),
                     hitlists,
                     spans,
                     uncut_end,
                 )
+                .err()
+            };
+            if let Some(err) = err {
+                formats[earlier].refusal.check(Err(err))?;
             }
-        });
-        if earlier_fails {
-            return Ok(None);
         }
         return Ok(Some((span, refusal)));
     }
     Ok(None)
 }
 
-/// Whether `reported_subjects` succeeds for the single-format reading `reading` on the queries up
-/// to `end` (`title_stop_formats`).
+/// `reported_subjects` for the single-format reading `reading` on the queries up to `end`
+/// (`title_stop_formats`).
 #[cold]
-fn reported_cut_ok(
+fn reported_cut_result(
     (database, titles, stores, reading, pssm): (
         &TblastnDatabase,
         &DatabaseTitles,
@@ -1424,10 +1429,10 @@ fn reported_cut_ok(
     hitlists: &[KappaResultHitList],
     spans: &[std::ops::Range<usize>],
     end: usize,
-) -> bool {
-    let Some(slice) = hitlists.get(..end) else {
-        return false;
-    };
+) -> Result<()> {
+    let slice = hitlists
+        .get(..end)
+        .context("TBLASTN cut hitlist end out of range")?;
     let mut cut = slice.to_vec();
     let kept: Vec<std::ops::Range<usize>> = spans
         .iter()
@@ -1446,7 +1451,7 @@ fn reported_cut_ok(
         nullb,
         &whole,
     )
-    .is_ok()
+    .map(|_| ())
 }
 
 /// [`title_stop`] of one format's reading `reading`.

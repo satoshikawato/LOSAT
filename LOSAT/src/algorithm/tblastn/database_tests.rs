@@ -752,7 +752,7 @@ fn title_stop_judges_each_format_as_its_run_alone() {
     ] {
         let mut formats = make_formats(&specs);
         let prefetch = RunPrefetch::at(&formats, None);
-        let stop = title_stop(
+        let err = title_stop(
             (
                 Some(&database),
                 &titles,
@@ -766,10 +766,10 @@ fn title_stop_judges_each_format_as_its_run_alone() {
             &spans,
             None,
         )
-        .unwrap();
+        .expect_err("earlier FailsCall outfmt 6 fails with its own reported_subjects refusal (Q1)");
         assert!(
-            stop.is_none(),
-            "earlier FailsCall outfmt 6 fails reported_subjects first (Q1)"
+            err.to_string().contains("stored title with a byte outside"),
+            "{err:#}"
         );
     }
     let mut zero_first =

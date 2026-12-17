@@ -55,9 +55,7 @@ fn fails_one_batch(error: &anyhow::Error) -> bool {
 /// after those reports (the failed or endless Smith-Waterman redo of `-use_sw_tback`,
 /// `match_redo`): that error, as the batch's failure. Any other refusal of LOSAT's (and any other
 /// error) is returned as `Err` to stop the run before its first byte.
-pub(super) fn batch_failure(
-    error: anyhow::Error,
-) -> std::result::Result<anyhow::Error, anyhow::Error> {
+fn batch_failure(error: anyhow::Error) -> std::result::Result<anyhow::Error, anyhow::Error> {
     if let Some(SetupEngineError(text)) = error.downcast_ref::<SetupEngineError>() {
         return Ok(crate::blastinput::app::engine_error(text.as_bytes()));
     }
@@ -1718,6 +1716,56 @@ fn pairwise_reading_of(
     ))
 }
 
+/// The reported sequences of `-db` of each of the call's throw answers
+/// (`database::reported_subjects`; the answers of `database::call_answers`), whose formats walk
+/// and check the subjects as their run alone (line RG item X7-2h, lead answer L14), and the errors
+/// of the formats that fail alone by those checks, held until the walks end
+/// (`query_bioseq::HeldRefusals`) for the caller to give to the formats. A read of a reported
+/// sequence that failed is the run's error, as the check's error would be (`batch_failure`), for
+/// the call and for a format that fails alone by it.
+fn answers_reported(
+    database: &TblastnDatabase,
+    (titles, results): (
+        &super::database::DatabaseTitles,
+        &mut [super::stage_d_results::KappaResultHitList],
+    ),
+    (outputs, resolved): (&ReportOutputs<'_>, &ResolvedTblastnArgs),
+    (search_letters, (pssm, hard_masked)): (
+        SubjectLetters<'_>,
+        (Option<&crate::algorithm::pssm_search::PsiSearch>, bool),
+    ),
+    reading: super::database::ReportReading<'_, '_>,
+    (batches, has_nullb): (&[std::ops::Range<usize>], bool),
+) -> Result<(
+    Vec<Option<super::database::ReportedSubjects>>,
+    Vec<Option<anyhow::Error>>,
+)> {
+    let answers = super::database::call_answers(
+        super::database::outputs_answers(&outputs.formats, reading.call),
+        titles,
+    );
+    let letters =
+        super::stage_e_report::reads_subject_letters(outputs, pssm, hard_masked, has_nullb);
+    let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
+    let failure = |error| batch_failure(error).unwrap_or_else(|error| error);
+    let by_answer = super::database::reported_subjects(
+        database,
+        titles,
+        results,
+        (search_letters, letters),
+        reading,
+        (batches, has_nullb),
+        (&answers, &mut refusals, &|kept| {
+            pairwise_reading_of(resolved, &outputs.formats, kept)
+        }),
+    )
+    .map_err(failure)?;
+    let alone = (refusals.into_alone().into_iter())
+        .map(|error| error.map(failure))
+        .collect();
+    Ok((by_answer, alone))
+}
+
 /// The query records that NCBI's scope holds for the batch whose input records are `input`, the
 /// one producer for the check of line RG item X7 (`query_batch::GeneratedQueries`) and the
 /// prefetch (`shared::PrefetchQueries`; review 1 of X7-1, S1): the PSSM's query of `-in_pssm`
@@ -3302,35 +3350,14 @@ fn search(
         let has_nullb = pssm.is_some() && super::nullb_report::hitlists_have_nullb(&results);
         let reported = match database {
             Some(database) => {
-                // The call's throw answers (`database::call_answers`): each format walks and
-                // checks the subjects as its run alone (line RG item X7-2h, lead answer L14); the
-                // formats that fail alone are held until the walks end.
-                let answers = super::database::call_answers(
-                    super::database::outputs_answers(&outputs.formats, reading.call),
-                    &titles,
-                );
-                let letters = super::stage_e_report::reads_subject_letters(
-                    outputs,
-                    pssm.as_deref(),
-                    hard_masked,
-                    has_nullb,
-                );
-                let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
-                let by_answer = super::database::reported_subjects(
+                let (by_answer, alone) = answers_reported(
                     database,
-                    &titles,
-                    &mut results,
-                    (search_letters, letters),
+                    (&titles, &mut results),
+                    (&*outputs, &resolved),
+                    (search_letters, (pssm.as_deref(), hard_masked)),
                     reading,
                     (&batch_spans, has_nullb),
-                    (&answers, &mut refusals, &|kept| {
-                        pairwise_reading_of(&resolved, &outputs.formats, kept)
-                    }),
-                )
-                // A read of a reported sequence that
-                // failed: the run's error, as the check's error would be.
-                .map_err(|error| batch_failure(error).unwrap_or_else(|error| error))?;
-                let alone = refusals.into_alone();
+                )?;
                 crate::report::query_bioseq::apply_alone(&mut outputs.formats, alone)?;
                 // STEP A (line RG item X7-2h kept case 3, L2K3): the writers read the first
                 // answer's subjects that a format keeps; step B picks each format's answer.

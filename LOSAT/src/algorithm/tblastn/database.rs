@@ -2060,8 +2060,8 @@ pub(super) fn reported_subjects<R: crate::report::query_bioseq::FormatRefusals +
     // The checks and subjects of each throw answer's formats, each format's as its run alone's
     // (`query_bioseq::per_answer`, line RG item X7-2h, lead answer L14; one answer too, lead
     // decision PORT Q1 of ad-RG-XT-82): a format that fails alone is dropped, a format that fails
-    // the call fails it with its alone error (a failed read with the run's, `batch_failure`). A
-    // call of no format has none that fails alone.
+    // the call fails it with its alone error (a failed read: the caller makes it the run's,
+    // `tblastn_app::batch_failure`). A call of no format has none that fails alone.
     let formats = reading.formats.all;
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk,
@@ -2072,9 +2072,7 @@ pub(super) fn reported_subjects<R: crate::report::query_bioseq::FormatRefusals +
         } else {
             kept_shown(formats, kept, reading.formats.prefetch)
         };
-        let made = made_of(answer, shown, writers)
-            .map_err(|error| super::tblastn_app::batch_failure(error).unwrap_or_else(|e| e))?;
-        Ok(vec![(answer, made)])
+        Ok(vec![(answer, made_of(answer, shown, writers)?)])
     };
     let walked = if formats.is_empty() {
         walk(

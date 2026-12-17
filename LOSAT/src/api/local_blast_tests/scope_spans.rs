@@ -333,10 +333,11 @@ impl FormatObserver for Seen {
 }
 
 // A call whose outfmt 5 and outfmt 6 read the repeat of `lcl|dup2` in the second batch apart
-// (blastp, `BATCH_SIZE=1`): its observer gets outfmt 5's statistics of each query, as the call
-// of outfmt 5 alone gives them (the second query read in the first's 150 letters), once per query,
-// and the HSPs of outfmt 6, the call's second format, whose rows the call's one hit list marks
-// (`FormatObserver::query_stats`, `ReportOutputs::hits`; review RV-V1 finding 5).
+// (blastp, `BATCH_SIZE=1`; the first record cut to 40 letters, so outfmt 5 reads the second past
+// its earlier record's end, an invalid context, where outfmt 6 reads its own 146 letters): its
+// observer gets outfmt 5's statistics of each query, as the call of outfmt 5 alone gives them,
+// once per query, and the HSPs of outfmt 6, the call's second format, whose rows the call's one
+// hit list marks (`FormatObserver::query_stats`, `ReportOutputs::hits`; review RV-V1 finding 5).
 #[test]
 fn the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows() {
     let test = "the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows";
@@ -344,11 +345,23 @@ fn the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows() {
         return;
     }
     let (program, db, query) = DUP2[0];
-    let query = format!("tests/db_search/q1c/{query}");
+    let records = records_of(&format!("tests/db_search/q1c/{query}"));
+    let fasta = TempFasta::new(
+        "scope_spans_statistics.faa",
+        &[
+            (records[0].0.as_str(), &records[0].1[..40]),
+            (records[1].0.as_str(), records[1].1.as_slice()),
+        ],
+    );
+    let query = fasta.0.display().to_string();
     let argv = argv_of(program, db, &query);
-    let mut alone = Seen::default();
-    let called = search_called(&argv, &[("5", false)], true, None, Some(&mut alone));
+    let mut xml = Seen::default();
+    let called = search_called(&argv, &[("5", false)], true, None, Some(&mut xml));
     assert_eq!(called.result, Ok(()), "outfmt 5 alone");
+    let mut tabular = Seen::default();
+    let called = search_called(&argv, &[("6", false)], true, None, Some(&mut tabular));
+    assert_eq!(called.result, Ok(()), "outfmt 6 alone");
+    assert_ne!(xml.stats, tabular.stats, "the two reads differ");
     let mut seen = Seen::default();
     let called = search_called(
         &argv,
@@ -360,6 +373,6 @@ fn the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows() {
     assert_eq!(called.result, Ok(()), "the call");
     assert_eq!(called.hit_lists, 1, "one hit list");
     assert_eq!(seen.stats.len(), 2, "once per query");
-    assert_eq!(seen.stats, alone.stats, "outfmt 5's statistics");
+    assert_eq!(seen.stats, xml.stats, "outfmt 5's statistics");
     assert_eq!(seen.formats, [1], "the HSPs of outfmt 6");
 }

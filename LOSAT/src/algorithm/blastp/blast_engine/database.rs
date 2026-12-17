@@ -5967,7 +5967,7 @@ impl PssmReads {
     /// sequence that holds its Seq-align id after the query's report (`held`, or by an apart
     /// answer's walk `apart`, as `letters` reads them): that read loads none of the subject's blob
     /// (`ListedTitles::pssm_load_texts`, the run's record of loads), and it gives the PSSM
-    /// another sequence's letters (fact (c) of `archive_reads::ReadKeys`).
+    /// another sequence's letters or none (fact (c) of `archive_reads::ReadKeys`).
     pub(super) fn is_held(&self, apart: Option<&PssmHeld>, query: usize, rank: usize) -> bool {
         (self.held_of(apart)).is_some_and(|held| held.contains_key(&(query, rank)))
     }

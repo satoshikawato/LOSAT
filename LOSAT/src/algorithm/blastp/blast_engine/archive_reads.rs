@@ -49,7 +49,7 @@ pub(crate) struct ReadKeys {
     pub(crate) own: bool,
     /// (b): the lookup of its Seq-align id gives it, and no call before may hold the id.
     pub(crate) lookup_gives_self: bool,
-    /// (c): the read of the walk whose PSSM it is gave another sequence's letters
+    /// (c): the read of the walk whose PSSM it is gave another sequence's letters or none
     /// (`PssmReads::is_held` of that walk).
     pub(crate) held: bool,
     /// (d): a load of this run can post a text, or the lookup reads a UTF8String header.

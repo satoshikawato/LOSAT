@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::support::{
-    assert_formats_as_alone, assert_later_batch_find_as_alone, assert_observer_ranges,
-    assert_tabular_ranges, reader_records, run_formats, temp_path, Run, TempFasta,
+    assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
+    assert_observer_ranges, assert_tabular_ranges, reader_records, run_formats, temp_path, Run,
+    TempFasta,
 };
 use crate::algorithm::tblastn::TblastnArgs;
 use crate::api::local_blast::{
@@ -750,4 +751,12 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "11-120",
     ];
     assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
+}
+
+// TBLASTN: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
+// line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
+// first query batch instead of the second batch's prefetch error.
+#[test]
+fn a_call_whose_formats_all_failed_alone_ends_the_run() {
+    assert_all_failed_call_ends_run("tblastn", (b'X', 20_000));
 }

@@ -7996,6 +7996,9 @@ fn search(
                     Some(files),
                     None,
                 )?;
+                // Not after formats that have all failed alone in those reports
+                // (`ReportOutputs::end_if_all_failed`).
+                outputs.end_if_all_failed()?;
                 Err(error)
             }
             other => other,
@@ -8449,6 +8452,9 @@ fn search(
                 let failed_end = span.end;
                 if searched_start == 0 {
                     write_pairwise_prologs(&args, subject_source, subject_label, outputs, false)?;
+                    // Formats that have all failed alone (at their prologs' checks) end the call
+                    // there, as each one's run alone (`ReportOutputs::end_if_all_failed`).
+                    outputs.end_if_all_failed()?;
                     write_alone(span)?;
                     break (searched_start, failed_end);
                 }
@@ -8472,10 +8478,8 @@ fn search(
                     Err(other) => return other,
                 }
             };
-            outputs
-                .diagnostics
-                .write_all(&batches.warnings[searched_start])?;
-            write_request_posts(&args, &mut *outputs.diagnostics)?;
+            let messages = batches.warnings[searched_start].as_slice();
+            write_batch_messages(&args, outputs, Some(messages))?;
             // NCBI's warning of its first read of a UTF8String header, where the failed batch
             // made it (before its failure; a batch before posted its own in its reports), then
             // the posts of the titles that its Seq-aligns read before the failure, then those of
@@ -8503,6 +8507,7 @@ fn search(
         // set-up fails (every query without letters) has its search strategy request: NCBI made
         // its query factory before the search (`QueryBatches::stop_batch`).
         write_pairwise_prologs(&args, subject_source, subject_label, outputs, false)?;
+        outputs.end_if_all_failed()?;
         if let Some(span) = batches.stop_batch.clone() {
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506, 340
             // NCBI's stream that throws while it writes the request (an empty descriptor of a
@@ -8518,8 +8523,7 @@ fn search(
     // The stopping batch's reader messages, NCBI's posts of the bytes replaced in its request
     // (released after the reports of the batches before, or written alone), its error.
     if let Some((warnings, error)) = batches.stop {
-        outputs.diagnostics.write_all(&warnings)?;
-        write_request_posts(&args, &mut *outputs.diagnostics)?;
+        write_batch_messages(&args, outputs, Some(warnings.as_slice()))?;
         let stop_batch = batches.stop_batch.is_some();
         write_rps_stop_posts(&args, database, stop_batch, outputs.diagnostics)?;
         return Err(error);
@@ -10283,6 +10287,23 @@ fn write_request_posts(args: &ResolvedBlastpArgs, diagnostics: &mut dyn Write) -
     Ok(())
 }
 
+/// Writes the messages of the batch whose error ends the run, before the error: its reader
+/// messages (`messages`) and NCBI's posts of the bytes replaced in its search strategy request
+/// (`write_request_posts`); none after formats that have all failed alone, in the reports before
+/// or at their prologs' checks (`ReportOutputs::end_if_all_failed`): the call ends there, as each
+/// format's run alone ended with its refusal (line RG item X7-2h, review RV2H-1 A3).
+fn write_batch_messages(
+    args: &ResolvedBlastpArgs,
+    outputs: &mut ReportOutputs<'_>,
+    messages: Option<&[u8]>,
+) -> Result<()> {
+    outputs.end_if_all_failed()?;
+    if let Some(messages) = messages {
+        outputs.diagnostics.write_all(messages)?;
+    }
+    write_request_posts(args, &mut *outputs.diagnostics)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
 /// NCBI's `error` of the search of `batch`, after the reports of the batches before it, which the
 /// search of that prefix of the queries writes without the epilog, in this call (a block of the
@@ -10388,13 +10409,9 @@ fn reports_then_batch_error(
     ) {
         return error;
     }
-    if let Some(messages) = reports.reader_warnings.get(searched_end) {
-        if let Err(error) = outputs.diagnostics.write_all(messages) {
-            return error.into();
-        }
-    }
-    if let Err(error) = write_request_posts(args, &mut *outputs.diagnostics) {
-        return error;
+    let messages = reports.reader_warnings.get(searched_end).map(Vec::as_slice);
+    if let Err(ended) = write_batch_messages(args, outputs, messages) {
+        return ended;
     }
     error
 }
@@ -11811,14 +11828,12 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
     args.delta.is_some() || args.domain_formatter.is_some()
 }
 
-/// Whether every format of a call has failed alone (`FormatRefusal::refused` of each output), at
-/// this call or an earlier one: the call writes no report and does not prefetch (`prefetch_call`),
-/// and psiblast's rounds end after it (`psi_round::run_queries`), where each format's run alone
-/// ended with its refusal (line RG item X7-2h, review RV2H-1 A3). A call without formats (a
-/// library call of hits only) is not one.
-fn formats_all_failed(outputs: &[crate::api::local_blast::FormatOutput<'_>]) -> bool {
-    !outputs.is_empty() && outputs.iter().all(|output| output.refusal.refused())
-}
+// Whether every format of a call has failed alone, at this call or an earlier one: the call
+// writes no report and does not prefetch (`prefetch_call`); the run ends after it
+// (`ReportOutputs::end_if_all_failed`: psiblast's rounds, `psi_round::run_queries`, and the
+// batches of `search`), where each format's run alone ended with its refusal (line RG item X7-2h,
+// review RV2H-1 A3). The one predicate of every program.
+pub(crate) use crate::api::local_blast::formats_all_failed;
 
 /// Whether a live XML2 or JSON report (outfmt 13 to 16) is among the call's formats
 /// `requested_formats`, and whether a live report of another format is: a format that failed alone
@@ -14570,6 +14585,14 @@ fn report_call(
             output_result = Err(error);
             break;
         }
+    }
+    // A call whose formats have all failed alone, here or before, ends here, as each format's run
+    // alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h,
+    // review RV2H-1 A3): none of the call's later writes is made (the reader messages and
+    // request posts of a batch whose search throws, the PSSM saves and files, the search strategy
+    // request of the batch after the call, `CallRequests::release`).
+    if output_result.is_ok() {
+        output_result = outputs.end_if_all_failed();
     }
     if let Some(formats) = search_formats {
         formats.end();

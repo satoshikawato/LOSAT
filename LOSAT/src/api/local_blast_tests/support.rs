@@ -426,6 +426,22 @@ pub(super) fn search_refusing(
     argv: &[&str],
     formats: &[(&str, bool)],
 ) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>) {
+    let (result, sinks, refused, _) = search_refusing_posts(argv, formats);
+    (result, sinks, refused)
+}
+
+/// `search_refusing`, with the run's posts (its diagnostics stream). An `-export_search_strategy`
+/// file of `argv` is made as LOSAT Web makes it (`web_adapter::open_strategy_file` on the disk,
+/// `web_adapter::give_strategy` with the first format's number).
+pub(super) fn search_refusing_posts(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+) -> (
+    Result<(), String>,
+    Vec<Vec<u8>>,
+    Vec<Option<String>>,
+    Vec<u8>,
+) {
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
         run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -446,6 +462,13 @@ pub(super) fn search_refusing(
         None => Vec::new(),
     };
     let mut command = try_parse_from(&argv).expect("argv").command;
+    let strategy =
+        crate::web_adapter::open_strategy_file(&command, &crate::report::run_files::RunFiles::Disk)
+            .expect("the strategy file");
+    if let Some(file) = strategy {
+        let outfmt = formats.first().and_then(|(outfmt, _)| outfmt.parse().ok());
+        crate::web_adapter::give_strategy(&mut command, file, outfmt);
+    }
     let program = match command {
         Commands::Blastp(_) => crate::api::Program::Blastp,
         Commands::Blastn(_) => crate::api::Program::Blastn,
@@ -539,7 +562,12 @@ pub(super) fn search_refusing(
         .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
         .collect();
     drop(outputs);
-    (result.map_err(|error| error.to_string()), sinks, refused)
+    (
+        result.map_err(|error| error.to_string()),
+        sinks,
+        refused,
+        diagnostics,
+    )
 }
 
 /// Each format of `formats` (outfmt, whether its command line alone refuses) of the command line
@@ -648,6 +676,137 @@ pub(super) fn with_padded_first_record(fixture: &str, letter: u8, pad: usize) ->
     padded.extend_from_slice(&text[second..]);
     std::fs::write(&path, padded).expect("write the padded FASTA");
     TempFasta(path)
+}
+
+/// A call whose formats all failed alone ends the run there, as each format's run alone ended
+/// with its refusal (line RG item X7-2h, review RV2H-1 A3; X7-2h PR 1 F7h): LOSAT Web's call of
+/// outfmt 0 alone (FailsAlone; `-num_descriptions`/`-num_alignments` beside an own outfmt above 4)
+/// holds 0's alone refusal of the first query batch and returns `Ok`, where until then it went on
+/// to the second batch and failed with that batch's prefetch error, which the Web showed in place
+/// of 0's refusal. The first query (padded past its batch with `pad`) holds the letters of
+/// `pdbnorm`'s 1AB8 (record_letters(pdup, 2) of `make_pdbchain.py`; chain 200, no Bioseq), whose
+/// description line `-show_gis` refuses (rows `db.pdbchain.norm.blastp.0gs`); the second query is
+/// `q_dualx` (`pdbdualx`'s X, whose prefetch stops at the dual record, row
+/// `db.pdbchain.pf9b.blastp.on.6slen`). `program`'s query is back-translated where it is
+/// nucleotide (`make_pdbchain.py` BACK), and its databases the nucleotide twins where they are.
+pub(super) fn assert_all_failed_call_ends_run(program: &str, (letter, pad): (u8, usize)) {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |path: &str| -> Vec<u8> {
+        let text = std::fs::read_to_string(manifest.join(path)).expect(path);
+        text.lines()
+            .filter(|line| !line.starts_with('>'))
+            .flat_map(|line| line.trim().bytes())
+            .collect()
+    };
+    let protein = pdbnorm_1ab8_letters();
+    let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
+    let back = |residue: &u8| -> &'static [u8] {
+        match residue {
+            b'A' => b"GCT",
+            b'R' => b"CGT",
+            b'N' => b"AAC",
+            b'D' => b"GAC",
+            b'C' => b"TGC",
+            b'Q' => b"CAG",
+            b'E' => b"GAA",
+            b'G' => b"GGC",
+            b'H' => b"CAC",
+            b'I' => b"ATC",
+            b'L' => b"CTG",
+            b'K' => b"AAA",
+            b'M' => b"ATG",
+            b'F' => b"TTC",
+            b'P' => b"CCG",
+            b'S' => b"TCT",
+            b'T' => b"ACC",
+            b'W' => b"TGG",
+            b'Y' => b"TAC",
+            b'V' => b"GTG",
+            other => panic!("residue {other}"),
+        }
+    };
+    let (mut first, second) = if nucleotide_query {
+        let first: Vec<u8> = protein.iter().flat_map(back).copied().collect();
+        (first, read("tests/db_search/pdbchain/q_dualx.fna"))
+    } else {
+        (protein, read("tests/db_search/pdbchain/q_dualx.faa"))
+    };
+    first.extend(std::iter::repeat_n(letter, pad));
+    let fasta = TempFasta::new(
+        &format!("all_failed_{program}.fa"),
+        &[
+            ("q8 the letters of pdbnorm's 1AB8", &first),
+            ("qx", &second),
+        ],
+    );
+    let query = fasta.0.display().to_string();
+    let db = match program {
+        "blastp" | "blastx" => "tests/db_search/pdbchain/pdbnorm tests/db_search/pdbchain/pdbdualx",
+        _ => "tests/db_search/pdbchain/pdbnnorm tests/db_search/pdbchain/pdbndualx",
+    };
+    let argv = [
+        "losat",
+        program,
+        "-db",
+        db,
+        "-query",
+        &query,
+        "-show_gis",
+        "-num_descriptions",
+        "1",
+        "-num_alignments",
+        "1",
+    ];
+    assert_formats_as_alone(&argv, &[("0", true)]);
+}
+
+/// The letters of `pdbnorm`'s 1AB8 (record_letters(pdup, 2) of `make_pdbchain.py`; chain 200, no
+/// Bioseq), whose description line `-show_gis` refuses (rows `db.pdbchain.norm.blastp.0gs`).
+pub(super) fn pdbnorm_1ab8_letters() -> Vec<u8> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text =
+        std::fs::read_to_string(manifest.join("tests/db_search/ids/pdup.faa")).expect("pdup");
+    let mut protein: Vec<u8> = text
+        .lines()
+        .filter(|line| !line.starts_with('>'))
+        .flat_map(|line| line.trim().bytes())
+        .collect();
+    protein[30] = if protein[30] == b'W' { b'Y' } else { b'W' };
+    protein
+}
+
+/// The call of the one format `outfmt` of the command line `argv` where it fails alone
+/// (`FailsAlone`, LOSAT Web's call of a format alone) ends as the format's run alone ended with its
+/// refusal (line RG item X7-2h PR 1, F7h, lead ruling 2026-12-17 04:53): it holds the run's
+/// refusal and ends well, its format holds the bytes that the run wrote, the call posts what the
+/// run posted, and the files `files` (a search strategy file, PSSM files) hold what the run left
+/// in them (each is read, then removed, after each run).
+pub(super) fn assert_failed_alone_as_alone(argv: &[&str], outfmt: &str, files: &[&Path]) {
+    let take = || -> Vec<Option<String>> {
+        files
+            .iter()
+            .map(|path| {
+                let bytes = std::fs::read(path).ok();
+                let _ = std::fs::remove_file(path);
+                bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            })
+            .collect()
+    };
+    let _ = take();
+    let (alone, alone_bytes, _, alone_posts) = search_refusing_posts(argv, &[(outfmt, false)]);
+    let alone_files = take();
+    let refusal = alone.expect_err("the format's run alone refuses");
+    let (call, bytes, refused, posts) = search_refusing_posts(argv, &[(outfmt, true)]);
+    let call_files = take();
+    assert_eq!(call, Ok(()), "the call");
+    assert_eq!(refused, [Some(refusal)], "the call's refusal");
+    assert!(bytes == alone_bytes, "outfmt {outfmt}'s bytes as alone");
+    assert_eq!(
+        String::from_utf8_lossy(&posts),
+        String::from_utf8_lossy(&alone_posts),
+        "the call's posts as alone"
+    );
+    assert_eq!(call_files, alone_files, "the files as alone");
 }
 
 /// The formats `formats` (outfmt 5 and another) of the `-db` command line `argv` each write

@@ -5,10 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_formats_as_alone, assert_later_batch_find_as_alone, assert_observer_ranges,
-    assert_refused_beside_outfmt_5, assert_tabular_ranges, field, read_records, reader_records,
-    run_formats, run_formats_with, search_refusing, temp_path, with_padded_first_record, Run,
-    TempFasta,
+    assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
+    assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
+    assert_tabular_ranges, field, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
+    run_formats_with, search_refusing, temp_path, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1503,6 +1503,71 @@ fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
     assert_formats_as_alone(&argv, &[("5", true), ("15", true)]);
 }
 
+// A psiblast call whose formats all failed alone at the end of a query batch ends there, as the
+// format's run alone ends with its refusal: without the reader's error of the batch that stops the
+// run after it (`search_rounds`). Outfmt 15 or 16 alone refuses the query that NCBI drops from its
+// scope at the end of its batch of two rounds (`refuse_dropped_loads`, row
+// `db.x72c.ps.f1c_m1b.f15`, as in
+// `psiblasts_refusal_of_a_dropped_querys_loads_is_its_xml2_and_json_formats_alone`), and the next
+// query has no residues (`Sequence contains no data`, as row `db.phi.elast.6`) (line RG item X7-2h
+// PR 1, F7h; until then the call failed with that batch's error).
+#[test]
+fn a_psiblast_call_whose_formats_all_failed_at_a_batch_end_ends_there() {
+    let fasta = TempFasta::new(
+        "dropped_query_then_empty.fa",
+        &[
+            ("lcl|AB000001 q ab", b"KTPAIRLLDKAKIPYELH"),
+            ("elast empty last", b""),
+        ],
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/x72c/m1b",
+        "-query",
+        &query,
+        "-parse_deflines",
+        "-num_iterations",
+        "2",
+    ];
+    for outfmt in ["15", "16"] {
+        assert_failed_alone_as_alone(&argv, outfmt, &[]);
+    }
+}
+
+// A psiblast call whose formats all failed alone at the epilog ends there, as the format's run
+// alone ends with its refusal: without the write failure of an `-out_ascii_pssm` file that cannot
+// be opened, which ends a run whose reports are all written (`RoundFiles::end`). Outfmt 15 or 16
+// alone of one query's two rounds against a database, with the matrix name `blosum62`, which
+// NCBI's XML report data does not know, fails where the epilog makes the held report
+// (`XmlMatrixFailure::SecondQueryOrEnd`) (line RG item X7-2h PR 1, F7h; until then the call failed
+// with the write failure).
+#[test]
+fn a_psiblast_call_whose_formats_all_failed_at_the_epilog_ends_there() {
+    let missing = temp_path("all_failed_epilog_no_dir").join("p.txt");
+    let missing = missing.display().to_string();
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/paja",
+        "-query",
+        "tests/fasta/psiblast/tk.faa",
+        "-num_iterations",
+        "2",
+        "-matrix",
+        "blosum62",
+        "-save_pssm_after_last_round",
+        "-out_ascii_pssm",
+        &missing,
+    ];
+    for outfmt in ["15", "16"] {
+        assert_failed_alone_as_alone(&argv, outfmt, &[]);
+    }
+}
+
 // A query of a later query batch that finds a database sequence whose id is the generated id of
 // an earlier batch's query (`lcl|Query_1`, without `-parse_deflines`): NCBI BLAST+ 2.17.0 keeps
 // the run's scope for outfmt 5 and one batch's for the other formats, so outfmt 5 shows that
@@ -1647,4 +1712,96 @@ fn a_later_batchs_query_met_by_a_display_id_leaves_outfmt_5_as_alone() {
     // Both fail alone, or both fail the call.
     assert_refused_beside_outfmt_5(&argv, &["0", "5"], refusal);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// BLASTP: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
+// line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
+// first query batch instead of the second batch's prefetch error.
+#[test]
+fn a_call_whose_formats_all_failed_alone_ends_the_run() {
+    assert_all_failed_call_ends_run("blastp", (b'X', 10_000));
+}
+
+/// The `-db` command line (`-show_gis`, one description and alignment) of BLASTP's search of
+/// `db` for a first query of `pdbnorm`'s 1AB8 letters (`pdbnorm_1ab8_letters`, whose description
+/// line `-show_gis` refuses), padded past the first query batch with 10,000 `X`, and the second
+/// query `second` (the first of the second batch), with `extra` words; the query file is kept in
+/// the returned `TempFasta`.
+fn all_failed_blastp_argv(
+    name: &str,
+    db: &str,
+    second: &[u8],
+    extra: &[&str],
+) -> (TempFasta, Vec<String>) {
+    let mut first = pdbnorm_1ab8_letters();
+    first.extend(std::iter::repeat_n(b'X', 10_000));
+    let fasta = TempFasta::new(
+        name,
+        &[("q8 the letters of pdbnorm's 1AB8", &first), ("q2", second)],
+    );
+    let query = fasta.0.display().to_string();
+    let mut argv: Vec<String> = [
+        "losat",
+        "blastp",
+        "-db",
+        db,
+        "-query",
+        &query,
+        "-show_gis",
+        "-num_descriptions",
+        "1",
+        "-num_alignments",
+        "1",
+    ]
+    .iter()
+    .map(|word| (*word).to_owned())
+    .collect();
+    argv.extend(extra.iter().map(|word| (*word).to_owned()));
+    (fasta, argv)
+}
+
+// BLASTP: a call whose formats all failed alone in the reports of the batches before a batch whose
+// prefetch fails (`assert_all_failed_call_ends_run`'s queries) writes the search strategy file as
+// the format's run alone, which ends with its refusal: without the failed batch's request, which
+// the search again of the batches before released after their reports (`NextRequest`), nor
+// anything else (line RG item X7-2h PR 1, F7h, lead ruling 2026-12-17 04:53).
+#[test]
+fn an_all_failed_call_writes_the_search_strategy_as_alone() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(manifest.join("tests/db_search/pdbchain/q_dualx.faa"))
+        .expect("q_dualx");
+    let second: Vec<u8> = text
+        .lines()
+        .filter(|line| !line.starts_with('>'))
+        .flat_map(|line| line.trim().bytes())
+        .collect();
+    let strategy = temp_path("all_failed_strategy.asn");
+    let strategy_path = strategy.display().to_string();
+    let (_fasta, argv) = all_failed_blastp_argv(
+        "all_failed_strategy.fa",
+        "tests/db_search/pdbchain/pdbnorm tests/db_search/pdbchain/pdbdualx",
+        &second,
+        &["-export_search_strategy", &strategy_path],
+    );
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert_failed_alone_as_alone(&argv, "0", &[strategy.as_path()]);
+}
+
+// BLASTP: a call of two query batches (no batch fails) whose formats all failed alone at the
+// first batch's report posts as the format's run alone, which ends with its refusal: not the
+// reader messages of the second batch (a hyphen and an invalid residue in its query) (line RG
+// item X7-2h PR 1, F7h, lead ruling 2026-12-17 04:53).
+#[test]
+fn an_all_failed_call_of_two_batches_posts_as_alone() {
+    let mut second = pdbnorm_1ab8_letters()[..60].to_vec();
+    second.extend_from_slice(b"-1");
+    second.extend_from_slice(&pdbnorm_1ab8_letters()[60..120]);
+    let (_fasta, argv) = all_failed_blastp_argv(
+        "all_failed_two_batches.fa",
+        "tests/db_search/pdbchain/pdbnorm",
+        &second,
+        &[],
+    );
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert_failed_alone_as_alone(&argv, "0", &[]);
 }

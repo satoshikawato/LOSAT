@@ -2539,12 +2539,12 @@ fn run_queries(
                     }
                 };
                 // The run ends after a call whose formats have all failed alone, there or before
-                // (`formats_all_failed`): each format's run alone ended with its refusal, so no
-                // later round, PSSM file or query of theirs is made (line RG item X7-2h, review
-                // RV2H-1 A3). Such a call made no next PSSM (`prefetch_call`).
-                if super::formats_all_failed(&outputs.formats) {
-                    return Ok(());
-                }
+                // (`ReportOutputs::end_if_all_failed`): each format's run alone ended with its
+                // refusal, so no later round, PSSM file or query of theirs is made, nor the
+                // request, messages and error of a batch that stops the run after the rounds
+                // (`search_rounds`) (line RG item X7-2h, review RV2H-1 A3). Such a call made no
+                // next PSSM (`prefetch_call`).
+                outputs.end_if_all_failed()?;
                 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:507-516
                 // deltablast's later rounds are the batch's first query's (`(*results)[0]`): the
                 // other queries of the batch end with round 1.
@@ -2684,8 +2684,11 @@ fn run_queries(
                 Vec::new,
                 true,
             ) {
-                // The refusal of the XML2 and JSON reports alone (line RG item X7-2h).
+                // The refusal of the XML2 and JSON reports alone (line RG item X7-2h). Formats
+                // that have all failed alone end the call here, as each one's run alone ended
+                // with its refusal here (`ReportOutputs::end_if_all_failed`).
                 crate::report::query_bioseq::refuse_xml2_formats(&mut outputs.formats, refusal)?;
+                outputs.end_if_all_failed()?;
             }
             database.reset_scope();
         }
@@ -2710,6 +2713,11 @@ fn run_queries(
             .is_some_and(|failure| failure.fails_at_end(batches.searched_done)),
         };
         write_round_epilogs(args, subject_source, subject_label, outputs, &ends)?;
+        // Formats that have all failed alone, at their epilogs or before, end the call here: no
+        // request, PSSM file, reader message or error of a batch that stops the run follows
+        // (`search_rounds`), as each one's run alone ended with its refusal
+        // (`ReportOutputs::end_if_all_failed`).
+        outputs.end_if_all_failed()?;
     }
     Ok(())
 }

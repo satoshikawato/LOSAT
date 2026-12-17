@@ -240,6 +240,10 @@ fn search_records(
     } else {
         RecordsParsed::default()
     };
+    // Formats that have all failed alone at these checks end the call here: no prolog is written
+    // and no batch is read or searched, as each one's run alone ended with its refusal here
+    // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review RV2H-1 A3).
+    outputs.end_if_all_failed()?;
     let shown = ShownSubjects::Fasta {
         path: subject_path,
         parsed: &records_parsed,
@@ -1258,6 +1262,13 @@ fn write_run(
         if let Some(formats) = search_formats {
             formats.end();
         }
+        // Formats that have all failed alone, in this batch or before, end the call here: the
+        // reader reads, and the run searches and prefetches, no later batch, as each one's run
+        // alone ended with its refusal (`FormatRefusal::end_if_all_failed`; line RG item X7-2h,
+        // review RV2H-1 A3).
+        crate::api::local_blast::FormatRefusal::end_if_all_failed(
+            refusals.iter().map(|refusal| &**refusal),
+        )?;
         first_hsp += match &hits {
             Some(hits) => hits.len(),
             None => report::reported_hsps(results, search_options.gapped),

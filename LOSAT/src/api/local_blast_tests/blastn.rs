@@ -3,9 +3,9 @@
 //! through `losat::api` (`LOSAT/tests/run_local_blastn.rs`).
 
 use super::support::{
-    assert_formats_as_alone, assert_later_batch_find_as_alone, assert_observer_ranges,
-    assert_refused_beside_outfmt_5, fixture_sequence, reader_records, run_formats,
-    with_padded_first_record, Run, TempFasta,
+    assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
+    assert_observer_ranges, assert_refused_beside_outfmt_5, fixture_sequence, reader_records,
+    run_formats, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastn::BlastnArgs;
 use crate::api::local_blast::{
@@ -1175,4 +1175,12 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         &own,
         &[("6", false), ("1", true), ("0", false), ("3", true)],
     );
+}
+
+// BLASTN: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
+// line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
+// first query batch instead of the second batch's prefetch error.
+#[test]
+fn a_call_whose_formats_all_failed_alone_ends_the_run() {
+    assert_all_failed_call_ends_run("blastn", (b'N', 5_000));
 }

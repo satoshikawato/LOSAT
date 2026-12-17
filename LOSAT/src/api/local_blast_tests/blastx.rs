@@ -7,8 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_formats_as_alone, assert_later_batch_find_as_alone, assert_observer_ranges,
-    assert_tabular_ranges, fixture_sequence, reader_records, run_formats_with, temp_path, Run,
+    assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
+    assert_later_batch_find_as_alone, assert_observer_ranges, assert_tabular_ranges,
+    fixture_sequence, pdbnorm_1ab8_letters, reader_records, run_formats_with, temp_path, Run,
+    TempFasta,
 };
 use crate::algorithm::blastx::BlastxArgs;
 use crate::api::local_blast::{
@@ -1082,4 +1084,35 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "41-400",
     ];
     assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
+}
+
+// BLASTX: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
+// line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
+// first query batch instead of the second batch's prefetch error.
+#[test]
+fn a_call_whose_formats_all_failed_alone_ends_the_run() {
+    assert_all_failed_call_ends_run("blastx", (b'N', 10_002));
+}
+
+// BLASTX: a call whose formats all failed alone at the run's checks of the `-subject` records
+// (`RecordsParsed::of`: outfmt 0 refuses a protein title that NCBI's outfmt 0 reads past the end
+// of) ends there, as the format's run alone (line RG item X7-2h PR 1, F7h, write 3): no outfmt 0
+// prolog, and the first batch is neither read (its records' reader messages) nor searched.
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subjects_checks_ends_there() {
+    let subject = TempFasta::new(
+        "all_failed_head_subject.faa",
+        &[("s1 , ,", &pdbnorm_1ab8_letters())],
+    );
+    let subject = subject.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastx",
+        "-query",
+        "tests/fixtures/fasta_input/batch_late_warn.nuc.fa",
+        "-subject",
+        &subject,
+        "-parse_deflines",
+    ];
+    assert_failed_alone_as_alone(&argv, "0", &[]);
 }

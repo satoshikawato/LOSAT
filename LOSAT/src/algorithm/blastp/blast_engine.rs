@@ -6721,12 +6721,7 @@ fn resolve_for_formats(
                 later_formats.then_some(&mut first_read),
             )?
         } else {
-            let first = if index + 1 == outputs.formats.len() {
-                first_read.take().map(std::borrow::Cow::Owned)
-            } else {
-                first_read.as_ref().map(std::borrow::Cow::Borrowed)
-            };
-            requested.resolve_later_format(first)?
+            requested.resolve_later_format(&mut first_read, index + 1 == outputs.formats.len())?
         });
     }
     // The numbers of descriptions and alignments belong to the format (only the pairwise

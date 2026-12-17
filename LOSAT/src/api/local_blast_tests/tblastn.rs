@@ -693,3 +693,30 @@ fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_tbla
         super::support::assert_database_formats_as_alone(&argv, &outfmts);
     }
 }
+
+// Formats where one refuses alone the joined hits of database sequences 1 and 0 of njoined (whose
+// Seq-align ids outfmt 5 and the columns with qcovs count as one sequence, `refuse_joined_hits`):
+// outfmt 5 beside outfmt 6 (two throw answers, both prefetching) and the same columns with and
+// without qcovs (one answer). Each format writes or refuses as its command line alone through the
+// checks of each answer (`query_bioseq::per_answer`; line RG item X7-2h kept case 3, L2K3; until
+// then a refusal of one format failed the whole call).
+#[test]
+fn formats_of_one_or_two_answers_write_or_refuse_as_alone_in_tblastn() {
+    let argv = [
+        "losat",
+        "tblastn",
+        "-db",
+        "tests/db_search/ids/njoined",
+        "-query",
+        "tests/seqid/fasta/qprot.fa",
+        "-max_hsps",
+        "1",
+    ];
+    for outfmts in [
+        ["6", "5"],
+        ["5", "6"],
+        ["6 qseqid evalue", "6 qseqid evalue qcovs"],
+    ] {
+        super::support::assert_database_formats_as_alone(&argv, &outfmts);
+    }
+}

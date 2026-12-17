@@ -166,8 +166,9 @@ pub(crate) struct ErrorAfterBatchReports {
     pub(crate) utf8: Option<crate::algorithm::common::database::Utf8Read>,
     /// The ordinal ids of the subjects whose headers the batch's Seq-aligns read up to the
     /// failed one, which ends them (that one alone until the batch adds the reads before it,
-    /// `after_seq_aligns`), whose titles NCBI posted before the error (`title_posts`); empty for
-    /// a failure elsewhere (a fetch, the prefetch).
+    /// `after_seq_aligns`), whose titles NCBI posted before the error (`title_posts`); for a
+    /// failure of the batch's prefetch, which comes after all of its Seq-aligns, all of their
+    /// reads (`of_seq_aligns`); empty for a failure elsewhere (a fetch).
     pub(crate) title_reads: Vec<u32>,
     /// The posts of the failing batch's prefetch, where the failure comes after it (BLASTP's,
     /// psiblast's and deltablast's refusal of a sequence found by a generated id at the batch's
@@ -218,6 +219,27 @@ impl ErrorAfterBatchReports {
                         .take_while(|&ordinal| ordinal != failed)
                         .chain([failed])
                         .collect();
+                }
+                anyhow::Error::new(failure)
+            }
+            Err(error) => error,
+        }
+    }
+
+    /// `error` of a batch whose prefetch failed after NCBI made all of its Seq-aligns from the
+    /// reads `reads` (as `after_seq_aligns` takes them), where it is an `ErrorAfterBatchReports`
+    /// that names no read: NCBI posted the titles of all of them before the error (the
+    /// prefetch's own loads before its stop post nothing, `common::database::prefetch_stop`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn of_seq_aligns(
+        error: anyhow::Error,
+        reads: impl IntoIterator<Item = u32>,
+    ) -> anyhow::Error {
+        match error.downcast::<ErrorAfterBatchReports>() {
+            Ok(mut failure) => {
+                if failure.title_reads.is_empty() {
+                    failure.title_reads = reads.into_iter().collect();
                 }
                 anyhow::Error::new(failure)
             }

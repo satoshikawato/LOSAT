@@ -1597,23 +1597,27 @@ pub(super) fn prefetch_reported_subjects(
         }) {
             let scope = || batch_scope(span);
             // No report's reads are modelled before it (`prefetch_taxids` is off).
-            titles.batch_prefetch(
-                database,
-                loaded(span.start, false),
-                (
-                    database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
-                    None,
-                ),
-                &crate::algorithm::common::database::PrefetchQueries::new(
-                    span.start,
-                    batch_prefetch
-                        .report_read(span.start, ranges.batch_base())
-                        .batch,
-                    &scope,
+            titles
+                .batch_prefetch(
+                    database,
+                    loaded(span.start, false),
+                    (
+                        database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
+                        None,
+                    ),
+                    &crate::algorithm::common::database::PrefetchQueries::new(
+                        span.start,
+                        batch_prefetch
+                            .report_read(span.start, ranges.batch_base())
+                            .batch,
+                        &scope,
+                    )
+                    .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws)
+                    .finding(titles.seen(), span.clone()),
                 )
-                .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws)
-                .finding(titles.seen(), span.clone()),
-            )?;
+                .map_err(|error| {
+                    titles.prefetch_failure(database, error, &hit_lists[span.clone()], None)
+                })?;
         }
         // What the batches' prefetches and reports load is modelled here where it can write a
         // text (`reports_model`); psiblast's PSSM reads of a query whose batch reads one by one
@@ -1731,12 +1735,21 @@ pub(super) fn prefetch_reported_subjects(
                                     (prefetch_taxids, hit_loads),
                                     &queries,
                                 )?;
-                                titles.batch_prefetch(
-                                    database,
-                                    loaded(batch.searched.start, false),
-                                    (traceback, Some(&prefetched)),
-                                    &queries,
-                                )?
+                                titles
+                                    .batch_prefetch(
+                                        database,
+                                        loaded(batch.searched.start, false),
+                                        (traceback.iter().copied(), Some(&prefetched)),
+                                        &queries,
+                                    )
+                                    .map_err(|error| {
+                                        titles.prefetch_failure(
+                                            database,
+                                            error,
+                                            lists,
+                                            Some(&traceback),
+                                        )
+                                    })?
                             }
                             None => {
                                 // With or without `taxdb.bti`: `batch_prefetch` writes the texts
@@ -1750,12 +1763,16 @@ pub(super) fn prefetch_reported_subjects(
                                         (number, hit_loads),
                                     )?;
                                 }
-                                titles.batch_prefetch(
-                                    database,
-                                    loaded(batch.searched.start, false),
-                                    (database::ListedTitles::reported_ranks(lists), None),
-                                    &queries,
-                                )?
+                                titles
+                                    .batch_prefetch(
+                                        database,
+                                        loaded(batch.searched.start, false),
+                                        (database::ListedTitles::reported_ranks(lists), None),
+                                        &queries,
+                                    )
+                                    .map_err(|error| {
+                                        titles.prefetch_failure(database, error, lists, None)
+                                    })?
                             }
                         };
                         // The rows of a batch whose reports load one by one open it with each query's

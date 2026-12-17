@@ -196,15 +196,16 @@ impl TblastxDatabase {
     }
 
     /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and,
-    /// where its prefetch loads them (`prefetch`), of those loads (`shared::batch_title_posts`,
-    /// asked before the batch's prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
-    pub(crate) fn batch_title_posts(
+    /// where its prefetch loads them (`prefetch`), of those loads, apart: a batch whose prefetch
+    /// stops writes the Seq-aligns' alone (`shared::batch_title_parts`, asked before the batch's
+    /// prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
+    pub(crate) fn batch_title_parts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
         prefetch: bool,
-    ) -> Result<crate::report::diag_log::Posts> {
-        shared::batch_title_posts(
+    ) -> Result<shared::TitlePosts> {
+        shared::batch_title_parts(
             &self.db,
             aligned,
             utf8_posted,
@@ -1232,7 +1233,7 @@ pub(crate) fn prefetch_format(
 }
 
 /// Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of their
-/// titles (`common::database::TitleReads::Prefetched`, `batch_title_posts`), for the reports
+/// titles (`common::database::TitleReads::Prefetched`, `batch_title_parts`), for the reports
 /// `formats` at the run's `PRE_FETCH_SEQS_LIMIT` `limit` ([`parsed_shown`]).
 pub(crate) fn titles_prefetched(
     formats: &[crate::api::local_blast::FormatOutput<'_>],

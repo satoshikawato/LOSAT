@@ -1226,7 +1226,8 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
     let error = ErrorAfterBatchReports::after_seq_aligns(failure(vec![1]), [2, 0, 1, 2, 1]);
     let failed = error.downcast_ref::<ErrorAfterBatchReports>().unwrap();
     assert_eq!(failed.title_reads, [2, 0, 1]);
-    // A failure elsewhere (a fetch, the prefetch) has no such reads.
+    // A failure elsewhere (a fetch) has no such reads; the prefetch's takes them all
+    // (`of_seq_aligns`).
     let elsewhere = ErrorAfterBatchReports::after_seq_aligns(failure(Vec::new()), [0, 1]);
     let elsewhere = elsewhere.downcast_ref::<ErrorAfterBatchReports>().unwrap();
     assert!(elsewhere.title_reads.is_empty());
@@ -1258,6 +1259,62 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
     assert_eq!(
         failed.title_posts(&db, false, "BLASTP").unwrap(),
         Default::default()
+    );
+}
+
+// Line RG-XT L2R-F1 (X7-2h PR 2): NCBI BLAST+ 2.17.0 makes all of a batch's Seq-aligns before its
+// prefetch, so a batch whose prefetch stops posts the titles of all of their reads before the stop
+// error (`tests/prefetch_stop_title_posts.rs`), and none of the loads after the stop; a load
+// before the stop that reads a title that posts is refused (no fixture stops after one).
+#[test]
+fn a_prefetch_stop_posts_its_seq_align_reads_and_refuses_a_posting_load_before_it() {
+    let base =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_dmg_p");
+    let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+    use crate::blastinput::app::ErrorAfterBatchReports;
+    let failure = |title_reads: Vec<u32>| {
+        anyhow::Error::new(ErrorAfterBatchReports {
+            query: Some(0),
+            error: anyhow::anyhow!("stop"),
+            utf8: None,
+            title_reads,
+            prefetch_posts: Default::default(),
+        })
+    };
+    // OID 1's title tag cannot be read: its header record posts nothing (`title_posts_at`).
+    assert!(stop_load_title_refusal(&db, [(1, None)], "BLASTP").is_none());
+    let sure = stop_load_title_refusal(&db, [(1, None), (0, None)], "BLASTP")
+        .unwrap()
+        .to_string();
+    assert!(
+        sure.starts_with("database sequence 0 has a stored title")
+            && sure.contains("does not model: the prefetch loads it before its stop")
+            && sure.ends_with("LOSAT's BLASTP"),
+        "{sure}"
+    );
+    let maybe = stop_load_title_refusal(&db, [(0, Some("its order"))], "BLASTP")
+        .unwrap()
+        .to_string();
+    assert!(
+        maybe.contains("NCBI's prefetch may load it before its stop (its order)"),
+        "{maybe}"
+    );
+    // A failure that names its read keeps it; another error is left as it is.
+    let named = ErrorAfterBatchReports::of_seq_aligns(failure(vec![1]), [0, 1]);
+    let named = named.downcast_ref::<ErrorAfterBatchReports>().unwrap();
+    assert_eq!(named.title_reads, [1]);
+    let plain = ErrorAfterBatchReports::of_seq_aligns(anyhow::anyhow!("plain"), [0]);
+    assert!(plain.downcast_ref::<ErrorAfterBatchReports>().is_none());
+    assert_eq!(plain.to_string(), "plain");
+    let stopped = ErrorAfterBatchReports::of_seq_aligns(failure(Vec::new()), [0, 0]);
+    let stopped = stopped.downcast_ref::<ErrorAfterBatchReports>().unwrap();
+    assert_eq!(stopped.title_reads, [0, 0]);
+    // The first read of OID 0 posts; the second finds the record in the cache of header records.
+    let ncbi: &[u8] = b"Error: (803.7) [blastp] Blast-def-line-set.E.title\nBad char [0xE9] in \
+          string at byte 18\nd0 fam\xe9one\n";
+    assert_eq!(
+        written(&stopped.title_posts(&db, false, "BLASTP").unwrap()).0,
+        ncbi
     );
 }
 

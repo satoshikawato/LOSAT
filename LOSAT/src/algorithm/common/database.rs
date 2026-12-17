@@ -6711,12 +6711,45 @@ pub(crate) fn batch_title_posts(
     prefetch: Option<PrefetchLookups<'_>>,
     program: &str,
 ) -> Result<crate::report::diag_log::Posts> {
+    batch_title_parts(db, reads, utf8_posted, prefetch, program)?.joined()
+}
+
+/// The posts of a batch's title reads ([`batch_title_parts`]): those of its Seq-aligns, then
+/// those of its prefetch's loads (empty without a prefetch), or LOSAT's refusal of those loads
+/// ([`prefetch_title_posts`]; asked before the prefetch, as the run's record of its lookups then
+/// is). A stop of that prefetch comes after the Seq-aligns and before every load that posts
+/// ([`prefetch_stop`] refuses a posting load before the stop, and models the texts of the loads
+/// before it), so a batch whose prefetch stops writes the Seq-align posts alone, and the loads'
+/// part, posts or refusal, goes where the prefetch does not stop.
+pub(crate) struct TitlePosts {
+    pub(crate) seq_aligns: crate::report::diag_log::Posts,
+    pub(crate) loads: Result<crate::report::diag_log::Posts>,
+}
+
+impl TitlePosts {
+    /// The posts of a batch whose prefetch does not stop: the Seq-aligns', then the loads', or
+    /// LOSAT's refusal of the loads.
+    pub(crate) fn joined(mut self) -> Result<crate::report::diag_log::Posts> {
+        self.seq_aligns.append(&self.loads?);
+        Ok(self.seq_aligns)
+    }
+}
+
+/// [`batch_title_posts`] in its two parts ([`TitlePosts`]), for a program that writes them where
+/// its prefetch may stop.
+pub(crate) fn batch_title_parts(
+    db: &SeqDb,
+    reads: impl IntoIterator<Item = u32> + Clone,
+    utf8_posted: bool,
+    prefetch: Option<PrefetchLookups<'_>>,
+    program: &str,
+) -> Result<TitlePosts> {
     let (posts, unasked) = batch_title_loads(db, reads, utf8_posted, prefetch.map(Some), program)?;
     debug_assert!(unasked.is_none());
     Ok(posts)
 }
 
-/// [`batch_title_posts`] of a batch whose title posts come before the model of the loads of the
+/// [`batch_title_parts`] of a batch whose title posts come before the model of the loads of the
 /// batches before it (TBLASTN's search reads the titles of every batch before the prefetches):
 /// the check of its prefetch loads' texts ([`TitleLoads`]) is returned unasked, for the caller to
 /// ask before the batch's prefetch.
@@ -6726,7 +6759,7 @@ pub(crate) fn batch_title_posts_before_loads(
     utf8_posted: bool,
     prefetch: bool,
     program: &str,
-) -> Result<(crate::report::diag_log::Posts, Option<TitleLoads>)> {
+) -> Result<(TitlePosts, Option<TitleLoads>)> {
     batch_title_loads(db, reads, utf8_posted, prefetch.then_some(None), program)
 }
 
@@ -6739,23 +6772,36 @@ fn batch_title_loads(
     utf8_posted: bool,
     prefetch: Option<Option<PrefetchLookups<'_>>>,
     program: &str,
-) -> Result<(crate::report::diag_log::Posts, Option<TitleLoads>)> {
-    let mut posts = seq_align_title_posts(db, reads.clone(), program);
+) -> Result<(TitlePosts, Option<TitleLoads>)> {
+    let mut posts = TitlePosts {
+        seq_aligns: seq_align_title_posts(db, reads.clone(), program),
+        loads: Ok(Default::default()),
+    };
     let mut unasked = None;
     if let Some(lookups) = prefetch {
         if db.replaced_titles() {
-            unasked = prefetch_title_posts(
+            let mut loads = crate::report::diag_log::Posts::default();
+            posts.loads = match prefetch_title_posts(
                 db,
                 lookups,
                 &mut reads.clone().into_iter(),
-                &mut posts,
+                &mut loads,
                 program,
-            )?;
+            ) {
+                Ok(check) => {
+                    unasked = check;
+                    Ok(loads)
+                }
+                // Asked here (`lookups`), the refusal of the loads is theirs ([`TitlePosts`]).
+                Err(error) if lookups.is_some() => Err(error),
+                Err(error) => return Err(error),
+            };
         } else {
             db.note_unmodelled_prefetch();
         }
     }
-    if utf8_posted && !posts.is_empty() {
+    let loads_post = !posts.loads.as_ref().is_ok_and(|loads| loads.is_empty());
+    if utf8_posted && (!posts.seq_aligns.is_empty() || loads_post) {
         let prefix = program.to_ascii_lowercase();
         let posting = reads.into_iter().find(|&ordinal| {
             db.location_of(ordinal)
@@ -6944,6 +6990,30 @@ fn prefetch_title_refusal(db: &SeqDb, ordinal: u32, why: &str, program: &str) ->
         "database sequence {} has a stored title with a byte outside ' ' to '~' (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the definition line), in a query batch whose prefetch LOSAT does not model: {why}; this is not supported by LOSAT's {program}",
         db.oid(ordinal)
     )
+}
+
+/// LOSAT's refusal of a prefetch stop where one of `loads`, the ordinal ids of the loads that
+/// NCBI's prefetch makes before the stop (`None`) or may make before it (with the reason LOSAT does
+/// not know), reads a stored title that posts ([`prefetch_stop`]): NCBI writes that load's posts
+/// before its error, which LOSAT does not model; without such a load, a stopping batch writes the
+/// posts of its Seq-aligns alone ([`TitlePosts`]).
+#[cold]
+#[inline(never)]
+fn stop_load_title_refusal(
+    db: &SeqDb,
+    loads: impl IntoIterator<Item = (u32, Option<&'static str>)>,
+    program: &str,
+) -> Option<anyhow::Error> {
+    let prefix = program.to_ascii_lowercase();
+    let (ordinal, why) = loads.into_iter().find(|&(ordinal, _)| {
+        db.location_of(ordinal)
+            .is_some_and(|at| !db.title_posts_at(at, &prefix).is_empty())
+    })?;
+    let why = match why {
+        None => "the prefetch loads it before its stop, and LOSAT does not model what such a load posts in a database with parsed Seq-ids".to_owned(),
+        Some(why) => format!("NCBI's prefetch may load it before its stop ({why})"),
+    };
+    Some(prefetch_title_refusal(db, ordinal, &why, program))
 }
 
 /// NCBI's posts of each read of the definition lines of the reported database subjects that a
@@ -13771,6 +13841,23 @@ fn prefetch_stop(
         return refuse(&format!(
             "the load of another of its subjects, which LOSAT does not know NCBI's prefetch to make before the stop ({why}), makes the taxonomy database write a text"
         ));
+    }
+    // The loads before the stop, those of unknown order and the sequences given instead, as
+    // above: none of them may read a title that posts (`stop_load_title_refusal`).
+    let loads = (0..subjects.len())
+        .filter(|&index| before[index] == LoadBeforeStop::Yes)
+        .map(|index| (subjects[index].ordinal, None))
+        .chain((0..subjects.len()).filter_map(|index| match before[index] {
+            LoadBeforeStop::Unknown(why) => Some((subjects[index].ordinal, Some(why))),
+            _ => None,
+        }))
+        .chain(
+            instead
+                .iter()
+                .flat_map(|(_, holders)| holders.iter().map(|&holder| (holder, Some(INSTEAD)))),
+        );
+    if let Some(refusal) = stop_load_title_refusal(db, loads, program) {
+        return refusal;
     }
     anyhow::Error::new(ErrorAfterBatchReports {
         query: Some(queries.error_query),

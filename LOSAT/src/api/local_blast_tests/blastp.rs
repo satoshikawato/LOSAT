@@ -1573,13 +1573,15 @@ fn a_psiblast_call_whose_formats_all_failed_at_the_epilog_ends_there() {
 
 // A psiblast call whose formats all failed alone in the reports of the queries up to a PSSM that
 // stops the run (`psiblast::pssm::PssmStop`: the search again of those queries, BLASTP's `search`)
-// ends as the format's run alone ends with its refusal: the PSSM files as that run left them, its
-// posts, and no PSSM error after the refusal. One round of qo, then qx, whose database copy
+// ends as the format's run alone ends with its refusal: the PSSM file as that run left it, its
+// posts, and not the stop's refusal after it. One round of qo, then qx, whose database copy
 // `lcl|Query_2` NCBI's scope finds as that query, so that LOSAT refuses qx's saved PSSM (as
 // `one_round_saves_the_pssm_of_the_query_before_a_found_query` of tests/psiblast_pssm_files.rs),
-// with the matrix name `blosum62`, which NCBI's XML report data does not know: outfmt 5 alone fails
-// at qo's report (`XmlMatrixFailure::FirstQuery`), before qo's PSSM is saved, and outfmt 15 or 16
-// alone where qx's report is held (`SecondQueryOrEnd`), after it (line RG item X7-2h PR 1, F7h).
+// with the matrix name `blosum62`, which NCBI's XML report data does not know: outfmt 5 alone
+// refuses that copy (NCBI's BLAST XML takes the query for it) before qo's PSSM is saved, and
+// outfmt 15 or 16 alone fails where qx's report is held (`XmlMatrixFailure::SecondQueryOrEnd`),
+// after it. The call ends at `report_call`'s raise after its formats, or else at `search`'s after
+// the search again (line RG item X7-2h PR 1, F7h).
 #[test]
 fn a_psiblast_call_whose_formats_all_failed_before_a_pssm_stop_ends_as_alone() {
     let file = temp_path("all_failed_pssm_stop.pssm");

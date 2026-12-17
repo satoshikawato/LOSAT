@@ -1753,15 +1753,16 @@ fn parsed_shown_at<'a>(
             matches!(
                 super::stage_e_report::format_number(outfmt),
                 6 | 7 | 10 | 18 | 20
-            ) && crate::report::tabular::writes_rows(
-                super::tabular::tabular_spec(outfmt).as_ref(),
-            ) && crate::report::tabular::reads_subject(
-                super::tabular::tabular_spec(outfmt).as_ref(),
-                crate::blastinput::app::Program::Tblastn,
-            )
+            ) && crate::report::tabular::writes_rows(super::tabular::tabular_spec(outfmt).as_ref())
+                && crate::report::tabular::reads_subject(
+                    super::tabular::tabular_spec(outfmt).as_ref(),
+                    crate::blastinput::app::Program::Tblastn,
+                )
         }),
         pairwise,
-        structured: outfmts.clone().any(super::stage_e_report::is_structured_xml),
+        structured: outfmts
+            .clone()
+            .any(super::stage_e_report::is_structured_xml),
         joined: pairwise
             || outfmts.clone().any(|outfmt| {
                 super::stage_e_report::is_structured_xml(outfmt)
@@ -1771,8 +1772,7 @@ fn parsed_shown_at<'a>(
         sam: false,
         taxonomy: outfmts.clone().any(|outfmt| {
             super::stage_e_report::xml2_kind(outfmt).is_some()
-                || super::tabular::tabular_spec(outfmt)
-                    .is_some_and(|spec| spec.needs().taxonomy)
+                || super::tabular::tabular_spec(outfmt).is_some_and(|spec| spec.needs().taxonomy)
         }),
         words: outfmts
             .filter(|outfmt| {

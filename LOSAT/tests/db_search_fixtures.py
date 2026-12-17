@@ -100,23 +100,22 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-valgrind`: the frozen bytes are NCBI's run under valgrind
   memcheck, where NCBI's native run reads past its buffers or uses uninitialised memory; valgrind reports the reads and
   goes on. Where those bytes reach the run, NCBI may crash there or write bytes that the heap's layout decides, which
-  the environment moves, so that its output may change from run to run (for example PD-LOSAT-NCBI-DEFECTS exception
-  3, the window of a one-hit gapped start of negative length in `BlastGetStartForGappedAlignment`; with
-  `-db_hard_mask`, the traceback's `ALIGN_EX`); where the source shows that they cannot change the output (for
-  example with `-db_hard_mask`, `Blast_HSPListsMerge`, `Blast_SemiGappedAlign` and reads past a block in the
-  preliminary search; the organism report of `-outfmt 18`), the row is frozen under valgrind all the same; the
-  manifest's comment lines name each row's site. A row is `ncbi-valgrind` when memcheck (`valgrind -q`) reports an
-  error in NCBI's run of it and valgrind's exit status and stdout are the frozen ones; a row whose memcheck run is
-  clean stays native, even where valgrind's stdout differs (valgrind's floating point can change the last digit of a
-  real number). A row with a memcheck error whose valgrind exit status or stdout is not the frozen one (valgrind's
-  run crashes there, or its floating point changes the bytes) stays native until its cause is read, and stays native
-  where the reading shows that the bytes read cannot change NCBI's output (the rows `db.t5b.*` whose taxonomy
-  database NCBI reads past its mapping, PD-LOSAT-NCBI-DEFECTS exception 14, where valgrind's run crashes; rows that
-  valgrind's floating point alone changes); it is not frozen under valgrind.
-  `freeze` runs an `ncbi-valgrind` row only with `--valgrind CMD` (the command line put before
-  NCBI's, for example `valgrind -q --log-file=/dev/null`, so that NCBI's stderr stays its own; a stderr with
-  valgrind's `==PID==` lines stops the freeze) and otherwise leaves its columns and files as they are
-  (`under_valgrind`).
+  the environment moves, so that its output may change from run to run (for example PD-LOSAT-NCBI-DEFECTS exception 3,
+  the window of a one-hit gapped start of negative length in `BlastGetStartForGappedAlignment`; with `-db_hard_mask`,
+  the traceback's `ALIGN_EX`); where the source shows that they cannot change the output (for example with
+  `-db_hard_mask`, `Blast_HSPListsMerge`, `Blast_SemiGappedAlign` and reads past a block in the preliminary search; the
+  organism report of `-outfmt 18`), the row is frozen under valgrind all the same; the manifest's comment lines name
+  each row's site. A row is `ncbi-valgrind` when memcheck (`valgrind -q`) reports an error in NCBI's run of it and
+  valgrind's exit status, stdout, stderr and files are the frozen ones; a row whose memcheck run is clean stays native,
+  even where valgrind's stdout differs (valgrind's floating point can change the last digit of a real number). A row
+  with a memcheck error whose valgrind exit status, stdout, stderr or files are not the frozen ones (valgrind's run
+  crashes there, or its floating point changes the bytes) stays native until its cause is read, and stays native where
+  the reading shows that the bytes read cannot change NCBI's output (the rows `db.t5b.*` whose taxonomy database NCBI
+  reads past its mapping, PD-LOSAT-NCBI-DEFECTS exception 14, where valgrind's run crashes; rows that valgrind's
+  floating point alone changes); it is not frozen under valgrind. `freeze` runs an `ncbi-valgrind` row only with
+  `--valgrind CMD` (the command line put before NCBI's, for example `valgrind -q --log-file=/dev/null`, so that NCBI's
+  stderr stays its own; a stderr with valgrind's `==PID==` lines stops the freeze) and otherwise leaves its columns and
+  files as they are (`under_valgrind`).
 - a `ncbi` row whose `covers` cell has `ncbi-stack: unlimited`: `freeze` runs NCBI with no stack limit
   (`RLIMIT_STACK` infinity). NCBI's reader of a PSSM recurses once per nested value on its main thread's stack,
   and with the default 8 MiB a PSSM whose values nest some thousands of levels deep crashes it (SIGSEGV) at a depth

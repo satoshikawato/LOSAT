@@ -3320,7 +3320,7 @@ file would differ, and NCBI's programs still could not open the database).
   (`aa_ungapped.c:495-500` places a scan position in a chunk shorter than the word), which reads
   the byte after the frame's closing NULLB, a byte the translation buffer allocates and never
   sets (`blast_util.c:1058-1064, 1098-1101`; its hits lie at the chunk's one scan position and
-  are never extended, `aa_ungapped.c:516-550`; LOSAT reads it as a NULLB,
+  are never extended, `aa_ungapped.c:516-551`; LOSAT reads it as a NULLB,
   `common::hard_chunk_scan::OneWord`; rows `db.tmask.{tn,tx}.hard.te.12.6`), and the catch in
   `BlastSetupPreliminarySearchEx` that never matches. (BLASTN's out-of-range `double`-to-`Int4`
   conversion in `BLAST_Cutoffs`, previously reproduced under rule 2, moved to approved exception 8

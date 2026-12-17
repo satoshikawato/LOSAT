@@ -56,20 +56,20 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   `freeze` copies ROW_ID's columns, and for a row with PSSM files ROW_ID's `side_sha256` and frozen PSSM files under
   the row's own names, and runs nothing.
 - `kind ncbi` with a part ` | ncbi-valgrind` of covers: the frozen bytes are NCBI's run under valgrind memcheck, where
-  NCBI's native run reads past its buffers or uses uninitialised memory. Where those bytes reach the run, NCBI may
-  crash or write bytes that the heap's layout decides, which the environment moves (for example one-hit gapped starts
-  in `BlastGetStartForGappedAlignment`, PD-LOSAT-NCBI-DEFECTS exception 3; with `-db_hard_mask`, the traceback's
+  NCBI's native run reads past its buffers or uses uninitialised memory. Where those bytes reach the run, NCBI may crash
+  or write bytes that the heap's layout decides, which the environment moves (for example one-hit gapped starts in
+  `BlastGetStartForGappedAlignment`, PD-LOSAT-NCBI-DEFECTS exception 3; with `-db_hard_mask`, the traceback's
   `ALIGN_EX`); where the source shows that they cannot change the output (for example with `-db_hard_mask`,
   `Blast_HSPListsMerge`, `Blast_SemiGappedAlign` and reads past a block in the preliminary search; the organism report
-  of `-outfmt 18`), the row is frozen under valgrind all the same. Each file's comment lines name its rows' sites. A
-  row is `ncbi-valgrind` when memcheck (`valgrind -q`) reports an error in NCBI's run of it and valgrind's exit status
-  and stdout are the frozen ones; a row whose memcheck run is clean stays native, even where valgrind's stdout differs
-  (valgrind's floating point can change the last digit of a real number). A row with a memcheck error whose valgrind
-  exit status or stdout is not the frozen one (valgrind's run crashes there, or its floating point changes the bytes)
-  stays native until its cause is read, and stays native where the reading shows that the bytes read cannot change
-  NCBI's output (the rows `db.t5b.*` whose taxonomy database NCBI reads past its mapping, PD-LOSAT-NCBI-DEFECTS
-  exception 14, where valgrind's run crashes; rows that valgrind's floating point alone changes); the file's comment
-  lines name it. `freeze` runs an `ncbi-valgrind` row only with `--valgrind CMD` (for example
+  of `-outfmt 18`), the row is frozen under valgrind all the same. Each file's comment lines name its rows' sites. A row
+  is `ncbi-valgrind` when memcheck (`valgrind -q`) reports an error in NCBI's run of it and valgrind's exit status,
+  stdout, stderr and files are the frozen ones; a row whose memcheck run is clean stays native, even where valgrind's
+  stdout differs (valgrind's floating point can change the last digit of a real number). A row with a memcheck error
+  whose valgrind exit status, stdout, stderr or files are not the frozen ones (valgrind's run crashes there, or its
+  floating point changes the bytes) stays native until its cause is read, and stays native where the reading shows that
+  the bytes read cannot change NCBI's output (the rows `db.t5b.*` whose taxonomy database NCBI reads past its mapping,
+  PD-LOSAT-NCBI-DEFECTS exception 14, where valgrind's run crashes; rows that valgrind's floating point alone changes);
+  the file's comment lines name it. `freeze` runs an `ncbi-valgrind` row only with `--valgrind CMD` (for example
   `--valgrind "valgrind -q --log-file=/dev/null"`) and otherwise keeps its columns and files.
 - `kind ncbi` with `ncbi-stack: unlimited` in covers: `freeze` runs NCBI with no stack limit, where its default 8 MiB
   stack overflows on a PSSM's values nested thousands of levels deep (PD-LOSAT-NCBI-DEFECTS exception 15); `check`

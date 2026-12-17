@@ -1933,28 +1933,77 @@ impl FoundCheck<'_> {
             Some(scopes) if scopes.span_of(range.start).end != usize::MAX => range.end,
             _ => usize::MAX,
         };
-        let xml = crate::blastinput::query_batch::outfmts_have_xml(
+        let all_xml = crate::blastinput::query_batch::outfmts_have_xml(
             formats.iter().map(|format| format.outfmt),
         );
-        let generated = || {
+        let all_generated = || {
             scope_of_batch(
                 self.pssm,
                 self.input_records,
                 batch_input.clone(),
-                xml.then_some(usize::MAX),
+                all_xml.then_some(usize::MAX),
             )
         };
-        let batch_queries = crate::blastinput::query_batch::BatchQueries::of(
+        let end_record = self.pssm.map_or(batch_input.end, |_| usize::MAX);
+        let all_queries = crate::blastinput::query_batch::BatchQueries::of(
             self.scopes,
-            &generated,
+            &all_generated,
             None,
             // The PSSM's query has no number of the run.
-            self.pssm.map_or(batch_input.end, |_| usize::MAX),
+            end_record,
         );
-        // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
+        let any_refused = formats.iter().any(|format| format.refusal.refused());
+        let outfmts: Vec<&[u8]> = if formats.len() > 1 {
+            formats.iter().map(|format| format.outfmt).collect()
+        } else {
+            Vec::new()
+        };
+        // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-303
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+        // The walk of the formats `writers` (all of the run's, or one/staying via `per_format_of`):
+        // each subset's `ParsedShown` and XML scope decide whether it resolves or loads subjects.
         let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
-                    _: crate::report::query_bioseq::FormatWalk|
+                    at: crate::report::query_bioseq::FormatWalk,
+                    kept: &dyn Fn(usize) -> bool|
          -> Result<()> {
+            let (shown, xml) =
+                if matches!(at, crate::report::query_bioseq::FormatWalk::Live) && !any_refused {
+                    (self.prefetch.shown, all_xml)
+                } else {
+                    let kept_outfmts = outfmts
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .filter(|&(index, _)| kept(index))
+                        .map(|(_, outfmt)| outfmt);
+                    (
+                        super::database::parsed_shown_outfmts(
+                            kept_outfmts.clone(),
+                            self.prefetch.limit,
+                        ),
+                        crate::blastinput::query_batch::outfmts_have_xml(kept_outfmts),
+                    )
+                };
+            let generated = || {
+                scope_of_batch(
+                    self.pssm,
+                    self.input_records,
+                    batch_input.clone(),
+                    xml.then_some(usize::MAX),
+                )
+            };
+            let own_queries;
+            let queries_ref = if xml == all_xml {
+                &all_queries
+            } else {
+                own_queries = crate::blastinput::query_batch::BatchQueries::of(
+                    self.scopes,
+                    &generated,
+                    None,
+                    end_record,
+                );
+                &own_queries
+            };
             let run = crate::report::query_bioseq::SeenRun {
                 shows: writers.shows_shown() && !self.ranged && !database.loads_write_texts(),
                 known: known.clone(),
@@ -1985,8 +2034,8 @@ impl FoundCheck<'_> {
                         })
                     }),
                 database.oid_map(),
-                &batch_queries,
-                self.prefetch.shown,
+                queries_ref,
+                shown,
                 query_bioseqs,
                 &run,
                 "TBLASTN",
@@ -1994,7 +2043,7 @@ impl FoundCheck<'_> {
         };
         // A refusal of the call (`FailsCall`) is held as the union's was; a format that fails
         // alone (`FailsAlone`) is dropped at once.
-        batch_queries.held(crate::report::query_bioseq::per_format(
+        all_queries.held(crate::report::query_bioseq::per_format_of(
             &writers, formats, walk,
         ))
     }

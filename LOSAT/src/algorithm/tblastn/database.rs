@@ -1697,25 +1697,51 @@ fn parsed_shown(
             ..Default::default()
         };
     }
-    let pairwise = live
+    parsed_shown_at(live.map(|format| format.outfmt), format, limit)
+}
+
+/// [`parsed_shown`] of a non-empty or empty subset of `-outfmt` slices `outfmts` at `limit`,
+/// taking the first slice's [`outfmt_prefetch`] (`FoundCheck::check` per-format walks).
+pub(super) fn parsed_shown_outfmts<'a>(
+    outfmts: impl Iterator<Item = &'a [u8]> + Clone,
+    limit: Option<i32>,
+) -> crate::algorithm::common::database::ParsedShown {
+    let Some(first) = outfmts.clone().next() else {
+        return crate::algorithm::common::database::ParsedShown {
+            titles: shared::CallTitleReads {
+                any: shared::TitleReads::SeqAligns,
+                every: shared::TitleReads::SeqAligns,
+                posts: shared::TitleReads::SeqAligns,
+            },
+            ..Default::default()
+        };
+    };
+    parsed_shown_at(outfmts, outfmt_prefetch(first), limit)
+}
+
+fn parsed_shown_at<'a>(
+    outfmts: impl Iterator<Item = &'a [u8]> + Clone,
+    format: shared::PrefetchFormat,
+    limit: Option<i32>,
+) -> crate::algorithm::common::database::ParsedShown {
+    let pairwise = outfmts
         .clone()
-        .any(|format| (0..=4).contains(&super::stage_e_report::format_number(format.outfmt)));
-    let tables: Vec<_> = live
+        .any(|outfmt| (0..=4).contains(&super::stage_e_report::format_number(outfmt)));
+    let tables: Vec<_> = outfmts
         .clone()
-        .filter(|format| {
+        .filter(|outfmt| {
             matches!(
-                super::stage_e_report::format_number(format.outfmt),
+                super::stage_e_report::format_number(outfmt),
                 6 | 7 | 10 | 20
             )
         })
-        .map(|format| super::tabular::tabular_spec(format.outfmt))
+        .map(super::tabular::tabular_spec)
         .collect();
     // What LOSAT refuses of the titles for some format and for every format (each format's as
     // alone) and what the call's own posts read (its first format's): `TitleReads::of_call`.
     let titles = shared::TitleReads::of_call(
         crate::report::archive::options::RequestKind::Tblastn,
-        live.clone()
-            .map(|format| super::stage_e_report::format_number(format.outfmt)),
+        outfmts.clone().map(super::stage_e_report::format_number),
         limit,
     );
     crate::algorithm::common::database::ParsedShown {
@@ -1723,45 +1749,43 @@ fn parsed_shown(
             crate::blastinput::app::Program::Tblastn,
             tables.iter().map(Option::as_ref),
         ),
-        tabular: live.clone().any(|format| {
+        tabular: outfmts.clone().any(|outfmt| {
             matches!(
-                super::stage_e_report::format_number(format.outfmt),
+                super::stage_e_report::format_number(outfmt),
                 6 | 7 | 10 | 18 | 20
             ) && crate::report::tabular::writes_rows(
-                super::tabular::tabular_spec(format.outfmt).as_ref(),
+                super::tabular::tabular_spec(outfmt).as_ref(),
             ) && crate::report::tabular::reads_subject(
-                super::tabular::tabular_spec(format.outfmt).as_ref(),
+                super::tabular::tabular_spec(outfmt).as_ref(),
                 crate::blastinput::app::Program::Tblastn,
             )
         }),
         pairwise,
-        structured: live
-            .clone()
-            .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
+        structured: outfmts.clone().any(super::stage_e_report::is_structured_xml),
         joined: pairwise
-            || live.clone().any(|format| {
-                super::stage_e_report::is_structured_xml(format.outfmt)
-                    || super::tabular::tabular_spec(format.outfmt)
+            || outfmts.clone().any(|outfmt| {
+                super::stage_e_report::is_structured_xml(outfmt)
+                    || super::tabular::tabular_spec(outfmt)
                         .is_some_and(|spec| spec.needs().joins_subjects())
             }),
         sam: false,
-        taxonomy: live.clone().any(|format| {
-            super::stage_e_report::xml2_kind(format.outfmt).is_some()
-                || super::tabular::tabular_spec(format.outfmt)
+        taxonomy: outfmts.clone().any(|outfmt| {
+            super::stage_e_report::xml2_kind(outfmt).is_some()
+                || super::tabular::tabular_spec(outfmt)
                     .is_some_and(|spec| spec.needs().taxonomy)
         }),
-        words: live
-            .filter(|format| {
+        words: outfmts
+            .filter(|outfmt| {
                 matches!(
-                    super::stage_e_report::format_number(format.outfmt),
+                    super::stage_e_report::format_number(outfmt),
                     6 | 7 | 10 | 20
                 )
             })
             .fold(
                 crate::report::tabular::PrintedIds::default(),
-                |words, format| {
+                |words, outfmt| {
                     words.or(crate::report::tabular::PrintedIds::of(
-                        super::tabular::tabular_spec(format.outfmt).as_ref(),
+                        super::tabular::tabular_spec(outfmt).as_ref(),
                     ))
                 },
             ),
@@ -1794,7 +1818,12 @@ pub(super) fn prefetch_format(
 pub(super) fn format_prefetch(
     format: &crate::api::local_blast::FormatOutput<'_>,
 ) -> shared::PrefetchFormat {
-    let number = match super::stage_e_report::format_number(format.outfmt) {
+    outfmt_prefetch(format.outfmt)
+}
+
+/// [`format_prefetch`] of one `-outfmt` byte slice `outfmt`.
+fn outfmt_prefetch(outfmt: &[u8]) -> shared::PrefetchFormat {
+    let number = match super::stage_e_report::format_number(outfmt) {
         10 | 18 | 20 => 6,
         number => number,
     };

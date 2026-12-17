@@ -14588,6 +14588,14 @@ fn report_call(
             break;
         }
     }
+    // A call whose formats have all failed alone, here or before, ends here, as each format's run
+    // alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h,
+    // review RV2H-1 A3): none of the call's later writes is made (the reader messages and
+    // request posts of a batch whose search throws, the PSSM saves and files, the search strategy
+    // request of the batch after the call, `CallRequests::release`).
+    if output_result.is_ok() {
+        output_result = outputs.end_if_all_failed();
+    }
     if let Some(formats) = search_formats {
         formats.end();
     }
@@ -14607,9 +14615,6 @@ fn report_call(
     if let (Some(thrown), Some(batch)) = (subject_start_exception, subject_start_batch) {
         output_result = output_result
             .and_then(|()| {
-                // Not after formats that have all failed alone at their prologs
-                // (`ReportOutputs::end_if_all_failed`).
-                outputs.end_if_all_failed()?;
                 if let Some(messages) = reports.reader_warnings.get(batch.searched.start) {
                     outputs.diagnostics.write_all(messages)?;
                 }

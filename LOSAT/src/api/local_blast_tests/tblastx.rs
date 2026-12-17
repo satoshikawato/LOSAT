@@ -920,6 +920,19 @@ fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
     super::support::assert_all_failed_at_the_found_check_ends_there("tblastx");
 }
 
+// TBLASTX: a call whose formats all failed alone at the `-subject` records' finds of its first
+// query batch (`resolve_subject_finds`) ends there, before the batch's search strategy request and
+// search, as the format's run alone (`assert_all_failed_at_the_subject_finds_ends_there`; line RG
+// item X7-2h PR 1, audit of the `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "tblastx",
+        "tests/db_search/x76/qnn_disp_1.fna",
+        (b'N', 10_002),
+    );
+}
+
 // TBLASTX: `a_call_whose_formats_all_failed_alone_ends_the_run` on LOSAT Web's path (the call takes
 // the hits, so each batch is reported after its search, not streamed), posts included
 // (`assert_all_failed_web_call_ends_run`; line RG item X7-2h PR 1, docs check FC2H-7 note 1).

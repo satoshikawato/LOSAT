@@ -1110,6 +1110,19 @@ fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
     super::support::assert_all_failed_at_the_found_check_ends_there("blastx");
 }
 
+// BLASTX: a call whose formats all failed alone at the `-subject` records' finds of its first query
+// batch (`native::SubjectRecords::resolve`) ends there, before the batch's search strategy request
+// and search, as the format's run alone (`assert_all_failed_at_the_subject_finds_ends_there`; line
+// RG item X7-2h PR 1, audit of the `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "blastx",
+        "tests/db_search/x76/qpn_weak_pir_1.fna",
+        (b'N', 10_002),
+    );
+}
+
 // BLASTX: a call whose formats all failed alone at the run's checks of the `-subject` records
 // (`RecordsParsed::of`: outfmt 0 refuses a protein title that NCBI's outfmt 0 reads past the end
 // of) ends there, as the format's run alone (line RG item X7-2h PR 1, F7h, write 3): no outfmt 0

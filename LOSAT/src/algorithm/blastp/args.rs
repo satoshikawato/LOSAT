@@ -1228,13 +1228,13 @@ impl BlastpArgs {
     }
 
     /// `resolve` of a later output format of a `run_local` call, with the PSSM query that its
-    /// first format read (`first`, `check_options_for_formats`): NCBI's run alone reads
-    /// `-in_pssm` once, and its archive saves each post of the reader once (line RG-XT item
-    /// X7-2h, LIST cause V2: the call read the file again for each later format, whose posts the
-    /// archive saved again).
+    /// first format read (`first`, `check_options_for_formats`; the call's last format takes it,
+    /// the others a copy): NCBI's run alone reads `-in_pssm` once, and its archive saves each post
+    /// of the reader once (line RG-XT item X7-2h, LIST cause V2: the call read the file again for
+    /// each later format, whose posts the archive saved again).
     pub(crate) fn resolve_later_format(
         &self,
-        first: Option<&PssmQueryRead>,
+        first: Option<std::borrow::Cow<'_, PssmQueryRead>>,
     ) -> Result<ResolvedBlastpArgs> {
         self.check_options_with(
             None,
@@ -1838,7 +1838,7 @@ impl BlastpArgs {
     ) -> Result<Option<PssmQueryRead>> {
         let keep = match files {
             OptionFiles::Unread => return Ok(None),
-            OptionFiles::Later { first } => return Ok(first.cloned()),
+            OptionFiles::Later { first } => return Ok(first.map(std::borrow::Cow::into_owned)),
             OptionFiles::Read { keep } => keep,
         };
         let Some(pssm) = self.psiblast_pssm.as_ref() else {
@@ -1913,8 +1913,6 @@ impl BlastpArgs {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3629-3640
 /// psiblast's PSSM query as the options' handler reads it (`-in_pssm`, or `-in_msa`'s PSSM): the
 /// search and the file as read, before what each output format makes of them
 /// (`BlastpArgs::check_options_with`).
@@ -1935,7 +1933,9 @@ enum OptionFiles<'a> {
     },
     /// The PSSM query that the first format of a call read (`first`), not read or posted again;
     /// the pattern from its file (`BlastpArgs::resolve_later_format`).
-    Later { first: Option<&'a PssmQueryRead> },
+    Later {
+        first: Option<std::borrow::Cow<'a, PssmQueryRead>>,
+    },
 }
 
 impl OptionFiles<'_> {
@@ -1954,6 +1954,8 @@ impl OptionFiles<'_> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3629-3640
 /// psiblast `-phi_pattern` with rounds (item PS8b): NCBI calls `SetOptions` a second time for
 /// each query, before its round 1, with the pattern removed from the arguments, for the
 /// PSI-BLAST options handle of the rounds after round 1. Every argument handler runs again: their

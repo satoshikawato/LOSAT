@@ -5512,6 +5512,84 @@ mod each_format_alone {
         assert_eq!(*calls.borrow(), [FormatWalk::Live]);
     }
 
+    // Lead item L2L4 (`stop_kind`): the stop of the first format's batch ends the runs of the
+    // formats of its kind and not the others. Position 0 fails with the call's error (the call's
+    // walk is its run), each other live format of the kind with its run alone's (asked only for
+    // it), in position order through its refusal, so that the call fails with the error of the
+    // lowest position that fails the call; the formats outside the kind go on. Where none of them
+    // is live (one format, or the others failed alone before), the call's error, nothing checked.
+    #[test]
+    fn the_first_formats_stop_fails_the_formats_of_its_kind_as_their_runs_alone() {
+        use FormatRefusal::{FailsAlone, FailsCall, Refused};
+        let kind = |format: usize| format % 2 == 0;
+        let asked = std::cell::RefCell::new(Vec::new());
+        let alone = |format: usize| {
+            asked.borrow_mut().push(format);
+            anyhow::anyhow!("alone {format}")
+        };
+        let stop = |refusals: &mut [FormatRefusal]| {
+            stop_kind(refusals, &kind, anyhow::anyhow!("stop"), &alone)
+                .map_err(|error| error.to_string())
+        };
+        let refused = |refusals: &[FormatRefusal]| -> Vec<Option<String>> {
+            refusals
+                .iter()
+                .map(|refusal| match refusal {
+                    Refused(error) => Some(error.to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let some = |text: &str| Some(text.to_string());
+        // FailsAlone: positions 0 and 2 fail alone, 1 and 3 go on.
+        let mut refusals = [FailsAlone, FailsAlone, FailsAlone, FailsAlone];
+        assert_eq!(stop(&mut refusals), Ok(()));
+        assert_eq!(
+            refused(&refusals),
+            [some("stop"), None, some("alone 2"), None]
+        );
+        assert!(matches!(refusals[1], FailsAlone) && matches!(refusals[3], FailsAlone));
+        assert_eq!(asked.take(), [2]);
+        // FailsCall: the call fails with position 0's error, as before; no search alone.
+        let mut refusals = [FailsCall, FailsCall, FailsCall, FailsCall];
+        assert_eq!(stop(&mut refusals), Err("stop".to_string()));
+        assert!(asked.take().is_empty());
+        let mut refusals = [FailsCall, FailsAlone, FailsAlone, FailsAlone];
+        assert_eq!(stop(&mut refusals), Err("stop".to_string()));
+        assert!(asked.take().is_empty());
+        // Position 0 fails alone, position 2 fails the call with its alone error.
+        let mut refusals = [FailsAlone, FailsAlone, FailsCall, FailsAlone];
+        assert_eq!(stop(&mut refusals), Err("alone 2".to_string()));
+        assert_eq!(refused(&refusals)[0], some("stop"));
+        assert_eq!(asked.take(), [2]);
+        // A format that failed alone before keeps its error and is not checked again.
+        let mut refusals = [
+            Refused(anyhow::anyhow!("earlier")),
+            FailsCall,
+            FailsAlone,
+            FailsCall,
+        ];
+        assert_eq!(stop(&mut refusals), Ok(()));
+        assert_eq!(
+            refused(&refusals),
+            [some("earlier"), None, some("alone 2"), None]
+        );
+        assert_eq!(asked.take(), [2]);
+        // No live format outside the kind: the call's error, no refusal changed.
+        let mut refusals = [
+            FailsAlone,
+            Refused(anyhow::anyhow!("one")),
+            FailsAlone,
+            Refused(anyhow::anyhow!("three")),
+        ];
+        assert_eq!(stop(&mut refusals), Err("stop".to_string()));
+        assert_eq!(refused(&refusals), [None, some("one"), None, some("three")]);
+        let mut refusals = [FailsAlone];
+        assert_eq!(stop(&mut refusals), Err("stop".to_string()));
+        assert!(matches!(refusals[0], FailsAlone));
+        assert!(asked.take().is_empty());
+    }
+
     // Lead answer L12: BLASTX's and TBLASTN's `-subject` finds. A refusal that no writer makes
     // (the walk of no writer fails: the remap's mapper, a find of a later batch) fails the call,
     // under `FailsAlone` too, with the first live format's error alone, and no format fails alone

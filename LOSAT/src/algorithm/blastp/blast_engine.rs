@@ -8676,7 +8676,7 @@ fn search(
                 }
             };
             let messages = batches.warnings[searched_start].as_slice();
-            write_batch_messages(&args, outputs, Some(messages))?;
+            write_batch_messages(&args, outputs, (Some(messages), &failure.error))?;
             // NCBI's warning of its first read of a UTF8String header, where the failed batch
             // made it (before its failure; a batch before posted its own in its reports), then
             // the posts of the titles that its Seq-aligns read before the failure, then those of
@@ -8704,7 +8704,10 @@ fn search(
         // set-up fails (every query without letters) has its search strategy request: NCBI made
         // its query factory before the search (`QueryBatches::stop_batch`).
         write_pairwise_prologs(&args, subject_source, subject_label, outputs, false)?;
-        outputs.end_if_all_failed()?;
+        // Formats that have all failed alone at their prologs' checks end the call there; those
+        // that did at the stop's own check (`FormatsAllFailed`) go on to its messages, as each
+        // one's run alone (`ReportOutputs::end_if_all_failed_before`).
+        outputs.end_if_all_failed_before(batches.stop.as_ref().map(|(_, error)| error))?;
         if let Some(span) = batches.stop_batch.clone() {
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506, 340
             // NCBI's stream that throws while it writes the request (an empty descriptor of a
@@ -8720,7 +8723,7 @@ fn search(
     // The stopping batch's reader messages, NCBI's posts of the bytes replaced in its request
     // (released after the reports of the batches before, or written alone), its error.
     if let Some((warnings, error)) = batches.stop {
-        write_batch_messages(&args, outputs, Some(warnings.as_slice()))?;
+        write_batch_messages(&args, outputs, (Some(warnings.as_slice()), &error))?;
         let stop_batch = batches.stop_batch.is_some();
         write_rps_stop_posts(&args, database, stop_batch, outputs.diagnostics)?;
         return Err(error);
@@ -10484,17 +10487,21 @@ fn write_request_posts(args: &ResolvedBlastpArgs, diagnostics: &mut dyn Write) -
     Ok(())
 }
 
-/// Writes the messages of the batch whose error ends the run, before the error: its reader
+/// Writes the messages of the batch whose error `ends` ends the run, before the error: its reader
 /// messages (`messages`) and NCBI's posts of the bytes replaced in its search strategy request
 /// (`write_request_posts`); none after formats that have all failed alone, in the reports before
 /// or at their prologs' checks (`ReportOutputs::end_if_all_failed`): the call ends there, as each
-/// format's run alone ended with its refusal (line RG item X7-2h, review RV2H-1 A3).
+/// format's run alone ended with its refusal (line RG item X7-2h, review RV2H-1 A3). Formats that
+/// have all failed alone at the batch's own check (`ends` is `FormatsAllFailed`) are written to
+/// as their runs alone, which wrote the messages before the refusal
+/// (`ReportOutputs::end_if_all_failed_before`; line RG item X7-2h PR 1, audit of the `-subject`
+/// finds checks).
 fn write_batch_messages(
     args: &ResolvedBlastpArgs,
     outputs: &mut ReportOutputs<'_>,
-    messages: Option<&[u8]>,
+    (messages, ends): (Option<&[u8]>, &anyhow::Error),
 ) -> Result<()> {
-    outputs.end_if_all_failed()?;
+    outputs.end_if_all_failed_before(Some(ends))?;
     if let Some(messages) = messages {
         outputs.diagnostics.write_all(messages)?;
     }
@@ -10608,7 +10615,7 @@ fn reports_then_batch_error(
         return error;
     }
     let messages = reports.reader_warnings.get(searched_end).map(Vec::as_slice);
-    if let Err(ended) = write_batch_messages(args, outputs, messages) {
+    if let Err(ended) = write_batch_messages(args, outputs, (messages, &error)) {
         return ended;
     }
     error
@@ -12071,7 +12078,8 @@ fn live_reports(
 /// Resolves database subjects whose Seq-align id matches a `-parse_deflines` query Bioseq in the
 /// same scope, refusing formats where NCBI's scope reads letters of the query Bioseq as a subject.
 /// Each format of the call is judged as its command line alone (`query_bioseq::per_format`, line
-/// RG item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone.
+/// RG item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone;
+/// where every format has then failed alone, the call ends (`FormatsAllFailed`).
 fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
     listed_titles: Option<&mut database::ListedTitles<'_>>,
     hit_lists: &[Option<BlastpHitList>],
@@ -12185,7 +12193,13 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
         }
         titles.refuse_ids_of_queries(hit_lists, checked..hit_lists.len(), scopes, &run)
     };
-    crate::report::query_bioseq::per_format(&writers, refusals, walk)
+    // Where every format has now failed alone, the call ends here
+    // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
+    // did: before the call's prefetch and reports, and without the search strategy requests that
+    // a call that ends well releases (`CallRequests::release`; line RG item X7-2h PR 1, K2 of the
+    // audit of the `-subject` finds checks).
+    let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
@@ -12309,7 +12323,13 @@ fn check_subject_finds(
         }
         check(checked..hit_lists.len(), &run)
     };
-    crate::report::query_bioseq::per_format(&writers, refusals, walk)?;
+    // Where every format has now failed alone, the call ends here
+    // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
+    // did: before the call's prefetch and reports, and without the search strategy requests that
+    // a call that ends well releases (`CallRequests::release`; line RG item X7-2h PR 1, audit of
+    // the `-subject` finds checks).
+    let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
     Ok(Some((seen, scopes.first())))
 }
 

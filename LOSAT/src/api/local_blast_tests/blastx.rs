@@ -1111,15 +1111,36 @@ fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
 }
 
 // BLASTX: a call whose formats all failed alone at the `-subject` records' finds of its first query
-// batch (`native::SubjectRecords::resolve`) ends there, before the batch's search strategy request
-// and search, as the format's run alone (`assert_all_failed_at_the_subject_finds_ends_there`; line
-// RG item X7-2h PR 1, audit of the `-subject` finds checks).
+// batch (`native::SubjectRecords::resolve`: outfmt 0 of a record found weakly as the query, row
+// `db.x76.blastx.weak_pir.p1.f0.reject`) ends there, before the batch's search strategy request
+// and search, after the batch's reader messages, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
 #[test]
 fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
     super::support::assert_all_failed_at_the_subject_finds_ends_there(
         "blastx",
         "tests/db_search/x76/qpn_weak_pir_1.fna",
         (b'N', 10_002),
+        ("0", &[]),
+    );
+}
+
+// BLASTX: a call whose formats all failed alone at the check of its first query batch's reported
+// pairs with a `-subject` record found as a query (`native::check_subject_finds`, after the search:
+// the tabular report, outfmt 6, of a record found weakly as the query, row
+// `db.x76.blastx.weak_pir.p1.f6.reject`) ends as the format's run alone, with no end of its own
+// there: the batch's reports skip the formats that failed alone, then the call ends after them
+// (`local.rs`, `FormatRefusal::end_if_all_failed`), before the next batch
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "blastx",
+        "tests/db_search/x76/qpn_weak_pir_1.fna",
+        (b'N', 10_002),
+        ("6", &[]),
     );
 }
 

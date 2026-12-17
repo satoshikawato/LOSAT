@@ -695,7 +695,7 @@ pub(super) fn render(
     // line. The Seq-align ids are checked per batch (`report::query_bioseq::check`). The records
     // shown in one hit (`db_subject::joins_in_hit`) show one description line, the first's.
     if let Some(rows) = pairwise_hits.as_deref() {
-        // Made only where a format writes the rows (review RV2H-2 N7): one view or none per
+        // Made only where the call makes the rows (review RV2H-2 N7): one view or none per
         // format, by position, read while the formats' refusals are borrowed mutably.
         let pairwise_views: Vec<Option<crate::report::pairwise::PairwiseView>> = outputs
             .formats

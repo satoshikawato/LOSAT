@@ -831,70 +831,80 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 }
 
 /// A call whose formats all failed alone at a query batch's `-parse_deflines` check of its found
-/// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch, as each
-/// format's run alone ended with its refusal (line RG item X7-2h PR 1, review RV2H-2 N1): LOSAT
-/// Web's call of outfmt 0 alone (FailsAlone) of `program` against `ids/pshare_v5`
-/// (`ids/nordtag_v5` where the database is nucleotide; first, as the header read of a later
-/// volume cannot take its text tag: `seqdb::OrdinalTagError::StringTag`) and `hr2dl`'s A (with the
-/// holder line), B and C (all of version 5) for one batch of the query `qz` (`>ref|XX_000009.1|`, the holder line's display id,
-/// which outfmt 0 refuses: rows `db.hr2.dl.*.qz.f0.reject`) and `qt` (the letters of
-/// `ids/pshare_q2.faa`, BLASTX `ids/ids_q.fna`'s, TBLASTN `ids/nordtag_q.faa`'s, else
-/// `ids/nordtag_q.fna`'s), whose hit of `gnl|BL_ORD_ID|0`, which makeblastdb stores with a text
-/// tag, fails the batch's prefetch lookup, which posts `Error pre-fetching sequence data` (rows
-/// `db.im.bp.text0.12`, `db.id.pfb.*.pf1.b1.6`); until then the call prefetched that batch and
-/// posted the prefetch's warning, which the run alone, ended at 0's refusal, does not post.
+/// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch and
+/// later checks, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
+/// review RV2H-2 N1): LOSAT Web's call of outfmt 0 alone (FailsAlone) of `program` for one query
+/// of the letters of `pdbchain/q_pdb1ab1` (`.faa`, or `.fna` where the query is nucleotide) read
+/// with `-parse_deflines` and `-query_loc`, under which the scope's find of the query for a
+/// database sequence is refused, not shown (`common::database::refuse_id_of_a_query`). Against
+/// the protein database `pdbdualx` the query is `gb|AB600001.1|`, the Seq-id of its record
+/// `first`; its letters also find the dual record, whose load in the batch's prefetch fails
+/// (`oid headers do not contain target gi/seq_id`, rows `db.pdbchain.pf9.*`). Against the
+/// nucleotide databases `pdbn pdbndualx` it is `pdb|1AB1|A`, the Seq-id of `pdbn`'s first record
+/// and one of the dual record's, which a later check refuses (for its Seq-align id NCBI BLAST+
+/// writes `pdbn`'s record). Under `-export_search_strategy`, whose file holds what the run alone
+/// left in it. Until then BLASTX, BLASTN, TBLASTN and TBLASTX went on past the refusal to that
+/// failure or refusal, which no run alone reaches, and BLASTP, whose check of the call's reported
+/// sequences (`resolve_seen_queries`) left the call without a report, released the call's search
+/// strategy requests, which the run alone, ended by the refusal, does not write.
 pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
-    let (ext, kind, tagged, tag_query) = match program {
-        "blastp" => ("faa", 'p', "pshare_v5", "pshare_q2.faa"),
-        "blastx" => ("fna", 'p', "pshare_v5", "ids_q.fna"),
-        "tblastn" => ("faa", 'n', "nordtag_v5", "nordtag_q.faa"),
-        _ => ("fna", 'n', "nordtag_v5", "nordtag_q.fna"),
+    let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
+    let letters = fixture_letters(match nucleotide_query {
+        true => "tests/db_search/pdbchain/q_pdb1ab1.fna",
+        false => "tests/db_search/pdbchain/q_pdb1ab1.faa",
+    });
+    let (id, db) = match program {
+        "blastp" | "blastx" => ("gb|AB600001.1| q1", "tests/db_search/pdbchain/pdbdualx"),
+        _ => (
+            "pdb|1AB1|A q1",
+            "tests/db_search/pdbchain/pdbn tests/db_search/pdbchain/pdbndualx",
+        ),
     };
-    let fasta = TempFasta::new(
-        &format!("found_all_failed_{program}.fa"),
-        &[
-            (
-                "ref|XX_000009.1| qZ",
-                &fixture_letters(&format!("tests/db_search/hr2dl/qz.{ext}")),
-            ),
-            (
-                "qt",
-                &fixture_letters(&format!("tests/db_search/ids/{tag_query}")),
-            ),
-        ],
-    );
+    let fasta = TempFasta::new(&format!("found_all_failed_{program}.fa"), &[(id, &letters)]);
     let query = fasta.0.display().to_string();
-    let db = format!(
-        "tests/db_search/ids/{tagged} tests/db_search/hr2dl/dl{kind}Aq \
-         tests/db_search/hr2dl/dl{kind}B tests/db_search/hr2dl/dl{kind}C"
-    );
+    let range = if nucleotide_query { "1-600" } else { "1-200" };
+    let strategy = temp_path(&format!("found_all_failed_{program}.asn"));
+    let strategy_path = strategy.display().to_string();
     let argv = [
         "losat",
         program,
         "-db",
-        &db,
+        db,
         "-query",
         &query,
         "-parse_deflines",
+        "-query_loc",
+        range,
+        "-export_search_strategy",
+        &strategy_path,
     ];
-    assert_failed_alone_as_alone(&argv, "0", &[]);
+    assert_failed_alone_as_alone(&argv, "0", &[strategy.as_path()]);
 }
 
 /// A call whose formats all failed alone at the `-subject` records' finds of its first query
-/// batch (`query_batch::SubjectFinds::resolve` before the batch's search: BLASTP's and TBLASTN's
+/// batch ends there, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
+/// audit of the `-subject` finds checks): where the finds are resolved before the batch's search
+/// (`query_batch::SubjectFinds::resolve`: BLASTP's and TBLASTN's
 /// `QueryBatches::resolve_run_finds`, BLASTN's and TBLASTX's `resolve_subject_finds`, BLASTX's
-/// `SubjectRecords::resolve`) ends there, as each format's run alone ended with its refusal (line
-/// RG item X7-2h PR 1, audit of the `-subject` finds checks): LOSAT's call of outfmt 0 alone
-/// (FailsAlone), the library's and LOSAT Web's (which takes the hits), of `program` against
+/// `SubjectRecords::resolve`) or where the batch's reported pairs are checked after it
+/// (`report::query_bioseq::check` with `Named::Record`: BLASTP's and BLASTX's
+/// `check_subject_finds`, BLASTN's `check_batch_subject_finds`, TBLASTN's `SubjectFound::check`,
+/// TBLASTX's `check_found_records`). LOSAT's call of `outfmt` alone (FailsAlone), the library's
+/// and LOSAT Web's (which takes the hits), of `program` with `options` against
 /// `tests/db_search/x76/kcp.fa` (`kcn.fa` where the subjects are nucleotide) for the records of
-/// `query`, a find of which outfmt 0 refuses (rows `db.x76.*.f0.reject`), a record of `pad`
-/// letters `letter` that fills the batch, and a second batch's record with a hyphen and an
-/// invalid residue, which the reader posts, under `-export_search_strategy`: until then the call
-/// wrote the first batch's request and searched the batch, which no such run does.
+/// `query`, a find of which `outfmt` refuses (rows `db.x76.*.reject`), a record of `pad` letters
+/// `letter` with a hyphen and an invalid residue, which fills the batch and which the reader
+/// posts, and a second batch's record that the reader posts too, under
+/// `-export_search_strategy`: until then the call went on to the batch's request, search or
+/// reports, or to the later batch, or left out the batch's messages at the stop that its end
+/// made (`ReportOutputs::end_if_all_failed_before`), or wrote into the archive (outfmt 11) at its
+/// end the error archive of the messages saved before, where its run alone, ended by LOSAT's
+/// refusal, writes none (`ReportOutputs::finish_archive`), which no such run does.
 pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
     program: &str,
     query: &str,
     (letter, pad): (u8, usize),
+    (outfmt, options): (&str, &[&str]),
 ) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(manifest.join(query)).expect(query);
@@ -910,21 +920,27 @@ pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
     let mut second = records[0].1[..60].to_vec();
     second.extend_from_slice(b"-1");
     second.extend_from_slice(&records[0].1[60..120]);
-    records.push(("filler".to_owned(), vec![letter; pad]));
+    let mut filler = vec![letter; pad];
+    filler.splice(60..60, *b"-1");
+    records.push(("filler a hyphen and an invalid residue".to_owned(), filler));
     records.push(("second a hyphen and an invalid residue".to_owned(), second));
     let named: Vec<(&str, &[u8])> = records
         .iter()
         .map(|(title, letters)| (title.as_str(), letters.as_slice()))
         .collect();
-    let fasta = TempFasta::new(&format!("subject_finds_all_failed_{program}.fa"), &named);
+    let stem = Path::new(query)
+        .file_stem()
+        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+    let name = format!("subject_finds_all_failed_{program}_{stem}_{outfmt}");
+    let fasta = TempFasta::new(&format!("{name}.fa"), &named);
     let query = fasta.0.display().to_string();
-    let strategy = temp_path(&format!("subject_finds_all_failed_{program}.asn"));
+    let strategy = temp_path(&format!("{name}.asn"));
     let strategy_path = strategy.display().to_string();
     let subject = match program {
         "blastp" | "blastx" => "tests/db_search/x76/kcp.fa",
         _ => "tests/db_search/x76/kcn.fa",
     };
-    let argv = [
+    let mut argv = vec![
         "losat",
         program,
         "-query",
@@ -937,8 +953,9 @@ pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
         "-export_search_strategy",
         &strategy_path,
     ];
+    argv.extend_from_slice(options);
     for hits in [false, true] {
-        assert_failed_alone_as_alone_with(&argv, "0", &[strategy.as_path()], hits);
+        assert_failed_alone_as_alone_with(&argv, outfmt, &[strategy.as_path()], hits);
     }
 }
 

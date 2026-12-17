@@ -1170,6 +1170,22 @@ impl<'a> ReportOutputs<'a> {
         FormatRefusal::end_if_all_failed(self.formats.iter().map(|format| &format.refusal))
     }
 
+    /// [`Self::end_if_all_failed`] on the way to the messages and the error `ends` of the batch
+    /// that ends the run (`None`: the run's end without one): `Ok` where `ends` is itself the end
+    /// of a call whose formats have all failed alone (`FormatsAllFailed`), raised where the last
+    /// of them failed alone at that batch's own check, after which each format's run alone wrote
+    /// the batch's messages before its refusal (line RG item X7-2h PR 1, audit of the `-subject`
+    /// finds checks).
+    pub(crate) fn end_if_all_failed_before(
+        &self,
+        ends: Option<&anyhow::Error>,
+    ) -> anyhow::Result<()> {
+        match ends {
+            Some(error) if error.is::<FormatsAllFailed>() => Ok(()),
+            _ => self.end_if_all_failed(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452 (cited at
     // `FormatOutput::writes_query_warnings`): a structured report returns before the warnings.
     /// Whether the first format writes the queries' result warnings with its reports (a call

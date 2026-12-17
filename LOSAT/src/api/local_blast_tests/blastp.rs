@@ -1931,6 +1931,73 @@ fn each_format_after_one_that_prefetches_nothing_writes_as_alone_on_every_taxono
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-788
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-396
+// A later format whose batches prefetch by the other answer than the call's first format's gets
+// NCBI's warning of its own prefetch that fails at a subject whose lookup throws on its id, which
+// its run alone posts also without `taxdb.bti` and the first format's run, which prefetches
+// nothing, does not: `tests/db_search/idlist/pw` (gnl|PIG|abc, gnl|ti|xyz, gnl|BL_ORD_ID|zz) with
+// idlist/pwq.faa, `-evalue 1e-10`, `BLASTDB=tests/seqdb/taxdb/no_bti`; the tables of rows
+// db.pfo.bp.thr.6s and .6t alone post `Warning: [blastp] Error pre-fetching sequence data` and
+// write their rows, outfmt 8 and 11 post nothing (line RG item X7-2h PR 2 step S0b, HANDOVER_PORT
+// 'STOP (lead hand-over, PORT-S0b5)' Left 2: the run alone of the other answer is made where its
+// prefetch fails too, not only where its taxonomy loads can post).
+#[test]
+fn a_later_format_whose_own_prefetch_fails_gets_its_warning_as_its_run_alone_without_taxdb_bti() {
+    let test =
+        "a_later_format_whose_own_prefetch_fails_gets_its_warning_as_its_run_alone_without_taxdb_bti";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/no_bti");
+    let taxdb = taxdb.display().to_string();
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
+        return;
+    }
+    let database = db_search_volumes(&["idlist/pw"]);
+    let argv = [
+        "losat",
+        "blastp",
+        "-db",
+        database.as_str(),
+        "-query",
+        "tests/db_search/idlist/pwq.faa",
+        "-evalue",
+        "1e-10",
+    ];
+    for first in ["8", "11"] {
+        let (first_alone, ..) = search_receiving(&argv, &[(first, false)], true);
+        assert_eq!(first_alone.0, Ok(()), "outfmt {first} alone");
+        for later in [
+            "6 qseqid sseqid evalue bitscore",
+            "6 qseqid sseqid stitle slen",
+        ] {
+            let (later_alone, _) = search_receiving(&argv, &[(later, false)], true);
+            assert_eq!(later_alone.0, Ok(()), "outfmt {later} alone");
+            let text = String::from_utf8_lossy(&later_alone.3);
+            assert!(
+                text.contains("Error pre-fetching sequence data"),
+                "outfmt {later} alone posts the warning: {text}"
+            );
+            let ((result, sinks, refused, diagnostics), received) =
+                search_receiving(&argv, &[(first, true), (later, true)], true);
+            assert_eq!(result, Ok(()), "[{first}, {later}]: the call");
+            assert_eq!(refused, [None, None], "[{first}, {later}]: no refusal");
+            assert!(
+                sinks[0] == first_alone.1[0] && sinks[1] == later_alone.1[0],
+                "[{first}, {later}]: each format as alone"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&diagnostics),
+                String::from_utf8_lossy(&first_alone.3),
+                "[{first}, {later}]: the first format's posts"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&received[1]),
+                text,
+                "[{first}, {later}]: the later format's own posts"
+            );
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // A format whose batches prefetch by the other answer than the call's first format's, and whose

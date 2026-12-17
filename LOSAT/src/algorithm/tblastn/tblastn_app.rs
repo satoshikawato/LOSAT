@@ -23,6 +23,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::QueryBatches;
 use crate::blastinput::seq_range::QueryInput;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
+use crate::report::archive::requests::RunRequests;
 use crate::report::tabular::SubjectFetch;
 
 /// Whether `error` may fail one batch, after the reports of the batches before, rather than the
@@ -2718,21 +2719,14 @@ fn search(
             resolved.html.as_deref(),
             false,
         )?;
-        // Not after formats that have all failed alone at their prologs
-        // (`ReportOutputs::end_if_all_failed`).
-        outputs.end_if_all_failed()?;
-        if let (Some(strategy), Some(requests), Some(span)) = (
-            args.strategy.as_ref(),
+        write_stop_request(
+            outputs,
+            args,
             requests.as_ref(),
-            batches.stop_batch.clone(),
-        ) {
-            requests.write(
-                strategy,
-                span.start,
-                &searched_queries[span.clone()],
-                query_input.placements.get(span.start),
-            )?;
-        }
+            &batches,
+            &searched_queries,
+            &query_input.placements,
+        )?;
     } else {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
         // `-db`: the database's sequences, checked once for every batch (`XDbStream::new`)
@@ -3857,18 +3851,14 @@ fn search(
     // A batch whose set-up fails (every query without letters) has its search strategy request:
     // NCBI made its query factory before the search (`QueryBatches::stop_batch`), after the
     // batches above (a first batch's was written after the prologs).
-    if let (Some(strategy), Some(requests), Some(span)) = (
-        args.strategy.as_ref(),
+    write_stop_request(
+        outputs,
+        args,
         requests.as_ref(),
-        batches.stop_batch.clone(),
-    ) {
-        requests.write(
-            strategy,
-            span.start,
-            &searched_queries[span.clone()],
-            query_input.placements.get(span.start),
-        )?;
-    }
+        &batches,
+        &searched_queries,
+        &query_input.placements,
+    )?;
     // The batch's reader messages, NCBI's posts of the bytes replaced in its request, its error.
     if let Some((warnings, error)) = batches.stop {
         outputs.diagnostics.write_all(&warnings)?;
@@ -3876,6 +3866,34 @@ fn search(
             strategy.write_posts(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
         return Err(error);
+    }
+    Ok(())
+}
+
+/// The search strategy request of a batch whose set-up fails (`QueryBatches::stop_batch`: every
+/// query without letters), where `-export_search_strategy` writes requests (`requests`); a request
+/// already written is not made again (`RunRequests::write`). None after formats that have all
+/// failed alone (`ReportOutputs::end_if_all_failed`): the call ends there, without the batch's
+/// request, messages and error, as each format's run alone ended with its refusal (line RG item
+/// X7-2h, review RV2H-1 A3).
+fn write_stop_request(
+    outputs: &ReportOutputs<'_>,
+    args: &TblastnArgs,
+    requests: Option<&RunRequests<'_>>,
+    batches: &QueryBatches,
+    searched_queries: &[FastaRecord],
+    placements: &crate::blastinput::seq_range::Placements,
+) -> Result<()> {
+    outputs.end_if_all_failed()?;
+    if let (Some(strategy), Some(requests), Some(span)) =
+        (args.strategy.as_ref(), requests, batches.stop_batch.clone())
+    {
+        requests.write(
+            strategy,
+            span.start,
+            &searched_queries[span.clone()],
+            placements.get(span.start),
+        )?;
     }
     Ok(())
 }

@@ -10237,21 +10237,7 @@ fn run_in_pool(
                         },
                     )
                 };
-                // In the first batch nothing was streamed: the call of the off path writes the
-                // prologs that come with the reports (XML2's; outfmt 20's line of the field names
-                // came before the search, `write_pairwise_prologs`). Later, the start of a
-                // `-subject` XML2 or JSON document that no call has written yet
-                // (`blast_xml::StartFirst`), as the off path's call writes it.
-                if stream.acting() && start > 0 {
-                    stream.finish_sam(outputs)?;
-                    stream.start_xml2_at_stop(outputs, &output_formats)?;
-                } else {
-                    before(outputs)?;
-                }
-                // Formats that have all failed alone in those reports (or their prologs) end the
-                // call there, without the batch's messages and error
-                // (`ReportOutputs::end_if_all_failed`).
-                outputs.end_if_all_failed()?;
+                write_reports_before_stop(&mut stream, start, outputs, &output_formats, before)?;
             }};
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:145-152
@@ -11532,6 +11518,31 @@ struct BatchResults<'a> {
     /// which queries NCBI's set-up read in their earlier records (`QueryScopesFrom::repeat`:
     /// their warnings and outfmt 0's `Length=`); `None` for the reports without queries.
     query_scopes: Option<&'a crate::blastinput::query_batch::QueryScopes>,
+}
+
+/// The reports of the batches before a batch at which the run stops (`write_reports_before!` of
+/// `run_in_pool`), before the batch's messages and its error. In the first batch nothing was
+/// streamed: the call of the off path (`before`) writes the prologs that come with the reports
+/// (XML2's; outfmt 20's line of the field names came before the search, `write_pairwise_prologs`).
+/// Later, the start of a `-subject` XML2 or JSON document that no call has written yet
+/// (`blast_xml::StartFirst`), as the off path's call writes it. Formats that have all failed alone
+/// in those reports (or their prologs) end the call there, without the batch's messages and error,
+/// as each one's run alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG
+/// item X7-2h, review RV2H-1 A3).
+fn write_reports_before_stop<'o>(
+    stream: &mut x_rpt_stream::Stream,
+    start: usize,
+    outputs: &mut ReportOutputs<'o>,
+    output_formats: &[BlastnOutputFormat],
+    before: impl FnOnce(&mut ReportOutputs<'o>) -> Result<()>,
+) -> Result<()> {
+    if stream.acting() && start > 0 {
+        stream.finish_sam(outputs)?;
+        stream.start_xml2_at_stop(outputs, output_formats)?;
+    } else {
+        before(outputs)?;
+    }
+    outputs.end_if_all_failed()
 }
 
 /// Writes what NCBI has written when a query batch fails, before its error: the reports of

@@ -8478,15 +8478,8 @@ fn search(
                     Err(other) => return other,
                 }
             };
-            // A call whose formats have all failed alone in the reports of the batches before ends
-            // there, without the failed batch's messages and error, as each format's run alone
-            // ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h,
-            // review RV2H-1 A3).
-            outputs.end_if_all_failed()?;
-            outputs
-                .diagnostics
-                .write_all(&batches.warnings[searched_start])?;
-            write_request_posts(&args, &mut *outputs.diagnostics)?;
+            let messages = batches.warnings[searched_start].as_slice();
+            write_batch_messages(&args, outputs, Some(messages))?;
             // NCBI's warning of its first read of a UTF8String header, where the failed batch
             // made it (before its failure; a batch before posted its own in its reports), then
             // the posts of the titles that its Seq-aligns read before the failure, then those of
@@ -8528,12 +8521,9 @@ fn search(
         write_reports_without_queries(&args, subject_source, subject_label, outputs)?;
     }
     // The stopping batch's reader messages, NCBI's posts of the bytes replaced in its request
-    // (released after the reports of the batches before, or written alone), its error; none
-    // after formats that have all failed alone (`ReportOutputs::end_if_all_failed`).
+    // (released after the reports of the batches before, or written alone), its error.
     if let Some((warnings, error)) = batches.stop {
-        outputs.end_if_all_failed()?;
-        outputs.diagnostics.write_all(&warnings)?;
-        write_request_posts(&args, &mut *outputs.diagnostics)?;
+        write_batch_messages(&args, outputs, Some(warnings.as_slice()))?;
         let stop_batch = batches.stop_batch.is_some();
         write_rps_stop_posts(&args, database, stop_batch, outputs.diagnostics)?;
         return Err(error);
@@ -10297,6 +10287,23 @@ fn write_request_posts(args: &ResolvedBlastpArgs, diagnostics: &mut dyn Write) -
     Ok(())
 }
 
+/// Writes the messages of the batch whose error ends the run, before the error: its reader
+/// messages (`messages`) and NCBI's posts of the bytes replaced in its search strategy request
+/// (`write_request_posts`); none after formats that have all failed alone, in the reports before
+/// or at their prologs' checks (`ReportOutputs::end_if_all_failed`): the call ends there, as each
+/// format's run alone ended with its refusal (line RG item X7-2h, review RV2H-1 A3).
+fn write_batch_messages(
+    args: &ResolvedBlastpArgs,
+    outputs: &mut ReportOutputs<'_>,
+    messages: Option<&[u8]>,
+) -> Result<()> {
+    outputs.end_if_all_failed()?;
+    if let Some(messages) = messages {
+        outputs.diagnostics.write_all(messages)?;
+    }
+    write_request_posts(args, &mut *outputs.diagnostics)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
 /// NCBI's `error` of the search of `batch`, after the reports of the batches before it, which the
 /// search of that prefix of the queries writes without the epilog, in this call (a block of the
@@ -10402,18 +10409,9 @@ fn reports_then_batch_error(
     ) {
         return error;
     }
-    // Formats that have all failed alone in those reports end the call there, without the
-    // batch's messages and error (`ReportOutputs::end_if_all_failed`).
-    if let Err(ended) = outputs.end_if_all_failed() {
+    let messages = reports.reader_warnings.get(searched_end).map(Vec::as_slice);
+    if let Err(ended) = write_batch_messages(args, outputs, messages) {
         return ended;
-    }
-    if let Some(messages) = reports.reader_warnings.get(searched_end) {
-        if let Err(error) = outputs.diagnostics.write_all(messages) {
-            return error.into();
-        }
-    }
-    if let Err(error) = write_request_posts(args, &mut *outputs.diagnostics) {
-        return error;
     }
     error
 }

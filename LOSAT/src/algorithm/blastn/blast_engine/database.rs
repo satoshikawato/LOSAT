@@ -2602,8 +2602,8 @@ pub(super) fn after_throw(
 /// run has `-html` links. BLASTN holds no report (`holds_reports` false), and its formats' batches
 /// prefetch as the first format's (the batches by format, `FormatAnswer::by_other`, are not taken
 /// here: lead decision PORT Q2 of ad-RG-XT-82). Made from the formats alone, at the open of the
-/// database (`run_record_keeps`) and in each call alike, so that an answer is the index of its
-/// run record.
+/// database (`run_record_keeps`) and in each call alike (`outputs_answers`), so that an answer is
+/// the index of its run record.
 pub(super) fn run_answers<O: AsRef<[u8]>>(
     outfmts: &[O],
     others: &[&str],
@@ -2644,22 +2644,33 @@ pub(super) fn call_answers(
     }
 }
 
-/// Whether each run record of the run of `outfmts` keeps earlier batches' scopes, by throw answer
-/// of the run (`run_answers` of `outfmts`, `others` and `html`): each answer's formats alone
+/// [`run_answers`] of the run's formats `outputs` (their `-outfmt` values, with the call's other
+/// searches', `ReportOutputs::other_outfmts`); `html`: the run has `-html` links. The one maker of
+/// the run's answers in the run: the open's records (`run_record_keeps`), the batches' rows
+/// (`answer_rows`) and each call's walks (`call_answers`) take it.
+pub(super) fn outputs_answers(
+    outputs: &crate::api::local_blast::ReportOutputs<'_>,
+    html: bool,
+) -> crate::report::db_subject::FormatAnswers {
+    let outfmts: Vec<&[u8]> = outputs.formats.iter().map(|format| format.outfmt).collect();
+    run_answers(&outfmts, outputs.other_outfmts, html)
+}
+
+/// Whether each run record of the run of the formats `outputs` keeps earlier batches' scopes, by
+/// throw answer of the run (`outputs_answers` of `outputs` and `html`): each answer's formats alone
 /// (`FormatThrow::record_keeps_scope`; one answer: all the formats), as BLASTP's
 /// (`blastp::blast_engine::run_record_keeps`).
-pub(super) fn run_record_keeps<O: AsRef<[u8]>>(
-    outfmts: &[O],
-    others: &[&str],
+pub(super) fn run_record_keeps(
+    outputs: &crate::api::local_blast::ReportOutputs<'_>,
     html: bool,
 ) -> Vec<Option<bool>> {
-    let answers = run_answers(outfmts, others, html);
+    let answers = outputs_answers(outputs, html);
     (0..answers.answers().len())
         .map(|answer| {
             crate::report::db_subject::FormatThrow::record_keeps_scope(
-                (outfmts.iter().enumerate())
+                (outputs.formats.iter().enumerate())
                     .filter(|&(format, _)| answers.answer_of(format) == answer)
-                    .map(|(_, outfmt)| outfmt),
+                    .map(|(_, format)| format.outfmt),
             )
         })
         .collect()

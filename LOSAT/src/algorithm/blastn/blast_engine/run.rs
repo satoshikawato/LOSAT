@@ -6933,15 +6933,7 @@ fn open_search_database(
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,
-                database::run_record_keeps(
-                    &outputs
-                        .formats
-                        .iter()
-                        .map(|format| format.outfmt)
-                        .collect::<Vec<_>>(),
-                    outputs.other_outfmts,
-                    args.html_links.is_some(),
-                ),
+                database::run_record_keeps(outputs, args.html_links.is_some()),
             );
             // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:96-173
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
@@ -10083,19 +10075,10 @@ fn run_in_pool(
         outputs.other_outfmts,
         args.html_links.is_some(),
     ));
-    // By throw answer of the run (`database::run_answers`, the index of its run record): the rows
-    // of its first format that read the subjects where a batch's prefetch is off, and whether that
-    // format is outfmt 5 (`BlastnDatabase::before_batch`).
+    // By throw answer of the run (`database::outputs_answers`): its first format's rows that read
+    // the subjects and whether it is outfmt 5 (`BlastnDatabase::before_batch`).
     let answer_rows = database::answer_rows(
-        &database::run_answers(
-            &outputs
-                .formats
-                .iter()
-                .map(|format| format.outfmt)
-                .collect::<Vec<_>>(),
-            outputs.other_outfmts,
-            args.html_links.is_some(),
-        ),
+        &database::outputs_answers(outputs, args.html_links.is_some()),
         &output_formats,
     );
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
@@ -11714,15 +11697,7 @@ fn write_reports_untimed(
             // The call's throw answers (`database::call_answers`): each format walks, checks and
             // writes the subjects as its run alone (line RG item X7-2h, lead answer L14).
             let answers = database::call_answers(
-                database::run_answers(
-                    &outputs
-                        .formats
-                        .iter()
-                        .map(|format| format.outfmt)
-                        .collect::<Vec<_>>(),
-                    outputs.other_outfmts,
-                    args.html_links.is_some(),
-                ),
+                database::outputs_answers(outputs, args.html_links.is_some()),
                 subjects.titles,
             );
             let (sort, counts) = (args.formatting.report_sort(), args.report_counts);

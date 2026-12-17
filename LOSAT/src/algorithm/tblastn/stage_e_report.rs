@@ -331,11 +331,7 @@ pub(super) fn reads_subject_letters(
     formats_read_subject_letters(
         outputs.hits.is_some(),
         recounts_shown_counts(pssm, hard_masked) || has_nullb,
-        outputs
-            .formats
-            .iter()
-            .filter(|format| !format.refusal.refused())
-            .map(|format| format.outfmt),
+        super::database::live_formats(&outputs.formats).map(|format| format.outfmt),
     )
 }
 
@@ -382,7 +378,7 @@ pub(super) fn xml_matrix_failure(
     pssm: bool,
 ) -> Option<crate::report::blast_xml::matrix::XmlMatrixFailure> {
     crate::report::blast_xml::matrix::xml_formatting_failure(
-        formats.iter().map(|format| format.outfmt),
+        super::database::live_formats(formats).map(|format| format.outfmt),
         matrix_name,
         !database,
         super::in_pssm::program_type(pssm)
@@ -539,6 +535,9 @@ pub(super) fn render(
     .filter(|_| !query_records.is_empty())
     {
         for format in outputs.formats.iter_mut() {
+            if format.refusal.refused() {
+                continue;
+            }
             if let Some(kind) = xml2_kind(format.outfmt) {
                 let mut writer = format.sink.open()?;
                 writer.write_all(&crate::report::blast_xml2::framing::prolog_bytes(kind))?;
@@ -570,12 +569,13 @@ pub(super) fn render(
                 super::tabular::tabular_spec(format.outfmt).as_ref(),
             )
     };
-    let subject_ids = if outputs.formats.iter().any(shows_ids) {
+    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-303
+    let subject_ids = if super::database::live_formats(&outputs.formats).any(shows_ids) {
         match shown {
             ShownSubjects::Fasta { .. } => tabular_subject_ids(subject_records),
             ShownSubjects::Database { reported, oids, .. } => reported.tabular_subject_ids(
                 *oids,
-                outputs.formats.iter().any(|format| {
+                super::database::live_formats(&outputs.formats).any(|format| {
                     shows_ids(format)
                         && crate::report::tabular::reads_subject(
                             super::tabular::tabular_spec(format.outfmt).as_ref(),
@@ -588,20 +588,14 @@ pub(super) fn render(
         Vec::new()
     };
     let hitlists: &[KappaResultHitList] = hitlists;
-    let xml_is_xml2 = outputs
-        .formats
-        .iter()
+    let xml_is_xml2 = super::database::live_formats(&outputs.formats)
         .any(|format| xml2_kind(format.outfmt).is_some());
     // Every structured format is XML2 or JSON (outfmt 5 is not among them; the library takes
     // several formats).
-    let xml_only_xml2 = outputs
-        .formats
-        .iter()
+    let xml_only_xml2 = super::database::live_formats(&outputs.formats)
         .filter(|format| is_structured_xml(format.outfmt))
         .all(|format| xml2_kind(format.outfmt).is_some());
-    let xml = if outputs
-        .formats
-        .iter()
+    let xml = if super::database::live_formats(&outputs.formats)
         .any(|format| is_structured_xml(format.outfmt))
     {
         Some(super::blast_xml::prepare(
@@ -630,18 +624,14 @@ pub(super) fn render(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411:
     // The alignments are rendered once from the final result, for outfmt 0 and for
     // the caller's hit records, in the order of the tabular rows.
-    let anchored_formats = outputs
-        .formats
-        .iter()
+    let anchored_formats = super::database::live_formats(&outputs.formats)
         .any(|format| (1..=4).contains(&format_number(format.outfmt)));
     // The masks of the rows, kept for the sections of outfmt 1 to 4 only (`pairwise_hits`), and
     // under `-html` those of each hit's rows (the spans of outfmt 0).
     let mut section_masks: Vec<Vec<(usize, usize)>> = Vec::new();
     let mut html_masks = tabular.html.is_some().then(Vec::new);
     let pairwise_hits = if outputs.hits.is_some()
-        || outputs
-            .formats
-            .iter()
+        || super::database::live_formats(&outputs.formats)
             .any(|format| (0..=4).contains(&format_number(format.outfmt)))
     {
         Some(std::sync::Arc::new(pairwise_hits(
@@ -691,14 +681,13 @@ pub(super) fn render(
     // batch (`common::database::refuse_display_ids_of_queries`, as BLASTN's, line RG T3b and
     // item X7-1): NCBI shows the query's title in its description line. The Seq-align ids are
     // checked per batch (`report::query_bioseq::check`).
-    let pairwise_views: Vec<crate::report::pairwise::PairwiseView> = outputs
-        .formats
-        .iter()
-        .filter_map(|format| {
-            crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
-                .and_then(crate::report::pairwise::PairwiseView::of)
-        })
-        .collect();
+    let pairwise_views: Vec<crate::report::pairwise::PairwiseView> =
+        super::database::live_formats(&outputs.formats)
+            .filter_map(|format| {
+                crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
+                    .and_then(crate::report::pairwise::PairwiseView::of)
+            })
+            .collect();
     // The description lines of the `-subject` records whose ids `-parse_deflines` read
     // (`common::database::refuse_described_records`, review 2 of line RG-KB item 12): each pairwise
     // format's refusal (`FormatRefusal`), as the refusal of their titles
@@ -707,6 +696,9 @@ pub(super) fn render(
     if let (ShownSubjects::Fasta { parsed, .. }, Some(rows)) = (shown, pairwise_hits.as_deref()) {
         if !parsed.is_empty() {
             for format in outputs.formats.iter_mut() {
+                if format.refusal.refused() {
+                    continue;
+                }
                 let Some(view) =
                     crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
                         .and_then(crate::report::pairwise::PairwiseView::of)
@@ -852,7 +844,10 @@ pub(super) fn render(
     // format's that writes them, to the caller's receiver of that format's
     // (`ReportOutputs::later_warnings`).
     // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    let keeps_later = outputs.keeps_later_query_warnings();
+    let keeps_later = outputs.later_warnings.is_some()
+        && !super::database::live_formats(&outputs.formats)
+            .next()
+            .is_none_or(crate::api::local_blast::FormatOutput::writes_query_warnings);
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
     // The statistics of each query for the observer, the values of the XML reports.

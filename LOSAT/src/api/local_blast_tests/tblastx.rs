@@ -800,13 +800,14 @@ fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_tbla
     }
 }
 
-// The same subject after a first format whose batches do not prefetch (outfmt 8, 9, 11, 12): the
-// second format is another throw answer, and writes with its own answer's reported subjects, as
-// its command line alone (line RG item X7-2h kept case 3, step B: each format writes the report of
-// its answer, `FormatAnswers::writer_reports`; every format wrote the first format's before,
-// whose subjects' letters are not the second format's).
+// The same subject beside a format whose batches do not prefetch (outfmt 8, 9, 11, 12), before or
+// after it: the other format is another throw answer, and each writes with its own answer's
+// reported subjects, as its command line alone (line RG item X7-2h kept case 3, step B: each
+// format writes the report of its answer, `FormatAnswers::writer_reports`; every format wrote the
+// first format's before, whose subjects' letters are not the other format's: the second format's
+// bytes differed, or the run stopped on the engine identities of a subject's letters).
 #[test]
-fn a_format_after_one_that_does_not_prefetch_writes_its_own_answers_subjects_in_tblastx() {
+fn a_format_beside_one_that_does_not_prefetch_writes_its_own_answers_subjects_in_tblastx() {
     let db = "tests/db_search/hr2dl/dlnA tests/db_search/hr2dl/dlnB tests/db_search/hr2dl/dlnC";
     let argv = [
         "losat",
@@ -820,8 +821,14 @@ fn a_format_after_one_that_does_not_prefetch_writes_its_own_answers_subjects_in_
         ["8", "0"],
         ["8", "15"],
         ["9", "5"],
+        ["9", "6"],
         ["11", "16"],
         ["12", "1"],
+        ["0", "8"],
+        ["5", "9"],
+        ["16", "11"],
+        ["6", "12"],
+        ["18", "8"],
     ] {
         super::support::assert_database_formats_as_alone(&argv, &outfmts);
     }

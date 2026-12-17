@@ -1780,7 +1780,11 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
                     }
                     // Not the format's alone refusal: its walk goes on as its command line alone.
                     Err(error) if is_interim(&error) => {
-                        match walk(&writers.alone_view(format), FormatWalk::Alone(format)) {
+                        match walk(
+                            &writers.alone_view(format),
+                            FormatWalk::Alone(format),
+                            &|other| other == format,
+                        ) {
                             Err(alone) if alone.is::<AfterRoundReport>() => {
                                 after_round.get_or_insert(alone);
                             }

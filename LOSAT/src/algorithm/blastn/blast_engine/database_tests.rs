@@ -1309,11 +1309,11 @@ fn reported_records_on_a_pool_are_the_serial_ones() {
             warnings: Vec::new(),
             source: Default::default(),
         };
-        Ok((record, None, None, Default::default()))
+        Ok((record, None, None, Default::default(), ordinal))
     };
     let ids = |made: Vec<Reported>| -> Vec<String> {
         made.into_iter()
-            .map(|(record, _, _, _)| record.local_id)
+            .map(|(record, _, _, _, _)| record.local_id)
             .collect()
     };
     let serial = x_reported_records(&ordinals[..300], None, &record).unwrap();

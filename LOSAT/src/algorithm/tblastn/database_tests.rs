@@ -824,7 +824,7 @@ fn held_batch_reads_the_first_staying_format_alone() {
     let mut titles = DatabaseTitles::new();
     read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
     let spans = [0..1, 1..2];
-    fn make_reading(formats: &[FormatOutput<'static>]) -> ReportReading<'_, 'static> {
+    fn make_reading<'a>(formats: &'a [FormatOutput<'static>]) -> ReportReading<'a, 'static> {
         ReportReading {
             formats: RunPrefetch::at(formats, None).with(formats),
             call: (&[], false),

@@ -6129,10 +6129,10 @@ fn run_local_formats(
 /// command line's is `run`). `settings` are the NCBI application settings, which find the
 /// database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
 /// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
-/// ends as the command line's does (`ReportOutputs::finish_archive`). A later format that fails
-/// with the error of its run alone where the call does not model that run's texts before its
-/// stop (`report_prep::AloneStop`) gets the error of that run, made by its search alone
-/// (`alone_stop_errors`).
+/// ends as the command line's does (`ReportOutputs::finish_archive`). A later format whose
+/// batches' prefetch stops where the call's first format goes on (`report_prep::AloneStop`) gets
+/// the error of its run alone, made by its search alone (`alone_stop_errors`) before the archive
+/// ends, so that the error archive of a call that fails with it is that error's.
 pub fn run_local_database(
     args: BlastpArgs,
     query_records: &[FastaRecord],
@@ -6141,27 +6141,29 @@ pub fn run_local_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // Only a call of several formats has a later format whose batches prefetch by another answer
-    // than the first's (`report_prep::OtherBatches`).
-    let alone = (outputs.formats.len() > 1).then(|| (args.clone(), settings.clone()));
-    let called = run_local_database_call(args, query_records, query_end, settings, outputs);
-    match alone {
-        Some(alone) => alone_stop_errors(called, outputs, alone, (query_records, query_end)),
-        None => called,
-    }
+    // than the first's (`report_prep::OtherBatches`). The search alone of such a format makes no
+    // strategy file: the call's is the call's (`run_records`).
+    let alone = (outputs.formats.len() > 1).then(|| {
+        let mut alone = args.clone();
+        alone.strategy = None;
+        (alone, settings.clone())
+    });
+    run_local_database_call(args, query_records, query_end, settings, alone, outputs)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// The result `called` of a call of several formats whose outputs are `outputs`, with each error
-/// of a later format whose run alone stops at its batches' prefetch where the call does not model
-/// that run's texts before the stop (`report_prep::AloneStop`: `taxdb.bti`, a UTF8String header,
-/// psiblast's prefetched traceback lists, a failing prefetch) replaced by the error of that run,
-/// the search of that format alone of the call's arguments and settings `alone` and its queries
-/// (lead item L2-STOPTEXT of line RG item X7-2h PR 2, ad-RG-XT-78; P2: each format refuses as its
-/// run alone does): under `FailsAlone` that format's (`FormatRefusal::Refused`), under `FailsCall`
-/// the call's, which is that of the first of the stopping answer's formats that fails the call.
-/// That run's bytes and posts are not the call's (the format failed). Where that run writes its
-/// report after all, LOSAT's refusal stays (`AloneStop::refusal`). Only a call with such a
-/// refusal searches again.
+/// The result `called` of the search of a call of several formats whose outputs are `outputs`,
+/// with each error of a later format whose run alone stops at its batches' prefetch where the
+/// call's first format goes on (`report_prep::AloneStop`) replaced by the error of that run, the
+/// search of that format alone of the call's arguments and settings `alone` and its queries (lead
+/// items L2-STOPTEXT of line RG item X7-2h PR 2, ad-RG-XT-78, and Left 2 of ad-RG-XT-80; P2: each
+/// format refuses as its run alone does, with every text that run writes before its stop): under
+/// `FailsAlone` that format's (`FormatRefusal::Refused`), under `FailsCall` the call's, which is
+/// that of the first of the stopping answer's formats that fails the call. It runs inside the
+/// call's run of records (`ReportOutputs::run_records`), before the call's archive ends, whose
+/// error archive is then that error's. That run's bytes and posts are not the call's (the format
+/// failed). Where that run writes its report after all, LOSAT's refusal stays
+/// (`AloneStop::refusal`). Only a call with such a refusal searches again.
 #[cold]
 #[inline(never)]
 fn alone_stop_errors(
@@ -6206,6 +6208,7 @@ fn alone_stop_errors(
             query_records,
             query_end,
             settings.clone(),
+            None,
             &mut alone,
         )
         .err()
@@ -6237,12 +6240,17 @@ fn alone_stop_errors(
     }
 }
 
-/// [`run_local_database`] of the call's formats together.
+/// [`run_local_database`] of the call's formats together; `alone`, the arguments and settings of
+/// the search of a format alone (`alone_stop_errors`), of a call of several formats.
 fn run_local_database_call(
     mut args: BlastpArgs,
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    alone: Option<(
+        BlastpArgs,
+        crate::blastinput::ncbi_environment::ApplicationSettings,
+    )>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
@@ -6266,7 +6274,11 @@ fn run_local_database_call(
     let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input() && !pssm_query(&args);
     outputs.run_records(strategy.as_ref(), archive.as_ref(), no_query, |outputs| {
-        search_database(args, query_records, query_end, settings, outputs)
+        let called = search_database(args, query_records, query_end, settings, outputs);
+        match alone {
+            Some(alone) => alone_stop_errors(called, outputs, alone, (query_records, query_end)),
+            None => called,
+        }
     })
 }
 

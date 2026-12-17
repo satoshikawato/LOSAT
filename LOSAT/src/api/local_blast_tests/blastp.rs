@@ -1503,6 +1503,71 @@ fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
     assert_formats_as_alone(&argv, &[("5", true), ("15", true)]);
 }
 
+// A psiblast call whose formats all failed alone at the end of a query batch ends there, as the
+// format's run alone ends with its refusal: without the reader's error of the batch that stops the
+// run after it (`search_rounds`). Outfmt 15 or 16 alone refuses the query that NCBI drops from its
+// scope at the end of its batch of two rounds (`refuse_dropped_loads`, row
+// `db.x72c.ps.f1c_m1b.f15`, as in
+// `psiblasts_refusal_of_a_dropped_querys_loads_is_its_xml2_and_json_formats_alone`), and the next
+// query has no residues (`Sequence contains no data`, as row `db.phi.elast.6`) (line RG item X7-2h
+// PR 1, F7h; until then the call failed with that batch's error).
+#[test]
+fn a_psiblast_call_whose_formats_all_failed_at_a_batch_end_ends_there() {
+    let fasta = TempFasta::new(
+        "dropped_query_then_empty.fa",
+        &[
+            ("lcl|AB000001 q ab", b"KTPAIRLLDKAKIPYELH"),
+            ("elast empty last", b""),
+        ],
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/x72c/m1b",
+        "-query",
+        &query,
+        "-parse_deflines",
+        "-num_iterations",
+        "2",
+    ];
+    for outfmt in ["15", "16"] {
+        assert_failed_alone_as_alone(&argv, outfmt, &[]);
+    }
+}
+
+// A psiblast call whose formats all failed alone at the epilog ends there, as the format's run
+// alone ends with its refusal: without the write failure of an `-out_ascii_pssm` file that cannot
+// be opened, which ends a run whose reports are all written (`RoundFiles::end`). Outfmt 15 or 16
+// alone of one query's two rounds against a database, with the matrix name `blosum62`, which
+// NCBI's XML report data does not know, fails where the epilog makes the held report
+// (`XmlMatrixFailure::SecondQueryOrEnd`) (line RG item X7-2h PR 1, F7h; until then the call failed
+// with the write failure).
+#[test]
+fn a_psiblast_call_whose_formats_all_failed_at_the_epilog_ends_there() {
+    let missing = temp_path("all_failed_epilog_no_dir").join("p.txt");
+    let missing = missing.display().to_string();
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/paja",
+        "-query",
+        "tests/fasta/psiblast/tk.faa",
+        "-num_iterations",
+        "2",
+        "-matrix",
+        "blosum62",
+        "-save_pssm_after_last_round",
+        "-out_ascii_pssm",
+        &missing,
+    ];
+    for outfmt in ["15", "16"] {
+        assert_failed_alone_as_alone(&argv, outfmt, &[]);
+    }
+}
+
 // A query of a later query batch that finds a database sequence whose id is the generated id of
 // an earlier batch's query (`lcl|Query_1`, without `-parse_deflines`): NCBI BLAST+ 2.17.0 keeps
 // the run's scope for outfmt 5 and one batch's for the other formats, so outfmt 5 shows that

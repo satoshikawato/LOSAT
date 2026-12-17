@@ -317,6 +317,15 @@ pub(crate) struct PsiRoundIo {
     /// PHI-BLAST's round 1 left in the options handle of the archive (`RoundOutcome::phi_handle`);
     /// `None` for the other rounds.
     pub(crate) phi_handle: Option<crate::report::archive::SearchedContext0>,
+    /// psiblast's call whose archive shares the search of the formats before it at rounds and
+    /// fails alone (`LOSAT_X_PSIARCH`, `api::run::joined_archives`): the reads of the call's
+    /// rounds so far, of which each round's PSSM tells whether the archive's own run would make
+    /// the same (`RoundOutcome::archive_may_differ`); `None` for every other call.
+    pub(crate) archive_reads: Option<
+        std::sync::Arc<
+            std::sync::Mutex<crate::algorithm::blastp::blast_engine::archive_reads::ArchiveReads>,
+        >,
+    >,
 }
 
 impl PsiRoundIo {
@@ -385,6 +394,11 @@ pub(crate) struct RoundOutcome {
     /// the call's lead walk (`next`; line RG item X7-2h PR 2, lead item b2p, option B1): the
     /// query's later rounds run once for each, with its formats only.
     pub(crate) apart: Vec<ApartPssm>,
+    /// A call whose archive shares the search (`PsiRoundIo::archive_reads`): the PSSM made after
+    /// this round may differ from the one the archive's own run makes (set where the PSSM is
+    /// made, `PssmMaking::make`). The round driver then stops the archive after this round
+    /// (`api::archive_rerun::ArchiveDiverged`).
+    pub(crate) archive_may_differ: bool,
 }
 
 /// A next PSSM of some formats of a round's call (`RoundOutcome::apart`): their positions in the

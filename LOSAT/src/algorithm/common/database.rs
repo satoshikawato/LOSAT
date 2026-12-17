@@ -3015,8 +3015,10 @@ impl PrefetchFormat {
     /// Whether a batch's prefetch reads its Seq-aligns (their subject ids and ranges,
     /// `s_ExtractSeqidsAndRanges`) where the limit `limit` allows its count: the application
     /// calls it for the format, which `s_IsPrefetchFormat` takes or which the limit `INT_MAX`
-    /// takes whatever it is.
-    fn reads_at(self, limit: Option<i32>) -> bool {
+    /// takes whatever it is. Of the archive (`ARCHIVE_FORMAT`), whether a run of the archive alone
+    /// prefetches (psiblast's at `INT_MAX`), so that the posts of a batch's prefetch are its too
+    /// (`query_warnings::query_posts`).
+    pub(crate) fn reads_at(self, limit: Option<i32>) -> bool {
         use crate::blastinput::app::output_format::{
             ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,
         };
@@ -3711,6 +3713,52 @@ fn holds_handle(db: &SeqDb, ordinal: u32, handle: &[u8], lines: Lines) -> bool {
             .is_ok_and(|key| key.as_deref() == Some(handle))
     });
     held
+}
+
+/// The keys by which the lines of a sequence hold Seq-ids that NCBI's places give for another
+/// sequence's Seq-align id: the same choices as [`HeaderReader::holds_key`] and
+/// [`holds_handle`], kept as keys so that a run's reads can be compared without reading the
+/// headers again (`blastp::blast_engine::archive_reads`).
+#[derive(Debug, Default)]
+pub(crate) struct HeldKeys {
+    /// The key of the `CSeq_id_Handle` of every Seq-id of every line ([`Lines::Every`]).
+    pub(crate) handles: Vec<Vec<u8>>,
+    /// The scope keys and the kind keys of the Seq-ids of the loaded line ([`Lines::Loaded`]),
+    /// which the Seq-align ids' scope keys and weak keys are matched against.
+    pub(crate) loaded: Vec<u64>,
+    /// A Seq-id whose handle depends on the other ids of the run (`TreeHandle`): its key is not
+    /// known.
+    pub(crate) unsure: bool,
+}
+
+/// What a sequence's lines hold ([`HeldKeys`]), of its definition lines `set`.
+pub(crate) fn held_keys(set: &crate::seqid::DeflineSet) -> HeldKeys {
+    let mut held = HeldKeys::default();
+    for id in Lines::Every.ids(set) {
+        match crate::seqid::mask_handle::mask_handle_key(id) {
+            Ok(Some(key)) => held.handles.push(key),
+            Ok(None) => {}
+            Err(_) => held.unsure = true,
+        }
+    }
+    for id in Lines::Loaded.ids(set) {
+        crate::seqid::defline_set::scope_keys(id, &mut held.loaded);
+        crate::seqid::relation::kind_keys(id, &mut held.loaded);
+    }
+    held
+}
+
+/// What a Seq-align id asks for ([`held_keys`] holds it): its handle's key, and its scope keys and
+/// weak keys, as [`CaseHolders`] and [`WeakMatches`] ask. `None` for the handle where the id has
+/// none, and `Err` where it is not known.
+pub(crate) fn asked_keys(
+    id: &crate::seqid::ParsedSeqId,
+) -> (Result<Option<Vec<u8>>, ()>, Vec<u64>) {
+    let handle = crate::seqid::mask_handle::mask_handle_key(id).map_err(|_| ());
+    let mut keys = Vec::new();
+    crate::seqid::defline_set::scope_keys(id, &mut keys);
+    crate::seqid::relation::weak_keys(id, &mut keys);
+    (handle, keys)
 }
 
 /// The words of a lookup's error `error` in LOSAT's own refusal texts: NCBI's message where it

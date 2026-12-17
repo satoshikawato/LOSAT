@@ -5818,6 +5818,18 @@ impl ParsedSubject {
         self.resolution.found.as_ref()
     }
 
+    /// Whether, in an API call after the first, another sequence may hold this subject's
+    /// Seq-align id from the calls before, or LOSAT cannot list them ([`ScopeHolders`]).
+    pub fn has_unrecorded_holders(&self) -> bool {
+        self.resolution.unrecorded.loader.first().is_some()
+            || self.resolution.unrecorded.scope.first().is_some()
+    }
+
+    /// The definition lines as a set.
+    pub(crate) fn defline_set(&self) -> &DeflineSet {
+        &self.set
+    }
+
     /// Whether unrecorded-call holders for this subject could not be listed
     /// (`Holders::Unknown`).
     pub fn holders_unknown(&self) -> bool {

@@ -231,6 +231,13 @@ FASTA files:
   the query batch's buffer, where NCBI BLAST+ 2.17.0 exits with SIGSEGV natively; the rows are frozen from NCBI
   under valgrind.
 
+- `scanpage.faa` (rows `db.scanpage.*`, line RL4 item SCANPAGE): the first ten records of `tests/fasta/LvMJNV.faa`
+  (3,870 letters), a filler of 212 `X` (`sp_fill`, no hits) and the one letter `I` (`sp_one`), for the database
+  `scanpage`, whose `.psq` file is exactly 4,096 bytes (1 + 3,880 + 213 + 2): the two-hit scan of `sp_one`, a
+  sequence shorter than the word less one letter, reads its one word of 3 letters one byte past the file, outside
+  NCBI's mapping of it (PD-LOSAT-NCBI-DEFECTS exception 3). `scanpage_q.faa`: the first ten records of
+  `tests/fasta/MeenMJNV.faa`, BLASTP's query; BLASTX's is `tests/fasta/LvMJNV.fasta`.
+
 - The databases `x2_negwin` and `x2_negtail` (rows `db.x2.tblastn.qpast.db.6` and `db.x2.tblastn.frame.db.6`, line
   RG J2A; titles `x2 negwin subject (VNV in frame 1)` and `x2 negtail subject (VNV at the end of frame -3)`,
   `-dbtype nucl -blastdb_version 4`, only `.nin .nsq .nhr` kept) are `LOSAT/tests/fasta/outfmt0/x2_negwin_s.fna` and
@@ -282,6 +289,8 @@ makeblastdb also writes was deleted). Run from `LOSAT/`:
     { cat tests/db_search/x2f_page.psq; head -c 16 /dev/zero; } > tests/db_search/x2f_pagepad.psq
     makeblastdb -in tests/db_search/x2f_c0346_s.faa -dbtype prot -out tests/db_search/x2f_c0346 \
         -title "x2f c0346 subject" -blastdb_version 4
+    makeblastdb -in tests/db_search/scanpage.faa -dbtype prot -out tests/db_search/scanpage \
+        -title "ten proteins, a filler, then one letter" -blastdb_version 4
     makeblastdb -in tests/fasta/outfmt0/x2g_c0054_s.faa -dbtype prot -out tests/db_search/x2g_c0054 \
         -title "x2g c0054 subject" -blastdb_version 4
     for n in f0616:x2g_f0616_s.faa f3147:x2g_f3147_s.faa f1144:x2g_f1144_s.faa ms:x2g_ms.faa rk:x2g_rk.faa; do
@@ -3790,3 +3799,18 @@ writes the line's sequence; LOSAT refuses both (DECISIONS KB-12ic-1).
 The outfmt 0 rows `db.kb12ic.blastp.al4.f0` and `db.kb12ic.deltablast.g2.f0` refuse where LOSAT reads the
 reported subjects before the reports, after the search, so they first write the prolog that NCBI writes before the first
 batch: their stdout cells are the first bytes of NCBI's run of the row's own command (`ncbi-first: N bytes`).
+
+## `psiblast_held_reads/`: an id that two sequences hold, read by psiblast's PSSM in the archive's own run
+
+Rows `HELD_ID` and `HELD_PRF` of `ROUNDS` in `tests/psiblast_archive_join.rs` (`held_*_18_11`: outfmt
+0 or 1, then 18 and 11). Each folder holds a database list `aH2` (`aH2.pal`) of databases made by
+`makeblastdb -dbtype prot -parse_seqids -taxid_map vN.map` of NCBI BLAST+ 2.17.0 from `vN.fa`, and its
+queries `d5_qS.faa`. `sp/` (`v0 v1`, `-blastdb_version 4`): database sequences 4 and 16 both hold
+`sp|P00000|NM0_X`; one query, `-num_iterations 2 -evalue 1 -inclusion_ethresh 0.1 -max_target_seqs 1`
+with `PRE_FETCH_SEQS_LIMIT=1000`. `prf/` (`v0 v1 v2`, version 5): sequences 12 and 26 both hold
+`prf||NM1_X`; three queries, `-num_iterations 0 -evalue 1 -inclusion_ethresh 1e-5`. The archive
+shares the search of the organism report, stops at round 1's boundary and runs alone again: that
+run is the archive's call alone, without the call's other formats, whose PSSM reads then walk the
+subjects in their order and take the holder's letters as a call of `-outfmt 11` alone does (with the
+pairwise report's format in that run, they were refused). Each format of the call is that of a call
+of it alone, which NCBI BLAST+ 2.17.0 writes too, but for the version lines.

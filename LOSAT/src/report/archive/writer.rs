@@ -959,7 +959,7 @@ pub fn write_archive<A: AlignSource>(
     // `ResetMessages`.
     let takes_messages = batch.round.is_none_or(|round| round.takes_messages);
     let messages = if takes_messages {
-        handle.take_messages()
+        handle.archive_messages()
     } else {
         Vec::new()
     };
@@ -1019,7 +1019,7 @@ pub fn write_archive<A: AlignSource>(
     if takes_messages {
         // `WriteArchive` returned (also where only `Close`'s flush failed): `ResetMessages` drops
         // the posts made while the archive was written.
-        drop(handle.take_messages());
+        handle.reset_messages();
     }
     sink.site(Site::Report)?;
     Ok(())
@@ -1247,7 +1247,7 @@ pub fn write_error_archive(
     if !handle.error_archive_enabled() {
         return Ok(());
     }
-    let mut messages = handle.take_messages();
+    let mut messages = handle.archive_messages();
     messages.extend(error_lines.iter().cloned());
     sink.site(Site::Serial)?;
     let written = match write_error_object(handle, &messages, sink) {

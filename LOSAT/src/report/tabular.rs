@@ -1166,7 +1166,7 @@ fn translated_subject(program: crate::blastinput::app::Program) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:174-185
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:262-272
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:266-273
 /// Where NCBI has no result for a tabular report of `spec` (`None`: the default fields, whose
 /// `saccver` is the first case) at a row whose subject lookups fail as `failure` says, the row
 /// being the first of its result set when `first`: `sacc` and `saccver` of the empty

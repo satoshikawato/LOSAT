@@ -539,6 +539,7 @@ fn a_prefetch_takes_the_texts_that_a_cut_report_before_it_left() {
         vec![(1, request)],
         Vec::new(),
         vec![(1, prefetch)],
+        false,
         |query| [0, 3][query],
         None,
         None,
@@ -606,6 +607,7 @@ fn the_texts_left_before_a_batch_are_those_the_writers_leave() {
         Vec::new(),
         Vec::new(),
         vec![(1, prefetch.clone())],
+        false,
         |_| 0,
         None,
         None,
@@ -669,6 +671,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(0, post(b"P0\n")), (2, post(b"P2a\n")), (2, post(b"P2b\n"))],
         Vec::new(),
         Vec::new(),
+        false,
         |query| reader[query],
         None,
         None,
@@ -694,6 +697,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(1, post(b"P1\n"))],
         Vec::new(),
         Vec::new(),
+        false,
         |_| 0,
         None,
         None,
@@ -708,6 +712,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
         Vec::new(),
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
+        false,
         |q| reader[q],
         header(),
         None,
@@ -721,6 +726,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
         vec![(2, Posts::of_lines(b"S2\n".to_vec()))],
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
+        false,
         |q| reader[q],
         header(),
         None,
@@ -730,6 +736,23 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
     whole.lines(b"U2\nS2\n");
     whole.first_format_lines(b"F2\nT2\n");
     assert_eq!(titled[2], whole);
+    // Where a run of the archive alone prefetches too (psiblast's at `INT_MAX`), the prefetch's
+    // posts are the archive's too, at the same place: only the rest is the first format's own.
+    let held = query_posts(
+        lines(),
+        vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
+        vec![(2, Posts::of_lines(b"S2\n".to_vec()))],
+        vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
+        true,
+        |q| reader[q],
+        header(),
+        None,
+    );
+    let mut whole = Posts::of_lines(b"R2\n".to_vec());
+    whole.append(&post(b"P2\n"));
+    whole.lines(b"U2\nS2\nF2\n");
+    whole.first_format_lines(b"T2\n");
+    assert_eq!(held[2], whole);
     // NCBI's lines of the alias files' id lists at the search's first request of OIDs (item O-4
     // of line RG-F3): after the batch's reader messages and its request's posts, before the rest.
     let started = query_posts(
@@ -737,6 +760,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
         Vec::new(),
         Vec::new(),
+        false,
         |q| reader[q],
         header(),
         Some((0, Posts::cerr(vec![b"C0\n".to_vec()]))),
@@ -751,6 +775,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         Vec::new(),
         Vec::new(),
+        false,
         |q| reader[q],
         header(),
         None,

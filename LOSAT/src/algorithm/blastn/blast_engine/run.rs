@@ -6029,7 +6029,7 @@ fn post_process_hits_and_write(
         // that the first format writes and a run of the archive alone writes too, which the
         // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = report.archive {
-            handle.set_muted(output_format != BlastnOutputFormat::Archive);
+            handle.set_format(format_index, output_format == BlastnOutputFormat::Archive);
         }
         let mut probe = observer
             .as_deref_mut()

@@ -1097,6 +1097,77 @@ impl FormatObserver for FromHsp<'_> {
     }
 }
 
+/// The observer of a search of some of a call's formats (`ReportOutputs::search_apart`): the
+/// events of its format `i` are those of the call's format `places[i]`.
+struct PlacedObserver<'a> {
+    observer: &'a mut (dyn FormatObserver + Send),
+    places: &'a [usize],
+}
+
+impl PlacedObserver<'_> {
+    fn place(&self, format: usize) -> usize {
+        self.places.get(format).copied().unwrap_or(format)
+    }
+}
+
+impl FormatObserver for PlacedObserver<'_> {
+    fn hsp_begin(&mut self, format: usize, hsp: HspIndex) {
+        let format = self.place(format);
+        self.observer.hsp_begin(format, hsp);
+    }
+
+    fn hsp_end(&mut self, format: usize, hsp: HspIndex) {
+        let format = self.place(format);
+        self.observer.hsp_end(format, hsp);
+    }
+
+    fn subject_begin(&mut self, format: usize, first_hsp: HspIndex) {
+        let format = self.place(format);
+        self.observer.subject_begin(format, first_hsp);
+    }
+
+    fn subject_end(&mut self, format: usize, first_hsp: HspIndex) {
+        let format = self.place(format);
+        self.observer.subject_end(format, first_hsp);
+    }
+
+    fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
+        self.observer.query_stats(q_idx, stats);
+    }
+
+    fn queries_begin(&mut self) {
+        self.observer.queries_begin();
+    }
+
+    fn batch_extensions(&mut self, extensions: i32) {
+        self.observer.batch_extensions(extensions);
+    }
+
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
+        self.observer.database_subjects(subjects);
+    }
+
+    fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
+        self.observer.found_subjects(subjects);
+    }
+
+    fn pssm_query(&mut self, query: &FastaRecord) {
+        self.observer.pssm_query(query);
+    }
+
+    fn round_begin(&mut self, query: usize, round: u32) {
+        self.observer.round_begin(query, round);
+    }
+
+    fn rounds_converged(&mut self, query: usize) {
+        self.observer.rounds_converged(query);
+    }
+
+    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+        self.observer.phi_occurrences(occurrences);
+    }
+}
+
 /// The receiver of the final hit list (`ReportOutputs::hits`).
 pub type HitsSink<'a> = dyn FnMut(std::sync::Arc<Vec<PairwiseHit>>) + Send + 'a;
 
@@ -1129,7 +1200,9 @@ pub struct ReportOutputs<'a> {
     /// lookups of a tabular field list, outfmt 20's prolog warning), and they go to the
     /// diagnostics, not to its receiver, so receivers can add lines to the diagnostics there;
     /// BLASTX gives them to the receiver. LOSAT Web's later formats are the plain outfmt 0, 6
-    /// and 7, which write none (reviews r2 L1 and r3 L2 of 2026-11-20).
+    /// and 7, which write none (reviews r2 L1 and r3 L2 of 2026-11-20). In the later search of a
+    /// call whose formats of the two scope spans are searched apart (`search_spans_apart`), every
+    /// format is a later format of the call, its first too (`later_formats_only`).
     pub later_warnings: Option<&'a mut [Vec<u8>]>,
     /// Receives the final, sorted hit list with rendered alignments, once per call. It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the
@@ -1151,8 +1224,10 @@ pub struct ReportOutputs<'a> {
     /// (`report::html_ids::HtmlPost`: `./.ncbirc` and `InitConfig`'s file) where `diagnostics`
     /// takes the repeats of an earlier search of the same call (`api::run`'s searches after the
     /// first, `search_groups`): such a report posts what a run of its format alone posts, and
-    /// only its search writes it (line RG T4a2 fix round 2, review c C3 = review d D5). `None`
-    /// writes them to `diagnostics` (the command line, every other caller).
+    /// only its search writes it (line RG T4a2 fix round 2, review c C3 = review d D5); so does
+    /// the later search of a call whose formats of the two scope spans are searched apart
+    /// (`search_spans_apart`). `None` writes them to `diagnostics` (the command line, every other
+    /// caller).
     pub html_posts: Option<&'a mut (dyn Write + Send)>,
 }
 
@@ -1173,11 +1248,23 @@ impl<'a> ReportOutputs<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452 (cited at
     // `FormatOutput::writes_query_warnings`): a structured report returns before the warnings.
     /// Whether the first format writes the queries' result warnings with its reports (a call
-    /// without formats too): a structured format does not (`ReportFormat::writes_query_warnings`).
+    /// without formats too): a structured format does not (`ReportFormat::writes_query_warnings`),
+    /// nor does a search whose formats are all later formats of its call (`later_formats_only`).
     pub(crate) fn first_writes_query_warnings(&self) -> bool {
-        self.formats
-            .first()
-            .is_none_or(FormatOutput::writes_query_warnings)
+        !self.later_formats_only()
+            && self
+                .formats
+                .first()
+                .is_none_or(FormatOutput::writes_query_warnings)
+    }
+
+    /// Whether every format of these outputs is a later format of their call, whose first format
+    /// is another search's: a search after the call's first (its `-html` posts go to
+    /// `html_posts`) that keeps the later formats' warnings (`later_warnings`). Such a search is
+    /// that of the formats of one scope span apart from the call's first format
+    /// (`search_spans_apart`); the later searches of `api::run` keep none.
+    fn later_formats_only(&self) -> bool {
+        self.html_posts.is_some() && self.later_warnings.is_some()
     }
 
     /// Whether the queries' result warnings are kept for the formats after the first
@@ -1505,6 +1592,162 @@ impl<'a> ReportOutputs<'a> {
                 None => result,
             }
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
+    // `query_batch::QueryScopeSpan`): NCBI's formatter empties its scope after each query batch,
+    // but in outfmt 5, whose scope holds every batch's queries.
+    /// A database search of these outputs (each program's `run_local_database`): `search` runs the
+    /// program with its arguments `args` (the call's, with its settings) and outputs. Where the
+    /// formats have both scope spans (outfmt 5, whose scope NCBI keeps for the run, beside a
+    /// format whose scope holds one batch, `query_batch::outfmts_have_both_spans`) and `apart` of
+    /// the arguments (the program's `query_batch::BatchCount::later_batch_meets_earlier`: a later
+    /// batch reads a record that meets an earlier batch's), the formats of each span are searched
+    /// apart (`search_apart`), as each one's command line alone reads its queries (line RG-XT item
+    /// X7-2h V1), the later search with the arguments that `later` makes of a copy (its search
+    /// strategy written nowhere, `StrategyExport::nowhere`, and no PSSM file kept). Else one
+    /// search, as before: the arguments are not copied, and `apart` is not asked of a call
+    /// without both spans.
+    pub(crate) fn search_spans_apart<A: Clone>(
+        &mut self,
+        args: A,
+        apart: impl FnOnce(&A) -> bool,
+        later: impl FnOnce(&mut A),
+        mut search: impl FnMut(A, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        if self.formats.len() < 2
+            || !crate::blastinput::query_batch::outfmts_have_both_spans(
+                self.formats.iter().map(|format| format.outfmt),
+            )
+            || !apart(&args)
+        {
+            return search(args, self);
+        }
+        let mut later_args = args.clone();
+        later(&mut later_args);
+        let mut searches = [Some(args), Some(later_args)];
+        // The files of the call are kept across its searches (`KeptFile`).
+        self.with_kept_files(|outputs| {
+            outputs.search_apart(&mut |at: usize, outputs: &mut ReportOutputs<'_>| {
+                let args = searches[at].take().expect("each search runs once");
+                search(args, outputs)
+            })
+        })
+    }
+
+    /// `search_spans_apart`'s two searches, one of the formats of each span: first that of the
+    /// call's first format, whose diagnostics are the call's; then the other, a later search of
+    /// the call (`later_formats_only`) whose diagnostics repeat the first's (they are dropped, as
+    /// those of `api::run`'s later searches), whose `-html` posts follow the first's
+    /// (`html_posts`) and whose formats' queries' warnings go to their receivers
+    /// (`later_warnings`). The hit list and the observer's events are those of the search of the
+    /// formats of one batch's scope, whose rows they mark (outfmt 5 marks none). Each format's
+    /// refusal is its own search's; an error of either search is the call's, as `api::run`'s
+    /// searches end their call.
+    fn search_apart(
+        &mut self,
+        search: &mut dyn FnMut(usize, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let run_span: Vec<bool> = self
+            .formats
+            .iter()
+            .map(|format| crate::blastinput::query_batch::outfmts_have_xml([format.outfmt]))
+            .collect();
+        let ReportOutputs {
+            other_outfmts,
+            formats,
+            diagnostics,
+            later_warnings,
+            hits,
+            observer,
+            html_posts,
+        } = self;
+        for later in [false, true] {
+            // The formats of this search: those of the first format's span, then the others.
+            let span = run_span[0] != later;
+            let places: Vec<usize> = (0..formats.len())
+                .filter(|&at| run_span[at] == span)
+                .collect();
+            // The call's other searches, of which its refusals are decided
+            // (`ReportOutputs::other_outfmts`): its caller's and the formats of the other span.
+            let others: Vec<&str> = other_outfmts
+                .iter()
+                .copied()
+                .chain(
+                    formats
+                        .iter()
+                        .zip(&run_span)
+                        .filter(|&(_, &run)| run != span)
+                        .filter_map(|(format, _)| std::str::from_utf8(format.outfmt).ok()),
+                )
+                .collect();
+            let mut repeated = Vec::new();
+            let mut posts = Vec::new();
+            let mut warnings: Vec<Vec<u8>> = vec![Vec::new(); places.len()];
+            let (result, refusals) = {
+                let mut placed =
+                    observer
+                        .as_deref_mut()
+                        .filter(|_| !span)
+                        .map(|observer| PlacedObserver {
+                            observer,
+                            places: &places,
+                        });
+                let mut view = ReportOutputs {
+                    other_outfmts: &others,
+                    formats: formats
+                        .iter_mut()
+                        .zip(&run_span)
+                        .filter(|&(_, &run)| run == span)
+                        .map(|(format, _)| FormatOutput {
+                            outfmt: format.outfmt,
+                            sink: format.sink.reborrow(),
+                            // Moved into the view and back after the search.
+                            refusal: std::mem::take(&mut format.refusal),
+                        })
+                        .collect(),
+                    diagnostics: match later {
+                        false => &mut **diagnostics,
+                        true => &mut repeated as &mut (dyn Write + Send),
+                    },
+                    later_warnings: later_warnings.as_ref().map(|_| warnings.as_mut_slice()),
+                    hits: hits
+                        .as_mut()
+                        .filter(|_| !span)
+                        .map(|hits| &mut **hits as &mut HitsSink<'_>),
+                    observer: placed
+                        .as_mut()
+                        .map(|placed| placed as &mut (dyn FormatObserver + Send)),
+                    html_posts: match later {
+                        false => html_posts
+                            .as_deref_mut()
+                            .map(|posts| posts as &mut (dyn Write + Send)),
+                        true => Some(&mut posts as &mut (dyn Write + Send)),
+                    },
+                };
+                let result = search(usize::from(later), &mut view);
+                (result, view.into_refusals())
+            };
+            for (&at, refusal) in places.iter().zip(refusals) {
+                formats[at].refusal = refusal;
+            }
+            if let Some(receivers) = later_warnings.as_deref_mut() {
+                for (&at, text) in places.iter().zip(warnings) {
+                    if let Some(receiver) = receivers.get_mut(at) {
+                        receiver.extend_from_slice(&text);
+                    }
+                }
+            }
+            // The later search's `-html` posts, after its search and before its error.
+            if !posts.is_empty() {
+                match html_posts.as_deref_mut() {
+                    Some(earlier) => earlier.write_all(&posts)?,
+                    None => diagnostics.write_all(&posts)?,
+                }
+            }
+            result?;
+        }
+        Ok(())
     }
 
     /// Runs `f` with the same outputs, each `File` sink seen as its file kept for the run

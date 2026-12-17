@@ -161,10 +161,7 @@ pub(crate) fn rerun_command(command: Commands) -> Commands {
             Commands::Psiblast(args)
         }
         Commands::Blastp(mut args) => {
-            if let Some(pssm) = args.psiblast_pssm.as_mut() {
-                pssm.run_files = RunFiles::unkept();
-                pssm.versions = PssmVersions::default();
-            }
+            args.keep_no_pssm_files();
             Commands::Blastp(args)
         }
         other => other,

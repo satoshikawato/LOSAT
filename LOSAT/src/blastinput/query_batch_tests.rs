@@ -3349,3 +3349,86 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
         assert_eq!(none.named(0), None, "{subject}");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
+// `QueryScopeSpan`): outfmt 5 keeps the run's scope, the other formats one batch's.
+// Line RG-XT item X7-2h V1: a database search's reader meets in a later batch a record whose ids
+// meet an earlier batch's record (`BatchCount::later_batch_meets_earlier`), the one condition on
+// which a call of outfmt 5 and a format of one batch's scope searches them apart
+// (`api::local_blast::ReportOutputs::search_spans_apart`): own, weak and several finds across
+// batches; none within a batch, without ids of the deflines, or without a repeat; BLASTN's mixed
+// sizes past their first batch; a record that `-query_loc` skips adds nothing to its batch.
+#[test]
+fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
+    use super::{BatchCount, BatchSizeMixer, LoopBatchSizes};
+    use crate::blastinput::seq_range::SequenceRange;
+    let meets_in = |program, fasta: &[u8], sizes: LoopBatchSizes, range| {
+        BatchCount::later_batch_meets_earlier(program, true, &parsed_records(fasta), range, || {
+            Ok(sizes)
+        })
+    };
+    let meets = |fasta: &[u8], sizes: LoopBatchSizes, range: Option<SequenceRange>| {
+        meets_in("BLASTP", fasta, sizes, range)
+    };
+    let fixed = LoopBatchSizes::Fixed;
+    let own = b">q1 a\nMKVLA\n>q2\nMKV\n>q1 b\nMK\n";
+    // q1 fills the first batch of 5 letters: the second q1 is a later batch's.
+    assert!(meets(own, fixed(5), None));
+    // One batch: the repeat meets a record of its own batch.
+    assert!(!meets(own, fixed(100), None));
+    // No repeated id, each record a batch.
+    assert!(!meets(b">q1\nMKVLA\n>q2\nMKV\n>q3\nMK\n", fixed(1), None));
+    // Without ids of the deflines no record meets another.
+    let records = parsed_records(own);
+    assert!(!BatchCount::later_batch_meets_earlier(
+        "BLASTP",
+        false,
+        &records,
+        None,
+        || Ok(fixed(1)),
+    ));
+    // A size that does not convert: the search fails before its batches.
+    assert!(!BatchCount::later_batch_meets_earlier(
+        "BLASTP",
+        true,
+        &records,
+        None,
+        || Err(anyhow::anyhow!("BATCH_SIZE")),
+    ));
+    // Weak: BLASTN's accession without its version meets the earlier record with one (another
+    // Bioseq to the other programs' scope); a name without its accession meets the earlier
+    // record with both.
+    let version = b">ref|NM_000001.1| a\nMKVLA\n>ref|NM_000001| b\nMKV\n";
+    assert!(meets_in("BLASTN", version, fixed(5), None));
+    assert!(!meets_in("BLASTN", version, fixed(100), None));
+    assert!(!meets(version, fixed(5), None));
+    let name = b">sp|P12345|NAMEA_HUMAN a\nMKVLA\n>sp||NAMEA_HUMAN b\nMKV\n";
+    assert!(meets(name, fixed(5), None));
+    assert!(!meets(name, fixed(100), None));
+    // Several: the ids of the third record find the records of two earlier batches.
+    let several = b">lcl|q1 a\nMKVLA\n>gi|5 b\nMKVLA\n>gi|5|lcl|q1 c\nMK\n";
+    assert!(meets(several, fixed(5), None));
+    assert!(!meets(several, fixed(100), None));
+    // BLASTN's application's sizes follow the search past the first batch (6 letters here):
+    // a repeat within it is of one batch; one past it may be of a later batch.
+    let mixed = || LoopBatchSizes::Mixed {
+        size: 6,
+        mixer: BatchSizeMixer::new(100),
+    };
+    assert!(!meets(
+        b">q1 a\nMKV\n>q1 b\nMK\n>q2\nMKVLAMKVLA\n",
+        mixed(),
+        None
+    ));
+    assert!(meets(
+        b">q2\nMKVLAMK\n>q1 a\nMKV\n>q1 b\nMK\n",
+        mixed(),
+        None
+    ));
+    // A record that `-query_loc` skips (its range starts past its end) joins the scope and adds
+    // nothing: q1's repeat after q2 fills one batch of 6 with them; counted, q1 and q2 fill it.
+    let skipping = b">q1 a\nM\n>q2\nMKVLA\n>q1 b\nMKVLAMKVLA\n";
+    let range = Some(SequenceRange { from: 2, to: 3 });
+    assert!(!meets(skipping, fixed(6), range));
+    assert!(meets(skipping, fixed(6), None));
+}

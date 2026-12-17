@@ -153,7 +153,9 @@ impl BlastnOutputFormat {
 
     /// What the format does with a subject whose lookup throws where its batch's prefetch is off,
     /// with `-html` where `html`: `report::db_subject::FormatThrow::of` of its format and field
-    /// list, the one answer of every program.
+    /// list, the one answer of every program. The run reads each format's from its `-outfmt` value
+    /// (`blast_engine::database::run_answers`); the tests check that the two are one.
+    #[cfg(test)]
     pub(crate) fn format_throw(&self, html: bool) -> crate::report::db_subject::FormatThrow {
         crate::report::db_subject::FormatThrow::of(
             self.report_format(),

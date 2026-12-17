@@ -10126,20 +10126,17 @@ fn run_in_pool(
     let mut input_start = 0;
     // NCBI's reader's count of the records into the batches (`BatchCount`).
     let mut batch_count = BatchCount::of(query_scopes.as_ref());
+    // The run's throw answers (`database::outputs_answers`, line RG item X7-2h, lead answer L14).
+    let run_answers = database::outputs_answers(outputs, args.html_links.is_some());
     // Where a query's report of a batch whose prefetch is off ends the run at a subject whose
     // load throws, no report and no batch's prefetch after it loads anything
-    // (`database::QueryFetches`).
-    let run_loads = crate::report::db_subject::RunLoads::new(database::after_throw(
-        &output_formats,
-        outputs.other_outfmts,
-        args.html_links.is_some(),
-    ));
-    // By throw answer of the run (`database::outputs_answers`): its first format's rows that read
-    // the subjects and whether it is outfmt 5 (`BlastnDatabase::before_batch`).
-    let answer_rows = database::answer_rows(
-        &database::outputs_answers(outputs, args.html_links.is_some()),
-        &output_formats,
-    );
+    // (`database::QueryFetches`): the run of the first format's answer, whose run alone the
+    // batches' prefetch and the queries' own fetches are (`database::run_answers`); each answer's
+    // reports walk their own loads after their run record (`database::reported_subjects`).
+    let run_loads = crate::report::db_subject::RunLoads::new(run_answers.first());
+    // By throw answer of the run: its first format's rows that read the subjects and whether it is
+    // outfmt 5 (`BlastnDatabase::before_batch`).
+    let answer_rows = database::answer_rows(&run_answers, &output_formats);
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
     // item X7-6): resolved at each batch once a read met one (`SubjectFindRun`), none else.
     let mut subject_finds = SubjectFindRun::default();

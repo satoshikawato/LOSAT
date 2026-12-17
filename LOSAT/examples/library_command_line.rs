@@ -32,7 +32,9 @@
 //! `-outfmt`, or with `-outfmt_own` where the call does not write the argv's own format (LOSAT
 //! Web's call of the other hit list size); `-outfmt_own` alone makes no format. A format that
 //! failed alone has its error in the file `<out>.<n>.refused`; what the call wrote of it stays in
-//! `<out>.<n>`, which the caller drops. The records are read as LOSAT Web's adapter reads them
+//! `<out>.<n>`, which the caller drops. A failed call has its error also in `<out>.error`, and
+//! `<out>.silent` where the run ended without a post (`NativeError::silent_end`), an end LOSAT
+//! Web's adapter does not have. The records are read as LOSAT Web's adapter reads them
 //! (`read_search_inputs` with what the argv writes of them), and no check of the records for the
 //! formats (`run`'s) comes before the call, as the adapter makes none of the library's.
 
@@ -387,7 +389,7 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// records), whose formats fail alone or fail the call as `call` gives them. The reports go to
 /// `<path>.<n>` (outfmt 13 and 14 as the command line's `-out`, with their side files next to
 /// it), and the error of each format that failed alone to `<path>.<n>.refused`. The call's error
-/// is the run's.
+/// is the run's, also in `<path>.error` (`<path>.silent` marks a run that ended without a post).
 fn web_call(
     program: Program,
     words: &[String],
@@ -531,10 +533,33 @@ fn web_call(
     drop(outputs);
     for (number, error) in refused.iter().enumerate() {
         if let Some(error) = error {
-            let name = format!("{}.{}.refused", call.path, number + 1);
-            std::fs::write(&name, error_bytes(error))
-                .map_err(|error| Error::Argv(format!("cannot write {name}: {error}").into()))?;
+            write_file(
+                &format!("{}.{}.refused", call.path, number + 1),
+                &error_bytes(error),
+            )?;
         }
     }
-    result.map_err(|error| Error::Search(error_bytes(&error)))
+    let Err(error) = result else {
+        return Ok(());
+    };
+    // The call's error also in `<path>.error`, and a run that ended without a post
+    // (`NativeError::silent_end`, exit status 0 on the command line) marked by `<path>.silent`:
+    // LOSAT Web's adapter has no such end, so the caller does not compare that call.
+    let silent = error.chain().any(|cause| {
+        cause
+            .downcast_ref::<losat::web_adapter::NativeError>()
+            .is_some_and(|native| native.exit == 0 && native.message.is_empty())
+    });
+    if silent {
+        write_file(&format!("{}.silent", call.path), b"")?;
+    }
+    let bytes = error_bytes(&error);
+    write_file(&format!("{}.error", call.path), &bytes)?;
+    Err(Error::Search(bytes))
+}
+
+/// Writes `bytes` to the file `name`.
+fn write_file(name: &str, bytes: &[u8]) -> Result<(), Error> {
+    std::fs::write(name, bytes)
+        .map_err(|error| Error::Argv(format!("cannot write {name}: {error}").into()))
 }

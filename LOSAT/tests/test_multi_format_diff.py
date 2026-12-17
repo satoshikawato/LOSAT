@@ -122,6 +122,113 @@ class ErrorTextTests(unittest.TestCase):
             self.assertIn(kept, formats.strip("[]").split(","))
 
 
+class WebCallTests(unittest.TestCase):
+    """LOSAT Web's calls (`--calls`): web_calls' JSON lines, each call once, its classes and lead rulings G1 and G2."""
+
+    CASE = diff.Case("db.x7.bp.c", "blastp", ["-subject", "s.fa", "-query", "q.fa", "-parse_deflines"], {}, [],
+                     owns=["6", "0"])
+
+    @staticmethod
+    def line(key, *calls, error=None):
+        entry = {"key": key}
+        if error is None:
+            entry["calls"] = [[{"outfmt": outfmt, "number": int(outfmt.split()[0]), "stream": 0,
+                                "fails": "call" if fails else "alone"} for outfmt, fails in call] for call in calls]
+        else:
+            entry["error"] = error
+        return diff.json.dumps(entry)
+
+    def test_the_argv_lines_key_each_own_format_and_the_calls_read_back(self):
+        lines = diff.web_argv_lines([self.CASE]).splitlines()
+        self.assertEqual(lines[0].split("\t"), ["db.x7.bp.c | 6", "blastp", *self.CASE.argv, "-num_threads", "1",
+                                               "-outfmt", "6"])
+        self.assertEqual(lines[1].split("\t")[0], "db.x7.bp.c | 0")
+        calls = diff.read_calls(self.line("db.x7.bp.c | 6 qseqid sseqid", [("6 qseqid sseqid", True), ("6", False)])
+                                + "\n" + self.line("db.x7.bp.c | 20", error="bad"))
+        self.assertEqual(calls, {("db.x7.bp.c", "6 qseqid sseqid"): [(("6 qseqid sseqid", True), ("6", False))],
+                                 ("db.x7.bp.c", "20"): "bad"})
+
+    def test_each_call_runs_once_and_the_own_format_alone_not_at_all(self):
+        calls = diff.read_calls("\n".join([
+            self.line("db.x7.bp.c | 6", [("6", True), ("7", False), ("11", False), ("0", False)]),
+            self.line("db.x7.bp.c | 0", [("5", True)], [("0", False)])]))
+        skipped = collections.Counter()
+        runs = diff.web_calls(self.CASE, calls, skipped)
+        self.assertEqual([text for _, _, text in runs], ["[6*,7,11,0]", "[0]/own=0"])
+        self.assertEqual(skipped, {})
+        calls[("db.x7.bp.c", "0")] = "the adapter refuses it"
+        diff.web_calls(self.CASE, calls, skipped)
+        self.assertEqual(skipped, {f"blastp own format ({diff.NOT_RUN_WEB['argv']})": 1})
+        with self.assertRaises(SystemExit):
+            diff.web_calls(diff.Case("other", "blastp", [], {}, [], owns=["6"]), calls, skipped)
+
+    def test_g2_cells_and_calls_are_not_run_and_counted(self):
+        skipped = collections.Counter()
+        masker = diff.Case("m", "blastn", ["-window_masker_db", "w"], {}, [], owns=["6"])
+        self.assertEqual(diff.web_calls(masker, {}, skipped), [])
+        psi = diff.Case("p", "psiblast", ["-out_pssm", "x"], {}, [], owns=["6"])
+        calls = {("p", "6"): [(("6", True), ("7", False)), (("11", False),)]}
+        self.assertEqual([text for _, _, text in diff.web_calls(psi, calls, skipped)], ["[6*,7]"])
+        self.assertEqual(skipped, {f"blastn cell ({diff.NOT_RUN_WEB['masker']})": 1,
+                                   f"psiblast call ({diff.NOT_RUN_WEB['pssm']})": 1})
+        self.assertEqual(diff.NOT_RUN_IMPORT, diff.not_run(
+            {**NotRunTests.ROW, "extra_args": "-import_search_strategy s.asn"}))
+
+    CALL = (("6", True), ("7", False), ("11", False), ("0", False))
+
+    def classes(self, alone, multi, call=CALL):
+        return [diff.classify_web(position, call, alone, multi) for position in range(len(call))]
+
+    @staticmethod
+    def web(rc, streams, refused=None, error=b""):
+        return diff.WebResult(rc, list(streams), list(refused or [None] * len(streams)), error)
+
+    def test_classes_of_a_call(self):
+        alone = {"6": result(0, b"a"), "7": result(0, b"b"), "11": result(0, b"c"), "0": result(0, b"d")}
+        self.assertEqual(self.classes(alone, self.web(0, [b"a", b"b", b"c", b"x"])),
+                         ["EQUAL", "EQUAL", "EQUAL", "BYTES-DIFFER"])
+        # A format that passes alone and is refused in the call, or a call that fails while every format passes.
+        self.assertEqual(self.classes(alone, self.web(0, [b"a", b"b", b"", b"d"], [None, None, b"e", None]))[2],
+                         "OVER-REFUSAL")
+        self.assertEqual(set(self.classes(alone, self.web(1, [b""] * 4))), {"OVER-REFUSAL"})
+
+    def test_refusals_of_a_call(self):
+        alone = {"6": result(1, b"", stderr=b"warning\nerror of 6\n"), "7": result(0, b"b"),
+                 "11": result(0, b"c"), "0": result(1, b"", stderr=b"error of 0\n")}
+        # The own format refuses: the call fails with its alone error; the others are collateral or refuse too.
+        self.assertEqual(self.classes(alone, self.web(1, [b""] * 4, error=b"error of 6")),
+                         ["BOTH-REFUSE", "COLLATERAL", "COLLATERAL", "BOTH-REFUSE"])
+        self.assertEqual(self.classes(alone, self.web(1, [b""] * 4, error=b"error of 0"))[0], "ERROR-TEXT")
+        # A format failing alone refuses alone in the call, with its alone error.
+        alone["6"] = result(0, b"a")
+        self.assertEqual(self.classes(alone, self.web(0, [b"a", b"b", b"c", b""], [None, None, None, b"error of 0"])),
+                         ["EQUAL", "EQUAL", "EQUAL", "BOTH-REFUSE"])
+        self.assertEqual(self.classes(alone, self.web(0, [b"a", b"b", b"c", b""], [None, None, None, b"other"]))[3],
+                         "ERROR-TEXT")
+        self.assertEqual(self.classes(alone, self.web(0, [b"a", b"b", b"c", b"d"]))[3], "MULTI-ONLY-WRITE")
+
+    def test_g1_the_archive_failing_alone_under_parse_deflines_is_counted_apart(self):
+        alone = {"6": result(0, b"a"), "7": result(0, b"b"), "11": result(1, b"", stderr=b"range\n"), "0": result(0, b"d")}
+        rows = diff.web_rows(self.CASE, "[6*,7,11,0]", self.CALL, alone, self.web(0, [b"a", b"b", b"c", b"d"]))
+        self.assertEqual(rows[2][3], "MULTI-ONLY-WRITE")
+        self.assertTrue(rows[2][10].startswith(diff.AFTER_2072))
+        self.assertEqual(diff.stop_rows(rows), [])
+        self.assertEqual(diff.exit_status(rows), 0)
+        self.assertIn(f"{diff.AFTER_2072} rows", diff.summary(rows, collections.Counter(), 1))
+        # Without -parse_deflines, or the archive as the own format, it is a stop row.
+        plain = diff.Case("db.x7.bp.d", "blastp", ["-subject", "s.fa", "-query", "q.fa"], {}, [], owns=["6"])
+        rows = diff.web_rows(plain, "[6*,7,11,0]", self.CALL, alone, self.web(0, [b"a", b"b", b"c", b"d"]))
+        self.assertEqual(diff.exit_status(rows), 1)
+        self.assertFalse(diff.after_2072(self.CASE, "11", True, "MULTI-ONLY-WRITE"))
+
+    def test_a_refused_format_is_marked_in_the_table(self):
+        alone = {"6": result(0, b"a"), "7": result(0, b"b"), "11": result(0, b"c"), "0": result(1, b"", stderr=b"e\n")}
+        rows = diff.web_rows(self.CASE, "[6*,7,11,0]", self.CALL, alone,
+                             self.web(0, [b"a", b"b", b"c", b""], [None, None, None, b"e"]))
+        self.assertEqual(rows[3][6:], ["0r", "0", "0", "y", "e"])
+        self.assertEqual(rows[0][6:], ["0", "1", "1", "-", ""])
+
+
 class NotRunTests(unittest.TestCase):
     """A `cwd=` row is not run: the library reads no run directory, and the driver runs every call in LOSAT/."""
 

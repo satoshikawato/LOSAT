@@ -39,8 +39,27 @@ it failed). The exit status is 1 when a row is BYTES-DIFFER, ERROR-TEXT or MULTI
 list of `KEPT_ERROR_TEXT` ran without its ERROR-TEXT-KEPT row (the kept case is gone: drop it from the list);
 else 0.
 
+LOSAT Web's calls (`--calls FILE`). LOSAT Web (PR #2072's adapter) runs a search as one `run_local` call per group
+of `web/adapter/src/run.rs` `search_groups` (formats 0, 6, 7, the archive 11 and the argv's own format), the own
+format failing the call (`FailsCall`) and every other failing alone (`FailsAlone`). `--dump-web-argvs FILE` writes,
+for each cell and each format the cell's rows have (its own format), the line `<stem> | <own><TAB><program><TAB>
+<word>...` (the cell's argv with `-num_threads 1 -outfmt <own>`), which `web/adapter/examples/web_calls` (on PR
+#2072's branch) reads and answers with the calls as JSON lines, the one producer of the calls; `--calls FILE` reads
+them and runs each call of more than the own format alone with the example's `-outfmt` (FailsCall) and
+`-outfmt_alone` (FailsAlone) words (`-outfmt_own <own>` where the call has no FailsCall format), each format against
+its run alone. Each list is the call, `*` marking its FailsCall format (`[6*,7,11,0]`, or `[0]/own=5`). Classes as
+above, with a format refused in the call (`<out>.<n>.refused`): passing alone, OVER-REFUSAL; failing alone,
+BOTH-REFUSE, or ERROR-TEXT where the refusal is not its alone error; a failing call is COLLATERAL for a format that
+passes alone only where a FailsCall format of the call fails alone. Lead rulings of 2026-12-17 (line RG-XT, X7-2h
+completion test): G1, a row of the archive 11 failing alone under `-parse_deflines` in a class of `STOP_CLASSES` has
+the note `after-2072` (PR #2072's archive_records_refusal and RecordFiles.unasked_archive are not on this branch)
+and is counted apart, outside the exit status; G2, what the example does not make as the adapter does is not run,
+counted by reason (`NOT_RUN_WEB`). The table's multi_rc is the call's status, `r` added where the format was refused
+in it.
+
 Usage: python3 LOSAT/tests/multi_format_diff.py --library-example PATH [--table FILE] [--summary FILE]
-           [--jobs N] [--programs blastp,blastn,...] [--only SUBSTRING] [--limit N]
+           [--jobs N] [--programs blastp,blastn,...] [--only SUBSTRING] [--limit N] [--calls FILE]
+       python3 LOSAT/tests/multi_format_diff.py --dump-web-argvs FILE [--programs ...] [--only ...] [--limit N]
 """
 
 from __future__ import annotations
@@ -48,13 +67,14 @@ from __future__ import annotations
 import argparse
 import collections
 import concurrent.futures
+import json
 import os
 import random
 import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -84,6 +104,8 @@ KEPT_ERROR_TEXT = {
     ("scope.repeat.tblastn.find.onebatch", "[5,0]"): "0",
     ("scope.repeat.blastx.find.onebatch", "[5,0]"): "0",
 }
+# The stop rows the summary lists (the table has every row).
+STOP_SHOWN = 200
 COLUMNS = ["stem", "list", "format", "class", "program", "alone_rc", "multi_rc", "alone_bytes", "multi_bytes",
            "stderr_same", "note"]
 
@@ -98,6 +120,10 @@ class Case:
     env: dict[str, str]
     lists: list[tuple[str, ...]]
     group: str = "manifest"  # `manifest`, or `scope` for the two cases of item (a)
+    # The cell's own formats (`--dump-web-argvs`, `--calls`): every format its rows have.
+    owns: list[str] = field(default_factory=list)
+    # LOSAT Web's calls to run (`--calls`, `web_calls`): (own format, call, list text).
+    calls: list[tuple[str, "Call", str]] | None = None
 
 
 @dataclass
@@ -122,6 +148,7 @@ def lists_of(program: str, row_formats: set[str]) -> list[tuple[str, ...]]:
 NOT_RUN_PROGRAM = "the library refuses the program"
 NOT_RUN_PROCESS = "a run directory (cwd=) or a setting of the formatter's process, which a library call does not read"
 NOT_RUN_INPUT = "a query or side file the library does not take"
+NOT_RUN_IMPORT = "an imported search strategy, which the example does not read as LOSAT Web's adapter does (G2)"
 
 
 def not_run(row: dict[str, str]) -> str | None:
@@ -134,11 +161,12 @@ def not_run(row: dict[str, str]) -> str | None:
         return NOT_RUN_PROCESS
     xinclude = fixtures.xinclude
     argv = fixtures.search_argv(row)
+    if "-import_search_strategy" in argv:
+        return NOT_RUN_IMPORT
     if (("-query" in argv and "-in_pssm" in argv)
             or ("-in_msa" in argv and ("-query" in argv or "-in_pssm" in argv))
             or ("-in_msa" not in argv and any(word in xinclude.ALIGNMENT_OPTIONS for word in argv))
             or "-export_search_strategy" in argv
-            or "-import_search_strategy" in argv
             or fixtures.query_stdin(row)
             or fixtures.device_mode(row)
             or xinclude.wants_files(row)
@@ -174,7 +202,8 @@ def manifest_cases(env: dict[str, str], programs: set[str]) -> tuple[list[Case],
         lists = lists_of(program, cell["formats"])
         if lists:
             argv = fixtures.search_argv(row)[:-2]
-            cases.append(Case(stem, program, argv, fixtures.row_env(row, env), lists))
+            cases.append(Case(stem, program, argv, fixtures.row_env(row, env), lists,
+                              owns=sorted(cell["formats"])))
     return cases, skipped
 
 
@@ -208,6 +237,11 @@ def fasta(records: list[tuple[str, str]]) -> str:
     return "".join(f">{name}\n{letters}\n" for name, letters in records)
 
 
+def formats_of(lists: list[tuple[str, ...]]) -> list[str]:
+    """The formats of `lists`, each once, in their order: a scope case's own formats (`Case.owns`)."""
+    return list(dict.fromkeys(format for one in lists for format in one))
+
+
 def scope_cases(env: dict[str, str], work: Path, programs: set[str]) -> list[Case]:
     """The probe of x72c/r32/probe_before_bs60.log and the repeated-id queries."""
     cases: list[Case] = []
@@ -219,7 +253,7 @@ def scope_cases(env: dict[str, str], work: Path, programs: set[str]) -> list[Cas
             path.write_text(fasta(records))
             argv = ["-db", "tests/db_search/kb12c/kcp", "-query", str(path), "-evalue", "1e-10", "-parse_deflines"]
             cases.append(Case(f"scope.probe_bs60.{order}", "blastp", argv, {**env, "BATCH_SIZE": "60"},
-                              scope_lists, "scope"))
+                              scope_lists, "scope", formats_of(scope_lists)))
     # Repeated ids across batches: two queries lcl|q1 of different letters, each in its own batch
     # (BATCH_SIZE=1), against a subject that either holds lcl|q1 (a find) or not, and the same in one batch.
     first, second = protein(11), mutated(protein(11), 12)
@@ -243,7 +277,7 @@ def scope_cases(env: dict[str, str], work: Path, programs: set[str]) -> list[Cas
             argv = ["-subject", str(subject), "-query", str(queries), "-parse_deflines"]
             for batches, size in (("batches", {"BATCH_SIZE": "1"}), ("onebatch", {})):
                 cases.append(Case(f"scope.repeat.{program}.{find}.{batches}", program, argv, {**env, **size},
-                                  repeat_lists, "scope"))
+                                  repeat_lists, "scope", formats_of(repeat_lists)))
     return cases
 
 
@@ -323,13 +357,198 @@ def table_rows(case: Case, alone: dict[str, Result], multis: dict[tuple[str, ...
     return rows
 
 
-def run_case(example: Path, case: Case, work: Path) -> list[list[str]]:
+def run_case(example: Path, case: Case, work: Path) -> tuple[list[list[str]], collections.Counter]:
+    """The rows of the lists of `case` (`Case.lists`), or of LOSAT Web's calls where it has them (`Case.calls`)."""
+    if case.calls is not None:
+        return run_web_case(example, case, work)
     work.mkdir(parents=True)
     try:
         alone = {format: run_call(example, case, (format,), work)
                  for format in sorted({format for one in case.lists for format in one})}
         multis = {formats: run_call(example, case, formats, work) for formats in case.lists}
-        return table_rows(case, alone, multis)
+        return table_rows(case, alone, multis), collections.Counter()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# --- LOSAT Web's calls (--dump-web-argvs, --calls) ----------------------------------------------------
+
+# A call of LOSAT Web: its formats in order, each (outfmt, whether it fails the call: `FailsCall`).
+Call = tuple[tuple[str, bool], ...]
+# The key of a cell's own format in the argv lines and the calls: `<stem> | <own>`.
+WEB_KEY = " | "
+# Lead ruling G1 (2026-12-17): the archive 11 failing alone under -parse_deflines differs here until PR #2072 is in.
+AFTER_2072 = "after-2072"
+# Why a cell, an own format or a call of LOSAT Web is not run (`--calls`), as the summary counts them; G2 = lead ruling
+# G2 (2026-12-17): what the example does not make as LOSAT Web's adapter does.
+NOT_RUN_WEB = {
+    "argv": "LOSAT Web's adapter does not parse the argv (web_calls error)",
+    "masker": "window masker counts, which the example does not read as LOSAT Web's adapter does (G2)",
+    "pssm": "PSSM files of a call without the argv's own format, which LOSAT Web's adapter keeps for no one (G2)",
+    "silent": "a silent end (NativeError::silent_end), which LOSAT Web's adapter does not have (G2)",
+}
+MASKER_OPTIONS = ("-window_masker_db", "-window_masker_taxid")
+PSSM_OPTIONS = ("-out_pssm", "-out_ascii_pssm")
+
+
+@dataclass
+class WebResult:
+    """A call of LOSAT Web's form: its status, each format's report, each format's refusal (failing alone) or None,
+    the call's error (`<out>.error`, else its standard error) and whether it ended without a post."""
+
+    rc: int
+    streams: list[bytes]
+    refused: list[bytes | None]
+    error: bytes
+    silent: bool = False
+    timeout: bool = False
+
+
+def web_argv(case: Case, own: str) -> list[str]:
+    """The argv of `case` with its own format `own`, as every run of the driver gives it (`run_call`)."""
+    return [*case.argv, "-num_threads", "1", "-outfmt", own]
+
+
+def web_argv_lines(cases: list[Case]) -> str:
+    """The lines that `web/adapter/examples/web_calls` reads: `<stem> | <own><TAB><program><TAB><word>...`."""
+    return "".join(f"{case.stem}{WEB_KEY}{own}\t" + "\t".join([case.program, *web_argv(case, own)]) + "\n"
+                   for case in cases for own in case.owns)
+
+
+def read_calls(text: str) -> dict[tuple[str, str], list[Call] | str]:
+    """The JSON lines of `web_calls`: by (stem, own), the calls, or the adapter's error for the argv."""
+    calls: dict[tuple[str, str], list[Call] | str] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        stem, own = entry["key"].split(WEB_KEY, 1)
+        calls[(stem, own)] = entry["error"] if "error" in entry else [
+            tuple((format["outfmt"], format["fails"] == "call") for format in call) for call in entry["calls"]]
+    return calls
+
+
+def call_text(call: Call, own: str) -> str:
+    """The table's `list` of a call: `[6*,7,11,0]` (`*`: FailsCall), `[0]/own=5` where it has no FailsCall format."""
+    text = "[" + ",".join(outfmt + ("*" if fails else "") for outfmt, fails in call) + "]"
+    return text if any(fails for _, fails in call) else f"{text}/own={own}"
+
+
+def web_calls(case: Case, calls: dict[tuple[str, str], list[Call] | str],
+              skipped: collections.Counter) -> list[tuple[str, Call, str]]:
+    """The calls of `case` to run, each once: (own, call, list text). A call of the own format alone is its run alone
+    and is not run; an own format whose argv the adapter refuses, and what the example does not make as the adapter
+    does (G2), are counted in `skipped`."""
+    if any(word in MASKER_OPTIONS for word in case.argv):
+        skipped[f"{case.program} cell ({NOT_RUN_WEB['masker']})"] += 1
+        return []
+    runs: dict[str, tuple[str, Call]] = {}
+    for own in case.owns:
+        entry = calls.get((case.stem, own))
+        if entry is None:
+            raise SystemExit(f"--calls has no line for {case.stem}{WEB_KEY}{own}: write the argvs again "
+                             "(--dump-web-argvs) and run web_calls on them")
+        if isinstance(entry, str):
+            skipped[f"{case.program} own format ({NOT_RUN_WEB['argv']})"] += 1
+            continue
+        for call in entry:
+            if len(call) == 1 and call[0][1]:
+                continue
+            if (case.program == "psiblast" and not any(fails for _, fails in call)
+                    and any(word in PSSM_OPTIONS for word in case.argv)):
+                skipped[f"{case.program} call ({NOT_RUN_WEB['pssm']})"] += 1
+                continue
+            runs.setdefault(call_text(call, own), (own, call))
+    return [(own, call, text) for text, (own, call) in runs.items()]
+
+
+def run_web_call(example: Path, case: Case, own: str, call: Call, work: Path) -> WebResult:
+    """`call` in one call of LOSAT Web's form (the example's `-outfmt`, `-outfmt_alone`, `-outfmt_own`), to `-out
+    <work>/web.<n>`."""
+    command = [str(example), case.program, *case.argv, "-num_threads", "1"]
+    for outfmt, fails in call:
+        command += ["-outfmt" if fails else "-outfmt_alone", outfmt]
+    if not any(fails for _, fails in call):
+        command += ["-outfmt_own", own]
+    out = work / "web"
+    for stale in work.glob("web.*"):
+        stale.unlink()
+    command += ["-out", str(out)]
+    try:
+        done = subprocess.run(command, capture_output=True, cwd=ENGINE, env=case.env, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return WebResult(-1, [b""] * len(call), [None] * len(call), b"timeout", timeout=True)
+
+    def read(name: str) -> bytes | None:
+        path = Path(f"{out}{name}")
+        return path.read_bytes() if path.exists() else None
+
+    numbers = range(1, len(call) + 1)
+    error = read(".error")
+    return WebResult(done.returncode, [read(f".{number}") or b"" for number in numbers],
+                     [read(f".{number}.refused") for number in numbers],
+                     done.stderr if error is None else error, read(".silent") is not None)
+
+
+def same_error(alone: bytes, error: bytes) -> bool:
+    """Whether a run alone's standard error ends with `error` (its warnings come before it)."""
+    alone, error = alone.rstrip(b"\n"), error.rstrip(b"\n")
+    return bool(error) and (alone == error or alone.endswith(b"\n" + error))
+
+
+def classify_web(position: int, call: Call, alone: dict[str, Result], multi: WebResult) -> str:
+    """The class of the format at `position` of LOSAT Web's call `call` (module docstring)."""
+    outfmt, _ = call[position]
+    one, refused = alone[outfmt], multi.refused[position]
+    if one.rc == 0:
+        if refused is not None:
+            return "OVER-REFUSAL"
+        if multi.rc == 0:
+            return "EQUAL" if same_stream(outfmt, one.streams[0], multi.streams[position]) else "BYTES-DIFFER"
+        return "COLLATERAL" if any(fails and alone[other].rc != 0 for other, fails in call) else "OVER-REFUSAL"
+    if refused is not None:
+        return "BOTH-REFUSE" if same_error(one.stderr, refused) else "ERROR-TEXT"
+    if multi.rc == 0:
+        return "MULTI-ONLY-WRITE"
+    first = next((other for other, fails in call if fails and alone[other].rc != 0), None)
+    return "ERROR-TEXT" if outfmt == first and not same_error(one.stderr, multi.error) else "BOTH-REFUSE"
+
+
+def after_2072(case: Case, outfmt: str, fails: bool, cls: str) -> bool:
+    """Lead ruling G1: a row of the archive 11 failing alone under -parse_deflines in a class of `STOP_CLASSES`."""
+    return cls in STOP_CLASSES and outfmt.split()[0] == "11" and not fails and "-parse_deflines" in case.argv
+
+
+def web_rows(case: Case, text: str, call: Call, alone: dict[str, Result], multi: WebResult) -> list[list[str]]:
+    rows = []
+    for position, (outfmt, fails) in enumerate(call):
+        one, refused = alone[outfmt], multi.refused[position]
+        cls = classify_web(position, call, alone, multi)
+        error = refused if refused is not None else multi.error if multi.rc else None
+        note = (f"{AFTER_2072}; " if after_2072(case, outfmt, fails, cls) else "") + (
+            "timeout; " if multi.timeout or one.timeout else "") + (first_line(error) if error is not None else "")
+        same = "-" if one.rc == 0 or error is None else "y" if same_error(one.stderr, error) else "n"
+        rows.append([case.stem, text, outfmt, cls, case.program, str(one.rc),
+                     f"{multi.rc}{'r' if refused is not None else ''}", str(len(one.streams[0])),
+                     str(len(multi.streams[position])), same, note])
+    return rows
+
+
+def run_web_case(example: Path, case: Case, work: Path) -> tuple[list[list[str]], collections.Counter]:
+    """The rows of LOSAT Web's calls of `case` (`Case.calls`), and the calls not run (a silent end)."""
+    work.mkdir(parents=True)
+    skipped: collections.Counter = collections.Counter()
+    try:
+        formats = sorted({outfmt for _, call, _ in case.calls or [] for outfmt, _ in call})
+        alone = {outfmt: run_call(example, case, (outfmt,), work) for outfmt in formats}
+        rows: list[list[str]] = []
+        for own, call, text in case.calls or []:
+            multi = run_web_call(example, case, own, call, work)
+            if multi.silent:
+                skipped[f"{case.program} call ({NOT_RUN_WEB['silent']})"] += 1
+                continue
+            rows += web_rows(case, text, call, alone, multi)
+        return rows, skipped
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -352,10 +571,18 @@ def summary(rows: list[list[str]], skipped: collections.Counter, cells: int) -> 
             lines.append(f"  {name}: " + ", ".join(f"{cls} {counts[name].get(cls, 0)}" for cls in CLASSES
                                                     if counts[name].get(cls)))
     if skipped:
-        lines.append("rows not run: " + "; ".join(f"{name}: {count}" for name, count in sorted(skipped.items())))
-    stop = [row for row in rows if row[index["class"]] in STOP_CLASSES]
+        lines.append("not run (manifest rows; with --calls also cells, own formats, calls): " + "; ".join(f"{name}: {count}" for name, count in sorted(skipped.items())))
+    stop = stop_rows(rows)
     lines.append(f"stop rows ({'/'.join(STOP_CLASSES)}): {len(stop)}")
-    lines += ["  " + "\t".join(row[:5]) for row in stop[:40]]
+    lines += ["  " + "\t".join(row[:5]) for row in stop[:STOP_SHOWN]]
+    if len(stop) > STOP_SHOWN:
+        lines.append(f"  ... {len(stop) - STOP_SHOWN} more in the table")
+    after = [row for row in rows if row[index["note"]].startswith(AFTER_2072)]
+    if after:
+        counts = collections.Counter(row[index["class"]] for row in after)
+        lines.append(f"{AFTER_2072} rows (G1: the archive 11 failing alone under -parse_deflines; not stop rows, run "
+                     f"again once PR #2072 is in dev and dev in this branch): {len(after)} ("
+                     + ", ".join(f"{name} {count}" for name, count in sorted(counts.items())) + ")")
     over = {row[index["stem"]] for row in rows if row[index["class"]] == "OVER-REFUSAL"}
     lines.append(f"cells with an OVER-REFUSAL: {len(over)}")
     first = collections.Counter(row[index["class"]] for row in first_refused_rows(rows))
@@ -389,22 +616,31 @@ def kept_gone(rows: list[list[str]]) -> list[tuple[str, str]]:
     return sorted(key for key in KEPT_ERROR_TEXT if key in ran and key not in kept)
 
 
+def stop_rows(rows: list[list[str]]) -> list[list[str]]:
+    """The rows of `STOP_CLASSES` but those of lead ruling G1 (note `after-2072`)."""
+    return [row for row in rows if row[3] in STOP_CLASSES and not row[10].startswith(AFTER_2072)]
+
+
 def exit_status(rows: list[list[str]]) -> int:
-    """1 when a row is of `STOP_CLASSES` or a kept error text is gone (`kept_gone`), else 0."""
-    return 1 if any(row[3] in STOP_CLASSES for row in rows) or kept_gone(rows) else 0
+    """1 when a row is a stop row (`stop_rows`) or a kept error text is gone (`kept_gone`), else 0."""
+    return 1 if stop_rows(rows) or kept_gone(rows) else 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--library-example", type=Path, required=True, help="examples/library_command_line")
+    parser.add_argument("--library-example", type=Path, help="examples/library_command_line (needed but to dump)")
     parser.add_argument("--table", type=Path, help="the table (TSV) of one row per stem, list and format")
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--jobs", type=int, default=4, help="searches at once (each runs on one thread)")
     parser.add_argument("--programs", default=",".join(PROGRAMS))
     parser.add_argument("--only", default="", help="only the cells whose stem contains this text")
     parser.add_argument("--limit", type=int, default=0, help="only the first N cells (a smoke run)")
+    parser.add_argument("--dump-web-argvs", type=Path, help="write the argv lines of web_calls and end")
+    parser.add_argument("--calls", type=Path, help="LOSAT Web's calls (web_calls' JSON lines): run them")
     args = parser.parse_args()
-    example = args.library_example.resolve()
+    if args.library_example is None and args.dump_web_argvs is None:
+        parser.error("--library-example is required (but with --dump-web-argvs)")
+    example = args.library_example.resolve() if args.library_example else Path()
     programs = set(args.programs.split(","))
     if not programs <= set(PROGRAMS):
         raise SystemExit(f"--programs: {sorted(programs - set(PROGRAMS))} are not among {PROGRAMS}")
@@ -420,13 +656,22 @@ def main() -> int:
         cases = [case for case in cases if args.only in case.stem]
         if args.limit:
             cases = cases[:args.limit]
+        if args.dump_web_argvs:
+            args.dump_web_argvs.write_text(web_argv_lines(cases))
+            return 0
+        if args.calls:
+            calls = read_calls(args.calls.read_text())
+            for case in cases:
+                case.calls = web_calls(case, calls, skipped)
         rows: list[list[str]] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             futures = [pool.submit(run_case, example, case, work / f"case{number}")
                        for number, case in enumerate(cases)]
             for future in futures:
-                rows += future.result()
-        text = summary(rows, skipped, len(cases))
+                case_rows, case_skipped = future.result()
+                rows += case_rows
+                skipped += case_skipped
+        text = (f"mode: LOSAT Web's calls ({args.calls})\n" if args.calls else "") + summary(rows, skipped, len(cases))
         if args.table:
             args.table.write_text("\t".join(COLUMNS) + "\n" + "".join("\t".join(row) + "\n" for row in rows))
         if args.summary:

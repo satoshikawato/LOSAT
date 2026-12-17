@@ -2477,8 +2477,7 @@ fn prefetch_reported_subjects(
                             .find(|(first, _)| *first == query)
                             .map(|(_, posts)| posts)
                     };
-                    let xml_before =
-                        xml_cuts.reports_before(subject_reads.queries(), &prefetched);
+                    let xml_before = xml_cuts.reports_before(subject_reads.queries(), &prefetched);
                     let scope = || batch_scope(span);
                     let messages = database.batch_prefetch(
                         reported,

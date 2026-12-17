@@ -7,8 +7,7 @@
 
 use super::support::{search_refusing, search_refusing_later, search_refusing_posts, TempFasta};
 
-#[path = "../../../tests/lib_child_support/mod.rs"]
-mod lib_child_support;
+use super::lib_child_support;
 
 /// The formats of LOSAT Web's call of an argv of `-outfmt 5` (the argv's own first, failing the
 /// call; the outfmt 0, 6 and 7 and the archive that LOSAT Web writes for every run failing alone),

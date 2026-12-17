@@ -190,7 +190,11 @@ class WebCallTests(unittest.TestCase):
         # A format that passes alone and is refused in the call, or a call that fails while every format passes.
         self.assertEqual(self.classes(alone, self.web(0, [b"a", b"b", b"", b"d"], [None, None, b"e", None]))[2],
                          "OVER-REFUSAL")
-        self.assertEqual(set(self.classes(alone, self.web(1, [b""] * 4))), {"OVER-REFUSAL"})
+        rows = diff.web_rows(self.CASE, "[6*,7,11,0]", self.CALL, alone, self.web(1, [b""] * 4))
+        self.assertEqual({row[3] for row in rows}, {"OVER-REFUSAL"})
+        # An over-refusal stops LOSAT Web's calls (the completion test), not the lists of one call error.
+        self.assertEqual(len(diff.stop_rows(rows, web=True)), 3)
+        self.assertEqual(diff.exit_status(rows), 0)
 
     def test_refusals_of_a_call(self):
         alone = {"6": result(1, b"", stderr=b"warning\nerror of 6\n"), "7": result(0, b"b"),
@@ -212,14 +216,15 @@ class WebCallTests(unittest.TestCase):
         rows = diff.web_rows(self.CASE, "[6*,7,11,0]", self.CALL, alone, self.web(0, [b"a", b"b", b"c", b"d"]))
         self.assertEqual(rows[2][3], "MULTI-ONLY-WRITE")
         self.assertTrue(rows[2][10].startswith(diff.AFTER_2072))
-        self.assertEqual(diff.stop_rows(rows), [])
-        self.assertEqual(diff.exit_status(rows), 0)
-        self.assertIn(f"{diff.AFTER_2072} rows", diff.summary(rows, collections.Counter(), 1))
+        self.assertEqual(diff.stop_rows(rows, web=True), [])
+        self.assertEqual(diff.exit_status(rows, web=True), 0)
+        self.assertIn(f"{diff.AFTER_2072} rows", diff.summary(rows, collections.Counter(), 1, web=True))
         # Without -parse_deflines, or the archive as the own format, it is a stop row.
         plain = diff.Case("db.x7.bp.d", "blastp", ["-subject", "s.fa", "-query", "q.fa"], {}, [], owns=["6"])
         rows = diff.web_rows(plain, "[6*,7,11,0]", self.CALL, alone, self.web(0, [b"a", b"b", b"c", b"d"]))
-        self.assertEqual(diff.exit_status(rows), 1)
+        self.assertEqual(diff.exit_status(rows, web=True), 1)
         self.assertFalse(diff.after_2072(self.CASE, "11", True, "MULTI-ONLY-WRITE"))
+        self.assertTrue(diff.after_2072(self.CASE, "11", False, "OVER-REFUSAL"))
         self.assertFalse(diff.after_2072(self.CASE, "11", False, "EQUAL"))
         self.assertFalse(diff.after_2072(self.CASE, "6", False, "BYTES-DIFFER"))
         # A range of the query: the archive alone keeps the whole record (probe DRV3 2026-12-17).

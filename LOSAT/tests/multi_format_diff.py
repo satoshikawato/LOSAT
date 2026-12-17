@@ -52,7 +52,8 @@ above, with a format refused in the call (`<out>.<n>.refused`): passing alone, O
 BOTH-REFUSE, or ERROR-TEXT where the refusal is not its alone error; a failing call is COLLATERAL for a format that
 passes alone only where a FailsCall format of the call fails alone. Lead rulings of 2026-12-17 (line RG-XT, X7-2h
 completion test): G1, a row of the archive 11 failing alone under `-parse_deflines`, `-query_loc` or `-subject_loc`
-(`AFTER_2072_OPTIONS`) in a class of `STOP_CLASSES` has the note `after-2072` (PR #2072's archive_records_refusal
+(`AFTER_2072_OPTIONS`) in a class of `WEB_STOP_CLASSES` (`STOP_CLASSES` and OVER-REFUSAL, the stop classes of
+`--calls`) has the note `after-2072` (PR #2072's archive_records_refusal
 and RecordFiles.unasked_archive are not on this branch) and is counted apart, outside the exit status; G2, what the example does not make as the adapter does is not run,
 counted by reason (`NOT_RUN_WEB`). The table's multi_rc is the call's status, `r` added where the format was refused
 in it.
@@ -91,6 +92,9 @@ COMMON_FORMATS = frozenset({"0", "5", "6", "7", "18"})
 TIMEOUT = 900
 # The classes that stop the line (the lead decides before any fix).
 STOP_CLASSES = ("BYTES-DIFFER", "ERROR-TEXT", "MULTI-ONLY-WRITE")
+# With LOSAT Web's calls (`--calls`), where each format fails alone but the own: also OVER-REFUSAL (the X7-2h
+# completion test: BYTES-DIFFER, MULTI-ONLY-WRITE and OVER-REFUSAL all 0).
+WEB_STOP_CLASSES = (*STOP_CLASSES, "OVER-REFUSAL")
 CLASSES = ("EQUAL", "OVER-REFUSAL", "COLLATERAL", "BOTH-REFUSE", "ERROR-TEXT-KEPT", "BYTES-DIFFER", "ERROR-TEXT",
            "MULTI-ONLY-WRITE")
 # The calls whose error is kept other than the first refused format's alone error, each (cell stem, list) with the
@@ -521,8 +525,8 @@ def classify_web(position: int, call: Call, alone: dict[str, Result], multi: Web
 
 def after_2072(case: Case, outfmt: str, fails: bool, cls: str) -> bool:
     """Lead ruling G1: a row of the archive 11 failing alone under an option of `AFTER_2072_OPTIONS` in a class of
-    `STOP_CLASSES`."""
-    return (cls in STOP_CLASSES and outfmt.split()[0] == "11" and not fails
+    `WEB_STOP_CLASSES`."""
+    return (cls in WEB_STOP_CLASSES and outfmt.split()[0] == "11" and not fails
             and any(option in case.argv for option in AFTER_2072_OPTIONS))
 
 
@@ -563,7 +567,7 @@ def run_web_case(example: Path, case: Case, work: Path) -> tuple[list[list[str]]
 # --- the summary ------------------------------------------------------------------------------------
 
 
-def summary(rows: list[list[str]], skipped: collections.Counter, cells: int) -> str:
+def summary(rows: list[list[str]], skipped: collections.Counter, cells: int, web: bool = False) -> str:
     """Counts per class, per program and per list, the stop rows, and the findings of item (a)."""
     index = {name: number for number, name in enumerate(COLUMNS)}
     lines = [f"cells run: {cells}; rows: {len(rows)}"]
@@ -579,8 +583,8 @@ def summary(rows: list[list[str]], skipped: collections.Counter, cells: int) -> 
                                                     if counts[name].get(cls)))
     if skipped:
         lines.append("not run (manifest rows; with --calls also cells, own formats, calls): " + "; ".join(f"{name}: {count}" for name, count in sorted(skipped.items())))
-    stop = stop_rows(rows)
-    lines.append(f"stop rows ({'/'.join(STOP_CLASSES)}): {len(stop)}")
+    stop = stop_rows(rows, web)
+    lines.append(f"stop rows ({'/'.join(WEB_STOP_CLASSES if web else STOP_CLASSES)}): {len(stop)}")
     lines += ["  " + "\t".join(row[:5]) for row in stop[:STOP_SHOWN]]
     if len(stop) > STOP_SHOWN:
         lines.append(f"  ... {len(stop) - STOP_SHOWN} more in the table")
@@ -624,14 +628,16 @@ def kept_gone(rows: list[list[str]]) -> list[tuple[str, str]]:
     return sorted(key for key in KEPT_ERROR_TEXT if key in ran and key not in kept)
 
 
-def stop_rows(rows: list[list[str]]) -> list[list[str]]:
-    """The rows of `STOP_CLASSES` but those of lead ruling G1 (note `after-2072`)."""
-    return [row for row in rows if row[3] in STOP_CLASSES and not row[10].startswith(AFTER_2072)]
+def stop_rows(rows: list[list[str]], web: bool = False) -> list[list[str]]:
+    """The rows of `STOP_CLASSES` (`WEB_STOP_CLASSES` for LOSAT Web's calls, `web`) but those of lead ruling G1 (note
+    `after-2072`)."""
+    classes = WEB_STOP_CLASSES if web else STOP_CLASSES
+    return [row for row in rows if row[3] in classes and not row[10].startswith(AFTER_2072)]
 
 
-def exit_status(rows: list[list[str]]) -> int:
+def exit_status(rows: list[list[str]], web: bool = False) -> int:
     """1 when a row is a stop row (`stop_rows`) or a kept error text is gone (`kept_gone`), else 0."""
-    return 1 if stop_rows(rows) or kept_gone(rows) else 0
+    return 1 if stop_rows(rows, web) or kept_gone(rows) else 0
 
 
 def main() -> int:
@@ -679,13 +685,14 @@ def main() -> int:
                 case_rows, case_skipped = future.result()
                 rows += case_rows
                 skipped += case_skipped
-        text = (f"mode: LOSAT Web's calls ({args.calls})\n" if args.calls else "") + summary(rows, skipped, len(cases))
+        web = args.calls is not None
+        text = (f"mode: LOSAT Web's calls ({args.calls})\n" if web else "") + summary(rows, skipped, len(cases), web)
         if args.table:
             args.table.write_text("\t".join(COLUMNS) + "\n" + "".join("\t".join(row) + "\n" for row in rows))
         if args.summary:
             args.summary.write_text(text)
         sys.stdout.write(text)
-        return exit_status(rows)
+        return exit_status(rows, web)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

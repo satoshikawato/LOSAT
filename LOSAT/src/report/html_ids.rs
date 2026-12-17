@@ -192,7 +192,7 @@ impl HtmlReport {
 
 /// The `-html` data of one subject's alignment heading (`x_PrintDefLine`): the report's
 /// (`HtmlReport`), the subject's index `s_idx` and the heading's rank `rank` (NCBI's `m_cur_align`,
-/// from 1: `QueryGroup::heading_rank`), the `blast_rank` of its links; and the reads of the
+/// from 1: `QueryGroup::heading`), the `blast_rank` of its links; and the reads of the
 /// registries that the heading's links make (`posts`, `HtmlPost`), which its writer takes
 /// (`take_posts`) and writes before the heading's lines.
 #[derive(Clone, Copy, Debug)]

@@ -24,13 +24,15 @@ fn the_short_usage_is_the_head_of_the_help() {
 
 #[test]
 fn the_version_is_losat_s() {
-    // LOSAT's version where NCBI's windowmasker states its own `1.0.0` (AGENTS.md rule 8).
+    // NCBI's first line, windowmasker's own `1.0.0`, then LOSAT's name and version (the Owner
+    // 2026-12-10 「Q-VERLINE=A」).
     assert_eq!(
         run_words(&["-version"]),
         (
             0,
             format!(
-                "windowmasker: LOSAT {}\n Package: LOSAT {}, output compatible with blast {}\n",
+                "windowmasker: 1.0.0 compatible (LOSAT {})\n Package: LOSAT {}, output compatible with \
+                 blast {}\n",
                 env!("CARGO_PKG_VERSION"),
                 env!("CARGO_PKG_VERSION"),
                 crate::NCBI_BLAST_RELEASE
@@ -785,12 +787,8 @@ fn out_counts_only_the_files_that_a_database_looks_up() {
         "-in",
         db.to_str().unwrap(),
     ]);
-    let has = |files: &[Vec<u8>], name: &str| {
-        let want = dir.join(name);
-        files
-            .iter()
-            .any(|p| p.as_slice() == want.as_os_str().as_encoded_bytes())
-    };
+    let has =
+        |files: &[Vec<u8>], name: &str| crate::utils::test_dir::lists_file(files, &dir.join(name));
     let not_in_out = [
         "v.nhr", "v.nsq", "v.ndb", "v.nsi", "v.nsd", "v.nni", "v.nnd", "v.nog", "v.naa", "m.njs",
         "m.ndb", "mk.gni", "mk.gno",

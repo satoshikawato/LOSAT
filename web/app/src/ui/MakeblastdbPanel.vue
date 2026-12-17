@@ -236,7 +236,7 @@ watch(
               data-testid="mk-input-files"
               @change="onInputFiles"
             />
-            <span class="muted">{{ inputType === 'fasta' ? 'Drop FASTA files here (.fa, .fna, .faa, .gz, .bz2, .zst)' : 'Drop ASN.1 files here' }}</span>
+            <span class="muted">or drop files here</span>
           </div>
         </div>
 
@@ -309,7 +309,7 @@ watch(
             <div class="search-block parameter-section" data-testid="mk-run-files">
               <div class="section-legend">Files of the run</div>
               <ToolRunFiles :draft="draft" :files="state.runFiles" :error="state.runFilesError" prefix="mk"
-                >Files opened by name (<OptionName name="-mask_data" />, <OptionName name="-taxid_map" />, <OptionName name="-conffile" />, BLAST database files)</ToolRunFiles
+                ><OptionName name="-mask_data" />, <OptionName name="-taxid_map" />, <OptionName name="-conffile" />, BLAST databases</ToolRunFiles
               >
             </div>
           </template>

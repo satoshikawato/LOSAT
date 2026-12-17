@@ -280,19 +280,19 @@ impl XRedoBoard {
                 worker.0.x_rebind(template);
                 worker
             }
-            None => super::XKappaWorker(Box::new(template.build())),
+            None => super::XKappaWorker(template.build()),
         }
     }
 
     /// Moves the batch owner's already-initialized `KappaState` into the current pool thread's
     /// slot if that slot is still empty (otherwise drops `state` immediately so it does not sit
     /// unused alongside the thread's already-grown worker).
-    pub(super) fn seed_thread_worker(&self, mut state: KappaState) {
+    pub(super) fn seed_thread_worker(&self, mut state: Box<KappaState>) {
         if let Some((_, slot)) = self.current_thread_slot() {
             let mut guard = slot.lock();
             if guard.is_none() {
                 state.x_set_matrix(None);
-                *guard = Some(super::XKappaWorker(Box::new(state)));
+                *guard = Some(super::XKappaWorker(state));
             }
         }
     }
@@ -483,11 +483,12 @@ mod helper_spawn {
             if want == 0 {
                 return;
             }
+            let mut spawned = false;
             loop {
                 let queued = board.helpers.queued.load(Ordering::SeqCst);
                 let running = board.helpers.running.load(Ordering::SeqCst);
                 if queued + running >= want || board.starting_batches.load(Ordering::SeqCst) > 0 {
-                    return;
+                    break;
                 }
                 if board
                     .helpers
@@ -501,6 +502,10 @@ mod helper_spawn {
                 rayon::spawn(move || {
                     next.run_helper();
                 });
+                spawned = true;
+            }
+            if spawned {
+                crate::utils::threading::x_flow_wake();
             }
         }
     }

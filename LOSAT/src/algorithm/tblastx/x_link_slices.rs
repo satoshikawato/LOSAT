@@ -184,7 +184,7 @@ pub fn print_summary() {
     let load = |c: &AtomicU64| c.load(AtomicOrdering::Relaxed);
     // `legacy_fallbacks` stays 0: the literal port keeps the order and the number of the
     // records of its group (module doc, item 3), so no call goes back to a cut.
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[X_STATS] LINKSLICES linkings={} groups={} parallel_linkings={} legacy_fallbacks=0",
         load(&LINKINGS),
         load(&GROUPS),

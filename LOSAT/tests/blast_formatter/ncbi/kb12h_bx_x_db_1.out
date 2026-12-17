@@ -1,0 +1,93 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12h_bx2.faa
+           3 sequences; 1,399 total letters
+
+
+
+Query= no own record
+
+Length=1200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+x1 rc coding                                                          546     0.0   
+o1 other                                                              454     4e-162
+x2 prot                                                               16.2    6.9   
+
+
+
+For reading frame +2 of query sequence:
+
+x4  605  EIFFFRYKIMYC  640
+o1  484  .SYQY..NVI..  495
+
+For reading frame +3 of query sequence:
+
+x4  66   IIDVKKINFGVFKTYVSDLNVSPSTNTVIRQVIDNINLEMVGLSRFDSDDNFRFSTFTPL  245
+x2  295  .LSKL.D.M..SRLFS..M                                           313
+
+x4  246  VHWTPPLDRTNIQCFNPLLRKYGINNDDYTNQLFPFQIITHNIHKYSKMICKNFSQQIRD  425
+
+x4  426  CNIEVKENPITKYNYELKHIFEKLLLIRGSRSIKSGFIPILSEDRLMGYFLMTGTCHNLS  605
+
+x4  606  RYFFSDIKSCIVNQKLKKNLKDIPSPILVDPSIDEVWYLTKLATSYIKDVIGHLYNQNII  785
+
+x4  786  RNKTTLMSLFNDDLLNFDN  842
+x2  104            G..C..YE.  112
+
+For reading frame -1 of query sequence:
+
+For reading frame -2 of query sequence:
+
+x4  1136  FYRMR*IS*IT***Ksisyninicf*ciiIVCKYGL*ii*hiinis*yiryIFLLN*YLN  957
+o1  122   .....X..X..XXX...........X..........X..X......X.........X...  181
+
+x4  956   IIHSRFKFIVLYMFITFLEKNIKFFNIKIRTQAISRkdiiki*kviik**H*SCLISYDI  777
+o1  182   ..........................................X.....XX.X........  241
+
+x4  776   LIIEMTYYIFNIRGS*FR*IPHLVNRRIN*YGRRDILEIFF*LLINNT*FYI*KKISRKI  597
+o1  242   ...............X..X..........X...........X......X...X.......  301
+
+x4  596   VTCTCH*KIAH*PIFG*NRDKARFYRS*PSY***LFKYMF*FIIILGYWIFFHFNITISN  417
+o1  302   ......X....X....X..........X...XXX......X...................  361
+
+x4  416   LL*KVFTYHF*IFMDIMSDNLERE*Lisviiiintifs*kgIKTLNIGSI*RRCPMN*RG  237
+o1  362   ..X.......X.............X.............X...........X......X..  421
+
+x4  236   KCRKPKVVIRIKS**TYHFQIYIIYNLSyycirrr*di*iryiCFKNTKINFLYVYDFSI  57
+o1  422   .............XX....................X..X.....................  481
+
+x4  56    DPESYQYRYNVIYCSV  9
+o1  482   ................  497
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 460440
+
+
+Query= rc coding
+
+Length=1500
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+x1 rc coding                                                          709     0.0  
+o1 other                                                              620     0.0  
+x2 prot                                                               16.5    7.0  
+
+

@@ -159,6 +159,7 @@ class KindTests(unittest.TestCase):
             ("keys.iter().any(QueryScope::has_key)", 0),
             ("let hit = scope_finds(&q, s);", 1),
             ("relation::note_generated_find(&mut seen, id);", 1),
+            ("let find = crate::seqid::relation::loaded_find(&ids, || set.ids(), id);", 1),
             ("use crate::seqid::relation::{scope_finds, spells};", 1),
             # A name that no owner defines, a definition, a field, a longer name, a range.
             ("queries.finds_keys(k)", 0),

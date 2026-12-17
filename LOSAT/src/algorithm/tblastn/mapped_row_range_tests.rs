@@ -148,6 +148,7 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
             &ShownSubjects::Fasta {
                 path: Path::new("subject.fna"),
                 parsed: &[],
+                listing: crate::report::db_subject::ArchiveListing::own(),
             },
             SubjectSetNumbers::default(),
             &mut hitlists,

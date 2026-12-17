@@ -161,9 +161,5 @@ function optionText(db: (typeof matches.value)[number]): string {
         {{ mismatch }}
       </p>
     </template>
-
-    <p class="db-privacy muted" :data-testid="`${testIdPrefix}-privacy`">
-      LOSAT Web reads the database from this device; nothing is uploaded.
-    </p>
   </div>
 </template>

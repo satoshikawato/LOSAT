@@ -175,3 +175,5 @@ PS15b-6 (2026-12-01) adds `ps15b6_alt.faa` (the serpin `gb|AB000001.1|`, then th
 NCBI shows the second query in the first query's XML2 and JSON report against a database, which LOSAT refuses) and
 `ps15b6_weak.faa` (`gb|AB000001|`, then `ref|AB000001.1|`: NCBI's scope weakly matches the unversioned first query against
 the versioned second query and shows the second query in the first query's report, which LOSAT refuses).
+
+Line RG item X7-2c (2026-12-04) adds `x72c_rej_several.faa` (`gb|EEE00005.1|` of `ids/pdup_ab`, which two sequences hold), `x72c_rej_taxname.faa` (`gb|EEE00006.1|` of `ids/pdupe_t`, whose title NCBI makes from the taxonomy database's name of its source) and `x72c_rej_nodefline.faa` (`sp|P01923.1|` of `aliaskeys/p_abovecut`, which no definition line of its database sequence holds): the queries of the rows `db.ps15b4.r.x72c.*` and `db.dl15b6.r.x72c.*` (psiblast and deltablast, `-outfmt 15`), where NCBI writes the XML2 and JSON report and LOSAT refuses by decision XT-X7-2c-4.

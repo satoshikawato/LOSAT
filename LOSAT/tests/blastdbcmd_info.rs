@@ -273,7 +273,7 @@ fn out_and_logfile_take_what_ncbi_writes_there() {
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:980-985 (cited at
 // `ncbi_version::print`). NCBI BLAST+ 2.17.0 (probe B20, line RG `E/e3/ncbi/blastdbcmd.vf_args`):
 // `-version-full` prints the full version and exits 0 before the arguments are read; LOSAT's has
-// NCBI's form with LOSAT's values, the first line too (line RG item E3).
+// NCBI's form with LOSAT's values (line RG item E3); its first line is `-version`'s.
 #[test]
 fn a_full_version_is_printed_before_the_arguments() {
     let dir = TestDir::new("vfull");
@@ -282,9 +282,9 @@ fn a_full_version_is_printed_before_the_arguments() {
     assert_eq!((stderr, code), (Vec::new(), 0), "{stdout}");
     assert!(
         stdout.starts_with(concat!(
-            "blastdbcmd: LOSAT ",
+            "blastdbcmd: 2.17.0+ compatible (LOSAT ",
             env!("CARGO_PKG_VERSION"),
-            "\n Package: LOSAT "
+            ")\n Package: LOSAT "
         )) && stdout.ends_with(
             ", output compatible with blast 2.17.0\n Package-Config:  \n GI-64bit:  TRUE\n"
         ),
@@ -334,13 +334,16 @@ fn a_conffile_that_is_not_a_file_aborts_as_ncbi_aborts() {
     }
 }
 
-// line CLI DECISIONS 4: LOSAT's first line (`blastdbcmd: LOSAT 0.2.0`; NCBI's is `blastdbcmd: 2.17.0+`), then LOSAT's package line; `-version` is read
+// line CLI DECISIONS 4: NCBI's first line, then LOSAT's name and version (`blastdbcmd: 2.17.0+
+// compatible (LOSAT 0.2.0)`, NCBI's `blastdbcmd: 2.17.0+`; the Owner 2026-12-10 「Q-VERLINE=A」),
+// then LOSAT's package line; `-version` is read
 // anywhere before `--`, also in the place of a value and before an argument error.
 #[test]
 fn version_is_read_before_the_arguments() {
     let dir = TestDir::new("version");
     let version = format!(
-        "blastdbcmd: LOSAT {0}\n Package: LOSAT {0}, output compatible with blast 2.17.0\n",
+        "blastdbcmd: 2.17.0+ compatible (LOSAT {0})\n Package: LOSAT {0}, output compatible with \
+         blast 2.17.0\n",
         env!("CARGO_PKG_VERSION")
     );
     for words in [

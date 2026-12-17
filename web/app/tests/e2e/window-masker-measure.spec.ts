@@ -29,6 +29,7 @@ interface Searched {
   readonly threads: string;
   readonly wallMs: number;
   readonly counts: string;
+  readonly retained: boolean;
   readonly engine: string;
   readonly memory: string;
   readonly outfmt6Sha256: string;
@@ -47,9 +48,14 @@ async function search(page: Page, run: number, threads: string): Promise<Searche
   await page.getByTestId('results-view-details').click();
   const details = page.getByTestId('run-record');
   await expect(details).toBeVisible();
-  const row = async (label: string): Promise<string> =>
-    ((await details.locator('dt').filter({ hasText: new RegExp(`^\\s*${label}\\s*$`) }).locator('xpath=following-sibling::dd[1]').first().textContent()) ?? '').replace(/\s+/g, ' ').trim();
-  const result = { run, threads, wallMs, counts: await row('WindowMasker counts'), engine: await row('Engine'), memory: await row('Engine memory'), outfmt6Sha256 };
+  const wm = page.getByTestId('run-window-masker');
+  const counts = ((await wm.textContent()) ?? '').replace(/\s+/g, ' ').trim();
+  const retained = (await wm.getAttribute('data-retained')) === 'true';
+  const path = (await details.getAttribute('data-path')) ?? '';
+  const usedThreads = (await details.getAttribute('data-threads')) ?? '';
+  const engine = `${path}, ${usedThreads} ${usedThreads === '1' ? 'thread' : 'threads'}`;
+  const memory = (await details.getAttribute('data-memory')) ?? '';
+  const result = { run, threads, wallMs, counts, retained, engine, memory, outfmt6Sha256 };
   await page.getByTestId('tab-search').click();
   return result;
 }
@@ -72,5 +78,5 @@ test('the human counts in the application', async ({ page, browserName }) => {
   console.log(JSON.stringify(record));
   if (EVIDENCE !== undefined) writeFileSync(join(EVIDENCE, `window-masker-human-${browserName}.json`), `${JSON.stringify(record, null, 2)}\n`);
   for (const searched of runs) expect(searched.outfmt6Sha256, `run ${searched.run}`).toBe(runs[0]!.outfmt6Sha256);
-  expect(runs.map((searched) => /kept from the previous search/.test(searched.counts))).toEqual([false, true, false, true]);
+  expect(runs.map((searched) => searched.retained)).toEqual([false, true, false, true]);
 });

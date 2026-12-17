@@ -30,6 +30,11 @@ What they are: NCBI BLAST+ 2.17.0 `blastdb_aliastool` runs that `tests/blastdb_a
   with `\v`, `\f` and a byte that is not UTF-8 (`dbs_vt.txt`, `vdbs_vt.txt`, `dbs_ff.txt`), and binary seqid lists
   whose count of ids is 2^31, 2^32 and 2^32 + 1 (`ids_n31.bsl`, `ids_n32.bsl`, `ids_n32p1.bsl`, from `ids.bsl`) or
   whose database part names no volume (`ids_dbnovol.bsl`, from `ids_db.bsl`).
+- Row `G17` (line RL4, 2026-12-10, the same official build and environment, without the time shim, since a binary
+  GI list holds no date): `in/gi_lf.txt`, the bytes `101\n103\n` that NCBI's build for Windows reads from
+  `in/gi_crlf.txt` (`-gi_file_in` is an input file opened without `fBinary`, read there in the C runtime's text mode,
+  `\r\n` as `\n`). On Windows the test expects G17's run for row G06 (`READ_ON_WINDOWS_AS` of the test, which checks
+  the pair's bytes on every platform).
 - Then `freeze.py` (same place) kept, per row, NCBI's standard output, standard error and exit status as written
   (`ncbi/<row>.{out,err,rc}`, the run directory's absolute path replaced by `<RUN>`; the test maps NCBI's words to
   LOSAT's with `losat::wording`) and `ncbi/<row>.files`: for each file the run made or changed (in `in/` too), its

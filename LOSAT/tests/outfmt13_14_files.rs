@@ -541,8 +541,11 @@ fn a_failed_batch_keeps_the_db_files_and_loses_the_held_subject_file() {
                 let output = run_in(&dir, &args, &[("BATCH_SIZE", "100")]);
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 assert_eq!(output.status.code(), Some(1), "{mode} {format}: {stderr}");
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
-                    stderr.starts_with("LOSAT query error: CFastaReader: Near line 10"),
+                    stderr.starts_with(&*losat::wording::losat_text(
+                        "LOSAT query error: CFastaReader: Near line 10"
+                    )),
                     "{mode} {format}: {stderr}"
                 );
                 assert!(output.stdout.is_empty(), "{mode} {format}");
@@ -635,7 +638,11 @@ fn equals_frozen_files(
         if stderr_start.is_empty() {
             assert_eq!(stderr, "", "{label}");
         } else {
-            assert!(stderr.starts_with(stderr_start), "{label}: {stderr}");
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            assert!(
+                stderr.starts_with(&*losat::wording::losat_text(stderr_start)),
+                "{label}: {stderr}"
+            );
         }
         assert_eq!(names(&work), expected, "{label}: the files");
         for name in &expected {
@@ -778,7 +785,11 @@ fn a_first_batch_that_fails_to_read_leaves_an_empty_master_and_no_side_file() {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 let label = format!("{program} {format} {target:?}");
                 assert_eq!(output.status.code(), Some(1), "{label}: {stderr}");
-                assert!(stderr.starts_with(BAD_BATCH), "{label}: {stderr}");
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+                assert!(
+                    stderr.starts_with(&*losat::wording::losat_text(BAD_BATCH)),
+                    "{label}: {stderr}"
+                );
                 assert!(output.stdout.is_empty(), "{label}");
                 assert_eq!(names(&work), ["o.out"], "{label}");
                 assert_eq!(fs::read(&out).unwrap(), b"", "{label}");
@@ -1489,13 +1500,16 @@ fn blastx_hold_with_free_side_files_writes_them_all_and_the_check_leaves_nothing
     }
 }
 
-/// A write to a side file that fails after it was opened (the file is a link to `/dev/full`) ends as NCBI 2.17.0's
-/// in all five programs and in BLASTX with and without a hold (line RG item T6a, survey T6 D8; PD exception 7
+/// A write to a side file that fails after it was opened (the file is a link to `/dev/full`) posts NCBI 2.17.0's
+/// errors in all five programs and in BLASTX with and without a hold (line RG item T6a, survey T6 D8; PD exception 7
 /// withdrawn): a document that NCBI's file buffer writes before its end fails there, the buffer's write fault
 /// (`Error: (802.5) [<program>] CObjectOStream: error at byte <N>: stack is empty: write fault`), and the run stops
-/// with exit status 0, an empty master and no side file after the failed one; a document that the file's buffer holds
-/// to its end fails at its last flush, posts NCBI's chain of `cannot close output stream`, and the run goes on (exit
-/// status 0, the master written). Linux only: macOS and Windows have no `/dev/full`.
+/// with an empty master and no side file after the failed one; a document that the file's buffer holds to its end
+/// fails at its last flush, posts NCBI's chain of `cannot close output stream`, and the run goes on (the master
+/// written). NCBI's run ends with exit status 0 in both; LOSAT's ends as a failed write: exit status 6 and "BLAST
+/// failed to write output" once after NCBI's posts (`cli::NativeError::write_failure`; Owner decision RGCUT-1,
+/// 2026-12-04).
+/// Linux only: macOS and Windows have no `/dev/full`.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_side_file_write_error_gives_one_answer_in_every_program() {
@@ -1617,11 +1631,23 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             let output = run_in(&inputs(), &args, &[]);
             let what = format!("{label} {format}");
-            let stderr = String::from_utf8_lossy(&output.stderr);
+            let full_stderr = String::from_utf8_lossy(&output.stderr);
             let program = args[0];
-            assert_eq!(output.status.code(), Some(0), "{what}: {stderr}");
+            assert_eq!(output.status.code(), Some(6), "{what}: {full_stderr}");
             assert!(output.stdout.is_empty(), "{what}");
-            let fault = format!("Error: (802.5) [{program}] CObjectOStream: error at byte ");
+            // NCBI's posts, then LOSAT's end of the failed write once.
+            let stderr = full_stderr
+                .strip_suffix("BLAST failed to write output\n")
+                .unwrap_or_else(|| panic!("{what}: {full_stderr}"));
+            assert!(
+                !stderr.contains("BLAST failed to write output"),
+                "{what}: {full_stderr}"
+            );
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            let fault = losat::wording::losat_text(&format!(
+                "Error: (802.5) [{program}] CObjectOStream: error at byte "
+            ))
+            .into_owned();
             let at = stderr
                 .find(&fault)
                 .unwrap_or_else(|| panic!("{what}: {stderr}"));

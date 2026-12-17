@@ -109,6 +109,18 @@ async function typeTaxid(page: Page, id: number | string = TAXID): Promise<void>
 }
 
 const note = (page: Page) => page.getByTestId('counts-note');
+
+/**
+ * Waits for the page's storage to open (the storage status) and returns where it keeps files ("opfs", or "memory"). The
+ * line looks up the saved counts only then: until the look-up answers it reads as if nothing were saved ("Downloads
+ * …"), and a Download shows "Opening the saved counts…". A loaded browser can take more than the 5 s of an expect to
+ * open its storage after a page load (Firefox at load ~30: up to 5.4 s), so a step that reads the line after a load
+ * waits for the storage first, with no limit of its own.
+ */
+async function storageOpened(page: Page): Promise<string | null> {
+  return page.getByTestId('storage-status').getAttribute('data-backend');
+}
+
 /** The sentence of the saved counts: kept in the browser, or (where the browser keeps nothing across sessions) in this tab. */
 const SAVED = /^(?:Saved in this browser|Kept in this tab only) \(2026-10-01, 568\.6\u00a0kB\)$/;
 
@@ -194,7 +206,7 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
 test('Download keeps the counts in this browser; a search reads them; they load again without a request; Delete removes them', async ({ page, browserName }) => {
   const site = await stubSite(page);
   await openBlastn(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageOpened(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
   await typeTaxid(page);
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
@@ -216,8 +228,9 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   await page.getByTestId('results-view-details').click();
   await expect(page.getByTestId('run-argv')).toContainText(`-window_masker_taxid ${TAXID}`);
   const line = page.getByTestId('run-window-masker');
-  await expect(line).toContainText(`${TAXID}: wmasker.obinary from ftp.ncbi.nlm.nih.gov (2026-10-01), 568.6 kB,`);
-  await expect(line).toContainText(`SHA-256 ${sha256(COUNTS)}`);
+  await expect(line).toContainText(`${TAXID}: wmasker.obinary from ftp.ncbi.nlm.nih.gov (2026-10-01), 568.6 kB`);
+  await expect(line).not.toContainText('SHA-256');
+  await expect(line).toHaveAttribute('data-sha256', sha256(COUNTS));
   await expect(page.getByTestId('run-window-masker-url')).toHaveText(URL);
   await shoot(page.getByTestId('run-record'), '06-run-details', browserName);
   expect(site.away).toEqual([URL]);
@@ -227,6 +240,7 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   // After a reload the counts are found in the browser: no request, and the search runs.
   await reload(page);
   await described(page);
+  await storageOpened(page);
   await program(page, 'blastn');
   await openParameters(page);
   await typeTaxid(page);
@@ -236,7 +250,7 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('run-window-masker')).toContainText(`SHA-256 ${sha256(COUNTS)}`);
+  await expect(page.getByTestId('run-window-masker')).toHaveAttribute('data-sha256', sha256(COUNTS));
   expect(site.away).toEqual([URL]);
 
   // Delete removes them: the sentence returns, and a search needs the download again.
@@ -278,11 +292,12 @@ async function expectNothingKept(page: Page): Promise<void> {
 test('a download that stopped keeps what came; Continue asks for the rest with a Range and the file is the same', async ({ page, browserName }) => {
   const site = await stubSite(page);
   await openBlastn(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageOpened(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
   await cutFirstDownload(page, site, 200_000);
   if (backend !== 'opfs') return expectNothingKept(page);
   await expect(page.getByTestId('counts-error')).toContainText('ftp.ncbi.nlm.nih.gov could not be reached');
+  // Read once, without a retry: the failure comes in the same change of the line as what was saved (CountsLoader.load).
   const partial = await note(page).textContent();
   expect(partial).toMatch(/^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/);
   await expect(page.getByTestId('counts-continue')).toBeVisible();
@@ -292,6 +307,7 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
   // The partial copy outlives a reload.
   await reload(page);
   await described(page);
+  await storageOpened(page);
   await program(page, 'blastn');
   await openParameters(page);
   await typeTaxid(page);
@@ -317,13 +333,13 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('run-window-masker')).toContainText(`SHA-256 ${sha256(COUNTS)}`);
+  await expect(page.getByTestId('run-window-masker')).toHaveAttribute('data-sha256', sha256(COUNTS));
 });
 
 test('Cancel stops the download and keeps what came', async ({ page }) => {
   const site = await stubSite(page);
   await openBlastn(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageOpened(page);
   await cutFirstDownload(page, site, 200_000);
   if (backend !== 'opfs') return expectNothingKept(page);
   await expect(page.getByTestId('counts-continue')).toBeVisible();
@@ -341,7 +357,7 @@ test('Cancel stops the download and keeps what came', async ({ page }) => {
 test('a file that changed on the site (another Last-Modified) is downloaded again from its first byte', async ({ page }) => {
   const site = await stubSite(page);
   await openBlastn(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageOpened(page);
   await cutFirstDownload(page, site, 200_000);
   if (backend !== 'opfs') return expectNothingKept(page);
   await expect(page.getByTestId('counts-continue')).toBeVisible();
@@ -360,13 +376,14 @@ test('a file that changed on the site (another Last-Modified) is downloaded agai
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('run-window-masker')).toContainText(`SHA-256 ${sha256(changed)}`);
+  await expect(page.getByTestId('run-window-masker')).toHaveAttribute('data-sha256', sha256(changed));
   await expect(page.getByTestId('run-window-masker')).toContainText('(2026-10-02)');
 });
 
 test('a site with no counts for the ID, and one that fails, are named and leave the form as it was', async ({ page }) => {
   const site = await stubSite(page);
   await openBlastn(page);
+  await storageOpened(page);
   await typeTaxid(page, 12345);
   await page.getByTestId('counts-download').click();
   await expect(page.getByTestId('counts-error')).toHaveText('ftp.ncbi.nlm.nih.gov has no WindowMasker counts for 12345.');
@@ -400,7 +417,7 @@ test.describe('the engine and the native CLI', () => {
 
     const site = await stubSite(page);
     await openBlastn(page);
-    const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+    const backend = await storageOpened(page);
     // A download that stopped and was continued (where the browser keeps it), or one download.
     if (backend === 'opfs') {
       await cutFirstDownload(page, site, 200_000);
@@ -421,8 +438,7 @@ test.describe('the engine and the native CLI', () => {
       expect({ run, 0: sha256(outputs[0]), 6: sha256(outputs[6]), 7: sha256(outputs[7]) }).toEqual({ run, 0: native.sha256[0], 6: native.sha256[6], 7: native.sha256[7] });
       expect(sha256(warnings), `run ${run}: the warnings`).toBe(native.stderrSha256);
       const line = page.getByTestId('run-window-masker');
-      await expect(line).toContainText(`SHA-256 ${sha256(COUNTS)}`);
-      await expect(line).toContainText(expected === 'kept' ? 'kept from the previous search' : 'read for this search in');
+      await expect(line).toHaveAttribute('data-retained', expected === 'kept' ? 'true' : 'false');
       await page.getByTestId('tab-search').click();
     }
   });

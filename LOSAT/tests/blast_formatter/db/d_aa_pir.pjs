@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "d_aa_pir",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "fa/d_aa_pir.fa",
+  "number-of-letters": 183,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-06T22:19:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49742,
+  "bytes-to-cache": 298,
+  "files": [
+    "d_aa_pir.pdb",
+    "d_aa_pir.phr",
+    "d_aa_pir.pin",
+    "d_aa_pir.pog",
+    "d_aa_pir.pos",
+    "d_aa_pir.pot",
+    "d_aa_pir.psq",
+    "d_aa_pir.ptf",
+    "d_aa_pir.pto"
+  ]
+}

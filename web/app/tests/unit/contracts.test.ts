@@ -49,13 +49,12 @@ describe('Run output contract: DataService with the memory store, in one thread'
       const store = new MemoryBlockStore();
       let token = 0;
       const data = new DataService({
-        store,
+        session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
         scanner: new FakeScanner(),
         inflater: new NodeInflater(),
         checker: new FakeInputChecker(),
         digest: sha256Hex,
         newToken: () => `token-${++token}`,
-        cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
       });
       await contractCase.run({
         data,

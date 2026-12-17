@@ -435,7 +435,7 @@ pub fn print_summary() {
     let mode = x_scan_byte_if_read();
     if units > 0 {
         let avx2 = matches!(mode, Some(XScanByte::On { avx2: true }));
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] TBNSCANBYTE units={units} calls={calls} avx2={avx2} runs={runs} steps={steps}"
         );
     }

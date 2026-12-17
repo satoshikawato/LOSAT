@@ -521,14 +521,27 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         crate::seqid::id_scope::weak_keys(id, &mut weak);
         if let ParsedSeqId::Pir(t) = id {
             // A `pir` accession alone finds that text, in any case, as the name of an id with
-            // nothing else (`eOnlyName`).
-            let name_only = ParsedSeqId::Prf(TextseqId {
-                name: t.accession.as_deref().map(<[u8]>::to_ascii_uppercase),
-                ..TextseqId::default()
-            });
-            held.clear();
-            crate::seqid::relation::name_held_keys(&name_only, &mut held);
-            assert!(held.contains(weak.last().unwrap()), "{id:?}");
+            // nothing else (`eOnlyName`), here in the `prf` tree (one of its weak keys per tree):
+            // the `prf` tree's own key, the one key of that name alone that the GenBank tree's
+            // does not hold.
+            let name_alone_keys = |tree_id: fn(TextseqId) -> ParsedSeqId| {
+                let mut keys = Vec::new();
+                crate::seqid::relation::name_held_keys(
+                    &tree_id(TextseqId {
+                        name: t.accession.as_deref().map(<[u8]>::to_ascii_uppercase),
+                        ..TextseqId::default()
+                    }),
+                    &mut keys,
+                );
+                keys
+            };
+            let genbank = name_alone_keys(ParsedSeqId::Genbank);
+            let prf_own: Vec<u64> = name_alone_keys(ParsedSeqId::Prf)
+                .into_iter()
+                .filter(|key| !genbank.contains(key))
+                .collect();
+            assert_eq!(prf_own.len(), 1, "{id:?}");
+            assert!(weak.contains(&prf_own[0]), "{id:?}");
         }
     }
 }

@@ -330,8 +330,8 @@ pub(crate) fn py_repr(bytes: &[u8]) -> String {
 }
 
 /// Lowercases `s` with a 1-to-1 invariant mapping matching Python 3.13's Windows `ntpath.normcase`
-/// (`LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE)` on Windows; 1-to-1 simple Unicode
-/// lowercase on other hosts for cross-platform unit tests).
+/// (`LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE)` on Windows; its model
+/// `simple_lowercase_1to1` on other hosts for cross-platform unit tests).
 pub(crate) fn windows_lowercase(s: &str) -> String {
     #[cfg(windows)]
     {
@@ -375,25 +375,20 @@ pub(crate) fn windows_lowercase(s: &str) -> String {
     }
 }
 
-/// 1-to-1 simple Unicode lowercasing (avoids multi-char expansions such as `U+0130 -> i + U+0307`
-/// and contextual Greek final sigma `U+03A3 -> U+03C2`).
+/// 1-to-1 Unicode lowercasing, the model of Windows's invariant `LCMAP_LOWERCASE`: no contextual
+/// Greek final sigma (`U+03A3 -> U+03C3`, never `U+03C2`), and a character whose lowercase is more
+/// than one character stays as it is. U+0130 is the one such character (its lowercase is
+/// `i` + U+0307), and Windows's invariant table leaves it as it is too, not taking its simple
+/// lowercase `i`: CI's run of `windows_path_joining_and_unicode_case_folding` on windows-x64
+/// (run 48352324961), and .NET, which keeps U+0130 as it is in its own invariant lowercasing to
+/// match Windows (dotnet/runtime, `pal_casing.c`, `GlobalizationNative_ChangeCaseInvariant`).
 fn simple_lowercase_1to1(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
-        match ch {
-            '\u{0130}' => out.push('i'),
-            other => {
-                let mut lower = other.to_lowercase();
-                if let Some(first) = lower.next() {
-                    if lower.next().is_none() {
-                        out.push(first);
-                    } else {
-                        out.push(other);
-                    }
-                } else {
-                    out.push(other);
-                }
-            }
+        let mut lower = ch.to_lowercase();
+        match (lower.next(), lower.next()) {
+            (Some(first), None) => out.push(first),
+            _ => out.push(ch),
         }
     }
     out

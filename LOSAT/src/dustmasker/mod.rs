@@ -32,6 +32,8 @@ pub(crate) static TOOL: Tool = Tool {
     refusal_name: PROGRAM,
     help: HELP,
     post_prefix: None,
+    // NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.hpp:52-54
+    ncbi_version: "1.0.0",
     components: &[],
     help_full: None,
     short_description: None,

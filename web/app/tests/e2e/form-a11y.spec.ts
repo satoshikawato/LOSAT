@@ -404,7 +404,7 @@ test('in forced colours, the selected mode, tabs and rows are marked in the syst
   // The tabs: the selected one filled and framed in Highlight, the others not.
   for (const [selected, other] of [
     ['tab-results', 'tab-search'],
-    ['results-view-hits', 'pane-dotplot'],
+    ['results-view-hits', 'results-view-outputs'],
   ] as const) {
     await expect(page.getByTestId(selected)).toHaveAttribute('aria-selected', 'true');
     await transitionsEnded(page);
@@ -414,11 +414,10 @@ test('in forced colours, the selected mode, tabs and rows are marked in the syst
     expect(unselected.top).not.toBe(highlight);
   }
   // The Descriptions' and the HSPs' selected rows: a bar of Highlight at the left, the others none.
-  for (const table of ['subject-table', 'hsp-table']) {
-    await expect(page.getByTestId(table).locator('.table-row.selected')).toHaveCount(1);
+  for (const table of [page.getByTestId('subject-table'), page.getByTestId('section-alignments').getByTestId('hsp-table')]) {
+    await expect(table.locator('.table-row.selected')).toHaveCount(1);
     await transitionsEnded(page);
-    const rows = await page
-      .getByTestId(table)
+    const rows = await table
       .locator('.table-row')
       .evaluateAll((elements) =>
         elements.map((row) => ({ selected: row.classList.contains('selected'), left: `${getComputedStyle(row).borderLeftColor} ${getComputedStyle(row).borderLeftWidth}` })),

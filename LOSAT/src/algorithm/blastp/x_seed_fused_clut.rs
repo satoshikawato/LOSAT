@@ -100,7 +100,9 @@ pub(crate) fn x_bp_flat_print_summary() {
         .each_ref()
         .map(|n| n.load(std::sync::atomic::Ordering::Relaxed));
     if lean + fseed + bf + branch > 0 {
-        eprintln!("[X_STATS] BPFLAT lean={lean} fseed={fseed} bf={bf} branch={branch}");
+        crate::report::ostream::diag_line!(
+            "[X_STATS] BPFLAT lean={lean} fseed={fseed} bf={bf} branch={branch}"
+        );
     }
 }
 

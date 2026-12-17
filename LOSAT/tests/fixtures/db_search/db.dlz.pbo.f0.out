@@ -1,0 +1,136 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+
+
+Conserved Domain Database: dln.faa
+           3 sequences; 60 total letters
+
+Database: pbo.faa
+           3 sequences; 62 total letters
+
+Results from domain search
+
+
+Query= lcl|zzq other query
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+lcl|AB000001 dom local ab                                             37.0    1e-11
+
+
+>lcl|AB000001 dom local ab
+Length=18
+
+ Score = 37.0 bits (87),  Expect = 1e-11, Method: Composition-based stats.
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELH  18
+           KTPAIRLLDKAKIPYELH
+Sbjct  1   KTPAIRLLDKAKIPYELH  18
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.140    0.491    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1440
+
+
+Query= lcl|zzq other query
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+lcl|AB000001 dom local ab                                             39.0    2e-12
+lcl|Query_2 dom q2                                                    34.0    2e-10
+P00002.1 main protein 2                                               34.0    2e-10
+
+
+>lcl|AB000001 dom local ab
+Length=18
+
+ Score = 39.0 bits (90),  Expect = 2e-12, Method: Composition-based stats.
+ Identities = 18/24 (75%), Positives = 18/24 (75%), Gaps = 0/24 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHKKWWGV  24
+           KTPAIRLLDKAKIPYELH      
+Sbjct  1   KTPAIRLLDKAKIPYELH------  24
+
+
+>lcl|Query_2 dom q2
+Length=20
+
+ Score = 34.0 bits (77),  Expect = 2e-10, Method: Composition-based stats.
+ Identities = 0/20 (0%), Positives = 1/20 (5%), Gaps = 0/20 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHKK  20
+           +                   
+Sbjct  1   RLGVNIDHVATLRNARGTNY  20
+
+
+>P00002.1 main protein 2
+Length=18
+
+ Score = 34.0 bits (77),  Expect = 2e-10, Method: Composition-based stats.
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELH  18
+           KTPAIRLLDKAKIPYELH
+Sbjct  1   KTPAIRLLDKAKIPYELH  18
+
+
+
+Lambda      K        H        a         alpha
+   0.312    0.165    0.585    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0506    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1488
+
+
+Conserved Domain  Database: dln.faa
+    Posted date:  Dec 5, 2026  1:59 AM
+  Number of letters in database: 60
+  Number of sequences in database:  3
+
+  Database: pbo.faa
+    Posted date:  Dec 5, 2026  1:53 PM
+  Number of letters in database: 62
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

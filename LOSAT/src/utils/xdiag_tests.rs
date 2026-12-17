@@ -145,8 +145,9 @@ fn only_this_module_reads_the_names_from_the_environment() {
 /// did would pass in CI (`--all-features`) and fail in a default local run. Reads every `.rs`,
 /// `.py`, `.sh`, `.tsv`, `.yml` and `.yaml` file under `LOSAT/tests`, `scripts`, `tests` and
 /// `.github/workflows` (a directory that does not exist is skipped); `env_remove` is fine. The
-/// two checks of the notice itself set `LOSAT_STARTUP_TRACE` on purpose: `cli_smoke.rs` passes
-/// in both builds, `ci_fast_regressions.py` checks the default release binary.
+/// three checks of the notice itself set `LOSAT_STARTUP_TRACE` on purpose: `cli_smoke.rs` and
+/// `entry_names.rs` (the notice or the trace on a standard error that cannot take it) pass in
+/// both builds, `ci_fast_regressions.py` checks the default release binary.
 #[test]
 fn no_test_script_or_workflow_sets_a_name() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -160,6 +161,7 @@ fn no_test_script_or_workflow_sets_a_name() {
         for path in files_under(&dir, &["rs", "py", "sh", "tsv", "yml", "yaml"]) {
             let slashed = path.to_string_lossy().replace('\\', "/");
             let notice_test = slashed.ends_with("tests/cli_smoke.rs")
+                || slashed.ends_with("tests/entry_names.rs")
                 || slashed.ends_with("tests/ci_fast_regressions.py");
             let Some(text) = squeezed(&path) else {
                 continue;

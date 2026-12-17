@@ -468,7 +468,7 @@ pub(crate) fn x_write_timing(out: &mut dyn std::io::Write) -> std::io::Result<()
 /// EXPERIMENT (LOSAT_X_BXDIAGSHADOW): one line at exit with what the shadow mode compared.
 pub(crate) fn x_print_shadow_summary() {
     if x_bxdiag_mode() == 2 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_SHADOW] BXDIAG subjects_compared={} (hit lists identical; diagonal tables identical, not compared for {} subjects shorter than a word less one letter)",
             X_SHADOW_SUBJECTS.load(Relaxed),
             X_SHADOW_SHORT.load(Relaxed)

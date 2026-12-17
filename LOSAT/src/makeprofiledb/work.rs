@@ -67,8 +67,9 @@ enum RunError {
     Failed(String),
     /// A write to `m_LogFile` or `cout` met a closed pipe where SIGPIPE ends NCBI's process
     /// outside Windows (`ncbi_app::files::ends_like_sigpipe`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-    /// exception 10): stop at once with exit status 0, no message and no destructor clean-up,
-    /// the files' buffers losing what they hold (`RunError::closed_pipe`).
+    /// exception 10): stop at once with no destructor clean-up, the files' buffers losing what
+    /// they hold (`RunError::closed_pipe`); the run's end gives "BLAST failed to write output",
+    /// exit status 6 (Owner 2026-12-04 Q-RGT-PIPE=A).
     ClosedPipe,
 }
 
@@ -226,6 +227,9 @@ struct Params<'a> {
     db_ver: DbVersion,
     taxids: TaxIdSet,
     user_taxids: bool,
+    /// The run's files, which note a failed write of a file that the run makes by its name
+    /// (`writedb::alias_file::create_alias_file`).
+    files: crate::report::run_files::OpenFiles,
 }
 
 impl Params<'_> {
@@ -271,13 +275,26 @@ impl Params<'_> {
         Ok(())
     }
 
-    /// Flushes `m_LogFile` and `cout` at program end (matching `~CArgs` and `atexit`), ignoring
-    /// any write error.
+    /// Flushes `m_LogFile` and `cout` at program end (matching `~CArgs` and `atexit`), and closes
+    /// the file of `-logfile`. NCBI drops a failed write of them; LOSAT notes it, or a write that
+    /// met a closed pipe, in the run's files (`OpenFiles::note_failed_write`,
+    /// `EndNotes::note_closed_pipe`), whose end gives "BLAST failed to write output", exit status
+    /// 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A).
     fn flush_log(&mut self) {
-        if let Some(file) = &mut self.log_file {
+        if let Some(mut file) = self.log_file.take() {
             file.flush();
+            if file.rdbuf().closed_pipe() {
+                self.files.end_notes().note_closed_pipe();
+            } else if file.end_failed() {
+                self.files.note_failed_write();
+            }
         }
         self.stdout.flush();
+        if self.stdout.rdbuf().closed_pipe() {
+            self.files.end_notes().note_closed_pipe();
+        } else if self.stdout.bad() {
+            self.files.note_failed_write();
+        }
     }
 }
 
@@ -367,7 +384,9 @@ fn init<'a>(
                 warnings.push(warning)
             });
         for warning in warnings {
-            // A post that met a closed pipe ends the run there (exit status 0, `ncbi_app::run`).
+            // A post that met a closed pipe (`diag.closed()`) ends the run there with exit status 6
+            // (`run_app_target`); only the flush of makeprofiledb's own `cout` before the post
+            // still ends 0.
             if post_seq_id_warning(&mut stdout, diag, &warning).is_err() {
                 return Err(0);
             }
@@ -397,6 +416,7 @@ fn init<'a>(
         (TaxIdSet::default(), false)
     };
     Ok(Params {
+        files: args.files().clone(),
         stdout,
         log_file,
         in_list,
@@ -491,10 +511,15 @@ pub(super) fn run(
     };
     let status = match status {
         Ok(status) => status,
-        // A closed pipe ends the run where SIGPIPE ends NCBI's process: no message, no flush of
-        // buffered `-logfile` or `cout` bytes (`RunError::closed_pipe`), and no
-        // `~CMakeProfileDBApp` clean-up (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
-        Err(RunError::ClosedPipe) => return 0,
+        // A closed pipe ends the run where SIGPIPE ends NCBI's process: no flush of buffered
+        // `-logfile` or `cout` bytes (`RunError::closed_pipe`), and no `~CMakeProfileDBApp`
+        // clean-up (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10); the run's end
+        // (`ncbi_app::run_app_target`) writes "BLAST failed to write output" once, exit status 6
+        // (Owner 2026-12-04 Q-RGT-PIPE=A).
+        Err(RunError::ClosedPipe) => {
+            params.files.end_notes().note_closed_pipe();
+            return 0;
+        }
         Err(_) => unreachable!("report handles every other RunError"),
     };
     destroy(&built, &params.out_db_name, params.op_mode);
@@ -602,8 +627,9 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:680-703
 /// `s_DeleteMakeprofileDb`: the RPS files of a database of the name (each extension of the
 /// single volume, else of the volumes `.00`, `.01`, ... while they are removed), then the
-/// database itself (`DeleteBlastDb`); whether the database was removed.
-fn delete_makeprofile_db(name: &[u8]) -> Result<bool, RunError> {
+/// database itself (`DeleteBlastDb`, along the search path of `settings`' registry entry
+/// `[BLAST] BLASTDB`: `delete_blast_db`); whether the database was removed.
+fn delete_makeprofile_db(name: &[u8], settings: &ApplicationSettings) -> Result<bool, RunError> {
     let named = |suffix: String| path_of_bytes(&[name, suffix.as_bytes()].concat()).into_owned();
     for extension in [
         ".rps", ".loo", ".aux", ".freq", ".blocks", ".wcounts", ".obsr",
@@ -619,7 +645,8 @@ fn delete_makeprofile_db(name: &[u8]) -> Result<bool, RunError> {
             }
         }
     }
-    Ok(delete_blast_db(name, true)?)
+    let search = || crate::seqdb::SearchPath::from_environment(settings.blastdb.as_deref());
+    Ok(delete_blast_db(name, true, &search)?)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:585-600
@@ -698,7 +725,7 @@ fn x_run(
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1331-1333
     // `m_LogFile` writes the line with `endl`: a closed pipe ends NCBI's process by SIGPIPE after
     // deleting the existing database and before creating any new volume.
-    if delete_makeprofile_db(&params.out_db_name)? {
+    if delete_makeprofile_db(&params.out_db_name, settings)? {
         params.log_line_flush(b"Deleted existing BLAST database with identical name.")?;
     }
     let list = std::mem::take(&mut params.in_list);
@@ -784,6 +811,7 @@ fn create_alias_file(
         FilterType::None,
         &path,
         &mut cerr,
+        &params.files,
     );
     match created {
         Ok(line) => post_diag(&mut params.stdout, diag, |diag| diag.post_bytes(&line)),
@@ -923,7 +951,11 @@ fn make_vol(
             ))
         })?,
     };
-    let mut rps = rps_files::open_volume(&db_name, smps.len(), volume_params)?;
+    // The platform whose makeprofiledb the volume's files follow: the line ends of `.aux` and
+    // the files of the database's writer.
+    let platform = Platform::host();
+    let mut rps =
+        rps_files::open_volume(&db_name, smps.len(), volume_params, platform.text_line_ends)?;
     built.vol_names.push(db_name.clone());
     let mut delta =
         (params.op_mode == OpMode::Delta).then(|| delta::new_volume(&db_name, smps.len()));
@@ -946,7 +978,7 @@ fn make_vol(
         now.index_date().as_bytes(),
         MAX_FILE_SIZE,
         params.db_ver,
-        Platform::host(),
+        platform,
         indices,
     );
     output_db.set_diag_prefix(None);
@@ -1044,7 +1076,7 @@ fn aborts(first: RunError, then: &WriteDbError) -> RunError {
     RunError::Refused(format!(
         "an error ({}) after which the database's writer stops with another ({}; NCBI's \
          makeprofiledb aborts there)",
-        first.text(),
+        crate::wording::quoted_ncbi_message(first.text().as_bytes()),
         String::from_utf8_lossy(message)
     ))
 }

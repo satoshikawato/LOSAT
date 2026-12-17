@@ -1,0 +1,46 @@
+{
+"BlastOutput2": [
+,
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "tests/db_search/multidb/lkH tests/db_search/multidb/lkS tests/db_search/multidb/lkT tests/db_search/multidb/lkZ"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "gi|777",
+              "query_len": 40,
+              "hits": [
+              ],
+              "stat": {
+                "db_num": 4,
+                "db_len": 640,
+                "hsp_len": 13,
+                "eff_space": 15876,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "No hits found"
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

@@ -172,7 +172,7 @@ pub fn print() {
     }
     let since = START.get().map(|t| t.elapsed());
     let search = union(&mut SEARCH_SPANS.lock().unwrap_or_else(|e| e.into_inner()));
-    eprintln!("{}", line(since, search));
+    crate::report::ostream::diag_line!("{}", line(since, search));
 }
 
 #[cfg(test)]

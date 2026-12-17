@@ -226,7 +226,7 @@ fn linked_sum_evalue(
         num,
         sum_score,
         query_eff_length,
-        subject_eff_length,
+        i64::from(subject_eff_length),
         lengths[context].search_space,
         gap_decay_divisor(params.gap_decay_rate, num as usize),
     );
@@ -293,7 +293,7 @@ pub fn link_uneven(
                     kbp,
                     gumbel,
                     query_lengths[context],
-                    subject_length,
+                    i64::from(subject_length),
                 )
             } else {
                 evalue_from_raw_score_with_log_k(

@@ -111,7 +111,7 @@ static WORKER_TABLES_RELEASED: AtomicU64 = AtomicU64::new(0);
 pub fn print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_some() {
         let load = |c: &AtomicU64| c.load(AtomicOrdering::Relaxed);
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] SEEDRELEASE batches={} tables_released={} unit_tables_released={} batches_without_worker_table={} worker_tables_released={}",
             load(&BATCHES),
             load(&TABLES_RELEASED),

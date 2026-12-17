@@ -239,7 +239,9 @@ test('a site whose data the browser blocks runs a threaded search to its results
     await chooseRun(page, 1);
     await expect(page.getByTestId('results-hits')).toContainText('s1');
     await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('run-record').locator('[data-detail="path"]')).toHaveText(/^\s*threaded, 2 threads\s*$/);
+    await expect(page.getByTestId('run-record')).toHaveAttribute('data-path', 'threaded');
+    await expect(page.getByTestId('run-record')).toHaveAttribute('data-threads', '2');
+    await expect(page.getByTestId('run-record').locator('[data-detail="threads"]')).toHaveText('2');
 
     // A threaded search cancelled while the Engine worker runs it: the page asks the keeper on its link to grow the
     // memory, and ends the worker on the keeper's answer.

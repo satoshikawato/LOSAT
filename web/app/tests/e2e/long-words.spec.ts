@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { checked, described, openFiles, openParameters, openSearch, paste, pickRun, program, runMessage, submit, waitStatus } from './support/search';
+import { checked, described, openFiles, openParameters, openSearch, openToolTab, paste, pickRun, program, runMessage, showDotPlot, submit, waitStatus } from './support/search';
 import { test } from './support/test';
 
 const WIDTHS = [320, 390, 768, 1280] as const;
@@ -134,7 +134,7 @@ async function openSections(page: Page): Promise<void> {
 
 /** Opens a tool tab and waits for its form (the engine's `-xmlhelp`). */
 async function openTool(page: Page, tab: 'windowmasker' | 'masking' | 'makeblastdb'): Promise<void> {
-  await page.getByTestId(`tab-${tab}`).click();
+  await openToolTab(page, tab);
   await described(page, tab === 'windowmasker' ? 'wm-panel' : tab === 'masking' ? 'ms-panel' : 'mk-panel', 'ready');
 }
 
@@ -213,8 +213,8 @@ test.describe('long words stay inside the page', () => {
       await pickRun(page, 1);
       await expect(page.getByTestId('alignments-summary')).toContainText(id.slice(0, 30));
       await expectFits(page, '[data-testid="alignments-summary"]', `Alignments summary, ID of ${length}`);
-      await expectFits(page, '[data-testid="hsp-table"] h3', `HSP list heading, ID of ${length}`);
-      await page.getByTestId('pane-dotplot').click();
+      await expectFits(page, '[data-testid="section-alignments"] [data-testid="hsp-table"] h3', `HSP list heading, ID of ${length}`);
+      await showDotPlot(page);
       const caption = '.plot-caption:has([data-testid="dotplot-title"])';
       await expect(page.locator(caption)).toContainText(id.slice(0, 30));
       await expectFits(page, caption, `Dot plot caption, ID of ${length}`);
@@ -224,7 +224,7 @@ test.describe('long words stay inside the page', () => {
   for (const name of ['rid_search_strategy_archive_2026_11_28_with_a_long_name.asn', `${'a'.repeat(400)}.asn`]) {
     test(`Format Archive wraps the chosen file's name of ${name.length} characters`, async ({ page }) => {
       await openSearch(page);
-      await page.getByTestId('tab-blast-formatter').click();
+      await openToolTab(page, 'blast-formatter');
       await page.getByTestId('bf-archive-file-input').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('x') });
       await expect(page.getByTestId('bf-archive-chosen')).toContainText(name.slice(0, 30));
       await expectFits(page, '[data-testid="bf-archive-chosen"]', 'Format Archive file');
@@ -236,7 +236,7 @@ test.describe('long words stay inside the page', () => {
     test.setTimeout(180_000);
     const unit = 'ACGTTGCAAGCTTGCAGGCATCGATCGGATCGATTTAGCGCGATATCGCGATTAGCGGCTAATCGGATCGATCGTAGGCTAGCTAGGATCGGCTAGCTAG';
     await openSearch(page);
-    await page.getByTestId('tab-windowmasker').click();
+    await openToolTab(page, 'windowmasker');
     await described(page, 'wm-panel', 'ready');
     await page.getByTestId('wm-fasta-input').fill(`>w1\n${unit.repeat(40)}\n`);
     await page.getByTestId('wm-out').fill(`${'Z'.repeat(200)}.counts`);
@@ -250,21 +250,29 @@ test.describe('long words stay inside the page', () => {
     await expectFits(page, '[data-testid="tool-output-download"]', 'WindowMasker download button');
   });
 
-  // The words of a failed run (the results box) carry the name that the user gave: -out_pssm in a folder of 400 characters.
+  // The words of a failed run (the results box) carry a name that the user gave: a Seq-id with a database name of 400
+  // characters (`gnl|<400>|a`: NCBI's reader limits a local id and a general id's tag to 50 characters, not the database
+  // name). Two subject sources that each pass the input check carry two records of that id, which -parse_deflines refuses
+  // when the run reads them together (parse-deflines.spec.ts: LOSAT's message names the Seq-id). The test used -out_pssm
+  // in a folder of 400 characters until D48 (#1897): a PSSM file that does not open now gives NCBI's post of the object
+  // stream, which does not name the file.
   test('the words of a failed run wrap a name of 400 characters', async ({ page }) => {
     test.skip(!BUILD_HAS_ENGINE, 'needs the engine build (LOSAT_WEB_REACTORS)');
     test.setTimeout(180_000);
-    const fasta = (path: string): string => readFileSync(join(REPOSITORY, 'LOSAT/tests/fasta/psiblast', path), 'utf8');
     await openSearch(page);
-    await program(page, 'psiblast');
-    await paste(page, 'query', fasta('q1b_gi.faa'));
-    await paste(page, 'subject', fasta('q1_subj_ids.faa'));
+    await program(page, 'blastn');
+    await paste(page, 'query', `>q1 query\n${DNA}${DNA}\n`);
     await openParameters(page);
-    await page.getByTestId('param-num_iterations').fill('2');
-    await page.getByTestId('param-out_pssm').fill(`${LONG}/x.asn`);
+    await page.getByTestId('param-extra').fill('-parse_deflines');
+    await openFiles(page, 'subject', [
+      { name: 's1.fa', text: `>gnl|${LONG}|a one\n${DNA}\n` },
+      { name: 's2.fa', text: `>gnl|${LONG}|a two\n${DNA}\n` },
+    ]);
+    await expect(page.getByTestId('subject-source-0-check')).toHaveAttribute('data-check', 'ok');
+    await expect(page.getByTestId('subject-source-1-check')).toHaveAttribute('data-check', 'ok');
     await submit(page);
     await waitStatus(page, 1, 'failed');
-    expect(await runMessage(page, 1)).toContain('YYYY');
+    expect(await runMessage(page, 1)).toContain('two subject records have the Seq-id gnl|YYYY');
     await expectFits(page, '[data-testid="results-status"]', 'failed run message');
   });
 
@@ -427,6 +435,9 @@ test.describe("the page's own words and its helps", () => {
           await page.getByTestId(view).click();
           await expect(page.getByTestId(view)).toHaveAttribute('aria-selected', 'true');
           await viewRead(page);
+          if (view === 'results-view-hits' && (await page.getByTestId('results-dotplot').count()) > 0) {
+            await showDotPlot(page);
+          }
           await expectWholeWords(page, `Results of ${name}, ${view}`);
         }
         if (await page.getByTestId('results-download-all').isVisible()) {
@@ -437,6 +448,21 @@ test.describe("the page's own words and its helps", () => {
         }
       }
     },
+    'tab-tools': async (page) => {
+      const toolTabs = await page
+        .getByRole('tablist', { name: 'Tools' })
+        .getByRole('tab')
+        .evaluateAll((elements) => elements.map((element) => element.getAttribute('data-testid') ?? ''));
+      expect([...toolTabs].sort(), "the Tools tab bar's tabs are the tool tabs that the guard visits").toEqual(Object.keys(TOOL_VISITS).sort());
+      for (const toolTab of toolTabs) {
+        await page.getByTestId(toolTab).click();
+        await expect(page.getByTestId(toolTab)).toHaveAttribute('aria-selected', 'true');
+        await TOOL_VISITS[toolTab]!(page);
+      }
+    },
+  };
+
+  const TOOL_VISITS: Readonly<Record<string, (page: Page) => Promise<void>>> = {
     'tab-windowmasker': async (page) => {
       await described(page, 'wm-panel', 'ready');
       for (const stage of await page.getByTestId('wm-stage-tabs').locator('input[type="radio"]').all()) {

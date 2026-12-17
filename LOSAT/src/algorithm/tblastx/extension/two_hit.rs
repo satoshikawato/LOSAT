@@ -799,21 +799,29 @@ pub(super) fn two_hit_walks<S: TbxScore>(
         && max_score_total >= 100
         && !DEBUG_PRINTED.swap(true, std::sync::atomic::Ordering::Relaxed)
     {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG_EXT] left_score={} right_score={} max_score_total={}",
-            left_score, right_score, max_score_total
+            left_score,
+            right_score,
+            max_score_total
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG_EXT] q_start={} q_end={} s_start={} s_end={} score={}",
-            q_start, q_end, s_start, s_end, max_score_total
+            q_start,
+            q_end,
+            s_start,
+            s_end,
+            max_score_total
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG_EXT] left_disp={} right_disp={} x_drop={}",
-            left_disp, right_disp, x_drop
+            left_disp,
+            right_disp,
+            x_drop
         );
         // Print position-by-position scores
         let align_len = q_end - q_start;
-        eprintln!("[DEBUG_EXT] alignment_len={}", align_len);
+        crate::report::ostream::diag_line!("[DEBUG_EXT] alignment_len={}", align_len);
         let mut total = 0i32;
         for i in 0..align_len.min(100) {
             let q_char = q_seq[q_start + i];
@@ -821,15 +829,20 @@ pub(super) fn two_hit_walks<S: TbxScore>(
             let cell = sc.score(q_char, s_char);
             total += cell;
             if i < 10 || i >= align_len - 5 {
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "[DEBUG_EXT] pos={:2} q={:2} s={:2} score={:3} cumul={:4}",
-                    i, q_char, s_char, cell, total
+                    i,
+                    q_char,
+                    s_char,
+                    cell,
+                    total
                 );
             }
         }
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG_EXT] manual_total={} reported_score={}",
-            total, max_score_total
+            total,
+            max_score_total
         );
     }
 

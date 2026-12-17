@@ -39,8 +39,8 @@ row in a fresh copy of `in/`.
   - `W01`–`W06`: terminal-width wrapping of `-h` and argument-error usage with `COLUMNS=40`, `60`,
     `120`, and `200`.
 - `-version` is tested directly in `tests/cleanup_blastdb_volumes_fixtures.rs` and
-  `tests/entry_names.rs` because LOSAT prints `cleanup-blastdb-volumes.py LOSAT 0.2.0` where NCBI
-  prints `cleanup-blastdb-volumes.py 1.0`.
+  `tests/entry_names.rs` because LOSAT prints `cleanup-blastdb-volumes.py 1.0 compatible (LOSAT 0.2.0)`
+  where NCBI prints `cleanup-blastdb-volumes.py 1.0`.
 - Per-volume file order: both NCBI's Python script (`glob.glob` / `os.scandir`) and LOSAT emit
   `.p??`/`.n??` files within an extra volume in filesystem `read_dir` order before `.tar.gz.md5`.
   Because each test copies `in/` to a fresh directory whose `read_dir` order can differ from the

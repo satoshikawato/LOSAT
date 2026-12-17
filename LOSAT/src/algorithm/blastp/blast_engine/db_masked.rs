@@ -73,11 +73,11 @@ impl ChunkMergeHsp for BlastpPreliminaryHsp {
     fn merge_q_end(&self) -> i32 {
         self.query_end
     }
-    fn merge_s_start(&self) -> i32 {
-        self.subject_start
+    fn merge_s_start(&self) -> crate::core::subject_pos::SubjectPos {
+        crate::core::subject_pos::SubjectPos::from(self.subject_start)
     }
-    fn merge_s_end(&self) -> i32 {
-        self.subject_end
+    fn merge_s_end(&self) -> crate::core::subject_pos::SubjectPos {
+        crate::core::subject_pos::SubjectPos::from(self.subject_end)
     }
     fn merge_score(&self) -> i32 {
         self.raw_score
@@ -85,18 +85,28 @@ impl ChunkMergeHsp for BlastpPreliminaryHsp {
     fn merge_q_gapped_start(&self) -> i32 {
         self.gapped_query_start
     }
-    fn merge_s_gapped_start(&self) -> i32 {
-        self.gapped_subject_start
+    fn merge_s_gapped_start(&self) -> crate::core::subject_pos::SubjectPos {
+        crate::core::subject_pos::SubjectPos::from(self.gapped_subject_start)
     }
-    fn set_merge_bounds(&mut self, q_start: i32, q_end: i32, s_start: i32, s_end: i32) {
+    fn set_merge_bounds(
+        &mut self,
+        q_start: i32,
+        q_end: i32,
+        s_start: crate::core::subject_pos::SubjectPos,
+        s_end: crate::core::subject_pos::SubjectPos,
+    ) {
         self.query_start = q_start;
         self.query_end = q_end;
-        self.subject_start = s_start;
-        self.subject_end = s_end;
+        self.subject_start = crate::core::subject_pos::merged_bound_i32(s_start);
+        self.subject_end = crate::core::subject_pos::merged_bound_i32(s_end);
     }
-    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: i32) {
+    fn set_merge_gapped_start(
+        &mut self,
+        q_gapped_start: i32,
+        s_gapped_start: crate::core::subject_pos::SubjectPos,
+    ) {
         self.gapped_query_start = q_gapped_start;
-        self.gapped_subject_start = s_gapped_start;
+        self.gapped_subject_start = crate::core::subject_pos::merged_bound_i32(s_gapped_start);
     }
     fn set_merge_score(&mut self, score: i32) {
         self.raw_score = score;
@@ -646,7 +656,7 @@ fn join_chunk_hits(
     let merged = merge_subject_chunk_hsps(
         &mut masked.hits,
         &mut scratch.preliminary_hsp_list,
-        offset,
+        crate::core::subject_pos::ChunkOrigin::from_index(chunk.offset),
         chunk.overlap as i32,
         i32::MAX as usize,
         !kernel.args.ungapped,

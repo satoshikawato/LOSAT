@@ -1,5 +1,7 @@
 # Product Decision: Definition line of a record in the BLAST archive (outfmt 11)
 
+New entries go into `PD-LOSAT-ARCHIVE-DEFLINE.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-LOSAT-ARCHIVE-DEFLINE`
 - Version: 1.0
 - Date: 2026-10-25

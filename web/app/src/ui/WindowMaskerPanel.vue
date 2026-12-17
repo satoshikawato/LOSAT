@@ -154,7 +154,7 @@ watch(
             data-testid="wm-out"
             @input="draft.setOutName(($event.target as HTMLInputElement).value)"
           />
-          <span class="param-hint">Output file name (type <code>-</code> for standard output)</span>
+          <span class="param-hint">Type <code>-</code> for standard output</span>
         </div>
       </div>
       <ParameterField v-if="formatField" :model="formModel" :field="formatField" />
@@ -207,7 +207,7 @@ watch(
             <div class="search-block parameter-section" data-testid="wm-run-files">
               <div class="section-legend">Files of the run</div>
               <ToolRunFiles :draft="draft" :files="state.runFiles" :error="state.runFilesError" prefix="wm"
-                >Files opened by name (<OptionName name="-ids" />, <OptionName name="-exclude_ids" />, <OptionName name="-conffile" />, <OptionName name="-fa_list" />, BLAST database files)</ToolRunFiles
+                ><OptionName name="-ids" />, <OptionName name="-exclude_ids" />, <OptionName name="-conffile" />, <OptionName name="-fa_list" />, BLAST databases</ToolRunFiles
               >
             </div>
           </template>

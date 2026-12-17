@@ -407,6 +407,7 @@ fn in_frames<R>(levels: &[Level], at: &Frame<'_>, f: impl FnOnce(&Frame<'_>) -> 
             let frame = Frame {
                 parent: Some(at),
                 names: level.names,
+                of: NO_TYPE,
                 next: level.next,
             };
             in_frames(rest, &frame, f)
@@ -464,7 +465,8 @@ fn apply<S: AsnSource>(
         "ptr" => format!("ptr {:?}", r.pointer_type()?),
         "choice" => {
             let next = in_frames(levels, &Frame::ROOT, |at| {
-                r.choice(at, names).map(|variant| variant.next)
+                r.choice::<NO_TYPE>(at, names, &mut Built::default())
+                    .map(|variant| variant.next)
             })?;
             levels.push(Level {
                 block: false,
@@ -488,9 +490,10 @@ fn apply<S: AsnSource>(
         "members" | "list" => {
             let block_start = in_frames(levels, &Frame::ROOT, |at| {
                 if name == "list" {
-                    r.begin_list(at).map(|list| list.block_start)
+                    r.begin_list::<NO_TYPE>(at, &mut Built::default())
+                        .map(|list| list.block_start)
                 } else {
-                    r.begin_members(at, names)
+                    r.begin_members::<NO_TYPE>(at, names, &mut Built::default())
                         .map(|members| members.block_start)
                 }
             })?;
@@ -508,6 +511,7 @@ fn apply<S: AsnSource>(
                 let frame = Frame {
                     parent: Some(at),
                     names: level.names,
+                    of: NO_TYPE,
                     next: level.next,
                 };
                 if name == "item" {
@@ -523,7 +527,7 @@ fn apply<S: AsnSource>(
                         block_start: level.block_start,
                         frame,
                     };
-                    let member = r.next_member(&mut members);
+                    let member = r.next_member(&mut members, &mut Built::default());
                     (level.block_start, level.next) = (members.block_start, members.frame.next);
                     member.map(|member| format!("member {member:?}"))
                 }
@@ -535,7 +539,7 @@ fn apply<S: AsnSource>(
         }
         "each" => {
             let mut elements = Vec::new();
-            r.each(&Frame::ROOT, |r, _| {
+            r.each::<NO_TYPE>(&Frame::ROOT, &mut Built::default(), |r, _| {
                 elements.push(r.int4()?);
                 Ok(())
             })?;
@@ -997,4 +1001,24 @@ fn long_single_line_visible_string_stays_bounded_and_matches_slice() {
     assert_eq!(stream_posts, slice_posts);
     assert_eq!(t_res.unwrap_err(), s_res.unwrap_err());
     assert_eq!(r.pos, rs.pos);
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/ptrinfo.cpp:210-227
+// `PDB-seq-id.rel` is a `CRef<Date>`: NCBI's reader asks for `Date` where it reads the member,
+// before the pointer (`GetPointedType`), so `rel NULL` builds the class `Date` as a `Date` given
+// there does (`Reader::date_pointer`). The holder of the `Seq-id` asks for its type
+// (`Built::resolve`).
+#[test]
+fn a_null_pdb_release_date_builds_the_class_date() {
+    for rel in ["NULL", "std { year 2026 }", ":Date str \"2026\""] {
+        let text = format!("pdb {{ mol \"1ABC\", rel {rel} }}");
+        let mut r = Reader::new(SliceSource::new(text.as_bytes()), "text", "test");
+        let mut built = Built::default();
+        built.resolve(asn_types::table::named::SEQ_ID);
+        let mut other = None;
+        r.seq_id(&Frame::ROOT, &mut Noted, &mut built, &mut other)
+            .unwrap();
+        assert!(other.is_none(), "rel {rel}");
+        assert!(built.class_named(b"Date").is_some(), "rel {rel}");
+    }
 }

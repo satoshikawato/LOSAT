@@ -101,7 +101,7 @@ fn ncbi_archive_is_read() {
         .as_ref()
         .unwrap()
         .starts_with(b"NP_414783.1 protein YkfF"));
-    assert!(query.unread_descriptor.is_none());
+    assert!(query.defline_error.is_none());
     let aligns = archive.results.alignments.as_ref().unwrap();
     assert_eq!(aligns.len(), 1);
     let Segs::Denseg(seg) = &aligns[0].segs else {
@@ -113,7 +113,7 @@ fn ncbi_archive_is_read() {
     assert_eq!(aligns[0].score, Some(337));
     assert_eq!(aligns[0].num_ident, Some(60));
     assert_eq!(aligns[0].e_value, Some(504742318164089.0 * 1e-57));
-    assert!(aligns[0].score_of_other_type.is_none());
+    assert!(aligns[0].score_problem.is_none());
     assert!(archive.results.masks.as_ref().unwrap().is_empty());
 }
 
@@ -289,9 +289,10 @@ fn the_root_type_name_is_checked() {
 }
 
 // `Seq-inst.ext`: the literals of a `delta` with their `seq-data` (review oracle R5:
-// `mfirst_delta.asn`, two NCBIeaa literals); a `loc` item, a literal without data or with `gap`
-// data and the other `Seq-ext` variants give none; a literal without its `length` ends the
-// input as NCBI's typed reader does.
+// `mfirst_delta.asn`, two NCBIeaa literals), `gap` data too (the query skips it:
+// `a_gap_literal_reaches_the_query`); a `loc` item, a literal without data and the other
+// `Seq-ext` variants give none; a literal without its `length` ends the input as NCBI's typed
+// reader does.
 #[test]
 fn delta_literals_are_read() {
     let delta: &[u8] = include_bytes!("../../tests/fixtures/rpsbproc/arch/mfirst_delta.asn");
@@ -325,7 +326,7 @@ fn delta_literals_are_read() {
     );
     assert_eq!(
         literals(edited.as_bytes()),
-        [("ncbieaa", 100), ("ncbieaa", 85)]
+        [("gap", 0), ("ncbieaa", 100), ("ncbieaa", 85)]
     );
     let start = text.find("ext delta {").unwrap();
     let end = text[start..].find("\n              }\n").unwrap() + start;
@@ -337,6 +338,52 @@ fn delta_literals_are_read() {
     assert!(literals(seg.as_bytes()).is_empty());
     let no_length = text.replacen("                  length 100,\n", "", 1);
     assert!(read_all(no_length.as_bytes()).is_empty());
+}
+
+// A literal of `gap` data reaches the query, which skips it as `Get1LetterSeqData` does
+// (biodata_core.cpp:199-253, cited at `query::one_letter_residues`): it gives no letters and
+// does not set the kind of the literals whose letters are kept (`litType`), so the first
+// literal with letters after it sets the kind: an IUPACna literal there keeps its letters and
+// the NCBIeaa literals, of the other kind, add none; with the gap alone before them, the
+// NCBIeaa literals keep all their letters.
+#[test]
+fn a_gap_literal_reaches_the_query() {
+    use crate::rpsbproc::data::CddData;
+    use crate::rpsbproc::query::process_blast_results;
+    let delta: &[u8] = include_bytes!("../../tests/fixtures/rpsbproc/arch/mfirst_delta.asn");
+    let text = String::from_utf8(delta.to_vec()).unwrap();
+    let first = "                literal {\n                  length 100,";
+    assert!(text.contains(first));
+    let gap = "                literal {\n                  length 5,\n                  seq-data gap {\n                    type unknown\n                  }\n                },\n";
+    let iupacna = "                literal {\n                  length 4,\n                  seq-data iupacna \"ACGT\"\n                },\n";
+    // The letters and length of the query with `literals` before its first NCBIeaa literal.
+    let query_of = |literals: &str| {
+        let edited = text.replacen(first, &format!("{literals}{first}"), 1);
+        let mut archives = read_all(edited.as_bytes());
+        assert_eq!(archives.len(), 1);
+        let RequestBody::QueueSearch(mut search) = archives.remove(0).unwrap().body else {
+            panic!("queue-search");
+        };
+        let Queries::BioseqSet(entries) = &mut search.queries else {
+            panic!("bioseq-set");
+        };
+        let SeqEntry::Seq(query) = &entries[0] else {
+            panic!("seq");
+        };
+        assert_eq!(query.delta_literals[0], ("gap", Vec::new()));
+        let queries = process_blast_results(entries, &[], &CddData::default()).unwrap();
+        assert_eq!(queries.len(), 1);
+        (queries[0].residues.clone(), queries[0].length)
+    };
+    assert_eq!(
+        query_of(&format!("{gap}{iupacna}")),
+        (b"ACGT".to_vec(), 185)
+    );
+    let ncbieaa = concat!(
+        "MNVIRTEIEDVLILEPRVFGDDRGFFYESFNQSAFEHILGYPVSFVQDNHSRSSKNVLRGLHFQRGEYAQDKLVRCTHGAVFDVAVDIRPNSVSFGKWVG",
+        "VLLSADNKQQLWIPKGFAHGFLVLSDIAEFQYKTTNYYHPESDCGICWNDERIAIDWPQTSGLILSPKDERLFTLDELIRLKLIA",
+    );
+    assert_eq!(query_of(gap), (ncbieaa.as_bytes().to_vec(), 185));
 }
 
 // The `Std-seg`s of an rpstblastn archive (seqalign.asn:236-241, seqloc.asn:79-107): ids,
@@ -824,4 +871,619 @@ fn annot_title_extraction_and_posts() {
     assert!(matches!(q.annot_title, AnnotTitle::NullElement(_)));
     let (q, _) = read_one(&make("aa", "", "{ data ftable { NULL } }"));
     assert!(matches!(q.annot_title, AnnotTitle::NullElement(_)));
+}
+
+/// The depth of the deep nests: far past any stack, for a reader that recursed once a level (NCBI
+/// rpsbproc 0.5.1 crashes at some thousands with its default stack of 8 MiB).
+const NEST: usize = 100_000;
+
+/// `read_with_posts` on a thread with a stack of 2 MiB.
+fn read_on_small_stack(text: String) -> (Objects, Vec<String>) {
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || read_with_posts(text.as_bytes()))
+        .unwrap()
+        .join()
+        .expect("the reader does not overflow its stack")
+}
+
+/// The fixture with a User-field before the descriptor's DefLine field whose value nests the
+/// User-field `data` variants of `kinds` (one per level, in turn, `depth` levels) around `inner`.
+fn user_nest(kinds: &[&str], depth: usize, inner: &str) -> String {
+    let level = |at: usize| match kinds[at % kinds.len()] {
+        "object" => (
+            "object { type str \"x\", data { { label str \"x\", data ",
+            " } } }",
+        ),
+        "objects" => (
+            "objects { { type str \"x\", data { { label str \"x\", data ",
+            " } } } }",
+        ),
+        _ => ("fields { { label str \"x\", data ", " } }"),
+    };
+    let mut value = String::new();
+    (0..depth).for_each(|at| value.push_str(level(at).0));
+    value.push_str(inner);
+    (0..depth).rev().for_each(|at| value.push_str(level(at).1));
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let defline = "                  {\n                    label str \"DefLine\",";
+    assert_eq!(text.matches(defline).count(), 1);
+    text.replacen(
+        defline,
+        &format!("{{ label str \"x\", data {value} }},\n{defline}"),
+        1,
+    )
+}
+
+/// The fixture with its query Bioseq in `depth` Bioseq-sets nested through `set` and `seq-set`
+/// (`inner` before it, in the innermost `seq-set`).
+fn set_nest(depth: usize, inner: &str) -> String {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let (open, close) = (
+        "        seq-set {\n          seq {",
+        "          }\n        }\n      },\n      subject",
+    );
+    assert_eq!(text.matches(open).count(), 1);
+    assert_eq!(text.matches(close).count(), 1);
+    let nested = text.replacen(
+        open,
+        &format!(
+            "        seq-set {{\n{}{inner}          seq {{",
+            "set { seq-set { ".repeat(depth)
+        ),
+        1,
+    );
+    nested.replacen(
+        close,
+        &format!(
+            "          }}{}\n        }}\n      }},\n      subject",
+            " } }".repeat(depth)
+        ),
+        1,
+    )
+}
+
+// A User-object or User-field holds values of its own type (`object`, `objects` and `fields` of a
+// User-field), which rpsbproc does not read: NCBI's reader reads them to any depth with a stack
+// large enough (NCBI rpsbproc 0.5.1 with no stack limit read 20,000 and 100,000 levels as the
+// archive without them), and LOSAT's typed reader keeps the values
+// it has open on the heap (PD-LOSAT-NCBI-DEFECTS exception 15). A value below them that does not
+// read as its type is NCBI's error, which ends the input.
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn user_values_nest_to_any_depth() {
+    let plain = format!("{:?}", read_all(ONE));
+    let kinds: [&[&str]; 4] = [
+        &["object"],
+        &["objects"],
+        &["fields"],
+        &["object", "fields", "objects"],
+    ];
+    for kinds in kinds {
+        for depth in [1, NEST] {
+            let (read, posts) = read_on_small_stack(user_nest(kinds, depth, "int 1"));
+            assert_eq!(format!("{read:?}"), plain, "{kinds:?} {depth}");
+            assert!(posts.is_empty(), "{kinds:?} {depth}");
+            let (read, posts) = read_on_small_stack(user_nest(kinds, depth, "int x"));
+            assert!(read.is_empty() && posts.is_empty(), "{kinds:?} {depth}");
+        }
+    }
+}
+
+// A query Bioseq-set that holds Bioseq-sets (`set` entries): NCBI's reader reads them to any
+// depth with a stack large enough, and rpsbproc fails at the first `set` entry of the queries
+// (`CSeq_entry::GetSeq`; NCBI rpsbproc 0.5.1 with no stack limit, 20,000 levels: exit 3 with
+// this message), as at one level. An entry below them that does
+// not read as its type is NCBI's error, which ends the input.
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn query_sets_nest_to_any_depth() {
+    use crate::rpsbproc::data::CddData;
+    use crate::rpsbproc::query::{process_blast_results, ProcessError};
+    for depth in [1, NEST] {
+        let (mut read, posts) = read_on_small_stack(set_nest(depth, ""));
+        assert!(posts.is_empty(), "{depth}");
+        assert_eq!(read.len(), 1, "{depth}");
+        let archive = read.remove(0).unwrap();
+        let RequestBody::QueueSearch(mut search) = archive.body else {
+            panic!("queue-search");
+        };
+        let Queries::BioseqSet(entries) = &mut search.queries else {
+            panic!("bioseq-set");
+        };
+        assert!(matches!(entries[..], [SeqEntry::Set]), "{depth}");
+        let Err(ProcessError::Exception(exception)) =
+            process_blast_results(entries, &[], &CddData::default())
+        else {
+            panic!("an exception");
+        };
+        assert_eq!(
+            exception.get_msg(),
+            b"CSeq_entry::GetSeq(): Invalid choice selection: NCBI-Seqset::Seq-entry.set"
+        );
+        let (read, posts) = read_on_small_stack(set_nest(depth, "x { },\n"));
+        assert!(read.is_empty() && posts.is_empty(), "{depth}");
+    }
+}
+
+// A string below the grammar's first level (here, the `class` of a User-object two `object`
+// levels down in a descriptor's User-field, and the `release` of a query Bioseq-set) is read by
+// the typed reader, whose post names the frames above it as NCBI's reader does: the trace, line
+// and piece of NCBI rpsbproc 0.5.1 on these two archives (with 8 MiB and with no stack limit
+// alike). The second one then ends as at any `set` entry (`query_sets_nest_to_any_depth`).
+#[test]
+fn a_bad_char_below_the_first_level_posts_ncbi_s_trace() {
+    let user = user_nest(
+        &["object"],
+        0,
+        "object { type str \"y\", data { { label str \"z\", data object { class \"a\u{1}b\", \
+         type str \"w\", data { { label str \"q\", data int 1 } } } } } }",
+    );
+    let (read, posts) = read_with_posts(user.as_bytes());
+    assert_eq!(format!("{read:?}"), format!("{:?}", read_all(ONE)));
+    let trace = format!("{DESCR}.user.data.E.data.object.data.E.data.object.class");
+    assert_eq!(posts, [bad_char(&trace, 0x1, 17, "a\u{1}b")]);
+
+    let set = set_nest(1, "");
+    assert_eq!(set.matches("set { seq-set { ").count(), 1);
+    let set = set.replacen(
+        "set { seq-set { ",
+        "set { release \"a\u{1}b\", seq-set { ",
+        1,
+    );
+    let (read, posts) = read_with_posts(set.as_bytes());
+    assert_eq!(read.len(), 1);
+    let RequestBody::QueueSearch(search) = &read[0].as_ref().unwrap().body else {
+        panic!("queue-search");
+    };
+    assert!(
+        matches!(&search.queries, Queries::BioseqSet(entries) if matches!(entries[..], [SeqEntry::Set]))
+    );
+    let trace = "Blast4-archive.request.body.queue-search.queries.bioseq-set.seq-set.E.set.release";
+    assert_eq!(posts, [bad_char(trace, 0x1, 9, "a\u{1}b")]);
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1133-1221
+// NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:1606-1646
+// First-level archive OPTIONAL|REF members and refs:true lists accept `:Type` prefixes (matching
+// the expected ASN.1 type, without adding an extra frame to Bad-char traces) and `NULL`, while
+// rejecting wrong `:Type` names, `@N` object references, and `NULL` on mandatory REF members.
+#[test]
+fn first_level_pointers_type_prefixes_and_nulls() {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+
+    // `:Type` prefixes across optional/ref members and list elements read identically to plain ONE.
+    let typed = text
+        .replacen(
+            "algorithm-options {\n        {",
+            "algorithm-options {\n        :Blast4-parameter {",
+            1,
+        )
+        .replacen(
+            "seq-set {\n          seq {",
+            "seq-set {\n          :Seq-entry seq {",
+            1,
+        )
+        .replacen(
+            "id {\n              local str \"Query_1\"",
+            "id {\n              :Seq-id local str \"Query_1\"",
+            1,
+        )
+        .replacen(
+            "descr {\n              user {",
+            "descr {\n              :Seqdesc user {",
+            1,
+        )
+        .replacen("seq-data ncbieaa \"", "seq-data :Seq-data ncbieaa \"", 1)
+        .replacen(
+            "alignments {\n      {",
+            "alignments {\n      :Seq-align {",
+            1,
+        )
+        .replacen("score {\n          {", "score {\n          :Score {", 1)
+        .replacen("id str \"score\",", "id :Object-id str \"score\",", 1);
+    assert_eq!(read_all(typed.as_bytes()).len(), 1);
+
+    // Wrong known `:Type` on a `Seq-entry` list element and `@1` reference fail reading.
+    let wrong_type = text.replacen(
+        "seq-set {\n          seq {",
+        "seq-set {\n          :Bioseq seq {",
+        1,
+    );
+    assert!(read_all(wrong_type.as_bytes()).is_empty());
+    let at_ref = text.replacen("seq-set {\n          seq {", "seq-set {\n          @1,", 1);
+    assert!(read_all(at_ref.as_bytes()).is_empty());
+
+    // Mandatory REF member (`Bioseq.inst`) does not accept `:Seq-inst` or `NULL`.
+    let mandatory_typed = text.replacen("inst {\n", "inst :Seq-inst {\n", 1);
+    assert!(read_all(mandatory_typed.as_bytes()).is_empty());
+
+    // `NULL` on optional REF members (`Bioseq-set.descr`, `format-options`, `Score.id`,
+    // `Bioseq.descr`, `Seq-inst.seq-data`, `algorithm-options`, `results.alignments`) is accepted.
+    let opt_null = br#"Blast4-archive ::= {
+  request {
+    body queue-search {
+      program "blastp",
+      service "rpsblast",
+      queries bioseq-set {
+        descr NULL,
+        seq-set {
+          seq {
+            id { pdb { mol "1ABC", rel NULL } },
+            descr NULL,
+            inst { repr raw, mol aa, length 10, seq-data NULL }
+          }
+        }
+      },
+      subject database "Cdd",
+      algorithm-options NULL,
+      format-options NULL
+    }
+  },
+  results {
+    alignments NULL
+  }
+}
+"#;
+    let archives = read_all(opt_null);
+    assert_eq!(archives.len(), 1);
+    let archive = archives[0].as_ref().unwrap();
+    let RequestBody::QueueSearch(search) = &archive.body else {
+        panic!("queue-search");
+    };
+    assert!(!search.has_algorithm_options);
+    assert!(archive.results.alignments.is_none());
+    assert!(archive.results.masks.is_none());
+
+    // `results.masks` is a plain `SEQUENCE OF` (`OPTIONAL`, not `REF`), so `masks NULL` fails.
+    let masks_null = String::from_utf8(opt_null.to_vec()).unwrap().replacen(
+        "alignments NULL",
+        "alignments NULL,\n    masks NULL",
+        1,
+    );
+    assert!(read_all(masks_null.as_bytes()).is_empty());
+
+    // `PDB-seq-id.rel :Date` also reads cleanly.
+    let pdb_typed = String::from_utf8(opt_null.to_vec()).unwrap().replacen(
+        "rel NULL",
+        "rel :Date str \"2026\"",
+        1,
+    );
+    assert_eq!(read_all(pdb_typed.as_bytes()).len(), 1);
+
+    // `NULL` in `algorithm-options` before MatrixName sets `ParamValue::NullElement`; after both
+    // MatrixName and EvalueThreshold it is ignored.
+    let ao_before = text.replacen(
+        "algorithm-options {\n        {",
+        "algorithm-options {\n        NULL,\n        {",
+        1,
+    );
+    let archives = read_all(ao_before.as_bytes());
+    assert_eq!(archives.len(), 1);
+    let RequestBody::QueueSearch(search) = &archives[0].as_ref().unwrap().body else {
+        panic!("queue-search");
+    };
+    assert!(matches!(search.matrix_name, Some(ParamValue::NullElement)));
+    assert!(matches!(
+        search.evalue_threshold,
+        Some(ParamValue::NullElement)
+    ));
+
+    // `:Type` prefix does not add an extra frame to Bad-char 803.7 trace.
+    let typed_bc = text
+        .replacen(
+            "seq-set {\n          seq {",
+            "seq-set {\n          :Seq-entry seq {",
+            1,
+        )
+        .replacen(
+            "              title \"",
+            "              :Seqdesc title \"\x01",
+            1,
+        );
+    let (_, posts) = read_with_posts(typed_bc.as_bytes());
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert!(
+        posts[0].starts_with(
+            "Error: (803.7) Blast4-archive.request.body.queue-search.queries.bioseq-set.\
+             seq-set.E.seq.descr.E.title"
+        ),
+        "{:?}",
+        posts[0]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1133-1221
+// NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:244-252
+// `:Type` of another type than the declared one: NCBI's `ReadPointer` reads the value as that
+// class when its process has built the class, posts what it posts in it and stops at
+// "incompatible member type", and stops at "class not found" otherwise; rpsbproc 0.5.1 ends the
+// input at either (exit status 0). LOSAT keeps NCBI's registry of the classes built so far (the
+// classes of the values read, and of the members read or passed absent), and reads or stops as
+// NCBI does.
+#[test]
+fn pointers_to_a_value_of_another_type() {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let descr = |value: &str| {
+        let anchor = "            descr {\n              user {";
+        let with = format!("            descr {{\n              {value},\n              user {{");
+        text.replacen(anchor, &with, 1)
+    };
+    let query = "seq-set.E.seq";
+    let posted = |input: String, trace: &str| {
+        let (archives, posts) = read_with_posts(input.as_bytes());
+        assert!(archives.is_empty(), "{trace}: {archives:?}");
+        assert_eq!(posts.len(), 1, "{trace}: {posts:?}");
+        let head = format!(
+            "Error: (803.7) Blast4-archive.request.body.queue-search.queries.bioseq-set.{query}.{trace}\n"
+        );
+        assert!(posts[0].starts_with(&head), "{trace}: {:?}", posts[0]);
+    };
+    let silent = |input: String| {
+        let (archives, posts) = read_with_posts(input.as_bytes());
+        assert!(
+            archives.is_empty() && posts.is_empty(),
+            "{archives:?} {posts:?}"
+        );
+    };
+
+    // A `Seq-id` (the query's id was read before it) where a `Seqdesc` belongs.
+    posted(descr(":Seq-id local str \"a\x01b\""), "descr.E.local.str");
+    silent(descr(":Seq-id local str \"ab\""));
+    // The enclosing `Seq-descr`, and the `Bioseq-set` that holds the query.
+    posted(descr(":Seq-descr { title \"a\x01b\" }"), "descr.E.E.title");
+    posted(
+        descr(":Bioseq-set { release \"a\x01b\" }"),
+        "descr.E.release",
+    );
+    // A name that the archive's types do not reach.
+    silent(descr(":Nope local str \"a\x01b\""));
+    // A `Dbtag`, which no value read so far holds: NCBI's registry has its class once the
+    // `Bioseq-set` that holds the query passed its absent OPTIONAL `coll`.
+    posted(descr(":Dbtag { db \"a\x01b\", tag id 1 }"), "descr.E.db");
+    silent(descr(":Dbtag { db \"ab\", tag id 1 }"));
+
+    // `PDB-seq-id.rel`, a `Date`.
+    let id = |rel: &str| {
+        text.replacen(
+            "            id {\n              local str \"Query_1\"\n            },",
+            &format!("            id {{\n              pdb {{ mol \"1ABC\", rel {rel} }}\n            }},"),
+            1,
+        )
+    };
+    posted(id(":Seq-id local str \"a\x01b\""), "id.E.pdb.rel.local.str");
+    silent(id(":Nope str \"2026\""));
+}
+
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:504-523
+// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:86-150
+// A `DefLine` field of a `CFastaReader` `User-object` whose `User-field.data` is not a `str`
+// (each of the 11 other variants): for a query with a local id, NCBI's `GetStr()` throws
+// `CInvalidChoiceSelection::eFail` naming the variant; a query without a local id is processed.
+// The first problem in document order decides: a `str` `DefLine` before it does not stop it, a
+// non-string `DefLine` before a `NULL` `User-field` throws, a `NULL` `User-field` before it is
+// refused (NCBI stops with a NULL pointer stack trace there).
+#[test]
+fn non_string_cfasta_defline_produces_ncbi_choice_selection_for_all_variants() {
+    use crate::rpsbproc::data::CddData;
+    use crate::rpsbproc::query::{process_blast_results, DomQuery, ProcessError};
+
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let old_defline = "                    label str \"DefLine\",\n                    \
+                       data str \">NP_414783.1 protein YkfF [Escherichia coli str.\n \
+                       K-12 substr. MG1655]\"";
+    assert!(text.contains(old_defline));
+    let defline = |data: &str| {
+        text.replacen(
+            old_defline,
+            &format!("                    label str \"DefLine\",\n                    data {data}"),
+            1,
+        )
+    };
+    let process = |input: &str| -> std::result::Result<Vec<DomQuery>, ProcessError> {
+        let mut archives = read_all(input.as_bytes());
+        assert_eq!(archives.len(), 1);
+        let RequestBody::QueueSearch(mut search) = archives.remove(0).unwrap().body else {
+            panic!("queue-search");
+        };
+        let Queries::BioseqSet(entries) = &mut search.queries else {
+            panic!("bioseq-set");
+        };
+        process_blast_results(entries, &[], &CddData::default())
+    };
+    let thrown = |input: &str| -> String {
+        let Err(ProcessError::Exception(exc)) = process(input) else {
+            panic!("expected CInvalidChoiceSelection");
+        };
+        assert_eq!(exc.site().kind, "CInvalidChoiceSelection::eFail");
+        String::from_utf8_lossy(exc.get_msg()).into_owned()
+    };
+    let message = |variant: &str| {
+        format!(
+            "CUser_field::C_Data::GetStr(): Invalid choice selection: \
+             NCBI-General::User-field.data.{variant}"
+        )
+    };
+
+    let variants: [(&str, &str); 11] = [
+        ("int", "int 42"),
+        ("real", "real { 1, 10, 0 }"),
+        ("bool", "bool TRUE"),
+        ("os", "os '01'H"),
+        (
+            "object",
+            "object { type str \"X\", data { { label str \"k\", data int 1 } } }",
+        ),
+        ("strs", "strs { \"a\" }"),
+        ("ints", "ints { 1 }"),
+        ("reals", "reals { { 1, 10, 0 } }"),
+        ("oss", "oss { '01'H }"),
+        ("fields", "fields { { label str \"k\", data str \"v\" } }"),
+        (
+            "objects",
+            "objects { { type str \"X\", data { { label str \"k\", data int 1 } } } }",
+        ),
+    ];
+    for (variant, data) in variants {
+        assert_eq!(thrown(&defline(data)), message(variant), "{variant}");
+    }
+
+    // A query without a local id: `ObtainUserDeflineFromBioseq` is not reached.
+    let not_local = defline("int 7").replacen(
+        "            id {\n              local str \"Query_1\"\n            },",
+        "            id {\n              gi 5\n            },",
+        1,
+    );
+    assert!(matches!(process(&not_local), Ok(queries) if queries.len() == 1));
+
+    // The first problem in document order.
+    let str_then_int = defline("str \">x\"\n                  },\n                  {\n                    label str \"DefLine\",\n                    data int 7");
+    assert_eq!(thrown(&str_then_int), message("int"));
+    let int_then_null = defline("int 7\n                  },\n                  NULL,\n                  {\n                    label str \"Other\",\n                    data int 1");
+    assert_eq!(thrown(&int_then_null), message("int"));
+    let null_then_int = text.replacen(
+        old_defline,
+        "                    label str \"Other\",\n                    data int 1\n                  },\n                  NULL,\n                  {\n                    label str \"DefLine\",\n                    data int 7",
+        1,
+    );
+    assert!(matches!(
+        process(&null_then_int),
+        Err(ProcessError::Unsupported(_))
+    ));
+}
+
+// `ObtainUserDeflineFromBioseq` (biodata_core.cpp:497-530, cited at `fill_sequence`) walks every
+// descriptor of a local-id query in order, so a `NULL` `Seqdesc` takes its place among the
+// failures of the `CFastaReader` objects (`Query::defline_error`): the first one decides. A `NULL`
+// before the first title or before the first source with a taxid is reached by the scans before
+// that walk too (`Query::descr_null` is `Some(true)`).
+#[test]
+fn a_null_seqdesc_takes_its_place_in_the_defline_order() {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let start = text.find("            descr {\n").unwrap() + "            descr {\n".len();
+    let end = start
+        + text[start..]
+            .find("\n            },\n            inst {")
+            .unwrap();
+    let read = |items: &[&str]| -> (Option<DeflineError>, Option<bool>) {
+        let descr = items
+            .iter()
+            .map(|item| format!("              {item}"))
+            .collect::<Vec<_>>()
+            .join(",\n");
+        let input = format!("{}{descr}{}", &text[..start], &text[end..]);
+        let mut archives = read_all(input.as_bytes());
+        assert_eq!(archives.len(), 1, "{items:?}");
+        let RequestBody::QueueSearch(search) = archives.remove(0).unwrap().body else {
+            panic!("queue-search");
+        };
+        let Queries::BioseqSet(entries) = &search.queries else {
+            panic!("bioseq-set");
+        };
+        let SeqEntry::Seq(query) = &entries[0] else {
+            panic!("seq");
+        };
+        (query.defline_error, query.descr_null)
+    };
+    let title = "title \"q\"";
+    let source = "source { org { db { { db \"taxon\", tag id 9606 } } } }";
+    let int = "user { type str \"CFastaReader\", data { { label str \"DefLine\", data int 7 } } }";
+    let (int_first, null_first) = (
+        Some(DeflineError::NonString("int")),
+        Some(DeflineError::NullSeqdesc),
+    );
+
+    // After the title and the source with a taxid: only the DefLine walk reaches the `NULL`.
+    assert_eq!(
+        read(&[title, source, int, "NULL"]),
+        (int_first, Some(false))
+    );
+    assert_eq!(
+        read(&[title, source, "NULL", int]),
+        (null_first, Some(false))
+    );
+    // Before the title, or with no source that gives a taxid.
+    assert_eq!(
+        read(&["NULL", int, title, source]),
+        (null_first, Some(true))
+    );
+    assert_eq!(read(&[title, int, "NULL"]), (int_first, Some(true)));
+    assert_eq!(read(&[title, source, int]), (int_first, None));
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/ptrinfo.cpp:210-227
+// An OPTIONAL `CRef<>` member given as `NULL` builds its type as one passed absent does: NCBI's
+// reader asks for the type that the pointer is declared with (`GetPointedType`) before it reads
+// `NULL`. A `Seq-inst.hist NULL` in the first archive lets the second read `:Seq-hist` where a
+// `Seqdesc` belongs, and post in it, as the row `first_level_other_type_passed_at_end` (`hist`
+// absent) does; no other value of these archives builds `Seq-hist` (`typed_optional_ref`).
+#[test]
+fn a_null_optional_pointer_builds_its_type() {
+    let text =
+        include_str!("../../tests/fixtures/rpsbproc/arch/first_level_other_type_passed_at_end.asn")
+            .replacen("local str \"ab\" } } }", "local str \"a\x01b\" } } }", 1);
+    // On the line of `seq-data`, so that the post's line number stays.
+    let null = text.replacen("TATR\"\n", "TATR\", hist NULL\n", 1);
+    assert_ne!(null, text);
+    let (archives, posts) = read_with_posts(text.as_bytes());
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    let (null_archives, null_posts) = read_with_posts(null.as_bytes());
+    assert_eq!(null_archives.len(), archives.len());
+    assert_eq!(null_posts, posts);
+}
+
+// `ParseAlignScores` (cited at `align_score`) reads a hit's score list in order and stops at the
+// first `NULL` `Score` (a NULL pointer stack trace) or at the first `score`, `num_ident`,
+// `e_value` or `bit_score` whose value is of the other variant (NCBI's choice exception): the
+// reader keeps that first one (`Align::score_problem`), whichever of the two it is; what comes
+// after it changes nothing, and scores of other names are not looked at.
+#[test]
+fn the_first_score_problem_is_kept_in_list_order() {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let start = text.find("        score {\n").unwrap() + "        score {\n".len();
+    let end = start
+        + text[start..]
+            .find("\n        },\n        segs denseg {")
+            .unwrap();
+    let read = |items: &[&str]| -> Option<ScoreProblem> {
+        let scores = items
+            .iter()
+            .map(|item| format!("          {item}"))
+            .collect::<Vec<_>>()
+            .join(",\n");
+        let input = format!("{}{scores}{}", &text[..start], &text[end..]);
+        let mut archives = read_all(input.as_bytes());
+        assert_eq!(archives.len(), 1, "{items:?}");
+        let archive = archives.remove(0).unwrap();
+        let aligns = archive.results.alignments.unwrap();
+        assert_eq!(aligns.len(), 1, "{items:?}");
+        aligns[0].score_problem
+    };
+    let score = "{ id str \"score\", value int 337 }";
+    let real_score = "{ id str \"score\", value real { 337, 10, 0 } }";
+    let int_e_value = "{ id str \"e_value\", value int 0 }";
+    let real_unread = "{ id str \"blast_score\", value real { 337, 10, 0 } }";
+    let (null, real_first) = (
+        Some(ScoreProblem::Null),
+        Some(ScoreProblem::OtherType("score")),
+    );
+
+    assert_eq!(read(&[score, real_unread]), None);
+    // Either order of a `NULL` and a score of the other variant: the first one is kept.
+    assert_eq!(read(&[real_score, "NULL"]), real_first);
+    assert_eq!(read(&["NULL", real_score]), null);
+    assert_eq!(read(&[score, real_unread, "NULL", real_score]), null);
+    assert_eq!(read(&[real_unread, real_score, "NULL"]), real_first);
+    // Two of a kind: the first one too.
+    assert_eq!(
+        read(&[score, int_e_value, real_score, "NULL"]),
+        Some(ScoreProblem::OtherType("e_value"))
+    );
+    assert_eq!(read(&["NULL", "NULL", int_e_value]), null);
 }

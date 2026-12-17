@@ -230,6 +230,12 @@ pub(crate) struct BatchCount {
     /// (`met_earlier`; read by TBLASTX's batch pipe only, which the native parallel build has).
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     met: bool,
+    /// Where the count notes a record that meets an earlier batch's record
+    /// (`later_batch_meets_earlier`): the scope's number of the first record of the batch being
+    /// counted. `None`, nothing noted, in every search's own count.
+    batch_first: Option<usize>,
+    /// Whether a record counted so far met the ids of a record numbered below `batch_first`.
+    met_before: bool,
 }
 
 impl BatchCount {
@@ -259,6 +265,8 @@ impl BatchCount {
             keys: Vec::new(),
             #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
             met: false,
+            batch_first: None,
+            met_before: false,
         }
     }
 
@@ -281,6 +289,12 @@ impl BatchCount {
         #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
         {
             self.met |= meets != Meets::New;
+        }
+        if let Some(first) = self.batch_first.filter(|_| meets != Meets::New) {
+            self.met_before |= self
+                .scope
+                .earliest_met(&believed.ids, self.program)
+                .is_some_and(|met| met < first);
         }
         let counted = match meets {
             Meets::Repeat {
@@ -316,6 +330,9 @@ impl BatchCount {
         match self.span {
             QueryScopeSpan::Batch => self.scope = QueryScope::default(),
             QueryScopeSpan::Run => self.scope.index.settle(),
+        }
+        if let Some(first) = self.batch_first.as_mut() {
+            *first = self.scope.records;
         }
     }
 
@@ -356,6 +373,75 @@ impl BatchCount {
         );
         count.end_batch();
         batch
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
+    // `QueryScopeSpan`: the formatter empties its scope after each batch, but in outfmt 5)
+    /// Whether NCBI's reader of the query records `records` of a database search of `program`
+    /// under `-parse_deflines` (`believed`, `believed_queries`: else no record meets another;
+    /// `query_range`: `-query_loc`, whose records past their end it skips), cut into the batches of the sizes `sizes` (the program's, read only here), reads a
+    /// record whose ids meet those of a record of an earlier batch (`Meets` other than
+    /// `Meets::New` with that record, `QueryScope::earliest_met`): from that record on, outfmt 5,
+    /// whose scope NCBI's formatter keeps for the run, reads the queries otherwise than a format
+    /// whose scope holds one batch (the repeat in the earlier record's letters, the batches cut by
+    /// those letters), so a call of both reads them apart
+    /// (`api::local_blast::ReportOutputs::search_spans_apart`). Up to that record both read alike,
+    /// so the cut by the run's scope is each format's. BLASTN's application's sizes after its
+    /// first batch follow the search (`LoopBatchSizes::Mixed`): past that batch any meeting
+    /// counts. A count of the records alone, as each program's reader counts them: no search; a
+    /// size that does not convert, or a single record, is no such read.
+    pub(crate) fn later_batch_meets_earlier(
+        program: &'static str,
+        believed: bool,
+        records: &[FastaRecord],
+        query_range: Option<crate::blastinput::seq_range::SequenceRange>,
+        sizes: impl FnOnce() -> anyhow::Result<LoopBatchSizes>,
+    ) -> bool {
+        use crate::blastinput::seq_range::{record_interval, RecordInterval};
+        if !believed || records.len() < 2 {
+            return false;
+        }
+        let Ok(sizes) = sizes() else {
+            return false;
+        };
+        let lengths: Vec<usize> = records.iter().map(|record| record.seq().len()).collect();
+        let skipped: Vec<bool> = lengths
+            .iter()
+            .map(|&length| {
+                query_range
+                    .is_some_and(|range| record_interval(&range, length) == RecordInterval::PastEnd)
+            })
+            .collect();
+        let mut count = Self::new(QueryScopeSpan::Run, program);
+        count.batch_first = Some(0);
+        let mut start = 0;
+        while start < records.len() {
+            let size = match &sizes {
+                // The rest as one batch in which any meeting counts.
+                LoopBatchSizes::Mixed { .. } if start > 0 => {
+                    count.batch_first = Some(usize::MAX);
+                    u32::MAX
+                }
+                sizes => sizes.current(),
+            };
+            let (end, _) = Self::next_batch(
+                Some(&mut count),
+                &|record| records[record].believed_shared(),
+                &lengths,
+                &skipped,
+                start,
+                size,
+            );
+            if count.met_before {
+                return true;
+            }
+            // A batch size of 0 reads no record: the run stops there.
+            if end <= start {
+                return false;
+            }
+            start = end;
+        }
+        false
     }
 }
 
@@ -605,6 +691,34 @@ impl QueryScope {
             }
         }
         shortest
+    }
+
+    /// The least number of the scope's records whose ids the ids `ids` of a record meet (`meets`,
+    /// which asks the same keys: an own or weak key of an id, its name with the other accession
+    /// presence, and BLASTN's accession of the other version kind), `None` where they meet none
+    /// (`BatchCount::later_batch_meets_earlier`).
+    fn earliest_met(&self, ids: &[crate::seqid::ParsedSeqId], program: &str) -> Option<usize> {
+        let mut keys = Vec::new();
+        let mut least: Option<usize> = None;
+        let mut note = |key: u64| {
+            if let Some(record) = self.index.first_holder(key) {
+                least = Some(least.map_or(record, |least| least.min(record)));
+            }
+        };
+        for id in ids {
+            keys.clear();
+            crate::seqid::defline_set::scope_keys(id, &mut keys);
+            keys.iter().for_each(|&key| note(key));
+            if let Some(other) = crate::seqid::id_scope::name_other_kind_keys(id) {
+                other.iter().for_each(|&key| note(key));
+            }
+            if program == "BLASTN" {
+                if let Some((_, version)) = crate::seqid::id_scope::version_keys(id) {
+                    note(version);
+                }
+            }
+        }
+        least
     }
 
     /// Adds the ids `ids` of a record (its number in the scope and its letters) whatever the scope

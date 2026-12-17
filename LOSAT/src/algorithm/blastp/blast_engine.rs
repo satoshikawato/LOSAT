@@ -6152,6 +6152,8 @@ fn run_local_formats(
 /// batches' prefetch stops where the call's first format goes on (`report_prep::AloneStop`) gets
 /// the error of its run alone, made by its search alone (`alone_stop_errors`) before the archive
 /// ends, so that the error archive of a call that fails with it is that error's.
+/// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
+/// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
     args: BlastpArgs,
     query_records: &[FastaRecord],
@@ -6159,15 +6161,38 @@ pub fn run_local_database(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
-    // Only a call of several formats has a later format whose batches prefetch by another answer
-    // than the first's (`report_prep::OtherBatches`). The search alone of such a format makes no
-    // strategy file: the call's is the call's (`run_records`).
-    let alone = (outputs.formats.len() > 1).then(|| {
-        let mut alone = args.clone();
-        alone.strategy = None;
-        (alone, settings.clone())
-    });
-    run_local_database_call(args, query_records, query_end, settings, alone, outputs)
+    // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
+    // meets an earlier batch's query (line RG-XT item X7-2h V1).
+    outputs.search_spans_apart(
+        (args, settings),
+        |(args, _)| {
+            crate::blastinput::query_batch::BatchCount::later_batch_meets_earlier(
+                args.app.name(),
+                args.parse_deflines && !pssm_query(args),
+                query_records,
+                crate::report::archive::read::import::ImportRun::query_range_of(
+                    args.import.as_ref(),
+                    args.query_loc.as_deref(),
+                ),
+                || {
+                    args.query_batch_size()
+                        .map(crate::blastinput::query_batch::LoopBatchSizes::Fixed)
+                },
+            )
+        },
+        |(args, _)| args.later_search(),
+        |(args, settings), outputs| {
+            // Only a call of several formats has a later format whose batches prefetch by another
+            // answer than the first's (`report_prep::OtherBatches`). The search alone of such a
+            // format makes no strategy file: the call's is the call's (`run_records`).
+            let alone = (outputs.formats.len() > 1).then(|| {
+                let mut alone = args.clone();
+                alone.strategy = None;
+                (alone, settings.clone())
+            });
+            run_local_database_call(args, query_records, query_end, settings, alone, outputs)
+        },
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
@@ -6196,8 +6221,7 @@ fn alone_stop_errors(
 ) -> Result<()> {
     use crate::api::local_blast::{FormatOutput, FormatRefusal};
     let stops = |error: &anyhow::Error| error.downcast_ref::<report_prep::AloneStop>().is_some();
-    let refused_stop =
-        |refusal: &FormatRefusal| matches!(refusal, FormatRefusal::Refused(error) if stops(error));
+    let refused_stop = |refusal: &FormatRefusal| refusal.refused_error().is_some_and(stops);
     if !called.as_ref().is_err_and(stops)
         && !outputs
             .formats
@@ -6232,12 +6256,16 @@ fn alone_stop_errors(
         )
         .err()
     };
+    // The refusal's error, inside the place of the refusal in the order of the call's refusals
+    // (`FormatRefusal::refused_error_mut`).
     for format in &mut outputs.formats {
-        if let FormatRefusal::Refused(error) = &mut format.refusal {
-            if stops(error) {
-                if let Some(alone) = alone_error(format.outfmt) {
-                    *error = alone;
-                }
+        if let Some(error) = format
+            .refusal
+            .refused_error_mut()
+            .filter(|error| stops(error))
+        {
+            if let Some(alone) = alone_error(format.outfmt) {
+                *error = alone;
             }
         }
     }

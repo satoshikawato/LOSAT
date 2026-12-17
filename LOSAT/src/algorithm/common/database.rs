@@ -8771,9 +8771,9 @@ impl TaxdbRun {
     }
 
     /// A record of its own, which has looked nothing up, for the run alone of a call's formats
-    /// whose batches prefetch by the other answer than the call's first format's
-    /// ([`other_kind_stop`]): that run's taxonomy loads, which the call's first format does not
-    /// make, open the database and look taxids up as NCBI's run of those formats alone does. The
+    /// whose batches prefetch by the other answer than the call's first format's (its batches'
+    /// [`batch_prefetch_reading`]): that run's taxonomy loads, which the call's first format does
+    /// not make, open the database and look taxids up as NCBI's run of those formats alone does. The
     /// application's prefix and the record's scope are this run's.
     pub(crate) fn of_other_answer(&self) -> TaxdbRun {
         let record = self.volume_lookups.lock().expect("the volume lookups");
@@ -12106,102 +12106,6 @@ pub(crate) fn batch_stops<'s>(
     }
     let (map, reached) = prefetched_subjects(db, subjects, queries);
     stops_before_failure(db, &reached, map)
-}
-
-/// What the prefetch of one query batch does in the run alone of a call's formats whose batches
-/// prefetch by the other answer than the call's first format's
-/// (`report::db_subject::FormatAnswer::by_other`, [`other_kind_stop`]).
-pub(crate) enum OtherBatch {
-    /// The prefetch goes on, with the texts of its taxonomy loads (empty where it makes none).
-    Goes(Vec<u8>),
-    /// The prefetch stops the run: with NCBI's `BLAST Database error` of a lookup
-    /// ([`batch_stops`]), `None`; with the refusal of one of its taxonomy loads, that refusal.
-    Stops(Option<anyhow::Error>),
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-790
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:259-277
-// The run alone of such formats prefetches each batch itself: its lookups stop it where a load
-// throws NCBI's exception, and its loads look their taxids up in the taxonomy database of that
-// run, which writes their texts or ends the run (a record of an empty `taxdb.btd`, where NCBI
-// crashes) where the call's first format, which prefetches nothing, looks nothing up.
-/// The prefetch of a query batch whose reported sequences are `subjects`, in the scope of
-/// `queries`, as the run alone of the formats whose batches prefetch by the other answer makes
-/// it, where the call's first format prefetches nothing (line RG item X7-2h PR 2 step S0b, lead
-/// ruling Q4 of ad-RG-XT-83): it stops where [`batch_stops`] does, else where a load of
-/// [`batch_prefetch_reading`]'s (not a stopping one, nor one whose lookup throws on its id or
-/// that a query takes, nor one after a failed lookup) is refused by [`prefetch_messages`] on
-/// `other`, that run's own record of its taxonomy loads ([`TaxdbRun::of_other_answer`]), as the prefetch's
-/// loads: a load that throws where a file of the taxonomy database does not open stops nothing
-/// where the reports write the same then (the prefetch catches it). It goes on with the texts of
-/// those loads otherwise. `other` is `None` where the run's loads write no text and fail nowhere
-/// (`TaxdbRun::subject_reads_can_post`): only [`batch_stops`] is asked then, as before.
-pub(crate) fn other_kind_stop<'s>(
-    db: &SeqDb,
-    other: Option<&TaxdbRun>,
-    subjects: impl IntoIterator<Item = PrefetchSubject<'s>>,
-    queries: &PrefetchQueries<'_>,
-    program: &str,
-) -> OtherBatch {
-    let subjects: Vec<PrefetchSubject<'s>> = subjects.into_iter().collect();
-    let any_stops = subjects.iter().any(PrefetchSubject::stops);
-    if !any_stops && other.is_none() {
-        return OtherBatch::Goes(Vec::new());
-    }
-    let (map, reached) = prefetched_subjects(db, subjects, queries);
-    if any_stops && stops_before_failure(db, &reached, map) {
-        return OtherBatch::Stops(None);
-    }
-    let Some(run) = other else {
-        return OtherBatch::Goes(Vec::new());
-    };
-    other_kind_loads(db, run, (map, reached), queries, program)
-}
-
-/// [`other_kind_stop`]'s loads of a batch that no lookup stops: `reached` and `map` of
-/// [`prefetched_subjects`], the loads as [`batch_prefetch_reading`] keeps them.
-#[cold]
-#[inline(never)]
-fn other_kind_loads(
-    db: &SeqDb,
-    run: &TaxdbRun,
-    (map, reached): (Option<&'static str>, Vec<PrefetchSubject<'_>>),
-    queries: &PrefetchQueries<'_>,
-    program: &str,
-) -> OtherBatch {
-    let fails = |subject: &PrefetchSubject<'_>| {
-        subject.parsed.is_some_and(|parsed| parsed.prefetch_fails())
-    };
-    let load_texts = std::cell::OnceCell::new();
-    let query_scope = std::cell::OnceCell::new();
-    let taken_by_query = |subject: &PrefetchSubject<'_>| {
-        subject.parsed.is_some_and(|parsed| {
-            parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
-                && query_scope
-                    .get_or_init(|| (queries.scope)())
-                    .surely_finds(parsed.reported_keys())
-        })
-    };
-    let failing: Vec<PrefetchSubject<'_>> = reached.iter().copied().filter(fails).collect();
-    let mut loaded: Vec<(u32, Option<&crate::report::db_subject::ParsedSubject>)> = reached
-        .iter()
-        .copied()
-        .filter(|subject| !subject.stops() && !fails(subject) && !taken_by_query(subject))
-        .map(|subject| (subject.ordinal, subject.parsed))
-        .collect();
-    if !failing.is_empty() {
-        loaded = made_before_failure(db, loaded, &failing, map).0;
-    }
-    match prefetch_messages(db, run, loaded, program) {
-        Ok(texts) => OtherBatch::Goes(texts),
-        Err(error)
-            if queries.reports_unchanged_by_load_throws
-                && TaxonomyRefusal::of_load_that_throws(&error) =>
-        {
-            OtherBatch::Goes(Vec::new())
-        }
-        Err(error) => OtherBatch::Stops(Some(error)),
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-396 (cited

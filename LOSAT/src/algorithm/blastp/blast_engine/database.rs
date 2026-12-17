@@ -120,14 +120,16 @@ pub(super) struct BlastpDatabase {
     other_taxdb: std::sync::OnceLock<shared::TaxdbRun>,
 }
 
-/// What the run alone of the formats whose batches prefetch by the other answer than the call's
-/// first format's makes at its batches' prefetches (`ListedTitles::other_prefetch_stop`).
-pub(super) struct OtherStop {
+/// What a run makes at the prefetches of a call's batches (`ListedTitles::prefetch_stop`): the
+/// call's own run, or the run alone of the formats whose batches prefetch by the other answer
+/// than the call's first format's.
+#[derive(Default)]
+pub(super) struct PrefetchStop {
     /// The searched queries of its batch whose prefetch stops, with the text of the refusal of
-    /// its taxonomy load there (`None`: NCBI's `BLAST Database error` of a lookup).
+    /// one of its own taxonomy loads there (`None`: NCBI's `BLAST Database error` of a lookup).
     pub(super) stop: Option<(std::ops::Range<usize>, Option<String>)>,
-    /// The texts of the taxonomy loads of each batch before the stop, by the batch's first
-    /// searched query.
+    /// The texts of its own prefetches of the batches before the stop, by the batch's first
+    /// searched query (none in the call's own run, whose reports' model makes them).
     pub(super) texts: Vec<(usize, Vec<u8>)>,
 }
 
@@ -602,7 +604,7 @@ impl BlastpDatabase {
     /// Whether a taxonomy load of a run of this database can write a text or fail
     /// (`shared::TaxdbRun::subject_reads_can_post`): the one gate of the taxonomy loads of the
     /// run alone of the formats whose batches prefetch by the other answer than the call's first
-    /// format's (`ListedTitles::other_prefetch_stop`, `report_prep::call_answers`).
+    /// format's (`ListedTitles::prefetch_stop`, `report_prep::call_answers`).
     pub(super) fn subject_reads_can_post(&self) -> bool {
         self.taxdb.subject_reads_can_post(&self.db)
     }
@@ -3859,78 +3861,55 @@ impl ListedTitles<'_> {
         )
     }
 
-    /// The searched queries of the first batch of `batches` (each batch's searched queries, in
-    /// order) whose prefetch is on (`prefetch`) and stops at a subject whose load throws NCBI's
-    /// exception (`ParsedSubject::prefetch_stops`; the batch's one answer, `shared::batch_stops`):
-    /// NCBI's prefetch stops the run there (`shared::batch_prefetch`), before that batch's reports
-    /// and those of the batches after it. `ranks` gives the ranks whose Seq-align ids a batch's
-    /// prefetch gives NCBI's map (psiblast's whole traceback hit lists), by its searched queries;
-    /// `base`, the ordinal of the call's first query, which numbers the batches
-    /// (`shared::BatchPrefetch::report_read`).
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-790
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:259-277
+    // Each run prefetches each of its batches itself: its lookups stop it where a load throws
+    // NCBI's exception, and its loads look their taxids up in the taxonomy database of that run,
+    // which writes their texts or ends the run (a record of an empty `taxdb.btd`, where NCBI
+    // crashes). The run alone of the formats whose batches prefetch by the other answer makes
+    // those loads where the call's first format, which prefetches nothing, looks nothing up.
+    /// What a run makes at the prefetches of the batches `batches` (each batch's searched
+    /// queries, in order) whose prefetch is on (`prefetch`), up to the first that stops it
+    /// ([`PrefetchStop`]): a batch stops at a subject whose load throws NCBI's exception
+    /// (`ParsedSubject::prefetch_stops`; the batch's one answer, `shared::batch_stops`), where
+    /// NCBI's prefetch stops the run (`shared::batch_prefetch`), before that batch's reports and
+    /// those of the batches after it. `other`: `None` for the call's own run, whose loads its
+    /// reports' model makes; for the run alone of the formats whose batches prefetch by the other
+    /// answer than the call's first format's, where that format prefetches nothing
+    /// (`report_prep::other_call_reads`), whether the call's reports write the same where every
+    /// load of a subject with a positive taxid throws
+    /// (`shared::PrefetchQueries::where_reports_unchanged_by_load_throws`): that run's batches make
+    /// their own prefetches (`Self::run_prefetch` on the database's record of that run,
+    /// `other_taxdb`, line RG item X7-2h PR 2 step S0b, lead rulings Q4 of ad-RG-XT-83 and of
+    /// ad-RG-XT-84), and stop also where one is refused, with its text; the texts of those before
+    /// the stop come with it. Those prefetches are made only where the run's loads can write a
+    /// text or fail (`shared::TaxdbRun::subject_reads_can_post`). `ranks` gives the ranks whose
+    /// Seq-align ids a batch's prefetch gives NCBI's map (psiblast's whole traceback hit lists),
+    /// by its searched queries; `base`, the ordinal of the call's first query, which numbers the
+    /// batches (`shared::BatchPrefetch::report_read`).
     pub(super) fn prefetch_stop<I: IntoIterator<Item = usize>>(
         &self,
         database: &BlastpDatabase,
         batches: &[std::ops::Range<usize>],
-        (prefetch, base): (&shared::BatchPrefetch, usize),
+        (prefetch, base, other): (&shared::BatchPrefetch, usize, Option<bool>),
         ranks: impl Fn(std::ops::Range<usize>) -> I,
         batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
-    ) -> Option<std::ops::Range<usize>> {
-        if self.parsed.is_empty() {
-            return None;
+    ) -> PrefetchStop {
+        let run = other
+            .filter(|_| database.subject_reads_can_post())
+            .map(|unchanged| {
+                let run = database
+                    .other_taxdb
+                    .get_or_init(|| database.taxdb.of_other_answer());
+                (run, unchanged)
+            });
+        if self.parsed.is_empty() && run.is_none() {
+            return PrefetchStop::default();
         }
-        batches
-            .iter()
-            .find(|span| {
-                if span.is_empty() || !prefetch.prefetches(span.start) {
-                    return false;
-                }
-                let scope = || batch_scope(span);
-                shared::batch_stops(
-                    &database.db,
-                    ranks((*span).clone())
-                        .into_iter()
-                        .map(|rank| self.prefetch_subject(rank)),
-                    &shared::PrefetchQueries::new(
-                        span.start,
-                        prefetch.report_read(span.start, base).batch,
-                        &scope,
-                    )
-                    .finding(self.seen(), (*span).clone()),
-                )
-            })
-            .cloned()
-    }
-
-    /// [`Self::prefetch_stop`] of the run alone of the formats whose batches prefetch by the
-    /// other answer than the call's first format's, where that format prefetches nothing
-    /// (`report_prep::other_call_reads`): its batches stop also where one of its own taxonomy
-    /// loads is refused (`shared::other_kind_stop`, line RG item X7-2h PR 2 step S0b, lead ruling
-    /// Q4 of ad-RG-XT-83), on the database's record of that run's loads (`other_taxdb`), which is
-    /// made only where the run's loads can write a text or fail
-    /// (`shared::TaxdbRun::subject_reads_can_post`); the texts of the loads of each batch before
-    /// its stop come with it, by the batch's first searched query. `reports_unchanged`: whether
-    /// the call's reports write the same where every load of a subject with a positive taxid
-    /// throws (`shared::PrefetchQueries::where_reports_unchanged_by_load_throws`).
-    pub(super) fn other_prefetch_stop<I: IntoIterator<Item = usize>>(
-        &self,
-        database: &BlastpDatabase,
-        batches: &[std::ops::Range<usize>],
-        (prefetch, base, reports_unchanged): (&shared::BatchPrefetch, usize, bool),
-        ranks: impl Fn(std::ops::Range<usize>) -> I,
-        batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
-    ) -> OtherStop {
-        let other = database.subject_reads_can_post().then(|| {
-            database
-                .other_taxdb
-                .get_or_init(|| database.taxdb.of_other_answer())
-        });
         let mut texts = Vec::new();
-        if self.parsed.is_empty() && other.is_none() {
-            return OtherStop { stop: None, texts };
-        }
-        for span in batches {
+        let stop = batches.iter().find_map(|span| {
             if span.is_empty() || !prefetch.prefetches(span.start) {
-                continue;
+                return None;
             }
             let scope = || batch_scope(span);
             let queries = shared::PrefetchQueries::new(
@@ -3938,27 +3917,32 @@ impl ListedTitles<'_> {
                 prefetch.report_read(span.start, base).batch,
                 &scope,
             )
-            .finding(self.seen(), span.clone())
-            .where_reports_unchanged_by_load_throws(reports_unchanged);
-            let subjects = ranks(span.clone())
-                .into_iter()
-                .map(|rank| self.prefetch_subject(rank));
-            match shared::other_kind_stop(&database.db, other, subjects, &queries, self.program) {
-                shared::OtherBatch::Goes(batch_texts) => {
+            .where_reports_unchanged_by_load_throws(run.is_some_and(|(_, unchanged)| unchanged))
+            .finding(self.seen(), span.clone());
+            let batch_ranks: Vec<usize> = ranks(span.clone()).into_iter().collect();
+            let subjects = batch_ranks.iter().map(|&rank| self.prefetch_subject(rank));
+            if shared::batch_stops(&database.db, subjects, &queries) {
+                return Some((span.clone(), None));
+            }
+            let (run, _) = run?;
+            match self.run_prefetch(
+                database,
+                run,
+                std::iter::empty(),
+                (batch_ranks, None),
+                &queries,
+            ) {
+                Ok(posts) => {
+                    let batch_texts = posts.text();
                     if !batch_texts.is_empty() {
                         texts.push((span.start, batch_texts));
                     }
+                    None
                 }
-                shared::OtherBatch::Stops(refusal) => {
-                    let refusal = refusal.map(|error| error.to_string());
-                    return OtherStop {
-                        stop: Some((span.clone(), refusal)),
-                        texts,
-                    };
-                }
+                Err(error) => Some((span.clone(), Some(error.to_string()))),
             }
-        }
-        OtherStop { stop: None, texts }
+        });
+        PrefetchStop { stop, texts }
     }
 
     /// The subject of rank `rank` as a batch's prefetch reads it (a protein has no strand).
@@ -3984,6 +3968,20 @@ impl ListedTitles<'_> {
         (ranks, read): (impl IntoIterator<Item = usize>, Option<&[usize]>),
         queries: &shared::PrefetchQueries<'_>,
     ) -> Result<crate::report::diag_log::Posts> {
+        self.run_prefetch(database, &database.taxdb, before, (ranks, read), queries)
+    }
+
+    /// [`Self::batch_prefetch`] in the run whose record of its taxonomy loads is `run`: the
+    /// call's (`BlastpDatabase::taxdb`), or that of the run alone of the formats whose batches
+    /// prefetch by the other answer than the call's first format's (`Self::prefetch_stop`).
+    fn run_prefetch(
+        &self,
+        database: &BlastpDatabase,
+        run: &shared::TaxdbRun,
+        before: impl IntoIterator<Item = (usize, usize)>,
+        (ranks, read): (impl IntoIterator<Item = usize>, Option<&[usize]>),
+        queries: &shared::PrefetchQueries<'_>,
+    ) -> Result<crate::report::diag_log::Posts> {
         let read: Option<std::collections::HashSet<u32>> = read.map(|read| {
             read.iter()
                 .map(|&rank| self.listed.ordinals[rank])
@@ -3992,7 +3990,7 @@ impl ListedTitles<'_> {
         let reads = |ordinal: u32| read.as_ref().is_none_or(|read| read.contains(&ordinal));
         shared::batch_prefetch_reading(
             &database.db,
-            &database.taxdb,
+            run,
             before
                 .into_iter()
                 .map(|(batch, rank)| (batch, self.prefetch_subject(rank))),

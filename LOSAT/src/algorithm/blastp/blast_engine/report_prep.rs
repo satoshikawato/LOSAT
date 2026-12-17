@@ -1152,13 +1152,16 @@ pub(super) fn prefetch_reported_subjects(
         .as_ref()
         .filter(|_| batches_prefetch)
         .and_then(|titles| {
-            titles.prefetch_stop(
-                database?,
-                batch_ranges,
-                (batch_prefetch, ranges.batch_base()),
-                prefetched_ranks,
-                &batch_scope,
-            )
+            titles
+                .prefetch_stop(
+                    database?,
+                    batch_ranges,
+                    (batch_prefetch, ranges.batch_base(), None),
+                    prefetched_ranks,
+                    &batch_scope,
+                )
+                .stop
+                .map(|(span, _)| span)
         });
     let reported_lists = &hit_lists[..prefetch_stop
         .as_ref()
@@ -2048,7 +2051,7 @@ fn call_answers(
     } = *prep;
     // The formats whose batches prefetch by the other answer make their own taxonomy loads in
     // their run alone, which can write a text or fail where the first format's make none
-    // (`ListedTitles::other_prefetch_stop`; line RG item X7-2h PR 2 step S0b).
+    // (`ListedTitles::prefetch_stop`; line RG item X7-2h PR 2 step S0b).
     let other_loads_post = || {
         other_batches.is_some()
             && searched.is_some_and(database::BlastpDatabase::subject_reads_can_post)
@@ -2267,7 +2270,7 @@ fn batch_scope_posts(
 /// (`FormatRefusal`). `ranks_of` is that of `prefetch_reported_subjects`: what the stopping
 /// batch's prefetch reads, for LOSAT's refusal of that stop (`AloneStop::refusal`), unless the
 /// stop is the refusal `load_refusal` of one of that run's own taxonomy loads
-/// (`ListedTitles::other_prefetch_stop`), which is then LOSAT's refusal. Only a refusal path
+/// (`ListedTitles::prefetch_stop`), which is then LOSAT's refusal. Only a refusal path
 /// reaches it.
 #[cold]
 #[inline(never)]
@@ -2300,10 +2303,10 @@ struct OtherCallReads<'p> {
     /// The searched queries of its batch whose prefetch stops, where one does.
     stop: Option<Range<usize>>,
     /// The text of the refusal of that run's own taxonomy load at that stop
-    /// (`ListedTitles::other_prefetch_stop`); `None` at NCBI's `BLAST Database error`.
+    /// (`ListedTitles::prefetch_stop`); `None` at NCBI's `BLAST Database error`.
     load_refusal: Option<String>,
     /// The texts of that run's own taxonomy loads at the prefetches of its batches before the
-    /// stop, by the batch's first searched query (`ListedTitles::other_prefetch_stop`).
+    /// stop, by the batch's first searched query (`ListedTitles::prefetch_stop`).
     load_texts: Vec<(usize, Vec<u8>)>,
 }
 
@@ -2318,7 +2321,7 @@ struct OtherCallReads<'p> {
 /// by the format of lowest position (`check_call_reports`, `query_bioseq::per_answer`). The
 /// PSSM's reads after the reports are the same. Such a run's prefetch also stops where one of its
 /// own taxonomy loads is refused, and its loads' texts are its own
-/// (`ListedTitles::other_prefetch_stop`; line RG item X7-2h PR 2 step S0b). `ranks_of`: what the
+/// (`ListedTitles::prefetch_stop`; line RG item X7-2h PR 2 step S0b). `ranks_of`: what the
 /// prefetch of a batch's queries reads, by the traceback lists; `batch_scope`, the batch's scope,
 /// as for the call's own stop (`ListedTitles::prefetch_stop`); `reports_unchanged`, whether the
 /// call's reports write the same where every load of a subject with a positive taxid throws.
@@ -2340,16 +2343,16 @@ fn other_call_reads<'p>(
     let listed = prep.listed_titles.as_ref().zip(prep.database);
     let prefetched_ranks = |span| ranks_of(own.psiblast_prefetched, span);
     let other_stop = listed.map(|(titles, database)| {
-        titles.other_prefetch_stop(
+        titles.prefetch_stop(
             database,
             prep.batch_ranges,
-            (own.batches, base, reports_unchanged),
+            (own.batches, base, Some(reports_unchanged)),
             prefetched_ranks,
             batch_scope,
         )
     });
     let (stop, load_refusal, load_texts) = match other_stop {
-        Some(database::OtherStop { stop, texts }) => {
+        Some(database::PrefetchStop { stop, texts }) => {
             let (stop, refusal) = stop.unzip();
             (stop, refusal.flatten(), texts)
         }

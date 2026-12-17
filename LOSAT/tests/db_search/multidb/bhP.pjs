@@ -1,0 +1,27 @@
+{
+  "version": "1.2",
+  "dbname": "bhP",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "/home/kawato/losat-baselines/remaining-gaps-20261112/X/xt/x7/x7hc/l2/tmp/f1c/w/bhP.fa",
+  "number-of-letters": 150,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-17T13:33:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 1,
+  "bytes-total": 49732,
+  "bytes-to-cache": 328,
+  "files": [
+    "bhP.pdb",
+    "bhP.phr",
+    "bhP.pin",
+    "bhP.pnd",
+    "bhP.pni",
+    "bhP.pog",
+    "bhP.pos",
+    "bhP.pot",
+    "bhP.psq",
+    "bhP.ptf",
+    "bhP.pto"
+  ]
+}

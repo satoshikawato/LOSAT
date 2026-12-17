@@ -3790,3 +3790,11 @@ writes the line's sequence; LOSAT refuses both (DECISIONS KB-12ic-1).
 The outfmt 0 rows `db.kb12ic.blastp.al4.f0` and `db.kb12ic.deltablast.g2.f0` refuse where LOSAT reads the
 reported subjects before the reports, after the search, so they first write the prolog that NCBI writes before the first
 batch: their stdout cells are the first bytes of NCBI's run of the row's own command (`ncbi-first: N bytes`).
+
+## `multidb/bhP`, `multidb/btP`: psiblast lines apart of 3 rounds (line RG item X7-2h PR 2, lead item b2p, fix round 1)
+
+Made by NCBI BLAST+ 2.17.0 `makeblastdb -dbtype prot -parse_seqids -blastdb_version 5` (`bhP` with `-taxid_map bhP.map`)
+from `bhP.fa` and `btP.fa`, from random letters (seed 1): `btP`'s `ref|NP_200002.1|` is `multidb/pq_1.faa`'s letters
+150-300 with half of them changed, its `ref|NP_200001|` those changed letters with the others random, and `bhP`'s
+`gi|5301|ref|NP_200001.1|` (taxid 99990) 150 random letters. On `xpP vpP bhP btP` qp1 runs 3 rounds: `ref|NP_200002.1|`
+is included in round 1, `ref|NP_200001|` is found from round 2 on (outfmt 7 shows it as `gi|5301|ref|NP_200001.1|`).

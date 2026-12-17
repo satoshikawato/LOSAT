@@ -1657,6 +1657,75 @@ fn each_format_searches_its_later_rounds_with_its_own_runs_pssm() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451
+// The lines apart of [`each_format_searches_its_later_rounds_with_its_own_runs_pssm`] make their own
+// next PSSMs: on `xpP vpP bhP btP` qp1 runs 3 rounds (NCBI BLAST+ 2.17.0 alone, outfmt 7): btP's
+// `ref|NP_200002.1|` (a copy of qp1's letters 150-300 with half of them changed) is included in
+// round 1, and btP's `ref|NP_200001|` (those changed letters, the others random) is found from
+// round 2 on, whose Seq-align id bhP's `gi|5301|ref|NP_200001.1|` (other letters) answers weakly
+// in outfmt 8's run, which loads one by one (line RG item X7-2h PR 2, lead item b2p, review
+// RV-L2B1 finding 4).
+#[test]
+fn a_line_apart_searches_its_later_rounds_with_its_own_next_pssms() {
+    let database = multidb_volumes(&["xpP", "vpP", "bhP", "btP"]);
+    for rounds in ["3", "4"] {
+        let argv = multidb_argv("psiblast", &database, &["-num_iterations", rounds]);
+        for formats in PSSM_SPLIT_CALLS {
+            assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+        }
+    }
+    let query = "tests/db_search/multidb/pq_11.faa";
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        query,
+        "-db",
+        &database,
+        "-num_iterations",
+        "3",
+    ];
+    for formats in [["8", "6"], ["6", "8"]] {
+        assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1129-1140
+// The PSSM of a line apart reads as its formats' runs alone load the subjects, and its refusal is
+// those formats' own: in outfmt 8's run, which loads one by one, round 2's PSSM reads btP's
+// `ref|NP_200001|` from bhP's `gi|5301|ref|NP_200001.1|`, whose load looks its taxid 99990 up
+// in `tests/seqdb/taxdb/offset_last_past_end` (a lookup that writes the offset error), which
+// LOSAT refuses after round 2; outfmt 6's run prefetches and writes its 3 rounds
+// ([`a_line_apart_searches_its_later_rounds_with_its_own_next_pssms`]'s input). Under `FailsAlone`
+// outfmt 8 fails alone with that refusal and outfmt 6 writes its alone bytes; under `FailsCall`
+// the call fails with outfmt 8's alone error (line RG item X7-2h PR 2, lead item b2p, review
+// RV-L2B1 finding 1 and the lead's ruling N1 of ad-RG-XT-85). The line apart judged its PSSM by
+// the call's first format's batches, and the lead walk's refusal failed the whole call.
+#[test]
+fn a_line_aparts_pssm_reads_and_refuses_as_its_formats_runs_alone() {
+    let test = "a_line_aparts_pssm_reads_and_refuses_as_its_formats_runs_alone";
+    let taxdb =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/offset_last_past_end");
+    let taxdb = taxdb.display().to_string();
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
+        return;
+    }
+    let database = multidb_volumes(&["xpP", "vpP", "bhP", "btP"]);
+    let argv = multidb_argv("psiblast", &database, &["-num_iterations", "3"]);
+    let alone = search_refusing(&argv, &[("8", false)])
+        .0
+        .expect_err("outfmt 8 alone refuses round 2's PSSM");
+    assert!(
+        alone.contains("has the Seq-align id ref|NP_200001|")
+            && alone.contains("whose lookups write texts"),
+        "outfmt 8 alone: {alone}"
+    );
+    assert_formats_as_alone(&argv, &[("6", false), ("8", true)]);
+    assert_formats_as_alone(&argv, &[("8", true), ("6", false)]);
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // A format whose batches prefetch by the other answer than the call's first format's

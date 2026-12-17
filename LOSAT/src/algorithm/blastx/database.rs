@@ -1254,7 +1254,7 @@ impl ReportedSubjects {
         let reads = tabular_reads || pairwise || structured || taxids || taxonomy;
         // The holders' records that the reports write for subjects (`shared::ShownHolders`).
         let shown_records = if reports {
-            shown_records(database, &parsed, &loads, holder_tables)?
+            shown_records(database, parsed, &loads, holder_tables)?
         } else {
             BTreeMap::new()
         };

@@ -369,8 +369,8 @@ class MatrixTests(unittest.TestCase):
             batch, _ = matrix.ORDINARY_BATCH[program]
             self.assertGreater(sum(len(letters) for _, letters in records["multi"]), batch)
             self.assertEqual(records["multi"][0], records["queries"][0])
-        self.assertEqual(matrix.ordinary_records("tblastn")["subjects"][0][1][:3], b"".join(
-            [matrix.ordinary_records("tblastn")["subjects"][0][1][:3]]))
+            self.assertEqual(records["multi-dupq"][-1][0].split()[0], records["multi"][0][0].split()[0])
+            self.assertIn(b"\xe9", records["subjects-latin1"][0][0])
 
 
 if __name__ == "__main__":

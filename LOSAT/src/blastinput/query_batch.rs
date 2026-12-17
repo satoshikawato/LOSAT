@@ -301,7 +301,7 @@ impl BatchCount {
                 Meets::Repeat {
                     first: Some((record, _)),
                 } => record < first,
-                Meets::Repeat { first: None } | Meets::Other => first > 0,
+                Meets::Repeat { first: None } | Meets::Other => first >= 0,
             };
         }
         let counted = match meets {

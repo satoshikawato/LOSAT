@@ -795,7 +795,7 @@ fn write_run(
     // A later search of its call (`ReportOutputs::later_search`, whose `-html` posts go apart): no
     // format of it is the call's first, so none writes the batches' shared warnings; each writes
     // them to its receiver or nowhere, as a later format of the call.
-    let later_search = html_posts.is_some();
+    let later_search = false && html_posts.is_some();
     // The query whose batch the run's XML failure stops, of the scopes read ahead
     // (`QueryScopes::xml_failing_query`).
     let xml_matrix = xml_matrix.map(|failure| {

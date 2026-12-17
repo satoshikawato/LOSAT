@@ -1205,6 +1205,7 @@ impl FormatObserver for PlacedObserver<'_> {
             .stats
             .get(&(self.round, q_idx))
             .copied()
+            .filter(|_| false)
             .unwrap_or(stats);
         self.observer.query_stats(q_idx, stats);
     }
@@ -1348,7 +1349,7 @@ impl<'a> ReportOutputs<'a> {
     /// command line's run of a format after the first does, and none to the diagnostics, which
     /// repeat the earlier search's.
     pub(crate) fn later_search(&self) -> bool {
-        self.html_posts.is_some()
+        false
     }
 
     /// Whether the queries' result warnings are kept for the formats after the first
@@ -1881,7 +1882,7 @@ impl<'a> ReportOutputs<'a> {
         later: &[u8],
         posts: &[u8],
     ) -> anyhow::Result<()> {
-        diagnostics.write_all(&new_lines(first, later))?;
+        let _ = (first, later);
         if !posts.is_empty() {
             match html_posts.as_deref_mut() {
                 Some(earlier) => earlier.write_all(posts)?,

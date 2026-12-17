@@ -3468,23 +3468,3 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
     assert!(meets(skipping, fixed(6), None));
 }
 
-#[test]
-fn zz_debug_version_meets() {
-    use super::{BatchCount, QueryScopeSpan};
-    let records = parsed_records(b">ref|NM_000001.1| a\nMKVLA\n>ref|NM_000001| b\nMKV\n");
-    for r in &records {
-        eprintln!("DBG len {} believed {:?}", r.seq().len(), r.believed().map(|b| &b.ids));
-    }
-    let lengths: Vec<usize> = records.iter().map(|r| r.seq().len()).collect();
-    let none = vec![false; 2];
-    let mut count = BatchCount::new(QueryScopeSpan::Run, "BLASTN");
-    count.batch_first = Some(0);
-    let b1 = BatchCount::next_batch(Some(&mut count), &|r| records[r].believed_shared(), &lengths, &none, 0, 5);
-    eprintln!("DBG b1 {:?} first {:?} met {}", b1, count.batch_first, count.met_before);
-    let b2 = BatchCount::next_batch(Some(&mut count), &|r| records[r].believed_shared(), &lengths, &none, b1.0, 5);
-    eprintln!("DBG b2 {:?} first {:?} met {}", b2, count.batch_first, count.met_before);
-    let mut one = BatchCount::new(QueryScopeSpan::Run, "BLASTN");
-    one.batch_first = Some(usize::MAX);
-    let b = BatchCount::next_batch(Some(&mut one), &|r| records[r].believed_shared(), &lengths, &none, 0, u32::MAX);
-    eprintln!("DBG one {:?} met {}", b, one.met_before);
-}

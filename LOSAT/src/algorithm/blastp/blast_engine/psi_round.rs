@@ -3117,8 +3117,10 @@ impl ArchiveLines {
         let mut apart_reads = Vec::with_capacity(aparts.len());
         for apart in aparts {
             let mut reads = before.clone();
-            let keys = apart.archive_keys.take().unwrap_or_default();
-            if !reads.boundary(&keys) {
+            // "Same" only where proven (`ArchiveReads`): a PSSM apart without its reads stops the
+            // archives of its line.
+            let same = (apart.archive_keys.take()).is_some_and(|keys| reads.boundary(&keys));
+            if !same {
                 stop_archives(outputs, |at| apart.formats.contains(&at))?;
             }
             apart_reads.push(reads);

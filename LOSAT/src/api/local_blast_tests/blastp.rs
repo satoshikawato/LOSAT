@@ -2182,6 +2182,25 @@ fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast_r
     }
 }
 
+// `the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast_rounds` with a PSSM
+// file: the posts of the PSSM's reads after the call's last query go with the first format that
+// goes on (outfmt 8 alone writes them after its reports), not with the stopped first format's
+// epilog.
+#[test]
+fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast_pssm_file() {
+    let test =
+        "the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast_pssm_file";
+    if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        let pssm = std::env::temp_dir().join(format!(
+            "reads_after_first_stop_{}.pssm",
+            std::process::id()
+        ));
+        let pssm = pssm.display().to_string();
+        assert_reads_after_first_stop("psiblast", &["-num_iterations", "2", "-out_pssm", &pssm]);
+        let _ = std::fs::remove_file(&pssm);
+    }
+}
+
 /// The checks of `the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp` for
 /// `program` with the words `more`.
 fn assert_reads_after_first_stop(program: &str, more: &[&str]) {

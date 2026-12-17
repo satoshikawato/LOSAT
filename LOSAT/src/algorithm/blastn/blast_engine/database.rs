@@ -2243,24 +2243,26 @@ pub(super) fn batches_prefetch(
     )
 }
 
-/// The database sequences that the reports show, by rank (`reported_subjects`).
+/// The database sequences that the reports show, by rank (`reported_subjects`). The throw answers
+/// of a call share the ordinal ids, and the records, letters and parsed Seq-ids where they write
+/// and read the same (`FirstMade`; line RG item X7-2h kept case 3, P4).
 pub(super) struct ReportedSubjects {
     /// The ordinal id of each rank, ascending.
-    pub(super) ordinals: Vec<u32>,
+    pub(super) ordinals: Arc<Vec<u32>>,
     /// The record of each rank: the id `gnl|BL_ORD_ID|n` and the stored title (a sequence with
     /// parsed Seq-ids: the title of its first definition line), without letters.
-    pub(super) records: Vec<FastaRecord>,
+    pub(super) records: Arc<Vec<FastaRecord>>,
     /// When the reports show letters, the stored data of each rank (`reported_store`): its
     /// 2-bit data and ambiguity runs, from which a report makes the letters of the ranges it
     /// shows (`SubjectLetters`), not the letters of the whole sequence.
-    pub(super) stores: Option<Vec<PackedNucleotide>>,
+    pub(super) stores: Option<Arc<Vec<PackedNucleotide>>>,
     /// The ranks, ascending, whose record and letters are those of another sequence that the
     /// writers write for them (`shared::ShownHolders`, line DBID hr-2): `stores` holds that
     /// sequence's letters.
     pub(super) held: Vec<u32>,
     /// The sequences with parsed Seq-ids by rank (empty when none is reported): their ids and
     /// titles come from their definition lines (`report::db_subject`).
-    pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
+    pub(super) parsed: Arc<Vec<Option<Arc<ParsedSubject>>>>,
     /// The names of the sources from which NCBI makes the empty stored titles of the others, by
     /// rank (`shared::StoredTitle::source`; empty when none has one).
     pub(super) sources: Vec<crate::report::defline::SourceTaxname>,
@@ -2978,6 +2980,11 @@ pub(super) fn reported_subjects(
     let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The parts of the subjects, by rank, that the reports read of their holders.
     let holder_parts = std::sync::OnceLock::<Vec<shared::LoadedParts>>::new();
+    // The first record set made in a call of more than one throw answer (line RG item X7-2h kept
+    // case 3, P4): a later answer makes the records of the ranks whose written record or read
+    // sequence differ from it, and shares it where none differs (`FirstMade`).
+    let first_made = std::cell::OnceCell::<FirstMade>::new();
+    let shares = answers.answers().len() > 1;
     // The records of the reported subjects as the formats `writers` of the throw answer `answer`
     // write them (what they show, `shown`), after that answer's walk of the loads, with LOSAT's
     // refusals of them (ordinals and loads are set by the caller).
@@ -2994,11 +3001,13 @@ pub(super) fn reported_subjects(
             database.program,
             lookups,
         );
-        let record = |&ordinal: &u32| -> Result<Reported> {
+        // What the writers write of `ordinal` after LOSAT's refusals of it, with the sequence whose
+        // letters the reports read.
+        let checked = |ordinal: u32| -> Result<(WrittenRecord<'_>, u32)> {
             let header = titles.get(&ordinal).with_context(|| {
                 format!("database sequence {} has no title read", db.oid(ordinal))
             })?;
-            let (title, subject, source, read) = match header {
+            match header {
                 ReportedHeader::Stored(stored) => {
                     shared::check_reported_title(
                         db,
@@ -3010,7 +3019,7 @@ pub(super) fn reported_subjects(
                     if shown.pairwise {
                         stored.check_shown_source(|| db.oid(ordinal), database.program)?;
                     }
-                    (stored.title.clone(), None, stored.source.clone(), ordinal)
+                    Ok((WrittenRecord::Stored(stored), ordinal))
                 }
                 ReportedHeader::Parsed(subject) => {
                     let taxdb = shown.pairwise && *taxdb_found.get_or_init(|| db.taxdb_found());
@@ -3044,13 +3053,25 @@ pub(super) fn reported_subjects(
                         written.seen_by_scope(seen_by_scope),
                         database.program,
                     )?;
-                    (
-                        written.record.first_title().to_vec(),
-                        Some(Arc::clone(written.record)),
-                        Default::default(),
+                    Ok((
+                        WrittenRecord::Parsed(Arc::clone(written.record)),
                         written.ordinal,
-                    )
+                    ))
                 }
+            }
+        };
+        // The record of `ordinal` that the writers write as `written`, with the letters of the
+        // sequence `read`.
+        let record = |ordinal: u32, written: WrittenRecord<'_>, read: u32| -> Result<Reported> {
+            let (title, subject, source) = match written {
+                WrittenRecord::Stored(stored) => {
+                    (stored.title.clone(), None, stored.source.clone())
+                }
+                WrittenRecord::Parsed(record) => (
+                    record.first_title().to_vec(),
+                    Some(record),
+                    Default::default(),
+                ),
             };
             // The reports read the subject's parts of a holder (`shared::LoadedParts`), whose reads
             // are gathered by rank at the first holder.
@@ -3079,35 +3100,14 @@ pub(super) fn reported_subjects(
                 warnings: Vec::new(),
                 source: Default::default(),
             };
-            Ok((record, store, subject, source))
+            Ok((record, store, subject, source, read))
         };
-        let made = x_reported_records(&ordinals, pool, &record)?;
-        let mut records = Vec::with_capacity(ordinals.len());
-        let mut stores = letters.then(|| Vec::with_capacity(ordinals.len()));
-        let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
-        let mut sources: Vec<crate::report::defline::SourceTaxname> = Vec::new();
-        let mut held = Vec::new();
-        for (rank, (record, store, subject, source)) in made.into_iter().enumerate() {
-            if subject
-                .as_deref()
-                .and_then(ParsedSubject::database_sequence)
-                .is_some_and(|sequence| sequence.ordinal() != ordinals[rank])
-            {
-                held.push(rank as u32);
+        // LOSAT's refusal of the hits of sequences that the formats show as one
+        // (`shared::refuse_joined_hits`), with the parsed Seq-ids `parsed` by rank.
+        let refuse_joined = |parsed: &[Option<Arc<ParsedSubject>>]| -> Result<()> {
+            if !shown.joined || parsed.is_empty() {
+                return Ok(());
             }
-            records.push(record);
-            if let (Some(stores), Some(store)) = (stores.as_mut(), store) {
-                stores.push(store);
-            }
-            if let Some(subject) = subject {
-                if parsed.is_empty() {
-                    parsed = vec![None; ordinals.len()];
-                }
-                parsed[rank] = Some(subject);
-            }
-            shared::keep_source(&mut sources, rank, ordinals.len(), source);
-        }
-        if shown.joined && !parsed.is_empty() {
             for (query, hit_list) in hit_lists.iter().enumerate() {
                 let Some(hit_list) = hit_list else {
                     continue;
@@ -3126,16 +3126,78 @@ pub(super) fn reported_subjects(
                     database.program,
                 )?;
             }
+            Ok(())
+        };
+        let made: Vec<Reported> = match first_made.get() {
+            None => x_reported_records(&ordinals, pool, &|&ordinal: &u32| {
+                let (written, read) = checked(ordinal)?;
+                record(ordinal, written, read)
+            })?,
+            // A later answer: the ranks that write and read as the first set's are its.
+            Some(first) => {
+                let own = x_reported_records(&ordinals, pool, &|&ordinal: &u32| {
+                    let (written, read) = checked(ordinal)?;
+                    if first.same(rank(ordinal) as usize, &written, read) {
+                        return Ok(None);
+                    }
+                    record(ordinal, written, read).map(Some)
+                })?;
+                if own.iter().all(Option::is_none) {
+                    let subjects = first.subjects.shared();
+                    refuse_joined(&subjects.parsed)?;
+                    return Ok(subjects);
+                }
+                (own.into_iter().enumerate())
+                    .map(|(rank, own)| own.unwrap_or_else(|| first.reported(rank)))
+                    .collect()
+            }
+        };
+        let mut records = Vec::with_capacity(ordinals.len());
+        let mut stores = letters.then(|| Vec::with_capacity(ordinals.len()));
+        let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
+        let mut sources: Vec<crate::report::defline::SourceTaxname> = Vec::new();
+        let mut held = Vec::new();
+        let mut reads = Vec::with_capacity(if shares { ordinals.len() } else { 0 });
+        for (rank, (record, store, subject, source, read)) in made.into_iter().enumerate() {
+            if subject
+                .as_deref()
+                .and_then(ParsedSubject::database_sequence)
+                .is_some_and(|sequence| sequence.ordinal() != ordinals[rank])
+            {
+                held.push(rank as u32);
+            }
+            records.push(record);
+            if let (Some(stores), Some(store)) = (stores.as_mut(), store) {
+                stores.push(store);
+            }
+            if let Some(subject) = subject {
+                if parsed.is_empty() {
+                    parsed = vec![None; ordinals.len()];
+                }
+                parsed[rank] = Some(subject);
+            }
+            shared::keep_source(&mut sources, rank, ordinals.len(), source);
+            if shares {
+                reads.push(read);
+            }
         }
-        Ok(ReportedSubjects {
-            ordinals: Vec::new(),
-            records,
-            stores,
+        refuse_joined(&parsed)?;
+        let subjects = ReportedSubjects {
+            ordinals: Default::default(),
+            records: Arc::new(records),
+            stores: stores.map(Arc::new),
             held,
-            parsed,
+            parsed: Arc::new(parsed),
             sources,
             loads: HitLoads::default(),
-        })
+        };
+        if shares && first_made.get().is_none() {
+            let _ = first_made.set(FirstMade {
+                subjects: subjects.shared(),
+                reads,
+            });
+        }
+        Ok(subjects)
     };
     // The checks and records of each throw answer's formats, each format's as its run alone's
     // (`query_bioseq::per_answer`, line RG item X7-2h, lead answer L14; one answer too, lead
@@ -3167,23 +3229,17 @@ pub(super) fn reported_subjects(
     for (answer, subjects) in walked {
         reported[answer] = Some(subjects);
     }
-    // Each answer's loads, by rank; the ordinal ids of the ranks go with each answer's subjects.
-    let mut ordinals = Some(ordinals);
-    let last = reported.iter().rposition(Option::is_some);
-    for (answer, (subjects, loads)) in reported.iter_mut().zip(loads).enumerate() {
+    // Each answer's loads, by rank; the ordinal ids of the ranks are every answer's, one list.
+    let ordinals = Arc::new(ordinals);
+    for (subjects, loads) in reported.iter_mut().zip(loads) {
         let Some(subjects) = subjects else {
             continue;
         };
-        let known = ordinals.as_ref().expect("the ranks' ordinal ids");
         subjects.loads = loads.renamed(|ordinal| {
             let ordinal = u32::try_from(ordinal).ok()?;
-            known.binary_search(&ordinal).ok()
+            ordinals.binary_search(&ordinal).ok()
         });
-        subjects.ordinals = if Some(answer) == last {
-            ordinals.take().expect("the ranks' ordinal ids")
-        } else {
-            known.clone()
-        };
+        subjects.ordinals = Arc::clone(&ordinals);
     }
     Ok(reported)
 }
@@ -3311,13 +3367,60 @@ fn reported_store(db: &SeqDb, ordinal: u32, program: &str) -> Result<PackedNucle
 }
 
 /// A reported sequence's record, its stored data (`reported_store`, when the reports show
-/// letters) and its parsed Seq-ids (`reported_subjects`).
+/// letters), its parsed Seq-ids and the sequence whose letters the reports read
+/// (`reported_subjects`).
 type Reported = (
     FastaRecord,
     Option<PackedNucleotide>,
     Option<Arc<ParsedSubject>>,
     crate::report::defline::SourceTaxname,
+    u32,
 );
+
+/// What the writers of a throw answer write of a reported sequence (`reported_subjects`): its
+/// stored title, or the parsed record of its own or of its holder (`shared::ShownHolders`).
+enum WrittenRecord<'t> {
+    Stored(&'t shared::StoredTitle),
+    Parsed(Arc<ParsedSubject>),
+}
+
+/// The first record set that `reported_subjects` makes in a call of more than one throw answer,
+/// which a later answer shares where its ranks write and read as these (line RG item X7-2h kept
+/// case 3, P4: answers whose records are equal share one set, DESIGN_L14 2.2d).
+struct FirstMade {
+    /// The records, letters and parsed Seq-ids (`ReportedSubjects::shared`).
+    subjects: ReportedSubjects,
+    /// The sequence whose letters each rank reads (a holder's for a held rank).
+    reads: Vec<u32>,
+}
+
+impl FirstMade {
+    /// Whether rank `rank`, whose writers write `written` and read the letters of `read`, is
+    /// made as here.
+    fn same(&self, rank: usize, written: &WrittenRecord<'_>, read: u32) -> bool {
+        let first = self.subjects.parsed.get(rank).and_then(Option::as_ref);
+        self.reads[rank] == read
+            && match (written, first) {
+                (WrittenRecord::Stored(_), None) => true,
+                (WrittenRecord::Parsed(record), Some(first)) => {
+                    Arc::ptr_eq(record, first) || record == first
+                }
+                _ => false,
+            }
+    }
+
+    /// Rank `rank` as made here, for an answer whose other ranks differ.
+    fn reported(&self, rank: usize) -> Reported {
+        let subjects = &self.subjects;
+        (
+            subjects.records[rank].clone(),
+            (subjects.stores.as_ref()).map(|stores| stores[rank].clone()),
+            subjects.parsed.get(rank).cloned().flatten(),
+            subjects.sources.get(rank).cloned().unwrap_or_default(),
+            self.reads[rank],
+        )
+    }
+}
 
 // No NCBI counterpart: NCBI's formatters read the sequence of each alignment when they write it.
 /// The sequences of a report that one read at a time cost more than a task of the pool.
@@ -3330,11 +3433,11 @@ const X_REPORTED_RECORDS_MIN: usize = 64;
 /// `record` of each of `ordinals`, in their order, on `pool` while the search's threads wait
 /// between the query batches (each batch's report reads its own reported sequences with
 /// LOSAT_X_RPTSTREAM); the error of the first one in that order that has one.
-fn x_reported_records(
+fn x_reported_records<T: Send>(
     ordinals: &[u32],
     pool: Option<&SearchPool<'_>>,
-    record: &(dyn Fn(&u32) -> Result<Reported> + Sync),
-) -> Result<Vec<Reported>> {
+    record: &(dyn Fn(&u32) -> Result<T> + Sync),
+) -> Result<Vec<T>> {
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -3358,10 +3461,7 @@ fn x_reported_records(
 /// their number, or the first error: a collect into `Result<Vec<_>>` grows its vector by doubling
 /// (its iterator's size hint has no lower bound) and leaves each smaller copy behind in the heap
 /// (line DBID ord-hold D-13: 6.8 MB of records for 20,000 subjects went there in four copies).
-fn collect_exact(
-    made: impl Iterator<Item = Result<Reported>>,
-    len: usize,
-) -> Result<Vec<Reported>> {
+fn collect_exact<T>(made: impl Iterator<Item = Result<T>>, len: usize) -> Result<Vec<T>> {
     let mut records = Vec::with_capacity(len);
     for record in made {
         records.push(record?);
@@ -3370,6 +3470,20 @@ fn collect_exact(
 }
 
 impl ReportedSubjects {
+    /// These subjects without their ordinal ids and loads (the caller's), sharing the records,
+    /// letters and parsed Seq-ids (`FirstMade`).
+    fn shared(&self) -> Self {
+        Self {
+            ordinals: Default::default(),
+            records: Arc::clone(&self.records),
+            stores: self.stores.clone(),
+            held: self.held.clone(),
+            parsed: Arc::clone(&self.parsed),
+            sources: self.sources.clone(),
+            loads: HitLoads::default(),
+        }
+    }
+
     /// The subject id of the tabular formats (`sseqid`, `sacc`, `saccver`) of every
     /// reported sequence, by rank (`algorithm::common::database::tabular_subject_ids`). A
     /// sequence whose id LOSAT cannot write as NCBI is an error before any format is

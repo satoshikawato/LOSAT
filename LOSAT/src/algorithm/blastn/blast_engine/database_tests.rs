@@ -1065,7 +1065,7 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
     .unwrap()
     .remove(0)
     .expect("the one answer's subjects");
-    assert_eq!(reported.ordinals, [5, 9]);
+    assert_eq!(*reported.ordinals, [5, 9]);
     let ranks = |hit_list: &Option<BlastnHitList>| -> Vec<(u32, Vec<u32>)> {
         hit_list
             .as_ref()
@@ -1079,7 +1079,7 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
     assert_eq!(ranks(&hit_lists[2]), [(0, vec![0]), (11, vec![])]);
     let letters = crate::algorithm::blastn::x_subject_store::SubjectLetters::new(
         &reported.records,
-        reported.stores.as_deref(),
+        reported.stores.as_deref().map(Vec::as_slice),
     );
     for (rank, &ordinal) in reported.ordinals.iter().enumerate() {
         let record = &reported.records[rank];
@@ -1135,6 +1135,78 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
     .expect("the one answer's subjects");
     assert!(reported.records[0].seq().is_empty());
     assert!(reported.stores.is_none());
+}
+
+// Line RG item X7-2h kept case 3 (P4): the throw answers of a call whose ranks write the same
+// records and read the same sequences (no held rank) share one record set with its letters,
+// parsed Seq-ids and ordinal ids (`FirstMade`), which the first answer makes as a call of one.
+#[test]
+fn answers_without_a_held_rank_share_one_record_set() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    let database = open("nucl_mv");
+    let outfmts = ["6", "15"];
+    let answers = run_answers(&outfmts, &[], false);
+    assert_eq!(
+        answers.answers().len(),
+        2,
+        "outfmt 6 and 15 alone end apart"
+    );
+    let formats: Vec<_> = outfmts.iter().map(|outfmt| blastn_format(outfmt)).collect();
+    let mut sinks = [Vec::<u8>::new(), Vec::new()];
+    let mut refusals: Vec<FormatOutput<'_>> = (outfmts.iter().zip(&mut sinks))
+        .map(|(outfmt, sink)| FormatOutput {
+            outfmt: outfmt.as_bytes(),
+            sink: OutputSink::Writer(sink),
+            refusal: FormatRefusal::FailsCall,
+        })
+        .collect();
+    let mut hit_lists = vec![
+        hit_list(vec![(9, 1e-9), (5, 1e-5)], 2),
+        None,
+        hit_list(vec![(5, 1e-9), (11, 1e-5)], 2),
+    ];
+    let mut titles = DatabaseTitles::new();
+    read_titles(
+        &database,
+        &hit_lists,
+        Default::default(),
+        &mut titles,
+        false,
+    )
+    .unwrap();
+    let placements = crate::blastinput::seq_range::Placements::default();
+    let reported = reported_subjects(
+        &database,
+        &titles,
+        &mut hit_lists,
+        true,
+        (
+            ParsedShown::default(),
+            prefetch_format(&formats),
+            &no_writers(),
+        ),
+        (&answers, &formats[..], &mut refusals[..]),
+        &|_| None,
+        &placements,
+        &[],
+        0,
+        true,
+        Default::default(),
+        None,
+    )
+    .unwrap();
+    let [Some(first), Some(second)] = &reported[..] else {
+        panic!("each answer's subjects");
+    };
+    assert_eq!(*first.ordinals, [5, 9, 11]);
+    assert!(Arc::ptr_eq(&first.ordinals, &second.ordinals));
+    assert!(Arc::ptr_eq(&first.records, &second.records));
+    assert!(Arc::ptr_eq(
+        first.stores.as_ref().expect("the letters"),
+        second.stores.as_ref().expect("the letters")
+    ));
+    assert!(Arc::ptr_eq(&first.parsed, &second.parsed));
+    assert!(first.held.is_empty() && second.held.is_empty());
 }
 
 // NCBI writes an error message for a stored title byte outside ' ' ..= '~' each time

@@ -11819,8 +11819,11 @@ fn write_reports_untimed(
         SubjectSource::Database(_) if reported.is_empty() => vec![SubjectLetters::new(&[], None)],
         SubjectSource::Database(_) => (reported.iter())
             .map(|reported| {
-                SubjectLetters::new(&reported.records, reported.stores.as_deref())
-                    .with_held(&reported.held)
+                SubjectLetters::new(
+                    &reported.records,
+                    reported.stores.as_deref().map(Vec::as_slice),
+                )
+                .with_held(&reported.held)
             })
             .collect(),
     };

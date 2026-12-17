@@ -704,7 +704,7 @@ fn title_stop_judges_each_format_as_its_run_alone() {
                 } else {
                     FormatRefusal::FailsCall
                 },
-                sink: OutputSink::Discard,
+                sink: OutputSink::Stdout,
             })
             .collect()
     };
@@ -841,7 +841,7 @@ fn held_batch_reads_the_first_staying_format_alone() {
     let only_zero = [FormatOutput {
         outfmt: b"0",
         refusal: FormatRefusal::FailsCall,
-        sink: OutputSink::Discard,
+        sink: OutputSink::Stdout,
     }];
     assert!(
         held_batch(
@@ -857,12 +857,12 @@ fn held_batch_reads_the_first_staying_format_alone() {
         FormatOutput {
             outfmt: b"6",
             refusal: FormatRefusal::FailsCall,
-            sink: OutputSink::Discard,
+            sink: OutputSink::Stdout,
         },
         FormatOutput {
             outfmt: b"0",
             refusal: FormatRefusal::FailsAlone,
-            sink: OutputSink::Discard,
+            sink: OutputSink::Stdout,
         },
     ];
     let held = held_batch(
@@ -882,12 +882,12 @@ fn held_batch_reads_the_first_staying_format_alone() {
         FormatOutput {
             outfmt: b"0",
             refusal: FormatRefusal::Refused(anyhow::anyhow!("earlier failure")),
-            sink: OutputSink::Discard,
+            sink: OutputSink::Stdout,
         },
         FormatOutput {
             outfmt: b"6",
             refusal: FormatRefusal::FailsCall,
-            sink: OutputSink::Discard,
+            sink: OutputSink::Stdout,
         },
     ];
     let held_after = held_batch(

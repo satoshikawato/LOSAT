@@ -333,15 +333,16 @@ impl FormatObserver for Seen {
 }
 
 // A call whose outfmt 5 and outfmt 6 read the repeat of `lcl|dup2` in the second batch apart
-// (blastp, `BATCH_SIZE=1`; the first record cut to 40 letters, so outfmt 5 reads the second past
-// its earlier record's end, an invalid context, where outfmt 6 reads its own 146 letters): its
-// observer gets outfmt 5's statistics of each query, as the call of outfmt 5 alone gives them,
-// once per query, and the HSPs of outfmt 6, the call's second format, whose rows the call's one
-// hit list marks (`FormatObserver::query_stats`, `ReportOutputs::hits`; review RV-V1 finding 5).
+// (blastp, `BATCH_SIZE=50`: the first `lcl|dup2` cut to 50 letters fills the first batch, and the
+// second batch is another query and the second `lcl|dup2`, which outfmt 5 reads past its earlier
+// record's end, an invalid context, and outfmt 6 as its own 146 letters): its observer gets
+// outfmt 5's statistics of each query, as the call of outfmt 5 alone gives them, once per query,
+// and the HSPs of outfmt 6, the call's second format, whose rows the call's one hit list marks
+// (`FormatObserver::query_stats`, `ReportOutputs::hits`; review RV-V1 finding 5).
 #[test]
 fn the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows() {
     let test = "the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows";
-    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "50")]) {
         return;
     }
     let (program, db, query) = DUP2[0];
@@ -349,7 +350,8 @@ fn the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows() {
     let fasta = TempFasta::new(
         "scope_spans_statistics.faa",
         &[
-            (records[0].0.as_str(), &records[0].1[..40]),
+            (records[0].0.as_str(), &records[0].1[..50]),
+            ("lcl|qc another query", &records[1].1[..20]),
             (records[1].0.as_str(), records[1].1.as_slice()),
         ],
     );
@@ -372,7 +374,7 @@ fn the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows() {
     );
     assert_eq!(called.result, Ok(()), "the call");
     assert_eq!(called.hit_lists, 1, "one hit list");
-    assert_eq!(seen.stats.len(), 2, "once per query");
+    assert_eq!(seen.stats.len(), 3, "once per query");
     assert_eq!(seen.stats, xml.stats, "outfmt 5's statistics");
     assert_eq!(seen.formats, [1], "the HSPs of outfmt 6");
 }

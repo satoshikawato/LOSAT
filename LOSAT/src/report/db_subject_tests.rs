@@ -11677,6 +11677,47 @@ fn a_calls_answers_are_its_formats_own_in_the_order_of_their_first_format() {
     assert_eq!(of_format, [0, 1, 0, 1]);
 }
 
+// Line RG item X7-2h kept case 3: each format writes the report of its own answer; the run-wide
+// reads' report comes first (the first format's answer, else the first with subjects); an answer
+// whose formats all failed alone has none, its formats point at the first; one answer is every
+// format's.
+#[test]
+fn each_format_writes_the_report_of_its_answer_the_first_formats_first() {
+    use crate::blastinput::app::Program;
+    let answer = |outfmt: &str| {
+        FormatAnswer::from(FormatThrow::of_outfmt(
+            outfmt,
+            Program::Blastp,
+            RequestKind::Blastp,
+            false,
+        ))
+    };
+    let (table, pairwise, json) = (answer("6"), answer("0"), answer("15"));
+    // [6, 0, 15, 0]: answers [6, 0, 15].
+    let answers = FormatAnswers::of_formats([table, pairwise, json, pairwise]);
+    assert_eq!(answers.answers().len(), 3);
+    let reports = answers.writer_reports(vec![Some('a'), Some('b'), Some('c')], 4);
+    assert_eq!(reports, (vec!['a', 'b', 'c'], vec![0, 1, 2, 1]));
+    // The first format's answer failed alone: the first answer with subjects comes first.
+    let reports = answers.writer_reports(vec![None, Some('b'), Some('c')], 4);
+    assert_eq!(reports, (vec!['b', 'c'], vec![0, 0, 1, 0]));
+    let reports = answers.writer_reports(vec![Some('a'), None, Some('c')], 4);
+    assert_eq!(reports, (vec!['a', 'c'], vec![0, 0, 1, 0]));
+    // Every format failed alone: no report.
+    let none: Vec<Option<char>> = vec![None, None, None];
+    assert_eq!(answers.writer_reports(none, 4), (Vec::new(), vec![0; 4]));
+    // One answer, or no format: its report is every format's.
+    let one = FormatAnswers::of_formats([table, answer("7")]);
+    assert_eq!(
+        one.writer_reports(vec![Some('a')], 2),
+        (vec!['a'], vec![0, 0])
+    );
+    assert_eq!(
+        one.writer_reports(vec![Some('a')], 0),
+        (vec!['a'], Vec::new())
+    );
+}
+
 // Line RG item X7-2h, lead answer L14: an answer's record set is put in the places before its
 // formats are written, the set entered before taken back first; answers with equal lists share
 // one set, and a call of one set enters it once.

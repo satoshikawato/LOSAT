@@ -9692,6 +9692,41 @@ impl FormatAnswers {
         }
     }
 
+    /// The reports that the writers of a call of `formats` formats read, of the reported
+    /// subjects of each answer `by_answer` (`None` for an answer whose formats all failed alone):
+    /// those of each answer that a format writes, the run-wide reads' first (the caller's hit
+    /// records, the observer and the query reads read the first format's answer, else the first
+    /// answer with subjects, as BLASTP's `report_prep::ReportedPrefetch::walks`), with the index
+    /// in them of each format's report (that of the first for a format of an answer without
+    /// subjects, which failed alone and writes nothing). One answer: its subjects, every
+    /// format's. Empty where no answer has subjects.
+    pub fn writer_reports<T>(
+        &self,
+        mut by_answer: Vec<Option<T>>,
+        formats: usize,
+    ) -> (Vec<T>, Vec<usize>) {
+        let live = |answer: usize| by_answer.get(answer).is_some_and(Option::is_some);
+        let first = (formats > 0)
+            .then(|| self.answer_of(0))
+            .filter(|&answer| live(answer))
+            .or_else(|| (0..by_answer.len()).find(|&answer| live(answer)));
+        let order: Vec<usize> = first
+            .into_iter()
+            .chain((0..by_answer.len()).filter(|&answer| live(answer) && Some(answer) != first))
+            .collect();
+        let report_of = (0..formats)
+            .map(|format| {
+                let answer = self.answer_of(format);
+                order.iter().position(|&live| live == answer).unwrap_or(0)
+            })
+            .collect();
+        let reports = order
+            .iter()
+            .filter_map(|&answer| by_answer[answer].take())
+            .collect();
+        (reports, report_of)
+    }
+
     /// The throw answers of a run of `program` in `app`'s application, with `-html` where
     /// `html`: the one producer of every program's (line RG item X7-2h, lead answer L14), at the
     /// open of its database and in each call, which walk them by the same index. Each format's

@@ -189,7 +189,9 @@ fn initial_tabular_oracle_bytes() {
             (
                 vec![SubjectReport {
                     records: &subjects,
-                    letters: crate::algorithm::tblastn::x_subject_store::SubjectLetters::Records(&subject_seqs),
+                    letters: crate::algorithm::tblastn::x_subject_store::SubjectLetters::Records(
+                        &subject_seqs,
+                    ),
                     shown: ShownSubjects::Fasta {
                         path: subject_path,
                         parsed: &[],
@@ -199,7 +201,7 @@ fn initial_tabular_oracle_bytes() {
                     xml_taxa: Default::default(),
                     tabular: Default::default(),
                 }],
-                &vec![0; FORMATS.len()],
+                &[0; FORMATS.len()],
             ),
             SubjectSetNumbers::default(),
             &mut results,

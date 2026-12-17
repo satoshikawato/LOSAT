@@ -1832,10 +1832,11 @@ fn subject_reports<'a>(
         let ((records, letters), path, parsed, listing) = fasta;
         // A `-subject` search's organism report (outfmt 18) looks names up in the run's
         // database.
-        let names = (outputs.formats.iter())
-            .any(|format| super::tabular::tabular_spec(format.outfmt).is_some())
-            .then(|| args.subject_taxdb.as_ref())
-            .flatten()
+        let names = (args.subject_taxdb.as_ref())
+            .filter(|_| {
+                (outputs.formats.iter())
+                    .any(|format| super::tabular::tabular_spec(format.outfmt).is_some())
+            })
             .map(|taxdb| taxdb.report_names(Some("TBLASTN")));
         return Ok(vec![SubjectReport {
             records,
@@ -1852,12 +1853,15 @@ fn subject_reports<'a>(
     };
     (reports.iter().enumerate())
         .map(|(at, reported)| {
-            let xml_taxa = if outfmts(at).any(|outfmt| super::stage_e_report::xml2_kind(outfmt).is_some()) {
-                database.read_taxids(reported, results)?
-            } else {
-                Default::default()
-            };
-            let specs: Vec<_> = outfmts(at).filter_map(super::tabular::tabular_spec).collect();
+            let xml_taxa =
+                if outfmts(at).any(|outfmt| super::stage_e_report::xml2_kind(outfmt).is_some()) {
+                    database.read_taxids(reported, results)?
+                } else {
+                    Default::default()
+                };
+            let specs: Vec<_> = outfmts(at)
+                .filter_map(super::tabular::tabular_spec)
+                .collect();
             let taxonomy = if specs.iter().any(|spec| spec.needs().taxonomy) {
                 database.tabular_taxonomy(reported, results)?
             } else {
@@ -3507,8 +3511,7 @@ fn search(
         // prefetched, so a stop of a later batch's prefetch is never reached
         // (`HitLoads::reaches`; review 3 of line DBID pfoff-3, N1). The writer ends the run at
         // that report with its error, before `failed` (the stop's, above) is asked.
-        let reaches =
-            |query: usize| reported.is_none_or(|reported| reported.loads.reaches(query));
+        let reaches = |query: usize| reported.is_none_or(|reported| reported.loads.reaches(query));
         let prefetch_stop = prefetch_stop.filter(|(span, _)| reaches(span.start));
         // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:298-302
         // Before the reports of a batch NCBI fetches every subject that the batch reports, and

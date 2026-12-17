@@ -156,7 +156,7 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
                     xml_taxa: Default::default(),
                     tabular: Default::default(),
                 }],
-                &vec![0; 1],
+                &[0; 1],
             ),
             SubjectSetNumbers::default(),
             &mut hitlists,

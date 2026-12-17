@@ -543,7 +543,11 @@ pub(super) fn render(
         reports,
         hitlists,
         (query_records, query_bioseq, genetic_code),
-        (hard_masked, has_nullb, recounts_shown_counts(pssm, hard_masked)),
+        (
+            hard_masked,
+            has_nullb,
+            recounts_shown_counts(pssm, hard_masked),
+        ),
         reads,
     )?;
     let hitlists: &[KappaResultHitList] = hitlists;
@@ -723,12 +727,12 @@ pub(super) fn render(
     // item X7-1): NCBI shows the query's title in its description line. The Seq-align ids are
     // checked per batch (`report::query_bioseq::check`). Each pairwise format with its report.
     let pairwise_views: Vec<(usize, crate::report::pairwise::PairwiseView)> = (written.iter())
-            .filter_map(|&(outfmt, at)| {
-                crate::blastinput::app::ReportFormat::from_number(format_number(outfmt))
-                    .and_then(crate::report::pairwise::PairwiseView::of)
-                    .map(|view| (at, view))
-            })
-            .collect();
+        .filter_map(|&(outfmt, at)| {
+            crate::blastinput::app::ReportFormat::from_number(format_number(outfmt))
+                .and_then(crate::report::pairwise::PairwiseView::of)
+                .map(|view| (at, view))
+        })
+        .collect();
     // The description lines of the `-subject` records whose ids `-parse_deflines` read
     // (`common::database::refuse_described_records`, review 2 of line RG-KB item 12): each pairwise
     // format's refusal (`FormatRefusal`), as the refusal of their titles
@@ -879,9 +883,7 @@ pub(super) fn render(
                             .unwrap_or_default()
                             .iter()
                             .filter(|&&(left, right)| left < right)
-                            .map(|&(left, right)| {
-                                (left as u32 + offset, right as u32 - 1 + offset)
-                            })
+                            .map(|&(left, right)| (left as u32 + offset, right as u32 - 1 + offset))
                             .collect()
                     })
                     .collect(),
@@ -948,7 +950,8 @@ pub(super) fn render(
         // The format's report: its throw answer's subjects and hit lists (`report_of`).
         let at = report_of[format_index];
         let report = &reports[at];
-        let (subject_records, subject_letters, shown) = (report.records, report.letters, &report.shown);
+        let (subject_records, subject_letters, shown) =
+            (report.records, report.letters, &report.shown);
         let (tabular, hitlists, ranges) = (&report.tabular, hitlists_of(at), &report_ranges[at]);
         let (subject_ids, pairwise_hits) = (&subject_ids[at], &pairwise_hits[at]);
         // The warnings that a format other than the archive writes are not the archive's

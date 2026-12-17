@@ -77,3 +77,39 @@ fn a_refusal_the_caller_builds_gives_its_error_first() {
     let error = call.check(Err(Stop.into())).unwrap_err();
     assert!(error.downcast_ref::<Stop>().is_some() && !call.refused());
 }
+
+// A refusal that a walk made and held (`query_bioseq::HeldRefusals`), given to its format's check
+// after the walk (`apply_alone`), keeps its error, found by its type, and its place before the
+// refusals made after it; the error that replaces it (blastp's error of a format's run alone in
+// place of LOSAT's refusal of its stop, `alone_stop_errors`) keeps that place too. The merge of
+// X7-2h PR 2 with dev's order of the refusals (#2097) ordered a held refusal again: its error was
+// the order's, and blastp's error of the run alone never replaced the refusal of the stop.
+#[test]
+fn a_held_refusal_keeps_its_error_and_its_place() {
+    let mut walk = FormatRefusal::FailsAlone;
+    assert!(!walk.check(Err(Stop.into())).unwrap());
+    let FormatRefusal::Refused(held) = walk else {
+        panic!("the walk's refusal")
+    };
+    let mut later = FormatRefusal::FailsAlone;
+    assert!(!later.check(Err(anyhow::anyhow!("later"))).unwrap());
+    let mut format = FormatRefusal::FailsAlone;
+    assert!(!format.check(Err(held)).unwrap());
+    assert!(format
+        .refused_error()
+        .unwrap()
+        .downcast_ref::<Stop>()
+        .is_some());
+    *format.refused_error_mut().unwrap() = anyhow::anyhow!("alone");
+    let (order, error) = format.take_refusal().unwrap();
+    let (later_order, _) = later.take_refusal().unwrap();
+    assert!(0 < order && order < later_order);
+    assert_eq!(error.to_string(), "alone");
+    let mut built = FormatRefusal::Refused(Stop.into());
+    assert!(built
+        .refused_error_mut()
+        .unwrap()
+        .downcast_ref::<Stop>()
+        .is_some());
+    assert!(FormatRefusal::FailsAlone.refused_error_mut().is_none());
+}

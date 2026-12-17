@@ -1297,6 +1297,69 @@ fn a_pssm_searchs_archive_of_subjects_is_the_engine_error_unchecked() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1338-1340
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
+// psiblast's options handler reads `-in_pssm` once in a run, and the BLAST archive saves each post
+// of its reader as one message: a PSSM whose query title has a byte outside VisibleString (803.7)
+// or the UTF8String tag (803.10) gives the archive of its run alone those messages once. Each
+// format of a library call writes as its run alone (line RG-XT item X7-2h, LIST cause V2: LOSAT
+// Web's calls [7, 6, 11, 0] of the rows db.ber.ps.title_c3a9 and title_utf8tag, [6, 7, 11, 0] of
+// db.ps.inpssm.bin.ctrl); the call read the file again for each later format, and its archive held
+// them once per format. `-in_msa`'s PSSM, made where `-in_pssm`'s is read, is the same read.
+#[test]
+fn a_pssm_querys_reader_posts_once_in_a_call_of_several_formats() {
+    for (query, extra, formats, posts) in [
+        (
+            ["-in_pssm", "tests/fixtures/pssm/ps9_ber_title_c3a9.asnb"],
+            &["-evalue", "1000"][..],
+            ["7", "6", "11", "0"],
+            true,
+        ),
+        (
+            ["-in_pssm", "tests/fixtures/pssm/ps9_ber_title_utf8tag.asnb"],
+            &["-evalue", "1000"],
+            ["7", "6", "11", "0"],
+            true,
+        ),
+        (
+            ["-in_pssm", "tests/fixtures/pssm/ps9_rnd_ctrl.asnb"],
+            &[],
+            ["6", "7", "11", "0"],
+            true,
+        ),
+        (
+            ["-in_msa", "tests/fixtures/msa/ps6_b_db_0.aln"],
+            &[],
+            ["7", "6", "11", "0"],
+            false,
+        ),
+    ] {
+        let mut argv = vec![
+            "losat",
+            "psiblast",
+            query[0],
+            query[1],
+            "-db",
+            "tests/db_search/paja",
+            "-comp_based_stats",
+            "0",
+        ];
+        argv.extend_from_slice(extra);
+        let (result, archive, ..) = search_refusing(&argv, &[("11", false)]);
+        assert_eq!(result, Ok(()), "{}: outfmt 11 alone", query[1]);
+        let message = b"message \"";
+        assert!(
+            !posts
+                || archive[0]
+                    .windows(message.len())
+                    .any(|bytes| bytes == message),
+            "{}: the reader's post in the archive alone",
+            query[1]
+        );
+        assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
 // deltablast's round 1 writes its batch's archive, of its queries, not the engine error of a PSSM

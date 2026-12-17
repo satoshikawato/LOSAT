@@ -643,11 +643,20 @@ impl FormatRefusal {
     /// of) its report (`Err`: the error that stops the format): `Ok(true)` where the report is
     /// written, `Ok(false)` where it is not (the format fails alone, now or earlier: `Refused`
     /// keeps the first error), and the error itself where it fails the call.
+    ///
+    /// A refusal made before and given to this check (`query_bioseq::HeldRefusals`, whose walks
+    /// make the refusals of a call's formats and `apply_alone` gives them to the formats) keeps
+    /// its place in the order of the refusals: it is not ordered again, so that `refused_error`
+    /// gives its own error.
     pub(crate) fn check(&mut self, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
         match (checked, &*self) {
             (_, FormatRefusal::Refused(_)) => Ok(false),
             (Ok(()), _) => Ok(true),
             (Err(error), FormatRefusal::FailsCall) => Err(error),
+            (Err(error), FormatRefusal::FailsAlone) if error.is::<OrderedRefusal>() => {
+                *self = FormatRefusal::Refused(error);
+                Ok(false)
+            }
             (Err(error), FormatRefusal::FailsAlone) => {
                 let order = REFUSALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 *self = FormatRefusal::Refused(anyhow::Error::new(OrderedRefusal { order, error }));
@@ -672,6 +681,19 @@ impl FormatRefusal {
             ),
             _ => None,
         }
+    }
+
+    /// `refused_error`, to replace before the caller takes it (blastp's error of a format's run
+    /// alone in place of LOSAT's refusal of its stop, `blast_engine::alone_stop_errors`), the place
+    /// of the refusal kept.
+    pub(crate) fn refused_error_mut(&mut self) -> Option<&mut anyhow::Error> {
+        let FormatRefusal::Refused(error) = self else {
+            return None;
+        };
+        if error.is::<OrderedRefusal>() {
+            return (error.downcast_mut::<OrderedRefusal>()).map(|ordered| &mut ordered.error);
+        }
+        Some(error)
     }
 
     /// The refusal of a format that failed alone, taken by the caller after the call.

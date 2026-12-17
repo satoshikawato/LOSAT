@@ -7576,8 +7576,9 @@ pub fn run_local_database(
                     args.query_loc.as_deref(),
                 ),
                 || {
-                    let name = args.database_name().unwrap_or_default();
-                    QueryBatchSizes::of_database(args, &name, settings)
+                    // PROBE (V1-2 step 1): the sizes without the database open.
+                    let _ = settings;
+                    QueryBatchSizes::of_total_length(args, 0)
                 },
             )
         },

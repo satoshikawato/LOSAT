@@ -10,7 +10,11 @@
 //! and TBLASTX (its Seq-align post and the post of the prefetch's own load, which NCBI does not
 //! reach). PSIBLAST,
 //! which prunes its batch after the traceback, refuses the batch: LOSAT does not know which of
-//! its traceback's titles NCBI's Seq-aligns read before the stop.
+//! its traceback's titles NCBI's Seq-aligns read before the stop. With a taxonomy database that
+//! writes a text at a load that looks a taxid up (`tests/seqdb/taxdb/bad_magic`, `-outfmt` 0 and 6;
+//! NCBI 2.17.0 on ws, `rgxt76dev_lr/p4`), NCBI writes the same: the stop comes before the batch's
+//! loads; BLASTN, TBLASTN and TBLASTX refused, their check of the loads' title posts asking loads
+//! after the stop.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -82,10 +86,14 @@ fn run(
     dir: &Path,
     program: &str,
     (query, extra): (&Path, &[&str]),
-    db: &str,
+    (db, taxdb): (&str, Option<&Path>),
     outfmt: &str,
 ) -> Output {
-    losat()
+    let mut command = losat();
+    if let Some(taxdb) = taxdb {
+        command.env("BLASTDB", taxdb);
+    }
+    command
         .arg(program)
         .arg("-query")
         .arg(query)
@@ -107,8 +115,11 @@ fn post(program: &str) -> Vec<u8> {
 const STOP: &[u8] = b"LOSAT database error: DB contains no accession info.\n";
 
 fn check(program: &str, query: (&Path, &[&str]), db: &str, dir: &Path) {
-    for outfmt in ["0", "5", "6", "18", "8"] {
-        let output = run(dir, program, query, db, outfmt);
+    let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let cells = ["0", "5", "6", "18", "8"].map(|outfmt| (outfmt, None));
+    let taxdb_cells = ["0", "6"].map(|outfmt| (outfmt, Some(bad_magic.as_path())));
+    for (outfmt, taxdb) in cells.into_iter().chain(taxdb_cells) {
+        let output = run(dir, program, query, (db, taxdb), outfmt);
         let mut want = post(program);
         let status = if outfmt == "8" {
             Some(0)
@@ -116,13 +127,14 @@ fn check(program: &str, query: (&Path, &[&str]), db: &str, dir: &Path) {
             want.extend_from_slice(STOP);
             Some(2)
         };
+        let cell = format!("{program} -outfmt {outfmt} BLASTDB {taxdb:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
             String::from_utf8_lossy(&want),
-            "{program} -outfmt {outfmt}"
+            "{cell}"
         );
-        assert_eq!(output.stderr, want, "{program} -outfmt {outfmt}");
-        assert_eq!(output.status.code(), status, "{program} -outfmt {outfmt}");
+        assert_eq!(output.stderr, want, "{cell}");
+        assert_eq!(output.status.code(), status, "{cell}");
     }
 }
 
@@ -174,7 +186,7 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
     )
     .unwrap();
     for outfmt in ["0", "6"] {
-        let output = run(&dir, "psiblast", (&query, &[]), &list(""), outfmt);
+        let output = run(&dir, "psiblast", (&query, &[]), (&list(""), None), outfmt);
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
             "Error: database sequence 3 has a stored title with a byte outside ' ' to '~' (NCBI \

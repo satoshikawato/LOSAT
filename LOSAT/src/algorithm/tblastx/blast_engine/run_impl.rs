@@ -4311,8 +4311,10 @@ fn batch_error_before_setup(
 /// (`warnings[start]`) and to the batch's own (`batch_warnings`, the Seq-aligns' alone, below). A
 /// header file that NCBI cannot read fails this batch, after the reports of the batches before
 /// (`done`, taken there); LOSAT's refusals come after them too
-/// (`BatchReports::write_before_refusal`), as the batch loop's `refused!` writes them. A part of
-/// `run_batch_loop`, whose length the function size limit caps.
+/// (`BatchReports::write_before_refusal`), as the batch loop's `refused!` writes them. Returned:
+/// LOSAT's refusal of the batch's prefetch loads (`shared::TitlePosts`), which the batch loop
+/// writes where that prefetch does not stop. A part of `run_batch_loop`, whose length the
+/// function size limit caps.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
 fn read_batch_titles(
@@ -4324,12 +4326,12 @@ fn read_batch_titles(
     done: &mut SearchedBatches,
     warnings: &mut [Posts],
     batch_warnings: &mut Posts,
-) -> Result<()> {
+) -> Result<Option<anyhow::Error>> {
     let refused = |outputs: &mut ReportOutputs<'_>,
                    done: &mut SearchedBatches,
                    warnings: &[Posts],
                    error: anyhow::Error|
-     -> Result<()> {
+     -> Result<Option<anyhow::Error>> {
         reports.write_before_refusal(outputs, std::mem::take(done), warnings)?;
         Err(error)
     };
@@ -4379,9 +4381,12 @@ fn read_batch_titles(
                 Err(error) => return refused(outputs, done, warnings, error),
             };
             warnings[start].append(&titled.seq_aligns);
-            warnings[start].append(&titled.loads);
             batch_warnings.append(&titled.seq_aligns);
-            Ok(())
+            match titled.loads {
+                Ok(loads) => warnings[start].append(&loads),
+                Err(refusal) => return Ok(Some(refusal)),
+            }
+            Ok(None)
         }
         Err(error) => {
             use crate::blastinput::app::ErrorAfterBatchReports;
@@ -4965,8 +4970,9 @@ fn run_batch_loop(
         // reads (`read_batch_titles`). The taxonomy database's messages of each query's own
         // fetches, where the batch's prefetch is off (below), by query of the batch.
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
+        let mut loads_refusal = None;
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
-            read_batch_titles(
+            loads_refusal = read_batch_titles(
                 args,
                 database,
                 (&mut batch, start, title_prefetch),
@@ -5084,9 +5090,10 @@ fn run_batch_loop(
                                 .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
                             return Err(failure.error);
                         }
+                        // LOSAT's refusal of the batch's loads (`read_batch_titles`) first.
                         Err(error) => {
                             reports.write_before_refusal(outputs, done, &warnings)?;
-                            return Err(error);
+                            return Err(loads_refusal.unwrap_or(error));
                         }
                     }
                 }};
@@ -5304,6 +5311,11 @@ fn run_batch_loop(
                 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176
                 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
                 database.reset_scope();
+            }
+            // The prefetch did not stop: LOSAT's refusal of its loads (`read_batch_titles`).
+            if let Some(refusal) = loads_refusal {
+                reports.write_before_refusal(outputs, done, &warnings)?;
+                return Err(refusal);
             }
             // The held refusal of a sequence found by a generated id (above), after the prefetch's
             // error or refusal: after the reports of the batches before, the batch's reader

@@ -709,7 +709,7 @@ impl<'a> CallReads<'a> {
     /// NCBI's posts of the titles that the batches' Seq-aligns read (`titles`), each with the
     /// batch's first query: they follow the batch's request posts and its warning of a UTF8String
     /// header, before its prefetch (`query_warnings::query_posts`, before the prefetches' posts).
-    pub(super) fn take_title_posts(&self) -> Vec<(usize, crate::report::diag_log::Posts)> {
+    pub(super) fn take_title_posts(&self) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         std::mem::take(
             &mut *self
                 .titled
@@ -717,7 +717,7 @@ impl<'a> CallReads<'a> {
                 .expect("the title posts are not poisoned"),
         )
         .into_iter()
-        .map(|(first, posts)| (first, posts.joined()))
+        .map(|(first, posts)| Ok((first, posts.joined()?)))
         .collect()
     }
 
@@ -827,7 +827,9 @@ impl<'a> CallReads<'a> {
                     self.title_prefetch,
                     PROGRAM,
                 )?;
-                if !(posts.seq_aligns.is_empty() && posts.loads.is_empty()) {
+                if !(posts.seq_aligns.is_empty()
+                    && posts.loads.as_ref().is_ok_and(|loads| loads.is_empty()))
+                {
                     self.titled
                         .lock()
                         .expect("the title posts are not poisoned")

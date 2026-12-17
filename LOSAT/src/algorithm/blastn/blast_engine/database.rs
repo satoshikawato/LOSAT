@@ -1958,14 +1958,14 @@ impl BlastnDatabase {
     /// (`shared::batch_title_parts`, or those before a failed read,
     /// `blastinput::app::ErrorAfterBatchReports::title_posts`); into `loads`: where its prefetch
     /// loads the subjects (`prefetch`: `shared::TitleReads::Prefetched`), the posts of those loads,
-    /// which follow those posts where the prefetch does not stop (`shared::TitlePosts`). The error
-    /// is `read_titles`'.
+    /// or LOSAT's refusal of them, which follow those posts where the prefetch does not stop
+    /// (`shared::TitlePosts`). The error is `read_titles`'.
     pub(super) fn batch_titles(
         &self,
         fetched: Option<crate::seqdb::SeqLocation>,
         hit_lists: &mut [Option<BlastnHitList>],
         (titles, posts): (&mut DatabaseTitles, &mut crate::report::diag_log::Posts),
-        loads: &mut crate::report::diag_log::Posts,
+        loads: &mut Result<crate::report::diag_log::Posts>,
         prefetch: bool,
         hits_only: bool,
     ) -> Result<()> {

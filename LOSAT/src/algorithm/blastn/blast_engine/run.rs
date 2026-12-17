@@ -10624,9 +10624,9 @@ fn run_in_pool(
         // The taxonomy database's messages of each query's own fetches, where the batch's
         // prefetch is off (below), by query of the batch.
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
-        // The posts of the batch's prefetch loads (`BlastnDatabase::batch_titles`), which follow
-        // its Seq-aligns' posts where the prefetch does not stop (below).
-        let mut title_loads = crate::report::diag_log::Posts::default();
+        // The posts of the batch's prefetch loads or LOSAT's refusal of them (`batch_titles`),
+        // which follow its Seq-aligns' posts where the prefetch does not stop (`prefetch_posts`).
+        let mut title_loads = Ok(crate::report::diag_log::Posts::default());
         if let SubjectSource::Database(database) = source {
             let hitlist_size = args.report_counts.hitlist_size;
             for (q_idx, hit_list) in batch_hit_lists.iter_mut().enumerate() {
@@ -11014,7 +11014,7 @@ fn run_in_pool(
                         .expect("the error was checked to be an ErrorAfterBatchReports");
                     fail_batch!(failure.error);
                 }
-                prefetch => prefetch_posts(&mut batch_warnings_slice!()[0], &title_loads, prefetch),
+                prefetch => prefetch_posts(&mut batch_warnings_slice!()[0], title_loads, prefetch),
             };
             if let Some(error) = prefetch_error {
                 write_refusal_warnings!();
@@ -11309,16 +11309,20 @@ fn run_in_pool(
 /// The batch's posts (`warnings`, after those of its Seq-aligns' titles) where its prefetch
 /// (`prefetch`, `None` where it is off) does not stop: the posts of its loads (`loads`,
 /// `BlastnDatabase::batch_titles`), then the prefetch's own, which follows the first format: they
-/// are the first format's (`Posts::first_format`). Returned: the prefetch's error. A part of
+/// are the first format's (`Posts::first_format`). Returned: LOSAT's refusal of those loads
+/// (asked before the prefetch, which came first there), else the prefetch's error. A part of
 /// `run_in_pool`, whose length the function size limit caps.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:755-772
 fn prefetch_posts(
     warnings: &mut crate::report::diag_log::Posts,
-    loads: &crate::report::diag_log::Posts,
+    loads: Result<crate::report::diag_log::Posts>,
     prefetch: Option<Result<crate::report::diag_log::Posts>>,
 ) -> Option<anyhow::Error> {
-    warnings.append(loads);
+    match loads {
+        Ok(loads) => warnings.append(&loads),
+        Err(refusal) => return Some(refusal),
+    }
     match prefetch? {
         Ok(posts) => {
             warnings.first_format(&posts);

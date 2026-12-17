@@ -6711,24 +6711,27 @@ pub(crate) fn batch_title_posts(
     prefetch: Option<PrefetchLookups<'_>>,
     program: &str,
 ) -> Result<crate::report::diag_log::Posts> {
-    Ok(batch_title_parts(db, reads, utf8_posted, prefetch, program)?.joined())
+    batch_title_parts(db, reads, utf8_posted, prefetch, program)?.joined()
 }
 
 /// The posts of a batch's title reads ([`batch_title_parts`]): those of its Seq-aligns, then
-/// those of its prefetch's loads (empty without a prefetch). A stop of that prefetch comes after
-/// the Seq-aligns and before every load that posts ([`prefetch_stop`] refuses a posting load
-/// before the stop), so a batch whose prefetch stops writes the Seq-align posts alone.
-#[derive(Default)]
+/// those of its prefetch's loads (empty without a prefetch), or LOSAT's refusal of those loads
+/// ([`prefetch_title_posts`]; asked before the prefetch, as the run's record of its lookups then
+/// is). A stop of that prefetch comes after the Seq-aligns and before every load that posts
+/// ([`prefetch_stop`] refuses a posting load before the stop, and models the texts of the loads
+/// before it), so a batch whose prefetch stops writes the Seq-align posts alone, and the loads'
+/// part, posts or refusal, goes where the prefetch does not stop.
 pub(crate) struct TitlePosts {
     pub(crate) seq_aligns: crate::report::diag_log::Posts,
-    pub(crate) loads: crate::report::diag_log::Posts,
+    pub(crate) loads: Result<crate::report::diag_log::Posts>,
 }
 
 impl TitlePosts {
-    /// The posts of a batch whose prefetch does not stop: the Seq-aligns', then the loads'.
-    pub(crate) fn joined(mut self) -> crate::report::diag_log::Posts {
-        self.seq_aligns.append(&self.loads);
-        self.seq_aligns
+    /// The posts of a batch whose prefetch does not stop: the Seq-aligns', then the loads', or
+    /// LOSAT's refusal of the loads.
+    pub(crate) fn joined(mut self) -> Result<crate::report::diag_log::Posts> {
+        self.seq_aligns.append(&self.loads?);
+        Ok(self.seq_aligns)
     }
 }
 
@@ -6772,23 +6775,33 @@ fn batch_title_loads(
 ) -> Result<(TitlePosts, Option<TitleLoads>)> {
     let mut posts = TitlePosts {
         seq_aligns: seq_align_title_posts(db, reads.clone(), program),
-        loads: Default::default(),
+        loads: Ok(Default::default()),
     };
     let mut unasked = None;
     if let Some(lookups) = prefetch {
         if db.replaced_titles() {
-            unasked = prefetch_title_posts(
+            let mut loads = crate::report::diag_log::Posts::default();
+            posts.loads = match prefetch_title_posts(
                 db,
                 lookups,
                 &mut reads.clone().into_iter(),
-                &mut posts.loads,
+                &mut loads,
                 program,
-            )?;
+            ) {
+                Ok(check) => {
+                    unasked = check;
+                    Ok(loads)
+                }
+                // Asked here (`lookups`), the refusal of the loads is theirs ([`TitlePosts`]).
+                Err(error) if lookups.is_some() => Err(error),
+                Err(error) => return Err(error),
+            };
         } else {
             db.note_unmodelled_prefetch();
         }
     }
-    if utf8_posted && !(posts.seq_aligns.is_empty() && posts.loads.is_empty()) {
+    let loads_post = !posts.loads.as_ref().is_ok_and(|loads| loads.is_empty());
+    if utf8_posted && (!posts.seq_aligns.is_empty() || loads_post) {
         let prefix = program.to_ascii_lowercase();
         let posting = reads.into_iter().find(|&ordinal| {
             db.location_of(ordinal)

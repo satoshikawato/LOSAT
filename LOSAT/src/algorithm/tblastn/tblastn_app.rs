@@ -3575,8 +3575,7 @@ fn search(
         // LOSAT's refusal before any byte.
         if let (Some((span, subjects)), Some(database)) = (prefetch_stop, database) {
             reads.reach(&span);
-            // After the loads of the reported batches (`CallReads::ask_title_loads`).
-            reads.ask_title_loads(&span)?;
+            // Its loads' check (`CallReads::ask_title_loads`) is not asked: the stop comes first.
             // The batches before are those of `results`, which the stop truncated (above).
             let prefetched = |query: usize| {
                 prefetch_posts
@@ -3726,7 +3725,7 @@ fn search(
                 .map_or_else(Vec::new, |strategy| strategy.take_posts(queries.len())),
             // The posts of the titles that the batches' Seq-aligns read, which come before their
             // prefetches' (a stable sort by the batch's first query) and are the archive's too.
-            reads.take_title_posts(),
+            reads.take_title_posts()?,
             prefetch_posts,
             |query| batches.warnings[query].len(),
             reads.header_read(queries.len()),

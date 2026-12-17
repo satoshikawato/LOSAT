@@ -1072,6 +1072,7 @@ fn write_delta_batch_archive(
     let Some((_, first_searched, _)) = prefetched.first() else {
         return Ok(());
     };
+    let later_search = outputs.later_search();
     let mut has_archive = false;
     for format in outputs.formats.iter() {
         if !format.refusal.refused() && super::blastp_is_archive(format.outfmt) {
@@ -1139,7 +1140,12 @@ fn write_delta_batch_archive(
         // The archive's posts after the call's first format go to the caller's receiver of the
         // format (`local_blast::later_receivers`).
         let posts = format
-            .later_receivers(false, &mut outputs.later_warnings, format_index)
+            .later_receivers(
+                false,
+                &mut outputs.later_warnings,
+                format_index,
+                later_search,
+            )
             .archive_posts;
         let written = requests.with_batch(batch_slice, first_placement, |request| {
             let batch = crate::report::archive::BatchArchive {

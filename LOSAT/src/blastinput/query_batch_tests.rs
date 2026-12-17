@@ -3356,9 +3356,9 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
 // meet an earlier batch's record (`BatchCount::later_batch_meets_earlier`), the one condition on
 // which a call of outfmt 5 and a format of one batch's scope searches them apart
 // (`api::local_blast::ReportOutputs::search_spans_apart`): own, weak and several finds across
-// batches (several and other-kind finds in any batch); none within a batch, without ids of the
-// deflines, or without a repeat; BLASTN's mixed sizes past their first batch; a record that
-// `-query_loc` skips adds nothing to its batch.
+// batches (several and other-kind finds in any batch after the first); none within a batch,
+// with generated ids, without ids of the deflines, or without a repeat; BLASTN's mixed sizes past
+// their first batch; a record that `-query_loc` skips adds nothing to its batch.
 #[test]
 fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
     use super::{BatchCount, BatchSizeMixer, LoopBatchSizes};
@@ -3404,21 +3404,45 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
         None,
         || Err(anyhow::anyhow!("BATCH_SIZE")),
     ));
-    // A meeting that finds no one earlier record counts in any batch, one batch too (the call
-    // searches apart, each format's run alone): BLASTN's accession without its version meets the
-    // earlier record with one (`Meets::Other`; another Bioseq to the other programs' scope), a
-    // name without its accession the earlier record with both, and the ids of the third record
-    // find the records of two batches before (several).
+    // A meeting that finds no one earlier record counts in a later batch (the call searches
+    // apart, each format's run alone), not in the first, which no earlier batch precedes:
+    // BLASTN's accession without its version meets the earlier record with one (`Meets::Other`;
+    // another Bioseq to the other programs' scope), a name without its accession the earlier
+    // record with both, and the ids of the third record find the records of two batches before
+    // (several).
     let version = b">ref|NM_000001.1| a\nMKVLA\n>ref|NM_000001| b\nMKV\n";
     assert!(meets_in("BLASTN", version, fixed(5), None));
-    assert!(meets_in("BLASTN", version, fixed(100), None));
+    assert!(!meets_in("BLASTN", version, fixed(100), None));
     assert!(!meets(version, fixed(5), None));
     let name = b">sp|P12345|NAMEA_HUMAN a\nMKVLA\n>sp||NAMEA_HUMAN b\nMKV\n";
     assert!(meets(name, fixed(5), None));
-    assert!(meets(name, fixed(100), None));
+    assert!(!meets(name, fixed(100), None));
     let several = b">lcl|q1 a\nMKVLA\n>gi|5 b\nMKVLA\n>gi|5|lcl|q1 c\nMK\n";
     assert!(meets(several, fixed(5), None));
-    assert!(meets(several, fixed(100), None));
+    assert!(!meets(several, fixed(100), None));
+    // A superset-only meeting: the other-kind keys find `gb||NAMEA_HUMAN` for the name of
+    // `sp|P0C000|NAMEA_HUMAN`, which NCBI's weak match does not take (`relation::weak_match_holds`):
+    // it counts too, in a later batch, so the call searches apart, which writes each format as its
+    // run alone in either case.
+    let superset = b">sp|P0C000|NAMEA_HUMAN a\nMKVLA\n>gb||NAMEA_HUMAN b\nMKV\n";
+    assert!(meets(superset, fixed(5), None));
+    assert!(!meets(superset, fixed(100), None));
+    // Generated ids: records whose deflines have no id of their own (`Query_N`, believed none)
+    // meet no record, under -parse_deflines too, and records read without it have no ids.
+    assert!(!meets(b">\nMKVLA\n>\nMKV\n", fixed(1), None));
+    let unparsed = {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false);
+        let mut source = FastaInputSource::from_bytes(b">q1 a\nMKVLA\n>q1 b\nMKV\n", config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    assert!(!BatchCount::later_batch_meets_earlier(
+        "BLASTP",
+        true,
+        &unparsed,
+        None,
+        || Ok(fixed(1)),
+    ));
     // BLASTN's application's sizes follow the search past the first batch (6 letters here):
     // a repeat within it is of one batch; one past it may be of a later batch.
     let mixed = || LoopBatchSizes::Mixed {

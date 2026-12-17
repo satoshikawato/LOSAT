@@ -1755,7 +1755,10 @@ pub(super) fn records(
 /// (rpsblast's 11) with other formats, may search twice. The HSP records and the statistics
 /// are those of the first search (the tabular formats' when the hit list sizes split them, else
 /// the first requested format's), with their rows and sections in the reports of that search;
-/// the reports of another search give them no span. The diagnostics are the first search's: the
+/// the reports of another search give them no span. A search whose outfmt 5 and formats of one
+/// query batch's scope read a later batch's repeat of an earlier query apart
+/// (`ReportOutputs::search_spans_apart`) gives the records of the latter formats, whose rows
+/// they mark, and outfmt 5's statistics of each query. The diagnostics are the first search's: the
 /// command line's standard error for its first format (the first tabular format when the hit list
 /// sizes split the formats, the first requested format otherwise), which holds the warnings the
 /// command line writes once for the run; then the posts of the `-html` reports of the later

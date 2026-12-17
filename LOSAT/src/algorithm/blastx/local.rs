@@ -796,6 +796,10 @@ fn write_run(
         subject_finds,
         ..
     } = run;
+    // A later search of its call (`ReportOutputs::later_search`, whose `-html` posts go apart): no
+    // format of it is the call's first, so none writes the batches' shared warnings; each writes
+    // them to its receiver or nowhere, as a later format of the call.
+    let later_search = html_posts.is_some();
     // The query whose batch the run's XML failure stops, of the scopes read ahead
     // (`QueryScopes::xml_failing_query`).
     let xml_matrix = xml_matrix.map(|failure| {
@@ -1105,8 +1109,10 @@ fn write_run(
         // warning: the formats after it do not write that warning again). A format that its
         // checks refused before its first text there leaves the warnings to the next
         // (`SharedWarnings`; line WQA, 2026-11-20: the flag was read off the refusal, so a format
-        // that stopped after a warning left the next one to write the same warning again).
-        let mut warned = false;
+        // that stopped after a warning left the next one to write the same warning again). In a
+        // later search of the call the batch counts as warned: the call's first format, an
+        // earlier search's, wrote them (`later_search`).
+        let mut warned = later_search;
         for (index, ((writer, options), refusal)) in writers
             .iter_mut()
             .zip(resolved)
@@ -1147,6 +1153,7 @@ fn write_run(
                 keeps_later,
                 later,
                 index,
+                later_search,
             );
             let mut shared = SharedWarnings {
                 diagnostics: &mut *diagnostics,

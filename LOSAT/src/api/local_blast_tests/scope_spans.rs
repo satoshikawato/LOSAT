@@ -1,13 +1,15 @@
 //! A `-db` call of outfmt 5, whose scope NCBI's formatter keeps for the run, beside formats whose
 //! scope holds one query batch, under `-parse_deflines` with two queries of one id in two batches
-//! (line RG-XT item X7-2h V1, `h/drv/LIST.md` "V1 NEW"): each format of the call writes as its
-//! command line alone, LOSAT Web's call (outfmt 5 its own, failing the call, the others failing
-//! alone) and the library's (every format failing the call), in either order.
+//! (line RG-XT item X7-2h V1): each format of the call writes as its command line alone, LOSAT
+//! Web's call (outfmt 5 its own, failing the call, the others failing alone) and the library's
+//! (every format failing the call), in either order, and the later search of the formats of one
+//! batch's scope gives their queries' warnings to their receivers.
 
-use super::support::search_refusing;
+use super::support::{search_called, search_refusing, search_refusing_posts, TempFasta};
+use crate::api::local_blast::{FormatObserver, HspIndex};
+use crate::report::blast_xml::XmlStats;
 
-#[path = "../../../tests/lib_child_support/mod.rs"]
-mod lib_child_support;
+use super::lib_child_support;
 
 /// The formats of LOSAT Web's call of an argv of `-outfmt 5` (the argv's own first, failing the
 /// call; the outfmt 0, 6 and 7 and the archive that LOSAT Web writes for every run failing alone),
@@ -129,4 +131,240 @@ fn tblastx_formats_beside_outfmt_5_read_a_later_batchs_repeat_as_alone() {
         "tests/db_search/xslice",
         &["dup2_tx.fna"],
     );
+}
+
+/// The programs' `-db` searches of the rows `db.pd.q1c.*.dup2.b1.*`: the program, its database and
+/// its query file of two records `lcl|dup2` (under `tests/db_search/q1c/`).
+const DUP2: [(&str, &str, &str); 5] = [
+    ("blastp", "tests/db_search/bslice", "dup2_bp.faa"),
+    ("blastn", "tests/db_search/nslice", "dup2_bn.fna"),
+    ("blastx", "tests/db_search/bslice", "dup2_bx.fna"),
+    ("tblastn", "tests/db_search/tslice", "dup2_tn.faa"),
+    ("tblastx", "tests/db_search/xslice", "dup2_tx.fna"),
+];
+
+/// The records of the FASTA file `path` (of the crate): each title and its letters.
+fn records_of(path: &str) -> Vec<(String, Vec<u8>)> {
+    let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
+        .expect(path);
+    text.split('>')
+        .filter(|record| !record.is_empty())
+        .map(|record| {
+            let (title, letters) = record.split_once('\n').unwrap_or((record, ""));
+            let letters = letters.lines().flat_map(|line| line.trim().bytes());
+            (title.to_owned(), letters.collect())
+        })
+        .collect()
+}
+
+/// The argv of `program`'s `-db db` search of `query` under `-parse_deflines`.
+fn argv_of<'a>(program: &'a str, db: &'a str, query: &'a str) -> [&'a str; 7] {
+    [
+        "losat",
+        program,
+        "-db",
+        db,
+        "-query",
+        query,
+        "-parse_deflines",
+    ]
+}
+
+/// Whether `bytes` hold `part`.
+fn holds(bytes: &[u8], part: &[u8]) -> bool {
+    part.is_empty() || bytes.windows(part.len()).any(|window| window == part)
+}
+
+/// The lines of `alone` (a format's run alone's posts) that `first` (the first format's) lacks.
+fn lines_beside(alone: &[u8], first: &[u8]) -> Vec<u8> {
+    let first: Vec<&[u8]> = first.split_inclusive(|&byte| byte == b'\n').collect();
+    alone
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|line| !first.contains(line))
+        .flatten()
+        .copied()
+        .collect()
+}
+
+/// LOSAT Web's call of the argv `argv`'s `-outfmt 5` with outfmt 6 and 0, which takes the later
+/// formats' warnings (`ReportOutputs::later_warnings`): its posts are outfmt 5's run alone's, and
+/// each later format's receiver holds what its run alone posts beside those, the queries' warnings
+/// of its reports (`ReportOutputs::later_search`: the later search of the formats of one batch's
+/// scope writes them to their receivers, its first format's too).
+fn assert_later_warnings_as_alone(argv: &[&str]) {
+    let (_, _, _, xml_posts) = search_refusing_posts(argv, &[("5", false)]);
+    let formats = [("5", false), ("6", true), ("0", true)];
+    let mut later = vec![Vec::new(); formats.len()];
+    let called = search_called(argv, &formats, false, Some(&mut later), None);
+    assert_eq!(called.result, Ok(()), "{argv:?}: the call");
+    assert_eq!(
+        called.refused,
+        [None, None, None],
+        "{argv:?}: the call refuses nothing"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&called.posts),
+        String::from_utf8_lossy(&xml_posts),
+        "{argv:?}: the call's posts as outfmt 5's alone"
+    );
+    assert_eq!(later[0], b"", "{argv:?}: outfmt 5 gives none");
+    for (at, outfmt) in [(1, "6"), (2, "0")] {
+        let (_, _, _, alone) = search_refusing_posts(argv, &[(outfmt, false)]);
+        let added = lines_beside(&alone, &xml_posts);
+        assert!(!added.is_empty(), "{argv:?}: outfmt {outfmt} alone warns");
+        assert_eq!(
+            String::from_utf8_lossy(&later[at]),
+            String::from_utf8_lossy(&added),
+            "{argv:?}: outfmt {outfmt}'s receiver as its run alone's posts"
+        );
+    }
+}
+
+// The queries' warnings of the later search of outfmt 5's call (each program, `BATCH_SIZE=1`): a
+// query without letters before the repeat of `lcl|dup2` in the second batch, whose warning
+// (`Sequence contains no data`) outfmt 6 and 0 alone post and outfmt 5 alone does not. Until then
+// they went to the later search's diagnostics, which the call drops (BLASTX wrote them with the
+// first format of that search; review RV-V1 findings 2 and 6).
+#[test]
+fn the_later_search_gives_its_formats_query_warnings_to_their_receivers() {
+    let test = "the_later_search_gives_its_formats_query_warnings_to_their_receivers";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    for (program, db, query) in DUP2 {
+        let records = records_of(&format!("tests/db_search/q1c/{query}"));
+        let fasta = TempFasta::new(
+            &format!("scope_spans_later_warnings_{program}.fa"),
+            &[
+                (records[0].0.as_str(), records[0].1.as_slice()),
+                ("lcl|qempty no letters", &b""[..]),
+                (records[1].0.as_str(), records[1].1.as_slice()),
+            ],
+        );
+        let query = fasta.0.display().to_string();
+        assert_later_warnings_as_alone(&argv_of(program, db, &query));
+    }
+}
+
+// NCBI's archive writer posts each byte of a subject's title that its stream replaces (`Bad char`,
+// the databases `tests/db_search/tchar/tc_p` and `tc_n`, rows `db.tchar.*.11`). In a call of
+// outfmt 5 (its own), 11 and 6 whose second batch repeats an earlier batch's query
+// (`BATCH_SIZE=1`), the archive is the first format of the later search: what its run alone posts
+// beside outfmt 5's run alone reaches the call, in the archive's receiver or, without receivers or
+// before line WUX's receivers of the archive's posts, in the call's diagnostics, as in the call's
+// one search before line RG-XT item X7-2h V1 (review RV-V1 finding 1); the later search's
+// diagnostics were dropped.
+#[test]
+fn the_archive_of_the_later_search_posts_as_alone() {
+    let test = "the_archive_of_the_later_search_posts_as_alone";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let cases = [
+        ("blastp", "tc_p", "tc_q2.faa"),
+        ("blastn", "tc_n", "tc_q2.fna"),
+        ("blastx", "tc_p", "tc_q2.fna"),
+        ("tblastn", "tc_n", "tc_q2.faa"),
+        ("tblastx", "tc_n", "tc_q2.fna"),
+    ];
+    for (program, db, query) in cases {
+        let records = records_of(&format!("tests/db_search/tchar/{query}"));
+        let fasta = TempFasta::new(
+            &format!("scope_spans_archive_{program}.fa"),
+            &[
+                ("lcl|tq first", records[0].1.as_slice()),
+                ("lcl|tq second", records[1].1.as_slice()),
+            ],
+        );
+        let query = fasta.0.display().to_string();
+        let db = format!("tests/db_search/tchar/{db}");
+        let argv = argv_of(program, &db, &query);
+        let (xml, _, _, xml_posts) = search_refusing_posts(&argv, &[("5", false)]);
+        assert_eq!(xml, Ok(()), "{program}: outfmt 5 alone");
+        let (archive, _, _, archive_posts) = search_refusing_posts(&argv, &[("11", false)]);
+        assert_eq!(archive, Ok(()), "{program}: outfmt 11 alone");
+        let beside = lines_beside(&archive_posts, &xml_posts);
+        assert!(
+            holds(&beside, b"Bad char"),
+            "{program}: the archive alone posts its bytes: {}",
+            String::from_utf8_lossy(&archive_posts)
+        );
+        let formats = [("5", false), ("11", true), ("6", true)];
+        for receives in [true, false] {
+            let mut later = vec![Vec::new(); formats.len()];
+            let called = search_called(
+                &argv,
+                &formats,
+                false,
+                receives.then_some(&mut later[..]),
+                None,
+            );
+            assert_eq!(called.result, Ok(()), "{program}: the call");
+            assert_eq!(called.refused, [None, None, None], "{program}");
+            for line in xml_posts.split_inclusive(|&byte| byte == b'\n') {
+                assert!(holds(&called.posts, line), "{program}: outfmt 5's posts");
+            }
+            for line in beside.split_inclusive(|&byte| byte == b'\n') {
+                assert!(
+                    holds(&called.posts, line) || holds(&later[1], line),
+                    "{program} ({receives}): the archive's post {:?} reaches the call: {}",
+                    String::from_utf8_lossy(line),
+                    String::from_utf8_lossy(&called.posts)
+                );
+            }
+        }
+    }
+}
+
+/// An observer that keeps each query's statistics and the formats whose HSPs it is told of.
+#[derive(Default)]
+struct Seen {
+    stats: Vec<(usize, XmlStats)>,
+    formats: Vec<usize>,
+}
+
+impl FormatObserver for Seen {
+    fn hsp_begin(&mut self, format: usize, _hsp: HspIndex) {
+        if !self.formats.contains(&format) {
+            self.formats.push(format);
+        }
+    }
+
+    fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
+
+    fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
+        self.stats.push((q_idx, stats));
+    }
+}
+
+// A call whose outfmt 5 and outfmt 6 read the repeat of `lcl|dup2` in the second batch apart
+// (blastp, `BATCH_SIZE=1`): its observer gets outfmt 5's statistics of each query, as the call
+// of outfmt 5 alone gives them (the second query read in the first's 150 letters), once per query,
+// and the HSPs of outfmt 6, the call's second format, whose rows the call's one hit list marks
+// (`FormatObserver::query_stats`, `ReportOutputs::hits`; review RV-V1 finding 5).
+#[test]
+fn the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows() {
+    let test = "the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let (program, db, query) = DUP2[0];
+    let query = format!("tests/db_search/q1c/{query}");
+    let argv = argv_of(program, db, &query);
+    let mut alone = Seen::default();
+    let called = search_called(&argv, &[("5", false)], true, None, Some(&mut alone));
+    assert_eq!(called.result, Ok(()), "outfmt 5 alone");
+    let mut seen = Seen::default();
+    let called = search_called(
+        &argv,
+        &[("5", false), ("6", false)],
+        true,
+        None,
+        Some(&mut seen),
+    );
+    assert_eq!(called.result, Ok(()), "the call");
+    assert_eq!(called.hit_lists, 1, "one hit list");
+    assert_eq!(seen.stats.len(), 2, "once per query");
+    assert_eq!(seen.stats, alone.stats, "outfmt 5's statistics");
+    assert_eq!(seen.formats, [1], "the HSPs of outfmt 6");
 }

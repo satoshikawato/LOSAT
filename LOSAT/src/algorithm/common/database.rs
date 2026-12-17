@@ -164,6 +164,8 @@ pub(crate) fn open_search_database(
     seqtype: SeqType,
     settings: &ApplicationSettings,
 ) -> Result<SeqDb, SeqDbError> {
+    #[cfg(test)]
+    SEARCH_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = SearchPath::from_environment(settings.blastdb.as_deref());
     // The errors of the alias files' counts depend on the list, and those of the headers come
     // after them (`restrict_database`).
@@ -176,6 +178,27 @@ pub(crate) fn open_search_database(
     }
     db.fail_search_reads_with_oid_list();
     Ok(db)
+}
+
+/// The openings of a search's database in this process (`open_search_database`), which a test of
+/// a call's openings counts in a child process of its own (line RG-XT item X7-2h V1: a call opens
+/// its database once).
+#[cfg(test)]
+pub(crate) static SEARCH_OPENINGS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:338-345 (cited at
+// `blastn::blast_engine::QueryBatchSizes::of_database`)
+/// The total length of the reports' database of the `-db` value `name` (`pairwise_database`:
+/// `GetDbTotalLength` sums each name's database, opened again alone without a list,
+/// `SeqDb::read_name_records`), read on `db`, the search's database as `open_search_database`
+/// opened it, before its list; 0 where a name does not open. The search reads its names again
+/// after its list (`restrict_database`), which replaces these records.
+pub(crate) fn names_total_length(db: &mut SeqDb, name: &[u8]) -> i64 {
+    match db.read_name_records(name, false) {
+        Ok(()) => pairwise_database(db).total_letters,
+        Err(_) => 0,
+    }
 }
 
 /// Opens the database of `-db name` (`open_search_database`) with the command line's

@@ -3404,27 +3404,28 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
         None,
         || Err(anyhow::anyhow!("BATCH_SIZE")),
     ));
-    // A meeting that finds no one earlier record counts in a later batch (the call searches
+    // (Each first record fills a batch of 5 letters alone.) A meeting that finds no one earlier
+    // record counts in a later batch (the call searches
     // apart, each format's run alone), not in the first, which no earlier batch precedes:
     // BLASTN's accession without its version meets the earlier record with one (`Meets::Other`;
     // another Bioseq to the other programs' scope), a name without its accession the earlier
     // record with both, and the ids of the third record find the records of two batches before
     // (several).
-    let version = b">ref|NM_000001.1| a\nMKVLA\n>ref|NM_000001| b\nMKV\n";
+    let version = b">ref|NM_000001.1| a\nMKVLAMKVLA\n>ref|NM_000001| b\nMKV\n";
     assert!(meets_in("BLASTN", version, fixed(5), None));
     assert!(!meets_in("BLASTN", version, fixed(100), None));
     assert!(!meets(version, fixed(5), None));
-    let name = b">sp|P12345|NAMEA_HUMAN a\nMKVLA\n>sp||NAMEA_HUMAN b\nMKV\n";
+    let name = b">sp|P12345|NAMEA_HUMAN a\nMKVLAMKVLA\n>sp||NAMEA_HUMAN b\nMKV\n";
     assert!(meets(name, fixed(5), None));
     assert!(!meets(name, fixed(100), None));
-    let several = b">lcl|q1 a\nMKVLA\n>gi|5 b\nMKVLA\n>gi|5|lcl|q1 c\nMK\n";
+    let several = b">lcl|q1 a\nMKVLAMKVLA\n>gi|5 b\nMKVLAMKVLA\n>gi|5|lcl|q1 c\nMK\n";
     assert!(meets(several, fixed(5), None));
     assert!(!meets(several, fixed(100), None));
     // A superset-only meeting: the other-kind keys find `gb||NAMEA_HUMAN` for the name of
     // `sp|P0C000|NAMEA_HUMAN`, which NCBI's weak match does not take (`relation::weak_match_holds`):
     // it counts too, in a later batch, so the call searches apart, which writes each format as its
     // run alone in either case.
-    let superset = b">sp|P0C000|NAMEA_HUMAN a\nMKVLA\n>gb||NAMEA_HUMAN b\nMKV\n";
+    let superset = b">sp|P0C000|NAMEA_HUMAN a\nMKVLAMKVLA\n>gb||NAMEA_HUMAN b\nMKV\n";
     assert!(meets(superset, fixed(5), None));
     assert!(!meets(superset, fixed(100), None));
     // Generated ids: records whose deflines have no id of their own (`Query_N`, believed none)

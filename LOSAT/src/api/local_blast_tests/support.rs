@@ -480,7 +480,7 @@ pub(super) fn search_called(
     formats: &[(&str, bool)],
     hits: bool,
     later: Option<&mut [Vec<u8>]>,
-    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+    mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
 ) -> Called {
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
@@ -558,7 +558,9 @@ pub(super) fn search_called(
             true => Some(&mut on_hits),
             false => None,
         },
-        observer,
+        observer: observer.as_mut().map(|observer| {
+            &mut **observer as &mut (dyn crate::api::local_blast::FormatObserver + Send)
+        }),
     };
     let database = !argv.iter().any(|word| word == "-subject");
     let settings = ApplicationSettings::default;

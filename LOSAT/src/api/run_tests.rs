@@ -629,6 +629,45 @@ fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_format
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
+// The archive that shares a psiblast search at rounds (LOSAT_X_PSIARCH) is judged by the reads of
+// the line of the query's rounds that holds it (ad-RG-XT-88's ruling on the merge of #2097 into
+// X7-2h PR 2, `psi_round::ArchiveLines`): on `xpP vpP`, the runs of outfmt 8 and of the archive load
+// one by one, where gi|5201|ref|NP_100001.1| answers vpP's ref|NP_100001| weakly, and outfmt 6's
+// and 0's prefetch gives each its own sequence, so after round 1 the formats of the runs that read
+// another next PSSM search the later rounds as a line of their own (`psi_round::RoundLine`), the
+// archive with outfmt 8 or alone, beside outfmt 6 or 0, and also with outfmt 8 in the first line
+// (`[8, 6, 11]`). Each report of the call, the archive first in the list too (a search of its own),
+// is the one of its format alone, at two rounds and three, with one query and two.
+#[test]
+fn psiblast_archive_of_a_line_of_rounds_apart_is_its_formats_alone() {
+    let database = "tests/db_search/multidb/xpP tests/db_search/multidb/vpP";
+    for iterations in ["2", "3"] {
+        let search = validate(Program::Psiblast, &["-num_iterations", iterations]).unwrap();
+        for query_name in [
+            "tests/db_search/multidb/pq_1.faa",
+            "tests/db_search/multidb/pq_11.faa",
+        ] {
+            let query = std::fs::read(query_name).unwrap();
+            let (records, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+            let inputs = Inputs::database(&records, database).named(query_name, "ignored");
+            each_report_is_its_formats_alone(
+                &search,
+                inputs,
+                &[
+                    &["11", "6"],
+                    &["6", "11"],
+                    &["6", "8", "11"],
+                    &["8", "6", "11"],
+                    &["6", "11", "8"],
+                    &["0", "6", "7", "11"],
+                ],
+                &format!("-num_iterations {iterations}, {query_name}"),
+            );
+        }
+    }
+}
+
 // review rvP1a H2: a psiblast archive of a PSSM round without a database (`-subject`, rounds after
 // the first) is an error; the archive shares the search of the other formats (Q-PSIARCH-ROUNDS=A)
 // and fails alone at round 2 (`FormatRefusal::FailsAlone`, `archive_rerun`), so the other formats

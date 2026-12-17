@@ -166,3 +166,47 @@ fn the_lead_walk_is_the_first_staying_formats() {
         "no format stays: the call's first format's"
     );
 }
+
+// Line RG item X7-2h, review RV2H-1 A3, kept at the merge of PR 1 into PR 2 (ad-RG-XT-88's ruling
+// on row L1 report_prep.rs:115): a format that failed alone reads nothing in the call's rules of
+// what its reports do where a subject's load throws, of whether psiblast's XML2 and JSON reports
+// hold (and the first format's make the held reads) and of the titles they read
+// (`live_outfmts`), as its run alone ended with its refusal; the read outfmts keep their positions
+// for the call's throw answers (`read_outfmts_of`, `call_answers`).
+#[test]
+fn a_format_that_failed_alone_reads_nothing_in_the_calls_rules() {
+    use crate::api::local_blast::FormatRefusal;
+    use crate::blastinput::app::Program;
+    use crate::report::archive::options::RequestKind;
+    use crate::report::db_subject::{unchanged_by_load_throws_outfmts, FormatThrow};
+    let outfmts: Vec<std::borrow::Cow<'_, [u8]>> = ["0", "15", "6 qseqid evalue bitscore"]
+        .iter()
+        .map(|outfmt| std::borrow::Cow::Borrowed(outfmt.as_bytes()))
+        .collect();
+    let mut refusals = [
+        FormatRefusal::Refused(anyhow::anyhow!("outfmt 0 alone")),
+        FormatRefusal::Refused(anyhow::anyhow!("outfmt 15 alone")),
+        FormatRefusal::FailsAlone,
+    ];
+    let refusals = &mut refusals[..];
+    let live: Vec<&[u8]> = live_outfmts(&outfmts, &refusals)
+        .map(|outfmt| &outfmt[..])
+        .collect();
+    assert_eq!(live, [&b"6 qseqid evalue bitscore"[..]]);
+    let unchanged = |outfmts: Vec<&[u8]>| {
+        unchanged_by_load_throws_outfmts(outfmts, Program::Blastp, RequestKind::Psiblast)
+    };
+    // The table that loads no subject writes the same where every load throws, as its run alone;
+    // the failed outfmt 0 would not.
+    assert!(unchanged(live.clone()));
+    assert!(!unchanged(
+        outfmts.iter().map(|outfmt| &outfmt[..]).collect()
+    ));
+    // The failed outfmt 15 holds no report.
+    assert!(!live.iter().any(|outfmt| FormatThrow::is_xml2(outfmt)));
+    assert!(outfmts.iter().any(|outfmt| FormatThrow::is_xml2(outfmt)));
+    // A live XML2 or JSON format after a failed one is the first that holds.
+    refusals[1] = FormatRefusal::FailsAlone;
+    let first = live_outfmts(&outfmts, &refusals).next().unwrap();
+    assert!(FormatThrow::is_xml2(first));
+}

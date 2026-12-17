@@ -98,20 +98,24 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   `pssm-both`, a file over 64 KB is its `side_sha256` item alone). ROW_ID is an `ncbi` row of the same outfmt without
   a near row of its own, and an `ncbi` row takes all of its bytes.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-valgrind`: the frozen bytes are NCBI's run under valgrind
-  memcheck, where NCBI's native run reads past its buffers or uses uninitialised memory (for example
-  PD-LOSAT-NCBI-DEFECTS exception 3, the window of a one-hit gapped start of negative length in
-  `BlastGetStartForGappedAlignment`; with `-db_hard_mask`, `Blast_HSPListsMerge`, the traceback's `ALIGN_EX`,
-  `Blast_SemiGappedAlign` and reads past a block in the preliminary search). Natively NCBI may crash there or read
-  bytes that the heap's layout decides, which the environment moves, so that its output may change from run to run;
-  valgrind reports the reads and goes on. A row is `ncbi-valgrind` when memcheck (`valgrind -q`) reports an error in
-  NCBI's run of it and valgrind's stdout is the frozen bytes; a row whose memcheck run is clean stays native, even
-  where valgrind's stdout differs (valgrind's floating point can change the last digit of a real number). A row
-  with a memcheck error whose valgrind stdout is not its frozen bytes (valgrind's run crashes there, or its floating
-  point changes the bytes) stays native until its cause is read; it is not frozen under valgrind.
-  `freeze` runs such a row only with `--valgrind CMD` (the command line put before
-  NCBI's, for example `valgrind -q --log-file=/dev/null`, so that NCBI's stderr stays its own; a stderr with
-  valgrind's `==PID==` lines stops the freeze) and otherwise leaves its columns and files as they are
-  (`under_valgrind`).
+  memcheck, where NCBI's native run reads past its buffers or uses uninitialised memory; valgrind reports the reads and
+  goes on. Where those bytes reach the run, NCBI may crash there or write bytes that the heap's layout decides, which
+  the environment moves, so that its output may change from run to run (for example PD-LOSAT-NCBI-DEFECTS exception 3,
+  the window of a one-hit gapped start of negative length in `BlastGetStartForGappedAlignment`; with `-db_hard_mask`,
+  the traceback's `ALIGN_EX`); where the source shows that they cannot change the output (for example with
+  `-db_hard_mask`, `Blast_HSPListsMerge`, `Blast_SemiGappedAlign` and reads past a block in the preliminary search; the
+  organism report of `-outfmt 18`), the row is frozen under valgrind all the same; the manifest's comment lines name
+  each row's site. A row is `ncbi-valgrind` when memcheck (`valgrind -q`) reports an error in NCBI's run of it and
+  valgrind's exit status, stdout, stderr and files are the frozen ones; a row whose memcheck run is clean stays native,
+  even where valgrind's stdout differs (valgrind's floating point can change the last digit of a real number). A row
+  with a memcheck error whose valgrind exit status, stdout, stderr or files are not the frozen ones (valgrind's run
+  crashes there, or its floating point changes the bytes) stays native until its cause is read, and stays native where
+  the reading shows that the bytes read cannot change NCBI's output (the rows `db.t5b.*` whose taxonomy database NCBI
+  reads past its mapping, PD-LOSAT-NCBI-DEFECTS exception 14, where valgrind's run crashes; rows that valgrind's
+  floating point alone changes); it is not frozen under valgrind. `freeze` runs an `ncbi-valgrind` row only with
+  `--valgrind CMD` (the command line put before NCBI's, for example `valgrind -q --log-file=/dev/null`, so that NCBI's
+  stderr stays its own; a stderr with valgrind's `==PID==` lines stops the freeze) and otherwise leaves its columns and
+  files as they are (`under_valgrind`).
 - a `ncbi` row whose `covers` cell has `ncbi-stack: unlimited`: `freeze` runs NCBI with no stack limit
   (`RLIMIT_STACK` infinity). NCBI's reader of a PSSM recurses once per nested value on its main thread's stack,
   and with the default 8 MiB a PSSM whose values nest some thousands of levels deep crashes it (SIGSEGV) at a depth
@@ -341,6 +345,11 @@ NCBI_ENV = ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "OLD_FSC", "BL2SEQ
             "PRE_FETCH_SEQS_LIMIT", "ADAPTIVE_CBS", "CTOOLKIT_COMPATIBLE", "FMTCFG", "GETURL_DEBUG",
             "SERIAL_VERIFY_DATA_READ", "SERIAL_VERIFY_DATA_GET", "SERIAL_VERIFY_DATA_WRITE")
 TIMEOUT = 600
+# The limit of one run under the command of `freeze --valgrind` (memcheck runs NCBI many times slower): the
+# longest measured run, db.x4b.tmask.hard.cbs0.6, took about 599 s on a loaded ws (line RL4, 2026-12-17; the
+# other tblastn.x4b tmask rows 301-488 s), at TIMEOUT itself, and an hour is six times that, so that a
+# re-freeze under valgrind on a busy host ends. Native runs keep TIMEOUT.
+VALGRIND_TIMEOUT = 3600
 # The `NAME=VALUE` tokens of `extra_args` that are environment variables of both programs: BLASTDB
 # (the directory of a `taxdb.bti`), the three that cut a query file into batches and chunks, and
 # ARCHIVE_FORMAT (how outfmt 11 writes its archive: unset text, `bin...` binary), PRE_FETCH_SEQS_LIMIT
@@ -1385,18 +1394,20 @@ def device_mode(row: dict[str, str]) -> str | None:
 
 
 def run_on_device(row: dict[str, str], command: list[str], env: dict[str, str],
-                  preexec: Callable[[], None] | None = None, growth: int = 0) -> subprocess.CompletedProcess:
+                  preexec: Callable[[], None] | None = None, growth: int = 0,
+                  timeout: int = TIMEOUT) -> subprocess.CompletedProcess:
     """The run of `command` with its report on the failing device of `row` (`device_mode`): its `stdout` is the bytes
     that reached the device (the file of `fsize=N`, else none), or a marker and the bytes where the run wrote to its
     standard output although the device is `-out`. `growth`: the bytes that LOSAT's words add to the bytes NCBI's run
-    left on the `fsize=N` device (`device_growth`), by which LOSAT's limit is N + growth."""
+    left on the `fsize=N` device (`device_growth`), by which LOSAT's limit is N + growth. `timeout`: the limit of
+    the run in seconds (`VALGRIND_TIMEOUT` under the command of `freeze --valgrind`)."""
     import resource  # POSIX: the device rows run on Linux
     import signal
 
     mode = device_mode(row)
     if mode == "stdout-full":
         with open("/dev/full", "wb") as full:
-            run = subprocess.run(command, cwd=ENGINE, stdout=full, stderr=subprocess.PIPE, timeout=TIMEOUT,
+            run = subprocess.run(command, cwd=ENGINE, stdout=full, stderr=subprocess.PIPE, timeout=timeout,
                                  env=env, preexec_fn=preexec)
         run.stdout = b""
         return run
@@ -1407,11 +1418,11 @@ def run_on_device(row: dict[str, str], command: list[str], env: dict[str, str],
         os.close(read)
         try:
             if mode == "stdout-closed":
-                run = subprocess.run(command, cwd=ENGINE, stdout=write, stderr=subprocess.PIPE, timeout=TIMEOUT,
+                run = subprocess.run(command, cwd=ENGINE, stdout=write, stderr=subprocess.PIPE, timeout=timeout,
                                      env=env, preexec_fn=preexec)
                 run.stdout = b""
             else:
-                run = subprocess.run(command, cwd=ENGINE, stdout=subprocess.PIPE, stderr=write, timeout=TIMEOUT,
+                run = subprocess.run(command, cwd=ENGINE, stdout=subprocess.PIPE, stderr=write, timeout=timeout,
                                      env=env, preexec_fn=preexec)
                 run.stderr = b""
         finally:
@@ -1422,17 +1433,17 @@ def run_on_device(row: dict[str, str], command: list[str], env: dict[str, str],
         # messages share one pipe, and the bytes read from it show where each message lands in the report (line RG
         # item T8a).
         run = subprocess.run([*command, "-out", "/dev/stdout"], cwd=ENGINE, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, timeout=TIMEOUT, env=env, preexec_fn=preexec)
+                             stderr=subprocess.STDOUT, timeout=timeout, env=env, preexec_fn=preexec)
         run.stderr = b""
         return run
     if mode == "stderr-full":
         with open("/dev/full", "wb") as full:
-            run = subprocess.run(command, cwd=ENGINE, stdout=subprocess.PIPE, stderr=full, timeout=TIMEOUT,
+            run = subprocess.run(command, cwd=ENGINE, stdout=subprocess.PIPE, stderr=full, timeout=timeout,
                                  env=env, preexec_fn=preexec)
         run.stderr = b""
         return run
     if mode == "out-full":
-        run = subprocess.run([*command, "-out", "/dev/full"], cwd=ENGINE, capture_output=True, timeout=TIMEOUT,
+        run = subprocess.run([*command, "-out", "/dev/full"], cwd=ENGINE, capture_output=True, timeout=timeout,
                              env=env, preexec_fn=preexec)
         landed = b""
     elif mode is not None and mode.split("=")[0] in ("fsize", "stdout-fsize", "stdout-stderr-fsize"):
@@ -1452,13 +1463,13 @@ def run_on_device(row: dict[str, str], command: list[str], env: dict[str, str],
             path = Path(directory) / "device.out"
             if kind == "fsize":
                 run = subprocess.run([*command, "-out", str(path)], cwd=ENGINE, capture_output=True,
-                                     timeout=TIMEOUT, env=env, preexec_fn=limited, restore_signals=False)
+                                     timeout=timeout, env=env, preexec_fn=limited, restore_signals=False)
             else:
                 # Standard output (`stdout-fsize`), and standard error with it (`stdout-stderr-fsize`, a shell's
                 # `> file 2>&1`: one open file, one offset), is the limited file.
                 with open(path, "wb") as device:
                     errors = device if kind == "stdout-stderr-fsize" else subprocess.PIPE
-                    run = subprocess.run(command, cwd=ENGINE, stdout=device, stderr=errors, timeout=TIMEOUT,
+                    run = subprocess.run(command, cwd=ENGINE, stdout=device, stderr=errors, timeout=timeout,
                                          env=env, preexec_fn=limited, restore_signals=False)
                 run.stdout = b""
                 if run.stderr is None:
@@ -1612,12 +1623,14 @@ def freeze(args: argparse.Namespace) -> int:
         if copies_cell(row) is not None:
             freeze_copies(row, args.ncbi_bin, env)
             continue
+        timeout = TIMEOUT
         if under_valgrind(row):
             if not args.valgrind:
                 print(f"{row['row_id']}\tkept: frozen from NCBI under valgrind (freeze it with --valgrind)")
                 continue
             command = [*shlex.split(args.valgrind), *command]
-        write_freeze(row, ncbi_row_run(row, command, env))
+            timeout = VALGRIND_TIMEOUT
+        write_freeze(row, ncbi_row_run(row, command, env, timeout))
         for threads in thread_counts(row["row_id"]):
             freeze_threads(row, ncbi_bin, env, threads)
     # The rows whose expectation is a near input's NCBI run (`near_row`) take that row's columns, after it is
@@ -1723,12 +1736,14 @@ class NcbiRun:
     pssms: xinclude.PssmResult | None = None
 
 
-def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str]) -> NcbiRun:
+def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str],
+                 timeout: int = TIMEOUT) -> NcbiRun:
     """NCBI's run of `command` for the own `ncbi` row `row`, its 1-thread freeze (`write_freeze`) and its N-thread
     ones (`freeze_threads`), and for a `losat-rejection` row with NCBI's stdout or stderr (`freeze`): an RPS row runs with BLASTDB the inflated database, its directory written as
     `{db_dir}` where the row says so; a row of outfmt 13 or 14 with its files (`xinclude.wants_files`) collects the
     master and the side files, a row with PSSM files (`xinclude.wants_pssm`) those; a `cwd=` row's directory is
-    written as `{cwd}`."""
+    written as `{cwd}`. `timeout`: the limit of each run in seconds (`VALGRIND_TIMEOUT` under the command of
+    `freeze --valgrind`)."""
     files, pssm = xinclude.wants_files(row), xinclude.wants_pssm(row)
     if (files or pssm) and query_stdin(row):
         raise SystemExit(f"{row['row_id']}: a row with files reads no query from standard input")
@@ -1741,12 +1756,12 @@ def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str]) -
         try:
             if files:
                 written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row),
-                                                  timeout=TIMEOUT, env=run_env)
+                                                  timeout=timeout, env=run_env)
                 run = written.run
             elif device_mode(row):
-                run = run_on_device(row, command, run_env)
+                run = run_on_device(row, command, run_env, timeout=timeout)
             else:
-                run = run_search(command, row, cwd=row_cwd(row), timeout=TIMEOUT, env=run_env)
+                run = run_search(command, row, cwd=row_cwd(row), timeout=timeout, env=run_env)
         finally:
             shutil.rmtree(db_dir, ignore_errors=True)
         out, err = run.stdout, run.stderr
@@ -1755,20 +1770,20 @@ def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str]) -
         return NcbiRun(run, release_tree(out), release_tree(err), written)
     run_env, stack = row_env(row, env), ncbi_stack(row)
     if files:
-        written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row), timeout=TIMEOUT,
+        written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row), timeout=timeout,
                                           env=run_env, preexec_fn=stack)
         run = written.run
         out = run.stdout
     elif pssm:
         pssms = xinclude.run_with_pssm(command, row["row_id"], xinclude.files_kind(row), cwd=row_cwd(row),
-                                       timeout=TIMEOUT, env=run_env, preexec_fn=stack)
+                                       timeout=timeout, env=run_env, preexec_fn=stack)
         run = pssms.run
         out = frozen_stdout(row, run.stdout)
     elif device_mode(row):
-        run = run_on_device(row, command, run_env, stack)
+        run = run_on_device(row, command, run_env, stack, timeout=timeout)
         out = run.stdout
     else:
-        run = run_search(command, row, cwd=row_cwd(row), timeout=TIMEOUT, env=run_env, preexec_fn=stack)
+        run = run_search(command, row, cwd=row_cwd(row), timeout=timeout, env=run_env, preexec_fn=stack)
         out = frozen_stdout(row, run.stdout)
         if cwd_dir_token(row):
             out = out.replace(str(row_cwd(row).resolve()).encode(), b"{cwd}")

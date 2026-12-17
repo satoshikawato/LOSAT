@@ -599,6 +599,14 @@ impl BlastpDatabase {
         self.taxdb.found(&self.db)
     }
 
+    /// Whether a taxonomy load of a run of this database can write a text or fail
+    /// (`shared::TaxdbRun::subject_reads_can_post`): the one gate of the taxonomy loads of the
+    /// run alone of the formats whose batches prefetch by the other answer than the call's first
+    /// format's (`ListedTitles::other_prefetch_stop`, `report_prep::call_answers`).
+    pub(super) fn subject_reads_can_post(&self) -> bool {
+        self.taxdb.subject_reads_can_post(&self.db)
+    }
+
     /// Takes `main`'s taxonomy database handle for this database's lookups
     /// (`shared::TaxdbRun::share_taxdb_of`): deltablast's domain database shares `-db`'s, as
     /// NCBI's process has one.
@@ -3911,7 +3919,7 @@ impl ListedTitles<'_> {
         ranks: impl Fn(std::ops::Range<usize>) -> I,
         batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
     ) -> OtherStop {
-        let other = (database.taxdb.subject_reads_can_post(&database.db)).then(|| {
+        let other = database.subject_reads_can_post().then(|| {
             database
                 .other_taxdb
                 .get_or_init(|| database.taxdb.of_other_answer())

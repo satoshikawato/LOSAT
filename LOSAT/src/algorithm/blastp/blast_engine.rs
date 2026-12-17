@@ -14683,6 +14683,21 @@ fn report_call(
     }
     // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
     let query_posts = Posts::with_later(query_posts, kept.as_deref().unwrap_or_default());
+    // The formats whose batches prefetch by the other answer than the first format's, which
+    // prefetches nothing, give their receivers the texts of their own taxonomy loads
+    // (`ReportedPrefetch::other_texts`) before each query's later lines, as their run alone posts
+    // them before the query's report (line RG item X7-2h PR 2 step S0b, Q6); made only where
+    // such a load writes a text. A structured later format (outfmt 5) has no receiver
+    // (`FormatOutput::later_warnings`), so those texts are not given for it.
+    let other_posts: Option<Vec<Posts>> = (!prefetched.other_texts.is_empty()).then(|| {
+        let mut posts: Vec<Posts> = query_posts.iter().map(|_| Posts::new()).collect();
+        for (query, texts) in &prefetched.other_texts {
+            if let Some(posts) = posts.get_mut(*query) {
+                posts.later(texts);
+            }
+        }
+        Posts::with_later(posts, kept.as_deref().unwrap_or_default())
+    });
     let mut warning_lines: Option<&[crate::report::diag_log::Posts]> = Some(&query_posts);
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).
@@ -14858,6 +14873,10 @@ fn report_call(
         // read one by one (`ReportedPrefetch::subject_reads`).
         let first_lines = warning_lines.take();
         let own = format.later_warnings(kept.is_some(), &mut outputs.later_warnings, format_index);
+        let later_posts: &[Posts] = match other_posts.as_deref() {
+            Some(posts) if prefetched.answers.answers()[answer].by_other => posts,
+            _ => &query_posts,
+        };
         let mut warnings = (first_lines.is_some()
             || own.is_some()
             || !prefetched.title_decodes.is_empty()
@@ -14876,7 +14895,7 @@ fn report_call(
                 args.archive.as_ref(),
                 &mut *outputs.diagnostics,
             )
-            .with_later(&query_posts, own)
+            .with_later(later_posts, own)
             .for_report(format_index)
             .with_html_posts(
                 outputs

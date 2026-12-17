@@ -1870,6 +1870,67 @@ fn a_later_format_whose_own_prefetch_writes_texts_gets_them_as_its_run_alone() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:259-277
+// Each format of a call whose first format (outfmt 8 or 11) prefetches nothing writes or fails as
+// its run alone over the taxonomy databases whose loads write texts, throw or write nothing,
+// where the formats after it prefetch with their own taxonomy loads (line RG item X7-2h PR 2 step
+// S0b, lead ruling Q4 of ad-RG-XT-83): mix2_q.faa on `lda`, `-evalue 1e-10`, `BLASTDB` = each of
+// `tests/seqdb/taxdb/{good, bad_magic, no_btd, btd_truncated, tabs0, offsets_swapped, no_bti}`
+// (each in a child process), outfmt 6, 7, 0, 5 and a table of `sscinames` after it; which
+// format refuses is that of its run alone (ws probe pq of PORT restart 1, 2026-12-17: every
+// such call wrote each format as alone before step S0b, which keeps it).
+#[test]
+fn each_format_after_one_that_prefetches_nothing_writes_as_alone_on_every_taxonomy_database() {
+    let test =
+        "each_format_after_one_that_prefetches_nothing_writes_as_alone_on_every_taxonomy_database";
+    let taxdbs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb");
+    for pass in [
+        "good",
+        "bad_magic",
+        "no_btd",
+        "btd_truncated",
+        "tabs0",
+        "offsets_swapped",
+        "no_bti",
+    ] {
+        let taxdb = taxdbs.join(pass).display().to_string();
+        // The child runs the pass of its `BLASTDB` only.
+        if lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
+            let database = multidb_volumes(&["lda"]);
+            let argv = [
+                "losat",
+                "blastp",
+                "-db",
+                database.as_str(),
+                "-query",
+                "tests/db_search/multidb/mix2_q.faa",
+                "-evalue",
+                "1e-10",
+            ];
+            let refuses_alone =
+                |outfmt: &str| search_refusing(&argv, &[(outfmt, false)]).0.is_err();
+            let checked = std::panic::catch_unwind(|| {
+                for first in ["8", "11"] {
+                    for later in ["6", "7", "0", "5", "6 qseqid sseqid evalue sscinames"] {
+                        assert_formats_as_alone(
+                            &argv,
+                            &[(first, refuses_alone(first)), (later, refuses_alone(later))],
+                        );
+                    }
+                }
+            });
+            // The child's pass is its `BLASTDB`, not this iteration's.
+            let blastdb = std::env::var("BLASTDB").unwrap_or_default();
+            assert!(
+                checked.is_ok(),
+                "BLASTDB={blastdb}: a format not as alone (above)"
+            );
+            return;
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // A format whose batches prefetch by the other answer than the call's first format's, and whose

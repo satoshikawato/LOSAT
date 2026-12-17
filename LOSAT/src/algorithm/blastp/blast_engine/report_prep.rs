@@ -767,6 +767,12 @@ pub(super) struct ReportedPrefetch {
     /// The posts of each batch's prefetch, by the batch's first query, which go after the
     /// reader's messages of the batch (`query_warnings::query_posts`): the first format's own.
     pub(super) posts: Vec<(usize, crate::report::diag_log::Posts)>,
+    /// The texts of the taxonomy loads of each batch's prefetch in the run alone of the formats
+    /// whose batches prefetch by the other answer than the first format's (`OtherCallReads::
+    /// load_texts`), by the batch's first query: those formats' own, which their writers give
+    /// their receivers (`ReportOutputs::later_warnings`) before the query's later lines, as that
+    /// run posts them before the query's report (line RG item X7-2h PR 2 step S0b, Q6).
+    pub(super) other_texts: Vec<(usize, Vec<u8>)>,
     /// rpsblast: the posts of each batch's search start, by the batch's first query, which go
     /// after the batch's request (`common::database::rps_batch_posts`); empty for the others.
     pub(super) search_posts: Vec<(usize, crate::report::diag_log::Posts)>,
@@ -1994,6 +2000,7 @@ pub(super) fn prefetch_reported_subjects(
         subject_reads,
         title_posts,
         posts: prefetch_posts,
+        other_texts: other_reads.map_or_else(Vec::new, |other| other.load_texts),
         search_posts: search_posts
             .into_iter()
             .filter(|(_, posts)| !posts.is_empty())
@@ -2035,13 +2042,23 @@ fn call_answers(
         outputs,
         reports,
         listed_titles,
+        database: searched,
+        other_batches,
         ..
     } = *prep;
+    // The formats whose batches prefetch by the other answer make their own taxonomy loads in
+    // their run alone, which can write a text or fail where the first format's make none
+    // (`ListedTitles::other_prefetch_stop`; line RG item X7-2h PR 2 step S0b).
+    let other_loads_post = || {
+        other_batches.is_some()
+            && searched.is_some_and(database::BlastpDatabase::subject_reads_can_post)
+    };
     let throws_none = listed_titles
         .as_ref()
         .is_some_and(|titles| titles.parsed.is_empty())
         && held_in.iter().all(|hit| hit.subject.is_none())
-        && reports.batch_pass.is_empty();
+        && reports.batch_pass.is_empty()
+        && !other_loads_post();
     if throws_none {
         return FormatAnswers::one(FormatThrow::Unread);
     }

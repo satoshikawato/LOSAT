@@ -1738,6 +1738,39 @@ fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
     super::support::assert_all_failed_at_the_found_check_ends_there("blastp");
 }
 
+// BLASTP: a call whose formats all failed alone at the `-subject` records' finds of its first query
+// batch (`QueryBatches::resolve_run_finds`: the archive, outfmt 11, of a record found weakly as two
+// queries, row `db.x76.blastp.several.f11.reject`) ends there, before the batch's search strategy
+// request and search, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "blastp",
+        "tests/db_search/x76/qpp_several.faa",
+        (b'X', 10_000),
+        ("11", &[]),
+    );
+}
+
+// BLASTP: a call whose formats all failed alone at the check of its query batches' reported pairs
+// with a `-subject` record found as a query (`check_subject_finds`, after the search: outfmt 0 of a
+// record whose display id two queries hold, row `db.x76.blastp.disp_several.f0.reject`) ends
+// there, before the call's prefetch and reports and without the search strategy requests that a
+// call that ends well writes, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "blastp",
+        "tests/db_search/x76/qpp_disp_several.faa",
+        (b'X', 10_000),
+        ("0", &[]),
+    );
+}
+
 /// The `-db` command line (`-show_gis`, one description and alignment) of BLASTP's search of
 /// `db` for a first query of `pdbnorm`'s 1AB8 letters (`pdbnorm_1ab8_letters`, whose description
 /// line `-show_gis` refuses), padded past the first query batch with 10,000 `X`, and the second

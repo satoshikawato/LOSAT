@@ -870,6 +870,78 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
     assert_failed_alone_as_alone(&argv, "0", &[]);
 }
 
+/// A call whose formats all failed alone at the `-subject` records' finds of its first query
+/// batch ends there, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
+/// audit of the `-subject` finds checks): where the finds are resolved before the batch's search
+/// (`query_batch::SubjectFinds::resolve`: BLASTP's and TBLASTN's
+/// `QueryBatches::resolve_run_finds`, BLASTN's and TBLASTX's `resolve_subject_finds`, BLASTX's
+/// `SubjectRecords::resolve`) or where the batch's reported pairs are checked after it
+/// (`report::query_bioseq::check` with `Named::Record`: BLASTP's and BLASTX's
+/// `check_subject_finds`, BLASTN's `check_batch_subject_finds`, TBLASTN's `SubjectFound::check`,
+/// TBLASTX's `check_found_records`). LOSAT's call of `outfmt` alone (FailsAlone), the library's
+/// and LOSAT Web's (which takes the hits), of `program` with `options` against
+/// `tests/db_search/x76/kcp.fa` (`kcn.fa` where the subjects are nucleotide) for the records of
+/// `query`, a find of which `outfmt` refuses (rows `db.x76.*.reject`), a record of `pad` letters
+/// `letter` that fills the batch, and a second batch's record with a hyphen and an invalid
+/// residue, which the reader posts, under `-export_search_strategy`: until then the call went on
+/// to the batch's request, search or reports, or to the later batch, which no such run does.
+pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
+    program: &str,
+    query: &str,
+    (letter, pad): (u8, usize),
+    (outfmt, options): (&str, &[&str]),
+) {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(manifest.join(query)).expect(query);
+    let mut records: Vec<(String, Vec<u8>)> = text
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .map(|record| {
+            let (title, letters) = record.split_once('\n').unwrap_or((record, ""));
+            let letters = letters.lines().flat_map(|line| line.trim().bytes());
+            (title.to_owned(), letters.collect())
+        })
+        .collect();
+    let mut second = records[0].1[..60].to_vec();
+    second.extend_from_slice(b"-1");
+    second.extend_from_slice(&records[0].1[60..120]);
+    records.push(("filler".to_owned(), vec![letter; pad]));
+    records.push(("second a hyphen and an invalid residue".to_owned(), second));
+    let named: Vec<(&str, &[u8])> = records
+        .iter()
+        .map(|(title, letters)| (title.as_str(), letters.as_slice()))
+        .collect();
+    let stem = Path::new(query)
+        .file_stem()
+        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+    let name = format!("subject_finds_all_failed_{program}_{stem}_{outfmt}");
+    let fasta = TempFasta::new(&format!("{name}.fa"), &named);
+    let query = fasta.0.display().to_string();
+    let strategy = temp_path(&format!("{name}.asn"));
+    let strategy_path = strategy.display().to_string();
+    let subject = match program {
+        "blastp" | "blastx" => "tests/db_search/x76/kcp.fa",
+        _ => "tests/db_search/x76/kcn.fa",
+    };
+    let mut argv = vec![
+        "losat",
+        program,
+        "-query",
+        &query,
+        "-subject",
+        subject,
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+        "-export_search_strategy",
+        &strategy_path,
+    ];
+    argv.extend_from_slice(options);
+    for hits in [false, true] {
+        assert_failed_alone_as_alone_with(&argv, outfmt, &[strategy.as_path()], hits);
+    }
+}
+
 /// The letters of the FASTA file `path` (of the crate), its title lines left out.
 fn fixture_letters(path: &str) -> Vec<u8> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));

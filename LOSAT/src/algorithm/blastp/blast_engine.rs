@@ -12102,7 +12102,13 @@ fn check_subject_finds(
         }
         check(checked..hit_lists.len(), &run)
     };
-    crate::report::query_bioseq::per_format(&writers, refusals, walk)?;
+    // Where every format has now failed alone, the call ends here
+    // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
+    // did: before the call's prefetch and reports, and without the search strategy requests that
+    // a call that ends well releases (`CallRequests::release`; line RG item X7-2h PR 1, audit of
+    // the `-subject` finds checks).
+    let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
     Ok(Some((seen, scopes.first())))
 }
 

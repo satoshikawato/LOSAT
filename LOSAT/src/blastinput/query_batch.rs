@@ -3818,11 +3818,18 @@ impl QueryBatches {
                 },
             }
         };
+        // Where every format has now failed alone, the call stops at its first batch too
+        // (`query_bioseq::ended_if_all_failed`), as each format's run alone did, before the
+        // batch's search strategy request and search (line RG item X7-2h PR 1, audit of the
+        // `-subject` finds checks).
+        let judged =
+            crate::report::query_bioseq::per_format_or_run_wide(writers, &mut *refusals, walk);
         let (finds, stop) =
-            match crate::report::query_bioseq::per_format_or_run_wide(writers, refusals, walk) {
+            match crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals) {
                 Ok(resolved) => resolved,
-                // A format that fails the call, or the run's refusal: the run stops at its first
-                // batch, as the format's own run.
+                // A format that fails the call, the run's refusal, or the end of a call whose
+                // formats have all failed alone: the run stops at its first batch, as the
+                // format's own run.
                 Err(error) => (SubjectFinds::default(), Some((first.1, error))),
             };
         if let Some((query, error)) = stop {

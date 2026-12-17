@@ -4035,7 +4035,10 @@ fn resolve_subject_finds(
     };
     // Each format of the call resolves the finds as its command line alone (line RG item X7-2h,
     // `query_bioseq::per_format`): the finds of the formats that pass, a format that fails alone
-    // dropped (`FailsAlone`) or the call's refusal (`FailsCall`).
+    // dropped (`FailsAlone`) or the call's refusal (`FailsCall`). Where every format has now
+    // failed alone, the call ends here (`query_bioseq::ended_if_all_failed`), by the refusal's
+    // exit, as each format's run alone did: before the batch's request and search (line RG item
+    // X7-2h PR 1, audit of the `-subject` finds checks).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk| {
         crate::blastinput::query_batch::SubjectFinds::resolve(
@@ -4051,7 +4054,9 @@ fn resolve_subject_finds(
         )
         .map_err(|refused| refused.error)
     };
-    crate::report::query_bioseq::per_format(&found_writers(&formats, true), outputs, walk)
+    let writers = found_writers(&formats, true);
+    let judged = crate::report::query_bioseq::per_format(&writers, &mut *outputs, walk);
+    crate::report::query_bioseq::ended_if_all_failed(judged, &*outputs)
 }
 
 /// Line RG-XT item X7-6: the check of the batch of the searched queries `start..end`

@@ -1860,7 +1860,12 @@ impl SubjectFound {
             }
             Ok(())
         };
-        per_format(&writers, &mut outputs.formats[..], walk)
+        // Where every format has now failed alone, the call ends here
+        // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run
+        // alone did: the run stops at this batch (line RG item X7-2h PR 1, audit of the
+        // `-subject` finds checks).
+        let judged = per_format(&writers, &mut outputs.formats[..], walk);
+        crate::report::query_bioseq::ended_if_all_failed(judged, &outputs.formats[..])
     }
 }
 

@@ -74,8 +74,8 @@ STOP_CLASSES = ("BYTES-DIFFER", "ERROR-TEXT", "MULTI-ONLY-WRITE")
 CLASSES = ("EQUAL", "OVER-REFUSAL", "COLLATERAL", "BOTH-REFUSE", "ERROR-TEXT-KEPT", "BYTES-DIFFER", "ERROR-TEXT",
            "MULTI-ONLY-WRITE")
 # The calls whose error is kept other than the first refused format's alone error, each (cell stem, list) with the
-# format whose alone error the call gives. PR #2098's body, "What stays", row 5, owned by PR 2 of X7-2h on the branch
-# `feature/rg-xt-x76-2l`. There a tblastn or blastx `-subject` call of outfmt 5 and then 0, where both refuse alone
+# format whose alone error the call gives. PR #2098's body, "What stays", row 5, a known difference (v0.2.1).
+# There a tblastn or blastx `-subject` call of outfmt 5 and then 0, where both refuse alone
 # because a subject record has a query's Seq-id under -parse_deflines, fails with outfmt 0's alone error. By cell,
 # not by count: any other call that fails with another format's error is ERROR-TEXT, and so is one of these whose
 # error becomes a third text.

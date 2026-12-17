@@ -5280,11 +5280,30 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
 /// batch, after the start of its document: a run that holds its XML, XML2 or JSON document
 /// drops it on this error (`ReportedSubjects::for_batch`).
 #[derive(Debug)]
-pub(crate) struct ParsedRefusal(String);
+pub(crate) struct ParsedRefusal {
+    text: String,
+    /// Whether the refusal is one that a format's command line alone does not make
+    /// ([`interim_refusal`]).
+    interim: bool,
+}
+
+impl ParsedRefusal {
+    fn of(text: String) -> Self {
+        Self {
+            text,
+            interim: false,
+        }
+    }
+
+    /// Whether the refusal is [`interim_refusal`]'s.
+    pub(crate) fn interim(&self) -> bool {
+        self.interim
+    }
+}
 
 impl std::fmt::Display for ParsedRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
@@ -5293,16 +5312,35 @@ impl std::error::Error for ParsedRefusal {}
 /// LOSAT's refusal of the database sequence `oid` with parsed Seq-ids for `reason` (what the
 /// sequence has, `ParsedSubject`).
 pub(crate) fn parsed_refusal(oid: crate::seqdb::Oid, reason: &str, program: &str) -> anyhow::Error {
-    anyhow::Error::new(ParsedRefusal(format!(
-        "database sequence {oid} {reason}; this is not supported by LOSAT's {program}"
-    )))
+    anyhow::Error::new(ParsedRefusal::of(refusal_text(oid, reason, program)))
+}
+
+/// [`parsed_refusal`] of a find that LOSAT refuses beside outfmt 5 only until the call writes each
+/// format's own finds, where a report whose scope holds one batch shows the sequence itself
+/// (`report::query_bioseq::earlier_batch_refusal`): that format's command line alone does not
+/// refuse it, so it is not the error of a call where a format's command line alone refuses
+/// (`report::query_bioseq::is_interim`; lead answer Q1, review RV2H-2 N3).
+pub(crate) fn interim_refusal(
+    oid: crate::seqdb::Oid,
+    reason: &str,
+    program: &str,
+) -> anyhow::Error {
+    anyhow::Error::new(ParsedRefusal {
+        text: refusal_text(oid, reason, program),
+        interim: true,
+    })
+}
+
+/// The text of [`parsed_refusal`].
+fn refusal_text(oid: crate::seqdb::Oid, reason: &str, program: &str) -> String {
+    format!("database sequence {oid} {reason}; this is not supported by LOSAT's {program}")
 }
 
 /// LOSAT's refusal `text` of `-subject` records with parsed Seq-ids
 /// (`db_subject::refuse_weak_records`): a `ParsedRefusal`, so that BLASTX's reports pass it on as
 /// LOSAT's refusal (`native::report_error`), not as NCBI's engine error.
 pub(crate) fn parsed_records_refusal(text: String) -> anyhow::Error {
-    anyhow::Error::new(ParsedRefusal(text))
+    anyhow::Error::new(ParsedRefusal::of(text))
 }
 
 /// The check of a search program's database at the end of its opening (`restrict_database`):
@@ -5339,7 +5377,7 @@ pub(crate) fn refuse_joined_hits<'a>(
     let mut previous: Option<(u32, &crate::report::db_subject::ParsedSubject)> = None;
     for subject in subjects {
         if let Some((before, ordinal)) = joined_apart(previous, subject) {
-            return Err(anyhow::Error::new(ParsedRefusal(format!(
+            return Err(anyhow::Error::new(ParsedRefusal::of(format!(
                 "database sequences {} and {} follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its XML and outfmt 0 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one) but are not copies of one record; this is not supported by LOSAT's {program}",
                 oids.oid(before),
                 oids.oid(ordinal),
@@ -5403,7 +5441,7 @@ pub(crate) fn joined_cut<'a>(
         subjects.into_iter().map(Ok),
         |&previous, &subject| {
             if let Some((before, ordinal)) = joined_apart(previous, subject) {
-                return Err(anyhow::Error::new(ParsedRefusal(format!(
+                return Err(anyhow::Error::new(ParsedRefusal::of(format!(
                     "database sequences {} and {} follow each other in the hits of query {} that the cut to -max_target_seqs {max_target_seqs} counts and have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies of one record (it counts them as one sequence and keeps one more); this is not supported by LOSAT's {program}",
                     oids.oid(before),
                     oids.oid(ordinal),

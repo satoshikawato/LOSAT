@@ -5,6 +5,7 @@ its reader's rule on comment lines (no LOSAT binary is run).
 No NCBI counterpart: the harness's process settings, not ported behavior."""
 from __future__ import annotations
 
+import argparse
 import os
 import resource
 import subprocess
@@ -63,6 +64,56 @@ class NoCoreDumpTests(unittest.TestCase):
         run = subprocess.run([sys.executable, "-I", "-c", script, str(TESTS)], capture_output=True, text=True,
                              timeout=60, preexec_fn=soft_core_zero)
         self.assertEqual(run.stdout, "True 6 False\n", run.stderr)
+
+
+class ValgrindLimitTests(unittest.TestCase):
+    """`freeze --valgrind` gives each run under the valgrind command the limit `VALGRIND_TIMEOUT`: memcheck's run of
+    db.x4b.tmask.hard.cbs0.6 took about 599 s on a loaded host, at `TIMEOUT` (line RL4, 2026-12-17). The runs of
+    rows that stay native keep `TIMEOUT`."""
+
+    @staticmethod
+    def branch(row: dict[str, str]) -> str:
+        """The run that `ncbi_row_run` starts for `row`: an RPS database, files, PSSM files, a device, a search."""
+        d = db_search_fixtures
+        if d.rps_cell(row["db"]) is not None:
+            return "rps"
+        if d.xinclude.wants_files(row):
+            return "files"
+        if d.xinclude.wants_pssm(row):
+            return "pssm"
+        mode = d.device_mode(row)
+        return mode.split("=")[0] if mode else "search"
+
+    def test_each_run_under_the_valgrind_command_has_the_valgrind_limit(self):
+        d = db_search_fixtures
+        # One row of each kind of run, frozen under valgrind or natively, from the committed manifest.
+        picked = {}
+        for row in d.read_manifest()[1]:
+            if row["kind"] == "ncbi" and not d.near_row_id(row) and d.copies_cell(row) is None \
+                    and not d.thread_counts(row["row_id"]):
+                picked.setdefault((d.under_valgrind(row), self.branch(row)), dict(row))
+        self.assertLessEqual({"search", "pssm", "rps", "fsize", "out-full"},
+                             {branch for valgrind, branch in picked if valgrind})
+        runs = []
+
+        def run(command, **kw):
+            runs.append((command[0], kw.get("timeout")))
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        args = argparse.Namespace(ncbi_bin="/ncbi/bin", program="", only="",
+                                  valgrind="valgrind -q --log-file=/dev/null")
+        with tempfile.TemporaryDirectory(prefix="db_search_valgrind_") as name, \
+                mock.patch.object(d, "read_manifest", return_value=({}, list(picked.values()))), \
+                mock.patch.object(d, "FROZEN", Path(name)), mock.patch.object(d, "write_freeze"), \
+                mock.patch.object(d, "write_manifest"), mock.patch.object(d.subprocess, "run", run):
+            d.freeze(args)
+        under = [timeout for program, timeout in runs if program == "valgrind"]
+        native = [timeout for program, timeout in runs if program != "valgrind"]
+        self.assertEqual(len(under), sum(1 for valgrind, _ in picked if valgrind))
+        self.assertEqual(len(native), sum(1 for valgrind, _ in picked if not valgrind))
+        self.assertEqual(set(under), {d.VALGRIND_TIMEOUT})
+        self.assertEqual(set(native), {d.TIMEOUT})
+        self.assertGreaterEqual(d.VALGRIND_TIMEOUT, 4 * 599)
 
 
 class LosatEndTests(unittest.TestCase):

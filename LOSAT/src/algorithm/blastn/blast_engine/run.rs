@@ -5975,9 +5975,11 @@ fn post_process_hits_and_write(
         Vec::new()
     };
     let found_records = crate::report::pairwise::FoundRecords::new(&found_list);
-    // The query-anchored formats (outfmt 1 to 4) refuse the call before any format of it is written.
-    report_write::refuse_anchored_reports(
+    // The pairwise formats (outfmt 0 to 4) refuse before any format of the call is written, each
+    // format alone (`FormatRefusal`): it fails the call, or that format alone.
+    report_write::refuse_pairwise_reports(
         output_formats,
+        &mut outputs.formats,
         report,
         &hit_lists,
         pairwise_hits.as_deref().map(Vec::as_slice),
@@ -5985,14 +5987,6 @@ fn post_process_hits_and_write(
         // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
         &|queries| rows_of(queries, None),
         (rows.as_ref(), found_records),
-    )?;
-    report_write::refuse_described_records(
-        output_formats,
-        &mut outputs.formats,
-        report,
-        &hit_lists,
-        pairwise_hits.as_deref().map(Vec::as_slice),
-        &|queries| rows_of(queries, None),
     )?;
     // The queries' result warnings that a structured first format does not write are each later
     // format's that writes them, to the caller's receiver of that format's
@@ -6979,6 +6973,10 @@ fn open_search_database(
                     .map(|format| (format.outfmt, &mut format.refusal)),
                 args.app().name(),
             )?;
+            // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above)
+            // end the call here, before the search, as each one's run alone ended with its refusal
+            // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
+            outputs.end_if_all_failed()?;
             Some(database)
         }
         None => None,
@@ -8872,15 +8870,23 @@ fn next_loop_batch<'a>(
     })
 }
 
-/// Under `-parse_deflines`, the scopes of the run's query batches (`QueryScopes`), with what
-/// NCBI's set-up of a refused batch reads (`-query_loc`, `-strand minus`, the filtering of the
-/// letters: `ScopeRefusal`).
+/// Under `-parse_deflines`, the scopes of the run's query batches (`QueryScopes`) of a call that
+/// writes the formats `formats`, with what NCBI's set-up of a refused batch reads (`-query_loc`,
+/// `-strand minus`, the filtering of the letters: `ScopeRefusal`).
 fn blastn_query_scopes(
     args: &BlastnArgs,
     queries: &x_query_stream::Queries<'_>,
     subject_records: bool,
-    xml: bool,
+    formats: &[BlastnOutputFormat],
 ) -> Option<crate::blastinput::query_batch::QueryScopes> {
+    let xml = formats.contains(&BlastnOutputFormat::Xml);
+    // Beside outfmt 5, the other formats of a database search keep one batch's scope
+    // (`QueryScopes::with_batch_starts`).
+    let both_spans = !subject_records
+        && xml
+        && formats
+            .iter()
+            .any(|format| *format != BlastnOutputFormat::Xml);
     let query_range = parse_optional_range(args.query_loc.as_deref(), RangeRole::Query)
         .ok()
         .flatten();
@@ -8904,6 +8910,7 @@ fn blastn_query_scopes(
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
+            .with_batch_starts(both_spans)
     })
 }
 
@@ -9050,13 +9057,15 @@ fn batch_reported_subjects(
 /// Checks the reported database sequences of one query batch against the queries in NCBI's scope
 /// (`common::database::refuse_reported_ids_of_queries`), noting found queries' Bioseqs in
 /// `query_bioseqs` where the run writes them and returning any refusal held until after the
-/// batch's prefetch (`BatchQueries::held`).
+/// batch's prefetch (`BatchQueries::held`). Each format of the call is judged as its command line
+/// alone (`query_bioseq::per_format`, line RG item X7-2h): `refusals`, 1:1 with `output_formats`,
+/// fail the call or the format alone.
 #[allow(clippy::too_many_arguments)]
 fn check_batch_found_queries(
     database: &database::BlastnDatabase,
     titles: &database::DatabaseTitles,
     batch_hit_lists: &[Option<BlastnHitList>],
-    output_formats: &[BlastnOutputFormat],
+    (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     hits_collected: bool,
     parsed: crate::algorithm::common::database::ParsedShown,
     queries: &x_query_stream::Queries<'_>,
@@ -9182,24 +9191,12 @@ fn check_batch_found_queries(
             .map(|(((record, _), &length), n)| (n, query_ref(record, length, found_letters)))
             .collect()
     };
-    let run = crate::report::query_bioseq::SeenRun {
-        shows: writers.shows_shown() && !ranged,
-        // The batch's searched queries in the scope's span; the run's up to the batch's where
-        // `record` reads them (`run_searched`).
-        known: match span {
-            Some(span) if span.end != usize::MAX => start..start + searched.len(),
-            Some(span) if run_searched.is_some() => span.start..usize::MAX,
-            _ => start..usize::MAX,
-        },
-        record: &record,
-        skipped: &skipped,
-        protein: false,
-        writers: Some(&writers),
-        taxdb: database.taxdb_found(),
-        // The walk leaves a found sequence out (`CallReads::found`).
-        loads_found: false,
-        load_texts: database.loads_write_texts(),
-        found: &found,
+    // The batch's searched queries in the scope's span; the run's up to the batch's where
+    // `record` reads them (`run_searched`).
+    let known = match span {
+        Some(span) if span.end != usize::MAX => start..start + searched.len(),
+        Some(span) if run_searched.is_some() => span.start..usize::MAX,
+        _ => start..usize::MAX,
     };
     // Without `-parse_deflines`, the generated ids of the batch's input records, in outfmt
     // 5 those of the whole run (of a stream of records by their numbers, `Query_N`), of
@@ -9240,20 +9237,42 @@ fn check_batch_found_queries(
         query_scopes,
         &generated,
         later,
-        input.end,
+        input.clone(),
     )
     .with_records(&found_record, false);
-    let refused = crate::algorithm::common::database::refuse_reported_ids_of_queries(
-        titles,
-        batch_reported_subjects(batch_hit_lists, start),
-        database.oid_map(),
-        &batch_queries,
-        parsed,
-        query_bioseqs,
-        &run,
-        program,
-    );
-    batch_queries.held(refused)
+    // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
+    let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
+                _: crate::report::query_bioseq::FormatWalk|
+     -> Result<()> {
+        let run = crate::report::query_bioseq::SeenRun {
+            shows: writers.shows_shown() && !ranged,
+            known: known.clone(),
+            record: &record,
+            skipped: &skipped,
+            protein: false,
+            writers: Some(writers),
+            taxdb: database.taxdb_found(),
+            // The walk leaves a found sequence out (`CallReads::found`).
+            loads_found: false,
+            load_texts: database.loads_write_texts(),
+            found: &found,
+        };
+        crate::algorithm::common::database::refuse_reported_ids_of_queries(
+            titles,
+            batch_reported_subjects(batch_hit_lists, start),
+            database.oid_map(),
+            &batch_queries,
+            parsed,
+            query_bioseqs,
+            &run,
+            program,
+        )
+    };
+    // A refusal of the call (`FailsCall`) is held as the union's was; a format that fails alone
+    // (`FailsAlone`) is dropped at once. A call whose formats have then all failed alone at a
+    // `-parse_deflines` check ends here, before the batch's prefetch (`BatchQueries::held`).
+    let checked = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    batch_queries.held(checked, &*refusals)
 }
 
 /// The `-subject` records of a run under `-parse_deflines` as the reports show them
@@ -9285,7 +9304,7 @@ fn resolve_subject_finds<'r>(
     ),
     (input, input_start, queries): (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
     earlier: KeptBefore<'r>,
-    output_formats: &[BlastnOutputFormat],
+    (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     program: &str,
 ) -> Result<crate::blastinput::query_batch::SubjectFinds> {
     let record = |item: usize| {
@@ -9308,19 +9327,30 @@ fn resolve_subject_finds<'r>(
             show_gis,
         )
     });
-    crate::blastinput::query_batch::SubjectFinds::resolve(
-        scope,
-        scopes.of_query(start),
-        scopes.read_items(),
-        parsed
-            .iter()
-            .enumerate()
-            .filter_map(|(index, subject)| Some((u32::try_from(index).ok()?, subject.as_deref()?))),
-        &record,
-        &found_writers(output_formats, true),
-        program,
-    )
-    .map_err(|refused| refused.error)
+    // Each format of the call resolves the finds as its command line alone (line RG item X7-2h,
+    // `query_bioseq::per_format`): the finds of the formats that pass, a format that fails alone
+    // dropped (`FailsAlone`) or the call's refusal (`FailsCall`). Where every format has now
+    // failed alone, the call ends here (`query_bioseq::ended_if_all_failed`), by the refusal's
+    // exit, as each format's run alone did: before the batch's request and search (line RG item
+    // X7-2h PR 1, audit of the `-subject` finds checks).
+    let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
+                _: crate::report::query_bioseq::FormatWalk| {
+        crate::blastinput::query_batch::SubjectFinds::resolve(
+            scope,
+            scopes.of_query(start),
+            scopes.read_items(),
+            parsed.iter().enumerate().filter_map(|(index, subject)| {
+                Some((u32::try_from(index).ok()?, subject.as_deref()?))
+            }),
+            &record,
+            writers,
+            program,
+        )
+        .map_err(|refused| refused.error)
+    };
+    let writers = found_writers(output_formats, true);
+    let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)
 }
 
 /// Checks the reported pairs of one query batch (its queries from `start`) and the `-subject`
@@ -9329,7 +9359,9 @@ fn resolve_subject_finds<'r>(
 /// run's reports write them (`report::query_bioseq::check` with `Named::Record`), as the check of
 /// a database's reported sequences (`check_batch_found_queries`) does. The batch's hit lists are
 /// not finished yet (`post_process_hits_and_write`): the check sees every pair that the reports
-/// may write, and a pair that they leave out writes nothing of its note.
+/// may write, and a pair that they leave out writes nothing of its note. Each format of the call is
+/// judged as its command line alone (`query_bioseq::per_format`, line RG item X7-2h): `refusals`,
+/// 1:1 with `output_formats`, fail the call or the format alone.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -9339,7 +9371,7 @@ fn check_batch_subject_finds(
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     ),
     batch_hit_lists: &[Option<BlastnHitList>],
-    output_formats: &[BlastnOutputFormat],
+    (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     hits_collected: bool,
     (queries, earlier): (&x_query_stream::Queries<'_>, KeptBefore<'_>),
     batch_records: &x_query_stream::BatchRecords<'_>,
@@ -9418,21 +9450,10 @@ fn check_batch_subject_finds(
         Some(query_ref(record, *batch_lengths.get(q_idx)?, found_letters))
     };
     let writers = found_writers(output_formats, true);
-    let run = crate::report::query_bioseq::SeenRun {
-        shows: writers.shows_shown() && !ranged,
-        known: match span {
-            span if span.end != usize::MAX => start..start + searched.len(),
-            span if run_searched.is_some() || taken_before.is_some() => span.start..usize::MAX,
-            _ => start..usize::MAX,
-        },
-        record: &record,
-        skipped: &crate::report::query_bioseq::no_skipped,
-        protein: false,
-        writers: Some(&writers),
-        taxdb: false,
-        loads_found: false,
-        load_texts: false,
-        found: crate::report::query_bioseq::NOT_COMPARED,
+    let known = match span {
+        span if span.end != usize::MAX => start..start + searched.len(),
+        span if run_searched.is_some() || taken_before.is_some() => span.start..usize::MAX,
+        _ => start..usize::MAX,
     };
     let batch_queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes);
     let hsps = crate::report::query_bioseq::ReportedHsps {
@@ -9440,6 +9461,56 @@ fn check_batch_subject_finds(
         ranges: &Vec::new,
         minus: false,
     };
+    // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
+    let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
+                _: crate::report::query_bioseq::FormatWalk|
+     -> Result<()> {
+        let run = crate::report::query_bioseq::SeenRun {
+            shows: writers.shows_shown() && !ranged,
+            known: known.clone(),
+            record: &record,
+            skipped: &crate::report::query_bioseq::no_skipped,
+            protein: false,
+            writers: Some(writers),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: crate::report::query_bioseq::NOT_COMPARED,
+        };
+        check_subject_find_pairs(
+            (finds, parsed),
+            batch_hit_lists,
+            start,
+            (&batch_queries, &hsps, &run),
+            query_bioseqs,
+            program,
+        )
+    };
+    // Where every format has now failed alone, the call ends here
+    // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
+    // did: before the batch's reports (line RG item X7-2h PR 1, audit of the `-subject` finds
+    // checks).
+    let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)
+}
+
+/// The walk of `check_batch_subject_finds` over the batch's reported pairs with a `-subject`
+/// record found (`finds`), for the formats of `run` (`report::query_bioseq::check`).
+fn check_subject_find_pairs(
+    (finds, parsed): (
+        &crate::blastinput::query_batch::SubjectFinds,
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    ),
+    batch_hit_lists: &[Option<BlastnHitList>],
+    start: usize,
+    (batch_queries, hsps, run): (
+        &crate::blastinput::query_batch::BatchQueries<'_>,
+        &crate::report::query_bioseq::ReportedHsps<'_>,
+        &crate::report::query_bioseq::SeenRun<'_, '_>,
+    ),
+    query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
+    program: &str,
+) -> Result<()> {
     for (q_idx, hit_list) in batch_hit_lists.iter().enumerate() {
         let Some(hit_list) = hit_list else {
             continue;
@@ -9459,9 +9530,9 @@ fn check_batch_subject_finds(
                 subject,
                 crate::report::query_bioseq::Named::Record(named),
                 (start + q_idx, s_idx),
-                &hsps,
-                &batch_queries,
-                &run,
+                hsps,
+                batch_queries,
+                run,
                 program,
             )?;
         }
@@ -9610,7 +9681,7 @@ impl SubjectFindRun {
         start: usize,
         batch: (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
         kept: &'r x_query_stream::Kept,
-        output_formats: &[BlastnOutputFormat],
+        (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     ) -> Result<()> {
         if let (SubjectSource::Prepared(prepared), Some(scopes), Some(scope)) = (
             source,
@@ -9625,15 +9696,16 @@ impl SubjectFindRun {
                 (prepared.records, args.show_gis, &self.parsed),
                 batch,
                 kept_before(kept, &self.taken, input_start),
-                output_formats,
+                (output_formats, &mut *refusals),
                 args.app().name(),
             )?;
             // The found queries of the batch whose letters a report reads in a record's place
             // (SAM's `SQ`, `reads_letters(true)`), each once; none where no report reads them.
+            // The formats that pass decide (line RG item X7-2h): a format that failed alone keeps
+            // no letters.
             self.kept_letters.clear();
-            if output_formats
-                .iter()
-                .any(|format| format.reads_letters(true))
+            if (output_formats.iter().zip(refusals.iter()))
+                .any(|(format, output)| !output.refusal.refused() && format.reads_letters(true))
             {
                 self.kept_letters.extend(
                     (self.finds.queries().iter())
@@ -9719,7 +9791,11 @@ impl SubjectFindRun {
             &x_query_stream::BatchRecords<'_>,
             &[usize],
         ),
-        (output_formats, hits_collected): (&[BlastnOutputFormat], bool),
+        (output_formats, refusals, hits_collected): (
+            &[BlastnOutputFormat],
+            &mut [FormatOutput<'_>],
+            bool,
+        ),
         (queries, kept): (&x_query_stream::Queries<'_>, &x_query_stream::Kept),
         (start, ranged): (usize, bool),
         query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
@@ -9731,7 +9807,7 @@ impl SubjectFindRun {
                 check_batch_subject_finds(
                     (&self.finds, parsed),
                     batch_hit_lists,
-                    output_formats,
+                    (output_formats, refusals),
                     hits_collected,
                     (queries, kept_before(kept, &self.taken, start)),
                     batch_records,
@@ -9853,7 +9929,7 @@ fn run_in_pool(
     // (`x_query_drop::Rule`), and `-parse_deflines` reads no query as a stream.
     let subject_records = matches!(source, SubjectSource::Prepared(_));
     let xml = output_formats.contains(&BlastnOutputFormat::Xml);
-    let mut query_scopes = blastn_query_scopes(&args, &queries, subject_records, xml);
+    let mut query_scopes = blastn_query_scopes(&args, &queries, subject_records, &output_formats);
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
     let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
@@ -10137,12 +10213,12 @@ fn run_in_pool(
                 .collect(),
         );
         // The reports of the batches before a batch at which the run stops (for the first batch,
-        // the prologs that come with them), before the batch's messages and its error.
+        // the prologs that come with them), before the batch's messages and its error (`$ends`).
         macro_rules! write_reports_before {
             () => {
-                write_reports_before!(SamAtStop::Written)
+                write_reports_before!(SamAtStop::Written, None)
             };
-            ($sam:expr) => {{
+            ($sam:expr, $ends:expr) => {{
                 // EXPERIMENT (LOSAT_X_CSRQSKEEP): the loop builds no table after this, so its keep
                 // frees the `qs` it holds before the reports are written (`Keep::close_qs`;
                 // nothing with the switch off). No NCBI counterpart (memory only).
@@ -10176,17 +10252,8 @@ fn run_in_pool(
                         },
                     )
                 };
-                // In the first batch nothing was streamed: the call of the off path writes the
-                // prologs that come with the reports (XML2's; outfmt 20's line of the field names
-                // came before the search, `write_pairwise_prologs`). Later, the start of a
-                // `-subject` XML2 or JSON document that no call has written yet
-                // (`blast_xml::StartFirst`), as the off path's call writes it.
-                if stream.acting() && start > 0 {
-                    stream.finish_sam(outputs)?;
-                    stream.start_xml2_at_stop(outputs, &output_formats)?;
-                } else {
-                    before(outputs)?;
-                }
+                let stop = (start, $ends);
+                write_reports_before_stop(&mut stream, stop, outputs, &output_formats, before)?;
             }};
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:145-152
@@ -10233,10 +10300,10 @@ fn run_in_pool(
             start,
             (batch_records.input(), input_start, queries),
             &kept,
-            &output_formats,
+            (&output_formats, &mut outputs.formats[..]),
         ) {
             stream.drop_sam();
-            write_reports_before!(SamAtStop::Unwritten);
+            write_reports_before!(SamAtStop::Unwritten, Some(&refusal));
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
             return Err(refusal);
         }
@@ -10712,7 +10779,7 @@ fn run_in_pool(
                 database,
                 &titles,
                 &batch_hit_lists,
-                &output_formats,
+                (&output_formats, &mut outputs.formats[..]),
                 outputs.hits.is_some(),
                 parsed_shown,
                 &queries,
@@ -10741,9 +10808,10 @@ fn run_in_pool(
         }
         // The reported pairs of the batch's queries and the `-subject` records that the scope finds
         // as a query with other contents (line RG-XT item X7-6), checked as a database's above.
+        let hits_collected = outputs.hits.is_some();
         if let Err(error) = subject_finds.check(
             (&batch_hit_lists, &batch_records, &batch_lengths),
-            (&output_formats, outputs.hits.is_some()),
+            (&output_formats, &mut outputs.formats[..], hits_collected),
             (&queries, &kept),
             (start, ranged),
             query_scopes.as_ref(),
@@ -11163,6 +11231,11 @@ fn run_in_pool(
                     x_pool,
                 )
             })?;
+            // Formats that have all failed alone, in this batch's reports or before, end the call
+            // here: no later batch is read, searched or prefetched, as each one's run alone ended
+            // with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review
+            // RV2H-1 A3).
+            outputs.end_if_all_failed()?;
         } else {
             // The batch numbers its queries from 0.
             let first = start as u32;
@@ -11461,6 +11534,34 @@ struct BatchResults<'a> {
     /// which queries NCBI's set-up read in their earlier records (`QueryScopesFrom::repeat`:
     /// their warnings and outfmt 0's `Length=`); `None` for the reports without queries.
     query_scopes: Option<&'a crate::blastinput::query_batch::QueryScopes>,
+}
+
+/// The reports of the batches before a batch at which the run stops (`write_reports_before!` of
+/// `run_in_pool`), before the batch's messages and its error. In the first batch nothing was
+/// streamed: the call of the off path (`before`) writes the prologs that come with the reports
+/// (XML2's; outfmt 20's line of the field names came before the search, `write_pairwise_prologs`).
+/// Later, the start of a `-subject` XML2 or JSON document that no call has written yet
+/// (`blast_xml::StartFirst`), as the off path's call writes it. Formats that have all failed alone
+/// in those reports (or their prologs) end the call there, without the batch's messages and error,
+/// as each one's run alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG
+/// item X7-2h, review RV2H-1 A3); but where they did at the batch's own check (its error `ends`
+/// is `FormatsAllFailed`), whose messages each one's run alone wrote
+/// (`ReportOutputs::end_if_all_failed_before`; line RG item X7-2h PR 1, audit of the `-subject`
+/// finds checks).
+fn write_reports_before_stop<'o>(
+    stream: &mut x_rpt_stream::Stream,
+    (start, ends): (usize, Option<&anyhow::Error>),
+    outputs: &mut ReportOutputs<'o>,
+    output_formats: &[BlastnOutputFormat],
+    before: impl FnOnce(&mut ReportOutputs<'o>) -> Result<()>,
+) -> Result<()> {
+    if stream.acting() && start > 0 {
+        stream.finish_sam(outputs)?;
+        stream.start_xml2_at_stop(outputs, output_formats)?;
+    } else {
+        before(outputs)?;
+    }
+    outputs.end_if_all_failed_before(ends)
 }
 
 /// Writes what NCBI has written when a query batch fails, before its error: the reports of
@@ -13857,5 +13958,6 @@ fn found_writers(
             .collect(),
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
+        alone: false,
     }
 }

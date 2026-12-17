@@ -4251,7 +4251,7 @@ fn blastp_row_segments(
 /// subjects' records, the records that the report of the section's query writes in their places
 /// (`FoundRecords`: a found query's, `report_write::found_records`; the writer
 /// `BlastnSections::alignments` and the model asked before the reports,
-/// `report_write::refuse_anchored_reports`, read the one list) and the loads of the writer's call,
+/// `report_write::refuse_pairwise_reports`, read the one list) and the loads of the writer's call,
 /// as `section_hsps_of` takes them.
 pub(crate) fn blastn_section_hsps(
     num_alignments: usize,

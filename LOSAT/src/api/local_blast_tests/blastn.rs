@@ -3,7 +3,9 @@
 //! through `losat::api` (`LOSAT/tests/run_local_blastn.rs`).
 
 use super::support::{
-    assert_observer_ranges, fixture_sequence, reader_records, run_formats, Run, TempFasta,
+    assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
+    assert_observer_ranges, assert_refused_beside_outfmt_5, fixture_sequence, reader_records,
+    run_formats, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastn::BlastnArgs;
 use crate::api::local_blast::{
@@ -1088,4 +1090,153 @@ fn hit_record_rows_show_the_lowercase_masks() {
             "subject {s_idx}"
         );
     }
+}
+
+// A query of a later query batch that finds a database sequence by the Seq-id of an earlier
+// batch's query under `-parse_deflines` (`gb|KCW91005.1|KCNAMEE`): NCBI BLAST+ 2.17.0 keeps the
+// run's scope for outfmt 5 and one batch's for the other formats, so outfmt 5 shows that query
+// for it and the others the database sequence. Until each format writes with its own scope, the
+// other formats refuse the find beside outfmt 5 with the text that says so (the found query is
+// of an earlier batch; the formats of one batch's scope show the sequence itself), and each
+// format alone writes (line RG item X7-2h step 6a, lead answer L17).
+#[test]
+fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_format() {
+    let fasta = with_padded_first_record("tests/db_search/x72sq/dup_q2.fna", b'N', 5_000);
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        &query,
+        "-db",
+        "tests/db_search/x72sq/dupdb",
+        "-parse_deflines",
+    ];
+    for formats in [["5", "6"], ["0", "5"]] {
+        assert_refused_beside_outfmt_5(
+            &argv,
+            &formats,
+            "the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
+             keeps the run's scope, which holds that query, only for outfmt 5, and shows the \
+             sequence itself in the formats whose scope holds one batch",
+        );
+    }
+}
+
+// BLASTX's test of this name (review RV2H-1 F1 of line RG item X7-2h), for BLASTN: the
+// first record padded past its first query batch, as `BATCH_SIZE=1` splits row
+// `db.x7.bn.q2x.b1.f5.reject`.
+#[test]
+fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone() {
+    assert_later_batch_find_as_alone(
+        "blastn",
+        ("tests/db_search/x7r/n2.fa", b'N', 5_000),
+        &["-db", "tests/db_search/x7r/nq2"],
+        "6",
+    );
+}
+
+// The refusals of outfmt 0 to 4 that BLASTN's writers make before any format of a `-db` call is
+// written (`report_write::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review
+// RV2H-1 A-F5): a database sequence gi|91008|lcl|kcd8 whose display id two queries lcl|kcd8 of
+// its batch hold, where NCBI's description line writes the title of the query its scope finds
+// (`common::database::refuse_display_ids_in_run_scopes`; the `-db` form of row
+// db.x76.blastn.disp_several.f0.reject), refuses outfmt 0 alone and outfmt 6 and 7 write it; the
+// query whose own record is a reported database sequence, whose query-anchored section NCBI
+// BLAST+ 2.17.0 aborts on (rows db.x73.bn.own_self.*), refuses outfmt 1 and 3 alone and outfmt
+// 0 and 6 write it. The other formats of a call write as their command lines alone (LOSAT Web's
+// outfmt 0 beside the argv's 6; until then the call failed in every format).
+#[test]
+fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
+    let display = [
+        "losat",
+        "blastn",
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-query",
+        "tests/db_search/x76/qnn_disp_several.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(&display, &[("6", false), ("0", true), ("7", false)]);
+    let own = [
+        "losat",
+        "blastn",
+        "-db",
+        "tests/db_search/of1/bself81",
+        "-query",
+        "tests/db_search/of1/bself81_q.fa",
+        "-task",
+        "blastn",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(
+        &own,
+        &[("6", false), ("1", true), ("0", false), ("3", true)],
+    );
+}
+
+// BLASTN: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
+// line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
+// first query batch instead of the second batch's prefetch error.
+#[test]
+fn a_call_whose_formats_all_failed_alone_ends_the_run() {
+    assert_all_failed_call_ends_run("blastn", (b'N', 5_000));
+}
+
+// BLASTN: a call whose formats all failed alone at the `-db` list's sums check ends there, before
+// the search (`assert_all_failed_at_the_sums_check_ends_there`; line RG item X7-2h PR 1, docs check
+// FC2H-7 3).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
+    super::support::assert_all_failed_at_the_sums_check_ends_there("blastn");
+}
+
+// BLASTN: a call whose formats all failed alone at a query batch's `-parse_deflines` check of its
+// found queries ends there, before the batch's prefetch
+// (`assert_all_failed_at_the_found_check_ends_there`; line RG item X7-2h PR 1, review RV2H-2 N1).
+#[test]
+fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
+    super::support::assert_all_failed_at_the_found_check_ends_there("blastn");
+}
+
+// BLASTN: a call whose formats all failed alone at the `-subject` records' finds of its first query
+// batch (`resolve_subject_finds`: the archive, outfmt 11, of a record found weakly as two queries,
+// gb|KCW91004.1| and gb|KCW91004.2|) ends there, before the batch's search strategy request and
+// search, after the batch's reader messages, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "blastn",
+        "tests/db_search/x76/qnn_sev_later.fna",
+        (b'N', 5_000),
+        ("11", &[]),
+    );
+}
+
+// BLASTN: a call whose formats all failed alone at the check of its first query batch's reported
+// pairs with a `-subject` record found as a query (`check_batch_subject_finds`, after the search:
+// outfmt 0 of a record whose display id two queries hold, row
+// `db.x76.blastn.disp_several.f0.reject`) ends there, before the batch's reports, as the format's
+// run alone (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit
+// of the `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "blastn",
+        "tests/db_search/x76/qnn_disp_several.fna",
+        (b'N', 5_000),
+        ("0", &[]),
+    );
+}
+
+// BLASTN: `a_call_whose_formats_all_failed_alone_ends_the_run` on LOSAT Web's path (the call takes
+// the hits, so each batch is reported after its search, not streamed), posts included
+// (`assert_all_failed_web_call_ends_run`; line RG item X7-2h PR 1, docs check FC2H-7 note 1).
+#[test]
+fn a_web_call_whose_formats_all_failed_alone_ends_the_run() {
+    super::support::assert_all_failed_web_call_ends_run("blastn", (b'N', 5_000));
 }

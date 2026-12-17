@@ -7,8 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_observer_ranges, assert_tabular_ranges, fixture_sequence, reader_records,
-    run_formats_with, temp_path, Run,
+    assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
+    assert_later_batch_find_as_alone, assert_observer_ranges, assert_tabular_ranges,
+    fixture_sequence, pdbnorm_1ab8_letters, reader_records, run_formats_with, temp_path, Run,
+    TempFasta,
 };
 use crate::algorithm::blastx::BlastxArgs;
 use crate::api::local_blast::{
@@ -54,9 +56,35 @@ fn try_run(
     formats: &[&str],
     extra: &[&str],
 ) -> (anyhow::Result<()>, Vec<Vec<u8>>, Vec<u8>) {
+    let (result, sinks, diagnostics, _) =
+        try_run_as(inputs, (queries, subjects, None), formats, extra, false);
+    (result, sinks, diagnostics)
+}
+
+/// `try_run` where every format fails the call or, with `fails_alone`, fails alone
+/// (`FormatRefusal::FailsAlone`, LOSAT Web's setting), the search keeping the ids of the records'
+/// reading `id_scope` (`read_inputs`; none: the records alone): also the error of each format that
+/// failed alone.
+fn try_run_as(
+    inputs: &Inputs,
+    (queries, subjects, id_scope): (
+        &[FastaRecord],
+        &[FastaRecord],
+        Option<&std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    ),
+    formats: &[&str],
+    extra: &[&str],
+    fails_alone: bool,
+) -> (
+    anyhow::Result<()>,
+    Vec<Vec<u8>>,
+    Vec<u8>,
+    Vec<Option<String>>,
+) {
+    use crate::api::local_blast::FormatRefusal;
     let mut sinks = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
-    let result = {
+    let (result, refused) = {
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
             html_posts: None,
@@ -65,7 +93,11 @@ fn try_run(
                 .zip(sinks.iter_mut())
                 .map(|(outfmt, sink)| FormatOutput {
                     outfmt: outfmt.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                    refusal: if fails_alone {
+                        FormatRefusal::FailsAlone
+                    } else {
+                        FormatRefusal::FailsCall
+                    },
                     sink: OutputSink::Writer(sink),
                 })
                 .collect(),
@@ -74,15 +106,40 @@ fn try_run(
             hits: None,
             observer: None,
         };
-        run_local_blastx(
-            blastx_args(&inputs.query, &inputs.subject, extra),
+        let mut args = blastx_args(&inputs.query, &inputs.subject, extra);
+        // The ids of the reading, as `api::run::run_local_entry` sets them
+        // (`api::input::set_id_scope`).
+        args.id_scope = id_scope.cloned();
+        let result = run_local_blastx(
+            args,
             queries,
             &crate::api::QueryEnd::Input,
             subjects,
             &mut outputs,
-        )
+        );
+        let refused: Vec<Option<String>> = outputs
+            .formats
+            .iter_mut()
+            .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
+            .collect();
+        (result, refused)
     };
-    (result, sinks, diagnostics)
+    (result, sinks, diagnostics, refused)
+}
+
+/// The records of `inputs` under `extra` as the library reads them, with the ids of the reading
+/// that `api::run` gives the search (`api::input::read_search_inputs`).
+fn read_inputs(inputs: &Inputs, extra: &[&str]) -> crate::api::InputRecords {
+    crate::api::input::read_search_inputs(
+        crate::api::Program::Blastx,
+        &Commands::Blastx(blastx_args(&inputs.query, &inputs.subject, extra)),
+        Some(crate::api::input::RecordFiles::default()),
+        true,
+        &std::fs::read(Inputs::path(&inputs.query)).expect("query"),
+        &std::fs::read(Inputs::path(&inputs.subject)).expect("subject"),
+    )
+    .map_err(|error| error.to_string())
+    .expect("inputs")
 }
 
 /// The input paths of a run, as given to the CLI (relative to the crate's directory or
@@ -830,4 +887,282 @@ fn hit_record_rows_show_the_lowercase_masks() {
             "subject {s_idx}"
         );
     }
+}
+
+// A query of a later query batch that finds a database sequence by the Seq-id of an earlier
+// batch's query under `-parse_deflines`: lcl|kco1, padded past BLASTX's query batch of 10002
+// nucleotides, fills the first batch alone and has no hit (its letters are lcl|qa's reversed),
+// and lcl|qa of the second batch finds the database sequence lcl|kco1. NCBI BLAST+ 2.17.0 writes
+// the database sequence in outfmt 0 and 6 alone, whose scope holds one batch ("kc12c own_lcl
+// subject", `Length=120`); its outfmt 5 finds lcl|kco1's record and leaves the hit out with an
+// error (`CreateTranslatedDensegFromNADenseg(): Widths already exist`), which LOSAT's BLASTX
+// refuses alone. Beside outfmt 5 the other formats refuse the find too, until each format writes
+// with its own scope (`batch_starts` of `local::search_database`; line RG item X7-2h step 6a,
+// lead answer L17; review RV2H-1 B2-2).
+#[test]
+fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_format() {
+    let fasta = super::support::with_padded_first_record(
+        "tests/db_search/x76/qpn_batch_rev.fna",
+        b'N',
+        10_002,
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastx",
+        "-query",
+        &query,
+        "-db",
+        "tests/db_search/kb12c/kcp",
+        "-parse_deflines",
+        "-evalue",
+        "1e-10",
+    ];
+    for formats in [["5", "6"], ["0", "5"]] {
+        super::support::assert_refused_beside_refused_outfmt_5(
+            &argv,
+            &formats,
+            "the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
+             keeps the run's scope, which holds that query, only for outfmt 5, and shows the \
+             sequence itself in the formats whose scope holds one batch",
+        );
+    }
+}
+
+// Line RG-XT item X7-2h step 5 (lead answer L9): BLASTX judges a `-subject` record that the scope
+// finds as a query (line RG-XT item X7-6) format by format, where the loop takes the batch
+// (`native::SubjectRecords::resolve`) and where the batch reports it
+// (`native::check_subject_finds`). Where the formats fail alone (`FormatRefusal::FailsAlone`, LOSAT
+// Web's setting), each format that writes the find alone writes its bytes alone, and each that
+// refuses it alone holds the error of its call alone; where every format fails the call
+// (`FormatRefusal::FailsCall`, the library's setting), the call fails with the alone error of the
+// first format that refuses alone (lead answer Q1). The query pir||KCPIR7 finds the record
+// pir|KCPIR7| weakly, which the pairwise report (outfmt 0) refuses where the loop takes the batch
+// and the table (outfmt 6) where the batch reports it, and which the organism report (outfmt 18)
+// and the archive (outfmt 11, row `db.x76.blastx.weak_pir.p1.f11`, line RG-XT item X7-6c)
+// write; the query lcl|kcd8 finds gi|91008|lcl|kcd8 by its display
+// id, which the query-anchored report (outfmt 2) refuses and the table writes; the query lcl|kco1
+// finds lcl|kco1 by its own id, which the remap's mapper of BLASTX takes for one sequence (NCBI's
+// `eBadAlignment` in every format): a refusal that no writer makes is the run's (lead answer L12),
+// so the call fails with the error of each format alone, under `FailsAlone` too, and no format
+// writes or fails alone.
+#[test]
+fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
+    let subject = "tests/db_search/x76/kcp.fa";
+    let extra = ["-evalue", "1e-10", "-parse_deflines"];
+    // The query, whether its refusal is the run's, and each format with whether it writes the
+    // find alone.
+    let cases: [(&str, bool, &[(&str, bool)]); 3] = [
+        (
+            "tests/db_search/x76/qpn_weak_pir_1.fna",
+            false,
+            &[("0", false), ("6", false), ("18", true), ("11", true)],
+        ),
+        (
+            "tests/db_search/x76/qpn_disp_1.fna",
+            false,
+            &[("2", false), ("6", true)],
+        ),
+        (
+            "tests/db_search/x76/qpn_own_lcl_1.fna",
+            true,
+            &[("6", false), ("18", false)],
+        ),
+    ];
+    for (query, run_wide, cells) in cases {
+        let inputs = Inputs::new(query, subject);
+        // The records with the ids of their reading, which the finds need (`read_inputs`).
+        let read = read_inputs(&inputs, &extra);
+        let records = (
+            read.query.as_slice(),
+            read.subject.as_slice(),
+            read.id_scope.as_ref(),
+        );
+        let formats: Vec<&str> = cells.iter().map(|&(outfmt, _)| outfmt).collect();
+        // Each format's call alone: its error, else its bytes.
+        let alone: Vec<Result<Vec<u8>, String>> = cells
+            .iter()
+            .map(|&(outfmt, writes)| {
+                let (result, mut sinks, _, _) =
+                    try_run_as(&inputs, records, &[outfmt], &extra, false);
+                assert_eq!(
+                    result.is_ok(),
+                    writes,
+                    "{query}: outfmt {outfmt} alone: {result:?}"
+                );
+                result
+                    .map(|()| sinks.remove(0))
+                    .map_err(|error| error.to_string())
+            })
+            .collect();
+        // Where every format fails the call (`FailsCall`, the library's), the call fails with
+        // the alone error of the first format that refuses alone (lead answer Q1), a run-wide
+        // refusal too.
+        assert_eq!(
+            try_run_as(&inputs, records, &formats, &extra, false)
+                .0
+                .map_err(|error| error.to_string())
+                .err(),
+            alone.iter().find_map(|each| each.as_ref().err().cloned()),
+            "{query} {formats:?}: the call fails with the first refused format's alone error"
+        );
+        let formats = formats.as_slice();
+        let (result, sinks, _, refused) = try_run_as(&inputs, records, formats, &extra, true);
+        if run_wide {
+            // Every format refuses it alone, as the first does.
+            assert!(alone.iter().all(|each| each == &alone[0]), "{query}");
+            assert_eq!(
+                result.map_err(|error| error.to_string()).err(),
+                alone[0].clone().err(),
+                "{query} {formats:?}: the call"
+            );
+            assert!(refused.iter().all(Option::is_none), "{query} {formats:?}");
+            assert!(sinks.iter().all(Vec::is_empty), "{query} {formats:?}");
+            continue;
+        }
+        assert!(result.is_ok(), "{query} {formats:?}: the call: {result:?}");
+        for (((outfmt, alone), sink), refused) in
+            formats.iter().zip(&alone).zip(&sinks).zip(&refused)
+        {
+            match alone {
+                Ok(bytes) => {
+                    assert_eq!(
+                        refused, &None,
+                        "{query} {formats:?}: outfmt {outfmt} writes alone"
+                    );
+                    assert!(
+                        sink == bytes,
+                        "{query} {formats:?}: outfmt {outfmt} as alone"
+                    );
+                }
+                Err(error) => assert_eq!(
+                    refused.as_deref(),
+                    Some(error.as_str()),
+                    "{query} {formats:?}: outfmt {outfmt} refuses alone"
+                ),
+            }
+        }
+    }
+}
+
+// A query that finds the database sequence `lcl|Query_2`, the generated id of the second query,
+// in the first query batch (its record padded past BLASTX's batch of 10002 letters, as
+// `BATCH_SIZE=1` splits row `db.x7.bx.q2x.b1.f5.reject`): outfmt 5 alone refuses it and the table
+// alone writes it, and a library call of both judges each as alone, whichever comes first (review
+// RV2H-1 F1 of line RG item X7-2h: the walks of a call took `later`, the later batches' generated
+// ids, from the call's first format). `-evalue 0.01` leaves out the second query's own weak finds
+// of that sequence (E-values 0.2 to 9.5, NCBI 2.17.0), which the table refuses in any batch.
+#[test]
+fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone() {
+    assert_later_batch_find_as_alone(
+        "blastx",
+        ("tests/db_search/x7r/bx2.fa", b'N', 10_002),
+        &["-db", "tests/db_search/x7r/pq2x", "-evalue", "0.01"],
+        "6",
+    );
+}
+
+// The refusals of outfmt 0 to 4 that BLASTX's writer makes before the rows of a `-db` call's
+// batch (`report::render_queries_with`) are each format's (line RG item X7-2h, review RV2H-1
+// A-F5): the query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the
+// record lcl|kcd8 that `-query_loc` skips (rows db.x73.bx.disp.skip.ql.*;
+// `common::database::refuse_display_ids_in_run_scopes`): outfmt 0 refuses it alone and outfmt 6
+// and 7 write it, also in one call (LOSAT Web's outfmt 0 beside the argv's 6).
+#[test]
+fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
+    let argv = [
+        "losat",
+        "blastx",
+        "-db",
+        "tests/db_search/kb12c/kcp",
+        "-query",
+        "tests/db_search/kb12c/qnn_skip_1.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+        "-query_loc",
+        "41-400",
+    ];
+    assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
+}
+
+// BLASTX: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
+// line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
+// first query batch instead of the second batch's prefetch error.
+#[test]
+fn a_call_whose_formats_all_failed_alone_ends_the_run() {
+    assert_all_failed_call_ends_run("blastx", (b'N', 10_002));
+}
+
+// BLASTX: a call whose formats all failed alone at the `-db` list's sums check ends there, before
+// the search (`assert_all_failed_at_the_sums_check_ends_there`; line RG item X7-2h PR 1, docs check
+// FC2H-7 3).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
+    super::support::assert_all_failed_at_the_sums_check_ends_there("blastx");
+}
+
+// BLASTX: a call whose formats all failed alone at a query batch's `-parse_deflines` check of its
+// found queries ends there, before the batch's prefetch
+// (`assert_all_failed_at_the_found_check_ends_there`; line RG item X7-2h PR 1, review RV2H-2 N1).
+#[test]
+fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
+    super::support::assert_all_failed_at_the_found_check_ends_there("blastx");
+}
+
+// BLASTX: a call whose formats all failed alone at the `-subject` records' finds of its first query
+// batch (`native::SubjectRecords::resolve`: outfmt 0 of a record found weakly as the query, row
+// `db.x76.blastx.weak_pir.p1.f0.reject`) ends there, before the batch's search strategy request
+// and search, after the batch's reader messages, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "blastx",
+        "tests/db_search/x76/qpn_weak_pir_1.fna",
+        (b'N', 10_002),
+        ("0", &[]),
+    );
+}
+
+// BLASTX: a call whose formats all failed alone at the check of its first query batch's reported
+// pairs with a `-subject` record found as a query (`native::check_subject_finds`, after the search:
+// the tabular report, outfmt 6, of a record found weakly as the query, row
+// `db.x76.blastx.weak_pir.p1.f6.reject`) ends as the format's run alone, with no end of its own
+// there: the batch's reports skip the formats that failed alone, then the call ends after them
+// (`local.rs`, `FormatRefusal::end_if_all_failed`), before the next batch
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "blastx",
+        "tests/db_search/x76/qpn_weak_pir_1.fna",
+        (b'N', 10_002),
+        ("6", &[]),
+    );
+}
+
+// BLASTX: a call whose formats all failed alone at the run's checks of the `-subject` records
+// (`RecordsParsed::of`: outfmt 0 refuses a protein title that NCBI's outfmt 0 reads past the end
+// of) ends there, as the format's run alone (line RG item X7-2h PR 1, F7h, write 3): no outfmt 0
+// prolog, and the first batch is neither read (its records' reader messages) nor searched.
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subjects_checks_ends_there() {
+    let subject = TempFasta::new(
+        "all_failed_head_subject.faa",
+        &[("s1 , ,", &pdbnorm_1ab8_letters())],
+    );
+    let subject = subject.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastx",
+        "-query",
+        "tests/fixtures/fasta_input/batch_late_warn.nuc.fa",
+        "-subject",
+        &subject,
+        "-parse_deflines",
+    ];
+    assert_failed_alone_as_alone(&argv, "0", &[]);
 }

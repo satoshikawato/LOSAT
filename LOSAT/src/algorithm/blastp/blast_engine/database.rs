@@ -2677,6 +2677,12 @@ impl ListedTitles<'_> {
         }
     }
 
+    /// Before a walk of `refuse_ids_of_queries` over the call's batches again from its first
+    /// (`FoundShown::walk_again`).
+    pub(super) fn walk_again(&mut self) {
+        self.seen.walk_again();
+    }
+
     /// The query Bioseqs that NCBI's scope finds for the reported subjects (`seen`), as the
     /// reports of the call ask them (by the call's query).
     pub(super) fn seen(&self) -> crate::report::query_bioseq::FoundFrom<'_> {
@@ -3471,7 +3477,7 @@ impl ListedTitles<'_> {
         self.refuse_display_ids(
             hit_lists,
             0..hit_lists.len(),
-            |query| scopes.of_query(query),
+            |query| shared::DisplayIdScope::of_run(scopes, query),
             (false, held),
             |query| {
                 let ranks = described(query)?;
@@ -3499,7 +3505,7 @@ impl ListedTitles<'_> {
     /// description line a report shows, with the scope `scope_of` of the query whose list reaches
     /// it: `described(query)` gives the subjects (by rank) of the query's description table
     /// (`pairwise::blastp_described_subjects`), asked only for a query whose list holds a subject
-    /// whose display id the scope has (`QueryFinds::display_found`). The display id is that of
+    /// whose display id the scope has (`shared::DisplayIdScope`). The display id is that of
     /// the record that the reports write: the holder's (`held`:
     /// `ReportedPrefetch::shown_records`, which `show_holders` puts in the subjects' places after
     /// these refusals) where a subject's loads give another sequence, else the subject's own (line
@@ -3510,7 +3516,7 @@ impl ListedTitles<'_> {
         &self,
         hit_lists: &[Option<BlastpHitList>],
         queries: std::ops::Range<usize>,
-        scope_of: impl Fn(usize) -> crate::seqid::relation::QueryFinds<'s>,
+        scope_of: impl Fn(usize) -> shared::DisplayIdScope<'s>,
         (generated, held): (bool, &[(usize, crate::report::shown_bioseq::ShownBioseq)]),
         described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {

@@ -1431,6 +1431,10 @@ fn open_search_database(
                     .map(|format| (format.outfmt, &mut format.refusal)),
                 args.app().name(),
             )?;
+            // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above)
+            // end the call here, before the search, as each one's run alone ended with its refusal
+            // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
+            outputs.end_if_all_failed()?;
             Some(database)
         }
         None => None,
@@ -2594,8 +2598,9 @@ fn write_tblastx_outputs(
     };
     // The pairwise formats (outfmt 0 to 4): their refusals before any format of the call is
     // written (`anchored::refuse_pairwise_reports`: the description lines', and the query-anchored
-    // formats' of line RG T3c), each such format's (`FormatRefusal`); then the sequences of the
-    // query-anchored sections, made once.
+    // formats' of line RG T3c), each such format's (`FormatRefusal`,
+    // `query_bioseq::refuse_pairwise_formats`, as BLASTN's and TBLASTN's); then the sequences of
+    // the query-anchored sections, made once.
     let anchored_view = |format: &report::TblastxOutputFormat| match format {
         report::TblastxOutputFormat::Pairwise(view)
             if *view != crate::report::pairwise::PairwiseView::Pairwise =>
@@ -2604,20 +2609,23 @@ fn write_tblastx_outputs(
         }
         _ => None,
     };
-    for (format, output_format) in outputs.formats.iter_mut().zip(&output_formats) {
-        if let report::TblastxOutputFormat::Pairwise(view) = output_format {
-            format
-                .refusal
-                .check(super::super::anchored::refuse_pairwise_reports(
-                    run,
-                    &hits,
-                    seqalign_identities.as_deref(),
-                    view.report_sort(args.formatting.report_sort()),
-                    args.report_counts.num_descriptions,
-                    &records_parsed,
-                ))?;
-        }
-    }
+    crate::report::query_bioseq::refuse_pairwise_formats(
+        &mut outputs.formats,
+        output_formats.iter().map(|format| match format {
+            report::TblastxOutputFormat::Pairwise(view) => Some(*view),
+            _ => None,
+        }),
+        |view| {
+            super::super::anchored::refuse_pairwise_reports(
+                run,
+                &hits,
+                seqalign_identities.as_deref(),
+                view.report_sort(args.formatting.report_sort()),
+                args.report_counts.num_descriptions,
+                &records_parsed,
+            )
+        },
+    )?;
     let anchored = output_formats
         .iter()
         .any(|format| anchored_view(format).is_some())
@@ -3815,6 +3823,7 @@ fn found_writers(
             .collect(),
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
+        alone: false,
     }
 }
 
@@ -3826,11 +3835,14 @@ fn found_writers(
 /// scopes (`BatchReports::query_scopes`), else the generated ids of the batch's input records
 /// (`generated`, with the number of the last that the scope at the batch's prefetch holds,
 /// `GeneratedQueries::new`), whose refusal is held (`Ok(Some)`) for the caller to give after the
-/// batch's prefetch (`BatchQueries::held`); then, for both, `refuse_rows_past_found_query_len`.
-/// `scope_first` is the input record of the generated scope's first number.
+/// batch's prefetch (`BatchQueries::held`); then, for both, `refuse_rows_past_found_query_len`
+/// of the walk's formats. `scope_first` is the input record of the generated scope's first
+/// number. Each format of the call is judged as its command line alone, the rows too
+/// (`query_bioseq::per_format`, line RG item X7-2h, review RV2H-1 F2): `outputs` fail the call or
+/// the format alone.
 fn check_found_queries(
     database: &super::super::database::TblastxDatabase,
-    outputs: &[crate::api::local_blast::FormatOutput<'_>],
+    outputs: &mut [crate::api::local_blast::FormatOutput<'_>],
     reports: &BatchReports<'_>,
     (start, end, query_records, (input_records, scope_first), ranged): (
         usize,
@@ -3839,7 +3851,10 @@ fn check_found_queries(
         (&[FastaRecord], usize),
         bool,
     ),
-    (generated, prefetch_end): (&dyn Fn() -> crate::seqid::relation::QueryIndex, usize),
+    (generated, batch): (
+        &dyn Fn() -> crate::seqid::relation::QueryIndex,
+        std::ops::Range<usize>,
+    ),
     ordered: &[super::TblastxHsp],
     prefetch_format: crate::algorithm::common::database::PrefetchFormat,
 ) -> Result<Option<anyhow::Error>> {
@@ -3904,22 +3919,10 @@ fn check_found_queries(
             ranges,
         )
     };
-    let run = crate::report::query_bioseq::SeenRun {
-        shows: writers.shows_shown() && !ranged,
-        known: match span {
-            Some(span) if span.end != usize::MAX => start..end,
-            Some(span) => span.start..usize::MAX,
-            None => start..usize::MAX,
-        },
-        record: &record,
-        skipped: &crate::report::query_bioseq::no_skipped,
-        protein: false,
-        writers: Some(&writers),
-        taxdb: database.taxdb_found(),
-        // The walk leaves a found sequence out (`CallReads::found`).
-        loads_found: false,
-        load_texts: database.loads_write_texts(),
-        found: &found,
+    let known = match span {
+        Some(span) if span.end != usize::MAX => start..end,
+        Some(span) => span.start..usize::MAX,
+        None => start..usize::MAX,
     };
     // The record of each number of the generated scope, whose Bioseq the reports write for a
     // sequence that it finds (line RG item X7-2b, `GeneratedQueries::with_records`): the input
@@ -3929,10 +3932,26 @@ fn check_found_queries(
             input_records.get(scope_first + item)?,
         ))
     };
-    let queries =
-        crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, prefetch_end)
-            .with_records(&found_record, false);
-    let held = queries.held(
+    let queries = crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, batch)
+        .with_records(&found_record, false);
+    // The walk of the formats `writers` (all of the call's, or one alone, `per_format`): the ids,
+    // then the rows of these formats.
+    let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
+                _: crate::report::query_bioseq::FormatWalk|
+     -> Result<()> {
+        let run = crate::report::query_bioseq::SeenRun {
+            shows: writers.shows_shown() && !ranged,
+            known: known.clone(),
+            record: &record,
+            skipped: &crate::report::query_bioseq::no_skipped,
+            protein: false,
+            writers: Some(writers),
+            taxdb: database.taxdb_found(),
+            // The walk leaves a found sequence out (`CallReads::found`).
+            loads_found: false,
+            load_texts: database.loads_write_texts(),
+            found: &found,
+        };
         crate::algorithm::common::database::refuse_reported_ids_of_queries(
             &reports.titles.borrow(),
             ordered.iter().map(|hsp| {
@@ -3951,24 +3970,28 @@ fn check_found_queries(
             &mut reports.seen.borrow_mut(),
             &run,
             database.program,
-        ),
-    )?;
-    let rows = refuse_rows_past_found_query_len(
-        &formats,
-        reports,
-        ordered.iter().map(|hsp| {
-            (
-                start + hsp.hit.q_idx as usize,
-                hsp.hit.s_idx,
-                hsp.subject_frame > 0,
-                hsp.hit.s_start.min(hsp.hit.s_end).saturating_sub(1),
-                hsp.hit.s_start.max(hsp.hit.s_end),
-            )
-        }),
-        scopes,
-        |ordinal| database.oid_map().oid(ordinal),
-    )?;
-    Ok(held.or(rows))
+        )?;
+        refuse_rows_past_found_query_len(
+            writers,
+            reports,
+            ordered.iter().map(|hsp| {
+                (
+                    start + hsp.hit.q_idx as usize,
+                    hsp.hit.s_idx,
+                    hsp.subject_frame > 0,
+                    hsp.hit.s_start.min(hsp.hit.s_end).saturating_sub(1),
+                    hsp.hit.s_start.max(hsp.hit.s_end),
+                )
+            }),
+            scopes,
+            |ordinal| database.oid_map().oid(ordinal),
+        )
+    };
+    // A refusal of the call (`FailsCall`) is held as the union's was; a format that fails alone
+    // (`FailsAlone`) is dropped at once. A call whose formats have then all failed alone at a
+    // `-parse_deflines` check ends here, before the batch's prefetch (`BatchQueries::held`).
+    let checked = crate::report::query_bioseq::per_format(&writers, &mut *outputs, walk);
+    queries.held(checked, &*outputs)
 }
 
 /// The `-subject` records of the run (line RG-XT item X7-6), read under `-parse_deflines`, as the
@@ -3985,7 +4008,7 @@ type ParsedRecords = Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>;
 fn resolve_subject_finds(
     args: &TblastxArgs,
     subjects: &ShownSubjects<'_>,
-    formats: &[crate::api::local_blast::FormatOutput<'_>],
+    outputs: &mut [crate::api::local_blast::FormatOutput<'_>],
     reports: &BatchReports<'_>,
     (input_records, start): (&[FastaRecord], usize),
     parsed: &std::cell::OnceCell<ParsedRecords>,
@@ -4009,7 +4032,7 @@ fn resolve_subject_finds(
             args.show_gis,
         )
     });
-    let formats: Vec<report::TblastxOutputFormat> = formats
+    let formats: Vec<report::TblastxOutputFormat> = outputs
         .iter()
         .map(|format| report::output_format(format.outfmt))
         .collect();
@@ -4018,19 +4041,30 @@ fn resolve_subject_finds(
             input_records.get(item)?,
         ))
     };
-    crate::blastinput::query_batch::SubjectFinds::resolve(
-        scope,
-        scopes.of_query(start),
-        scopes.read_items(),
-        parsed
-            .iter()
-            .enumerate()
-            .filter_map(|(index, subject)| Some((u32::try_from(index).ok()?, subject.as_deref()?))),
-        &record,
-        &found_writers(&formats, true),
-        args.app().name(),
-    )
-    .map_err(|refused| refused.error)
+    // Each format of the call resolves the finds as its command line alone (line RG item X7-2h,
+    // `query_bioseq::per_format`): the finds of the formats that pass, a format that fails alone
+    // dropped (`FailsAlone`) or the call's refusal (`FailsCall`). Where every format has now
+    // failed alone, the call ends here (`query_bioseq::ended_if_all_failed`), by the refusal's
+    // exit, as each format's run alone did: before the batch's request and search (line RG item
+    // X7-2h PR 1, audit of the `-subject` finds checks).
+    let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
+                _: crate::report::query_bioseq::FormatWalk| {
+        crate::blastinput::query_batch::SubjectFinds::resolve(
+            scope,
+            scopes.of_query(start),
+            scopes.read_items(),
+            parsed.iter().enumerate().filter_map(|(index, subject)| {
+                Some((u32::try_from(index).ok()?, subject.as_deref()?))
+            }),
+            &record,
+            writers,
+            args.app().name(),
+        )
+        .map_err(|refused| refused.error)
+    };
+    let writers = found_writers(&formats, true);
+    let judged = crate::report::query_bioseq::per_format(&writers, &mut *outputs, walk);
+    crate::report::query_bioseq::ended_if_all_failed(judged, &*outputs)
 }
 
 /// Line RG-XT item X7-6: the check of the batch of the searched queries `start..end`
@@ -4041,9 +4075,10 @@ fn resolve_subject_finds(
 /// the subject index and naming the record (`Named::Record`), which notes the found query's
 /// Bioseq that the reports write (`BatchReports::seen`); then a report that translates the rows
 /// (a table that reads them, XML or JSON) refuses a plus-strand HSP that NCBI cannot translate
-/// past that Bioseq's length (`refuse_rows_past_found_query_len`).
+/// past that Bioseq's length (`refuse_rows_past_found_query_len`), each format as its command
+/// line alone (`query_bioseq::per_format`, line RG item X7-2h, review RV2H-1 F2).
 fn check_found_records(
-    outputs: &[crate::api::local_blast::FormatOutput<'_>],
+    outputs: &mut [crate::api::local_blast::FormatOutput<'_>],
     reports: &BatchReports<'_>,
     (finds, parsed): (
         &crate::blastinput::query_batch::SubjectFinds,
@@ -4069,21 +4104,10 @@ fn check_found_records(
     };
     // As a database's, with nothing loaded and the found query's letters read by the rows
     // themselves (`report::found_rows_into`).
-    let run = crate::report::query_bioseq::SeenRun {
-        shows: writers.shows_shown() && !ranged,
-        known: if span.end != usize::MAX {
-            start..end
-        } else {
-            span.start..usize::MAX
-        },
-        record: &record,
-        skipped: &crate::report::query_bioseq::no_skipped,
-        protein: false,
-        writers: Some(&writers),
-        taxdb: false,
-        loads_found: false,
-        load_texts: false,
-        found: crate::report::query_bioseq::NOT_COMPARED,
+    let known = if span.end != usize::MAX {
+        start..end
+    } else {
+        span.start..usize::MAX
     };
     let queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes);
     let program = reports.args.app().name();
@@ -4093,7 +4117,23 @@ fn check_found_records(
             Some((hsp, named))
         })
     };
-    {
+    // The walk of the formats `writers` (all of the call's, or one alone, `per_format`, line RG
+    // item X7-2h): `outputs` fail the call or the format alone.
+    let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
+                _: crate::report::query_bioseq::FormatWalk|
+     -> Result<()> {
+        let run = crate::report::query_bioseq::SeenRun {
+            shows: writers.shows_shown() && !ranged,
+            known: known.clone(),
+            record: &record,
+            skipped: &crate::report::query_bioseq::no_skipped,
+            protein: false,
+            writers: Some(writers),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: crate::report::query_bioseq::NOT_COMPARED,
+        };
         let mut seen = reports.seen.borrow_mut();
         for (hsp, named) in found_hsps() {
             let Some(subject) = parsed
@@ -4119,26 +4159,28 @@ fn check_found_records(
                 program,
             )?;
         }
-    }
-    if !formats.iter().any(|format| format.translates_found_rows()) {
-        return Ok(());
-    }
-    let throws = crate::report::query_bioseq::first_rows_throw(
-        &reports.seen.borrow(),
-        found_hsps().map(|(hsp, _)| {
-            (
-                start + hsp.hit.q_idx as usize,
-                hsp.hit.s_idx,
-                hsp.subject_frame > 0,
-                hsp.hit.s_start.min(hsp.hit.s_end).saturating_sub(1),
-                hsp.hit.s_start.max(hsp.hit.s_end),
-            )
-        }),
-    );
-    match throws.and_then(|(_, ordinal)| finds.named(ordinal)) {
-        Some(named) => Err(crate::seqid::id_scope::subject_find_refusal(named, program)),
-        None => Ok(()),
-    }
+        // The rows of these formats (`refuse_rows_past_found_query_len`).
+        if !writers.writers.iter().any(report::translates_found_rows) {
+            return Ok(());
+        }
+        let throws = crate::report::query_bioseq::first_rows_throw(
+            &seen,
+            found_hsps().map(|(hsp, _)| {
+                (
+                    start + hsp.hit.q_idx as usize,
+                    hsp.hit.s_idx,
+                    hsp.subject_frame > 0,
+                    hsp.hit.s_start.min(hsp.hit.s_end).saturating_sub(1),
+                    hsp.hit.s_start.max(hsp.hit.s_end),
+                )
+            }),
+        );
+        match throws.and_then(|(_, ordinal)| finds.named(ordinal)) {
+            Some(named) => Err(crate::seqid::id_scope::subject_find_refusal(named, program)),
+            None => Ok(()),
+        }
+    };
+    crate::report::query_bioseq::per_format(&writers, outputs, walk)
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:288-310
@@ -4146,55 +4188,54 @@ fn check_found_records(
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:970-986
 /// The check of the batch's HSPs `spans` (`report::query_bioseq::first_rows_throw`) against the
-/// found queries' Bioseqs that the reports write (`BatchReports::seen`): a table that reads the
-/// alignment's rows, and BLAST XML, XML2 and JSON, which write them
-/// (`report::TblastxOutputFormat::translates_found_rows`), translate the found query's Bioseq
+/// found queries' Bioseqs that the reports write (`BatchReports::seen`), for the reports `writers`
+/// of a walk of `query_bioseq::per_format` (all of the call's, or one format alone: line RG item
+/// X7-2h, review RV2H-1 F2): a table that reads the alignment's rows, and BLAST XML, XML2 and
+/// JSON, which write them (`report::translates_found_rows`), translate the found query's Bioseq
 /// for the subject row with `CAlnVec`, which throws `eTranslateFailure` where a plus-strand HSP
 /// straddles that Bioseq's length with a clipped length not divisible by 3
 /// (`report::query_bioseq::tblastx_rows_throw`): NCBI's run ends (the tables, outfmt 13 and 14),
 /// or the query's XML or JSON report is written without its hits after an error message
-/// (outfmt 5, 15 and 16), which LOSAT does not write. LOSAT refuses the
-/// sequence: found by the query's own Seq-align id under `-parse_deflines` (`scopes`), at once
-/// (`common::database::refuse_id_of_a_query`); found by a generated id, with the refusal held
-/// (`Ok(Some)`) as `check_found_queries`'s.
+/// (outfmt 5, 15 and 16), which LOSAT does not write. LOSAT refuses the sequence there (`Err`),
+/// as the command line of such a format alone: found by the query's own Seq-align id under
+/// `-parse_deflines` (`scopes`), with `common::database::refuse_id_of_a_query`'s refusal; found
+/// by a generated id, with the generated id's, which `check_found_queries` holds
+/// (`BatchQueries::held`). A walk of writers that translate no rows checks nothing.
 fn refuse_rows_past_found_query_len(
-    formats: &[report::TblastxOutputFormat],
+    writers: &crate::report::query_bioseq::FoundWriters<'_>,
     reports: &BatchReports<'_>,
     spans: impl IntoIterator<Item = (usize, u32, bool, usize, usize)>,
     scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
     oid: impl Fn(u32) -> crate::seqdb::Oid,
-) -> Result<Option<anyhow::Error>> {
-    if !formats.iter().any(|format| format.translates_found_rows()) {
-        return Ok(None);
+) -> Result<()> {
+    if !writers.writers.iter().any(report::translates_found_rows) {
+        return Ok(());
     }
     let Some((query, ordinal)) =
         crate::report::query_bioseq::first_rows_throw(&reports.seen.borrow(), spans)
     else {
-        return Ok(None);
+        return Ok(());
     };
     let titles = reports.titles.borrow();
     let Some(crate::algorithm::common::database::ReportedHeader::Parsed(subject)) =
         titles.get(&ordinal)
     else {
-        return Ok(None);
+        return Ok(());
     };
     let program = reports.args.app().name();
     match scopes {
-        Some(scopes) => {
-            crate::algorithm::common::database::refuse_id_of_a_query(
-                subject,
-                || oid(ordinal),
-                scopes.of_query(query).found(subject.reported_keys()),
-                program,
-            )?;
-            Ok(None)
-        }
-        None => Ok(Some(crate::report::query_bioseq::generated_refusal(
+        Some(scopes) => crate::algorithm::common::database::refuse_id_of_a_query(
+            subject,
+            || oid(ordinal),
+            scopes.of_query(query).found(subject.reported_keys()),
+            program,
+        ),
+        None => Err(crate::report::query_bioseq::generated_refusal(
             subject,
             oid(ordinal),
             program,
             crate::report::query_bioseq::ROWS_EFFECT,
-        ))),
+        )),
     }
 }
 
@@ -4482,7 +4523,16 @@ fn run_batch_loop(
         subject_records,
         xml,
         reports.xml_matrix_failure(outputs),
-    );
+    )
+    .map(|scopes| {
+        // Beside outfmt 5, the other formats of a database search keep one batch's scope.
+        scopes.with_batch_starts(
+            !subject_records
+                && crate::blastinput::query_batch::outfmts_have_both_spans(
+                    outputs.formats.iter().map(|format| format.outfmt),
+                ),
+        )
+    });
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
     // A structured format (outfmt 5, 8, 9, 12) writes none of a query's own warnings
     // (`ReportFormat::writes_query_warnings`; outfmt 5 puts them in the Iteration's message,
@@ -4688,7 +4738,7 @@ fn run_batch_loop(
         let subject_finds = match resolve_subject_finds(
             args,
             &subjects.shown,
-            &outputs.formats,
+            &mut outputs.formats,
             reports,
             (query_runs.input_records, start),
             &parsed_records,
@@ -4981,7 +5031,7 @@ fn run_batch_loop(
         // reports of the batches before (`refused!`); none in an ordinary run.
         if !subject_finds.finds().is_empty() {
             refused!(check_found_records(
-                &outputs.formats,
+                &mut outputs.formats,
                 reports,
                 (
                     &subject_finds,
@@ -4998,7 +5048,7 @@ fn run_batch_loop(
             // held until after the batch's prefetch (`found_refusal`, below).
             let found_refusal = refused!(check_found_queries(
                 database,
-                &outputs.formats,
+                &mut outputs.formats,
                 reports,
                 (
                     start,
@@ -5018,7 +5068,7 @@ fn run_batch_loop(
                             input_start..input_end
                         })
                     },
-                    input_end,
+                    input_start..input_end,
                 ),
                 ordered,
                 prefetch_format,
@@ -5391,6 +5441,11 @@ fn run_batch_loop(
                 spans: vec![0..count],
             };
             reports.write(outputs, batch_done, &warnings, false)?;
+            // Formats that have all failed alone, in this batch's reports or before, end the call
+            // here: no later batch is read, searched or prefetched, as each one's run alone ended
+            // with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review
+            // RV2H-1 A3).
+            outputs.end_if_all_failed()?;
             reports.stores.borrow_mut().clear();
             reports.lengths.borrow_mut().clear();
             for query_warnings in &mut warnings[start..end] {
@@ -5912,7 +5967,11 @@ impl BatchReports<'_> {
             }
             Ok(())
         } else {
-            self.write_batches(outputs, done, warnings, false)
+            self.write_batches(outputs, done, warnings, false)?;
+            // Formats that have all failed alone in those reports end the call there, without
+            // the batch's messages and error (`ReportOutputs::end_if_all_failed`; line RG item
+            // X7-2h, review RV2H-1 A3).
+            outputs.end_if_all_failed()
         }
     }
 
@@ -5935,7 +5994,10 @@ impl BatchReports<'_> {
             && self.queries_written.get() == 0
             && !done.searched.is_empty()
         {
-            self.write_batches(outputs, done, warnings, false)
+            self.write_batches(outputs, done, warnings, false)?;
+            // Not the refusal after formats that have all failed alone in those reports
+            // (`ReportOutputs::end_if_all_failed`).
+            outputs.end_if_all_failed()
         } else {
             Ok(())
         }

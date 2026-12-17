@@ -8,7 +8,7 @@
 //! handlers process the options and read the `-subject` file) is at `RunSetup::open`.
 //!
 //! This module is a child of `native` for the functions of that file it calls (`reported_error`,
-//! `archive_error`, `batch_titles`, `ReportedAsks`). Each
+//! `archive_error`, `batch_titles`, `ReportedAsks`, `check_subject_finds`). Each
 //! function is the statements of `run_inner` at its place, in their order.
 
 use super::{archive_error, batch_titles, reported_error, ReportedAsks};
@@ -306,6 +306,43 @@ pub(super) struct ArchiveBatch<'a> {
 }
 
 impl ArchiveBatch<'_> {
+    /// Under `-query_loc`, checks the finds `finds` of the `-subject` records `found_subjects` in
+    /// the query batch `queries` (after `queries_before` queries of the run) before its archive,
+    /// as TBLASTN's. The archive writes the finds that `SubjectRecords::resolve` decided, which it
+    /// does not check again, but under `-query_loc` a reported pair of a found record keeps LOSAT's
+    /// refusal (item qloc-ownid; a ranged format shows no find, `report::shows_query_bioseqs_in`).
+    /// The command line's one format fails the run (`FormatRefusal::FailsCall`).
+    pub(super) fn check_ranged_finds(
+        &self,
+        finds: &crate::blastinput::query_batch::SubjectFinds,
+        found_subjects: (
+            &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+            Option<&super::SubjectRecords<'_>>,
+        ),
+        results: &[BatchResults],
+        queries: &[FastaRecord],
+        queries_before: usize,
+    ) -> Result<()> {
+        if self.options.query_range.is_none() {
+            return Ok(());
+        }
+        super::check_subject_finds(
+            finds,
+            found_subjects,
+            results,
+            queries,
+            self.query_scopes
+                .borrow()
+                .as_ref()
+                .map(|scopes| scopes.numbered_from(queries_before)),
+            (
+                self.options,
+                &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
+            ),
+        )
+        .map(|_| ())
+    }
+
     /// Write the BLAST archive of the query batch `queries` (after `queries_before` queries of the
     /// run) with its results `results` to `writer`: the hit lists sorted by e-value, with `-db`
     /// the titles of the reported sequences read first.

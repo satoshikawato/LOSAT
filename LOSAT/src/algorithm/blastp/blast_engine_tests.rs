@@ -4353,3 +4353,80 @@ fn a_report_joined_by_the_next_batch_is_made_by_the_first_later_query_of_another
     let next = NextBatch::after(&batches, &searched, 2).unwrap();
     assert_eq!((next.query, next.start, next.end), (4, 3, 6));
 }
+
+// A call whose formats have all failed alone writes no report, and psiblast's rounds end after it
+// (`formats_all_failed`, line RG item X7-2h, review RV2H-1 A3): only where it has formats and
+// each of them failed alone; a library call of hits only has none and goes on.
+#[test]
+fn a_call_ends_only_where_every_one_of_its_formats_failed_alone() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    let output = |refused: bool| FormatOutput {
+        outfmt: b"5",
+        sink: OutputSink::Stdout,
+        refusal: if refused {
+            FormatRefusal::Refused(anyhow::anyhow!("refused alone"))
+        } else {
+            FormatRefusal::FailsAlone
+        },
+    };
+    assert!(!formats_all_failed(&[]), "a call of hits only");
+    assert!(!formats_all_failed(&[output(false)]));
+    assert!(formats_all_failed(&[output(true)]));
+    assert!(!formats_all_failed(&[output(true), output(false)]));
+    assert!(!formats_all_failed(&[output(false), output(true)]));
+    assert!(formats_all_failed(&[output(true), output(true)]));
+}
+
+// A stop's guard of a call whose formats have all failed alone
+// (`ReportOutputs::end_if_all_failed_before`, line RG item X7-2h PR 1, audit of the `-subject`
+// finds checks): it ends the call there (`FormatsAllFailed`), unless the stop's own error is that
+// end, made at the stopping batch's own check, after which each format's run alone wrote the
+// batch's messages; a call with a format still written goes on.
+#[test]
+fn a_stop_ended_at_its_own_check_goes_on_to_its_messages() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, FormatsAllFailed, OutputSink};
+    let ended = |refused: &[bool], ends: Option<&anyhow::Error>| {
+        let mut diagnostics = Vec::new();
+        let outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: refused
+                .iter()
+                .map(|&refused| FormatOutput {
+                    outfmt: b"0",
+                    sink: OutputSink::Stdout,
+                    refusal: if refused {
+                        FormatRefusal::Refused(anyhow::anyhow!("refused alone"))
+                    } else {
+                        FormatRefusal::FailsAlone
+                    },
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        };
+        match outputs.end_if_all_failed_before(ends) {
+            Ok(()) => false,
+            Err(error) => {
+                assert!(error.is::<FormatsAllFailed>(), "{error}");
+                true
+            }
+        }
+    };
+    let (own_end, other) = (
+        anyhow::Error::from(FormatsAllFailed),
+        anyhow::anyhow!("the batch's error"),
+    );
+    for refused in [&[true][..], &[true, true]] {
+        assert!(!ended(refused, Some(&own_end)), "the stop's own end");
+        assert!(ended(refused, Some(&other)), "another stop");
+        assert!(ended(refused, None), "the run's end");
+    }
+    for refused in [&[false][..], &[true, false], &[]] {
+        for ends in [Some(&own_end), Some(&other), None] {
+            assert!(!ended(refused, ends), "a format still written, or none");
+        }
+    }
+}

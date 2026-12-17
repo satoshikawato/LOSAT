@@ -10,6 +10,7 @@ fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
         writers: Vec::new(),
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
+        alone: false,
     }
 }
 

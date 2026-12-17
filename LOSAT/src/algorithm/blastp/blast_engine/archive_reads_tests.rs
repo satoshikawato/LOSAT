@@ -209,3 +209,42 @@ fn an_id_whose_handle_is_not_known_may_differ() {
     })]]);
     assert!(!ArchiveReads::new().boundary(&[read(0, &giim)]));
 }
+
+/// The reads of a line apart of a query's rounds (`psi_round::ArchiveLines`): the line starts
+/// from the first line's reads before the boundary that made its PSSM and judges its archives by
+/// its own reads; where it ends, its reads join the first line's (`ArchiveReads::join`), so the
+/// run's later queries, whose archives' runs read either line's subjects, prove "same" only where
+/// no subject of either line holds a key of the read's id. A subject that both lines read is its
+/// own holder, and the first line's verdict stays its own.
+#[test]
+fn a_line_apart_judges_by_its_own_reads_and_joins_the_first_lines() {
+    let a = lines(vec![vec![gb("AAA00001", 1)]]);
+    let b = lines(vec![vec![gb("BBB00001", 1)], vec![gb("AAA00001", 1)]]);
+    let mut first = ArchiveReads::new();
+    let mut apart = first.clone();
+    assert!(first.boundary(&[read(0, &a)]));
+    assert!(apart.boundary(&[read(1, &b)]));
+    assert!(
+        first.clone().boundary(&[read(0, &a)]),
+        "the first line alone"
+    );
+    first.join(apart);
+    assert!(
+        !first.boundary(&[read(0, &a)]),
+        "b, read apart, holds a's id"
+    );
+    let mut own = ArchiveReads::new();
+    let mut own_apart = own.clone();
+    assert!(own.boundary(&[read(5, &a)]));
+    assert!(own_apart.boundary(&[read(5, &a)]));
+    own.join(own_apart);
+    assert!(
+        own.boundary(&[read(5, &a)]),
+        "one subject read in both lines"
+    );
+    let mut differing = ArchiveReads::new();
+    assert!(!differing.boundary(&[read(0, &a), read(1, &a)]));
+    let mut joined = ArchiveReads::new();
+    joined.join(differing);
+    assert!(joined.boundary(&[ReadKeys::of(9, None, false, false)]));
+}

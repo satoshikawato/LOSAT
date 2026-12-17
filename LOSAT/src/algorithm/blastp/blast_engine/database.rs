@@ -113,11 +113,6 @@ pub(super) struct BlastpDatabase {
     /// rpsblast: what the RPS searches of this database keep from search to search (its
     /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
-    /// The taxonomy loads of the run alone of the formats whose batches prefetch by the other
-    /// answer than the call's first format's (`shared::TaxdbRun::of_other_answer`), made at the
-    /// first call that asks for them (`ListedTitles::prefetch_stop`) and kept for the calls after
-    /// it on this database (psiblast's rounds).
-    other_taxdb: std::sync::OnceLock<shared::TaxdbRun>,
 }
 
 /// What a run makes at the prefetches of a call's batches (`ListedTitles::prefetch_stop`): the
@@ -579,7 +574,6 @@ impl BlastpDatabase {
             program,
             rps_units: None,
             rps_state: Default::default(),
-            other_taxdb: Default::default(),
         })
     }
 
@@ -601,18 +595,11 @@ impl BlastpDatabase {
         self.taxdb.found(&self.db)
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-788
-    // The prefetch of a batch catches the exception of a lookup that throws on its id and writes
-    // its warning whether or not `taxdb.bti` is on the search path.
-    /// Whether the prefetches of the run alone of the formats whose batches prefetch by the other
-    /// answer than the call's first format's, which prefetches nothing, can post or fail where
-    /// that format's run does not, so that the run alone makes them (`ListedTitles::prefetch_stop`,
-    /// `report_prep::call_answers`; line RG item X7-2h PR 2 step S0b): a taxonomy load of a run of
-    /// this database can write a text or fail (`shared::TaxdbRun::subject_reads_can_post`), or the
-    /// prefetch of a batch of that answer, `prefetch`, fails at a subject whose lookup throws on
-    /// its id (`shared::BatchPrefetch::fails_somewhere`). The one gate of that run's prefetches.
+    /// `shared::TaxdbRun::other_prefetch_can_post` of this database's run: the one gate of the
+    /// prefetches of the runs alone of the formats whose batches prefetch by the other answer
+    /// (`ListedTitles::prefetch_stop`, `report_prep::call_answers`).
     pub(super) fn other_prefetch_can_post(&self, prefetch: &shared::BatchPrefetch) -> bool {
-        prefetch.fails_somewhere() || self.taxdb.subject_reads_can_post(&self.db)
+        self.taxdb.other_prefetch_can_post(&self.db, prefetch)
     }
 
     /// Takes `main`'s taxonomy database handle for this database's lookups
@@ -3880,17 +3867,18 @@ impl ListedTitles<'_> {
     /// (`ParsedSubject::prefetch_stops`; the batch's one answer, `shared::batch_stops`), where
     /// NCBI's prefetch stops the run (`shared::batch_prefetch`), before that batch's reports and
     /// those of the batches after it. `other`: `None` for the call's own run, whose loads its
-    /// reports' model makes; for the run alone of the formats whose batches prefetch by the other
+    /// reports' model makes; for the run alone of formats whose batches prefetch by the other
     /// answer than the call's first format's, where that format prefetches nothing
-    /// (`report_prep::other_call_reads`), whether the call's reports write the same where every
-    /// load of a subject with a positive taxid throws
-    /// (`shared::PrefetchQueries::where_reports_unchanged_by_load_throws`): that run's batches make
-    /// their own prefetches (`Self::run_prefetch` on the database's record of that run,
-    /// `other_taxdb`, line RG item X7-2h PR 2 step S0b, lead rulings Q4 of ad-RG-XT-83 and of
-    /// ad-RG-XT-84), and stop also where one is refused, with its text; the texts of those before
-    /// the stop come with it. Those prefetches are made only where they can post or fail
-    /// (`BlastpDatabase::other_prefetch_can_post`: the run's loads can write a text or fail, or a
-    /// batch's prefetch fails at a lookup that throws on its id). `ranks` gives the ranks whose
+    /// (`report_prep::other_call_reads`), the rule of that run (`shared::AloneRule`: whether its
+    /// reports write the same where every load of a subject with a positive taxid throws, whether
+    /// it keeps its scope) and whether it resets its scope after each batch (not within psiblast's
+    /// rounds of a query): that run's batches make their own prefetches (`Self::run_prefetch` on
+    /// the record of that run, `shared::TaxdbRun::other_run`, one per rule; line RG item X7-2h PR 2
+    /// step S0b, lead rulings Q4 of ad-RG-XT-83 and of ad-RG-XT-84, fix round 1 of ad-RG-XT-87),
+    /// reset its scope after each batch as that run does, and stop also where one is refused, with
+    /// its text; the texts of those before the stop come with it. Those prefetches are made only
+    /// where they can post or fail (`BlastpDatabase::other_prefetch_can_post`: the run's loads can
+    /// write a text or fail, or a batch's prefetch fails at a lookup that throws on its id). `ranks` gives the ranks whose
     /// Seq-align ids a batch's prefetch gives NCBI's map (psiblast's whole traceback hit lists),
     /// by its searched queries; `base`, the ordinal of the call's first query, which numbers the
     /// batches (`shared::BatchPrefetch::report_read`).
@@ -3898,18 +3886,17 @@ impl ListedTitles<'_> {
         &self,
         database: &BlastpDatabase,
         batches: &[std::ops::Range<usize>],
-        (prefetch, base, other): (&shared::BatchPrefetch, usize, Option<bool>),
+        (prefetch, base, other): (
+            &shared::BatchPrefetch,
+            usize,
+            Option<(shared::AloneRule, bool)>,
+        ),
         ranks: impl Fn(std::ops::Range<usize>) -> I,
         batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
     ) -> PrefetchStop {
         let run = other
             .filter(|_| database.other_prefetch_can_post(prefetch))
-            .map(|unchanged| {
-                let run = database
-                    .other_taxdb
-                    .get_or_init(|| database.taxdb.of_other_answer());
-                (run, unchanged)
-            });
+            .map(|(rule, resets)| (database.taxdb.other_run(rule), rule, resets));
         if self.parsed.is_empty() && run.is_none() {
             return PrefetchStop::default();
         }
@@ -3924,7 +3911,10 @@ impl ListedTitles<'_> {
                 prefetch.report_read(span.start, base).batch,
                 &scope,
             )
-            .where_reports_unchanged_by_load_throws(run.is_some_and(|(_, unchanged)| unchanged))
+            .where_reports_unchanged_by_load_throws(
+                run.as_ref()
+                    .is_some_and(|(_, rule, _)| rule.unchanged_by_load_throws),
+            )
             .finding(self.seen(), span.clone());
             let subjects = ranks(span.clone())
                 .into_iter()
@@ -3932,7 +3922,7 @@ impl ListedTitles<'_> {
             if shared::batch_stops(&database.db, subjects, &queries) {
                 return Some((span.clone(), None));
             }
-            let (run, _) = run?;
+            let (run, _, resets) = run.as_ref()?;
             match self.run_prefetch(
                 database,
                 run,
@@ -3944,6 +3934,9 @@ impl ListedTitles<'_> {
                     let batch_texts = posts.text();
                     if !batch_texts.is_empty() {
                         texts.push((span.start, batch_texts));
+                    }
+                    if *resets {
+                        run.reset_scope();
                     }
                     None
                 }

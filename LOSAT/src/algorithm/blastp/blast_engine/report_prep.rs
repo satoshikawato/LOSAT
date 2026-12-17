@@ -767,12 +767,12 @@ pub(super) struct ReportedPrefetch {
     /// The posts of each batch's prefetch, by the batch's first query, which go after the
     /// reader's messages of the batch (`query_warnings::query_posts`): the first format's own.
     pub(super) posts: Vec<(usize, crate::report::diag_log::Posts)>,
-    /// The texts of the taxonomy loads of each batch's prefetch in the run alone of the formats
+    /// The texts of the taxonomy loads of each batch's prefetch in the runs alone of the formats
     /// whose batches prefetch by the other answer than the first format's (`OtherCallReads::
-    /// load_texts`), by the batch's first query: those formats' own, which their writers give
-    /// their receivers (`ReportOutputs::later_warnings`) before the query's later lines, as that
-    /// run posts them before the query's report (line RG item X7-2h PR 2 step S0b, Q6).
-    pub(super) other_texts: Vec<(usize, Vec<u8>)>,
+    /// load_texts`), by run and answer ([`OtherTexts`]): those formats' own, which their writers
+    /// give their receivers (`ReportOutputs::later_warnings`) before the query's later lines, as
+    /// that run posts them before the query's report (line RG item X7-2h PR 2 step S0b, Q6).
+    pub(super) other_texts: OtherTexts,
     /// rpsblast: the posts of each batch's search start, by the batch's first query, which go
     /// after the batch's request (`common::database::rps_batch_posts`); empty for the others.
     pub(super) search_posts: Vec<(usize, crate::report::diag_log::Posts)>,
@@ -1284,22 +1284,17 @@ pub(super) fn prefetch_reported_subjects(
     call_reads.held_found = arrival.keys().copied().collect();
     call_reads.later_found =
         later_finds(prep, &call_reads, (listed_titles.as_ref(), reported_lists));
-    // The reads and the reports of the answers whose batches prefetch by the other answer, up to
-    // their batch whose prefetch stops (`other_call_reads`), whose formats fail as their runs
-    // alone (`check_call_reports`).
-    let other_reads = answers
-        .answers()
-        .iter()
-        .any(|answer| answer.by_other)
-        .then(|| {
-            other_call_reads(
-                prep,
-                (reported_lists, &call_reads),
-                &|traceback, span| ranks_of(traceback, span),
-                (&batch_scope, reports_unchanged_by_load_throws),
-            )
-        });
-    let reads_of = |by_other: bool| match other_reads.as_ref().filter(|_| by_other) {
+    // The reads and the reports of the answers whose batches prefetch by the other answer, by the
+    // run alone of each rule of their formats (`OtherRuns`), up to the batch whose prefetch stops
+    // that run (`other_call_reads`), whose formats fail as their runs alone
+    // (`check_call_reports`).
+    let other_reads = OtherRuns::of_call(
+        prep,
+        (&answers, &read_outfmts),
+        (reported_lists, &call_reads),
+        &|traceback, span| ranks_of(traceback, span),
+    );
+    let reads_of = |answer: usize| match other_reads.of_answer(answer) {
         Some(other) => (&other.reads, other.reported_lists),
         None => (&call_reads, reported_lists),
     };
@@ -1538,7 +1533,7 @@ pub(super) fn prefetch_reported_subjects(
                     // Every PSSM read of a batch that reads one by one is such a load
                     // (`CallReads::after`).
                     if pssm_made {
-                        let after = &reads_of(by_other).0.after;
+                        let after = &reads_of(answer).0.after;
                         for query in span {
                             let reads = after.get(query).map_or(&[][..], Vec::as_slice);
                             ranks.extend(reads.iter().filter(|&&rank| {
@@ -1565,9 +1560,7 @@ pub(super) fn prefetch_reported_subjects(
     // (`OtherCallReads::stop`, `other_stop_error`): the error of their run alone; none where a
     // report's load ended that run before its stop (as `prefetch_stop`).
     let stop_error_of = |answer: usize| {
-        let other = other_reads
-            .as_ref()
-            .filter(|_| answers.answers()[answer].by_other)?;
+        let other = other_reads.of_answer(answer)?;
         let span = (other.stop.clone()).filter(|span| walks[answer].prefetches(span.start))?;
         let formats: Vec<usize> = answer_formats(&answers, format_plans.len(), answer).collect();
         Some(other_stop_error(
@@ -1579,7 +1572,7 @@ pub(super) fn prefetch_reported_subjects(
     };
     let (shown_records, answer_records) = check_call_reports(
         prep,
-        (&|by_other| reads_of(by_other).1, title_reads),
+        (&|answer| reads_of(answer).1, title_reads),
         (&answers, &walks, &stop_error_of),
         (domain.as_ref(), scope_next),
         psiblast_pssms,
@@ -2003,7 +1996,7 @@ pub(super) fn prefetch_reported_subjects(
         subject_reads,
         title_posts,
         posts: prefetch_posts,
-        other_texts: other_reads.map_or_else(Vec::new, |other| other.load_texts),
+        other_texts: other_reads.texts(),
         search_posts: search_posts
             .into_iter()
             .filter(|(_, posts)| !posts.is_empty())
@@ -2325,9 +2318,10 @@ struct OtherCallReads<'p> {
 /// PSSM's reads after the reports are the same. Such a run's prefetch also stops where one of its
 /// own taxonomy loads is refused, and its loads' texts are its own
 /// (`ListedTitles::prefetch_stop`; line RG item X7-2h PR 2 step S0b). `ranks_of`: what the
-/// prefetch of a batch's queries reads, by the traceback lists; `batch_scope`, the batch's scope,
-/// as for the call's own stop (`ListedTitles::prefetch_stop`); `reports_unchanged`, whether the
-/// call's reports write the same where every load of a subject with a positive taxid throws.
+/// prefetch of a batch's queries reads, by the traceback lists; `rule`, that of the run alone
+/// (`shared::AloneRule`, [`alone_rule`]): its prefetches catch a load that throws or stop there
+/// as its formats' reports read the subjects, and its batches' scopes of queries hold the
+/// batches before where it keeps its scope (`BatchScopes::xml`; review RV-PORTS0 B1 and M4).
 #[inline(never)]
 fn other_call_reads<'p>(
     prep: &ReportPrep<'_, '_>,
@@ -2336,22 +2330,28 @@ fn other_call_reads<'p>(
         &crate::report::db_subject::CallReads,
     ),
     ranks_of: &dyn Fn(Option<&[Vec<usize>]>, Range<usize>) -> Vec<usize>,
-    (batch_scope, reports_unchanged): (
-        &dyn Fn(&Range<usize>) -> crate::seqid::relation::QueryIndex,
-        bool,
-    ),
+    rule: crate::algorithm::common::database::AloneRule,
 ) -> OtherCallReads<'p> {
     let own = prep.answer_batches(true);
     let base = prep.ranges.batch_base();
     let listed = prep.listed_titles.as_ref().zip(prep.database);
     let prefetched_ranks = |span| ranks_of(own.psiblast_prefetched, span);
+    let scopes = BatchScopes {
+        xml: rule.keeps_scope,
+        ..prep.batch_scopes()
+    };
+    let batch_scope = |span: &Range<usize>| scopes.batch_scope(span, false);
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
+    // Multi-round psiblast resets its scope after a query's rounds (`TaxdbRun::reset_scope` of the
+    // call's run, which reaches this one), the others after each batch.
+    let resets = prep.reports.psi_round.is_none();
     let other_stop = listed.map(|(titles, database)| {
         titles.prefetch_stop(
             database,
             prep.batch_ranges,
-            (own.batches, base, Some(reports_unchanged)),
+            (own.batches, base, Some((rule, resets))),
             prefetched_ranks,
-            batch_scope,
+            &batch_scope,
         )
     });
     let (stop, load_refusal, load_texts) = match other_stop {
@@ -2386,6 +2386,119 @@ fn other_call_reads<'p>(
         stop,
         load_refusal,
         load_texts,
+    }
+}
+
+/// The runs alone of a call's throw answers whose batches prefetch by the other answer
+/// (`db_subject::FormatAnswer::by_other`), one per rule of their formats ([`alone_rule`]): the
+/// answers of equal rules share one run, as their formats' runs alone make the same loads and
+/// stops (review RV-PORTS0 B1 and M4 of line RG item X7-2h PR 2). Empty in a call without such an
+/// answer; a call of one rule makes one run, as before.
+struct OtherRuns<'p> {
+    /// The runs, in the order of their first answers.
+    runs: Vec<OtherCallReads<'p>>,
+    /// By throw answer, the index of its run in `runs` (`None`: not by the other answer).
+    of_answer: Vec<Option<usize>>,
+}
+
+impl<'p> OtherRuns<'p> {
+    /// The runs alone of the answers `answers` of the call whose formats' writers read the
+    /// subjects as `read_outfmts` (`ReportPrep::read_outfmts`), of the call's reads `call_reads`
+    /// of the lists `reported_lists` (`other_call_reads`, with `ranks_of`).
+    fn of_call(
+        prep: &ReportPrep<'_, '_>,
+        (answers, read_outfmts): (
+            &crate::report::db_subject::FormatAnswers,
+            &[std::borrow::Cow<'_, [u8]>],
+        ),
+        call: (
+            &'p [Option<BlastpHitList>],
+            &crate::report::db_subject::CallReads,
+        ),
+        ranks_of: &dyn Fn(Option<&[Vec<usize>]>, Range<usize>) -> Vec<usize>,
+    ) -> Self {
+        let mut other = OtherRuns {
+            runs: Vec::new(),
+            of_answer: Vec::new(),
+        };
+        if !answers.answers().iter().any(|answer| answer.by_other) {
+            return other;
+        }
+        let mut rules = Vec::new();
+        for (answer, of_formats) in answers.answers().iter().enumerate() {
+            let run = of_formats.by_other.then(|| {
+                let rule = alone_rule(prep, (answers, read_outfmts), answer);
+                rules.iter().position(|&of| of == rule).unwrap_or_else(|| {
+                    rules.push(rule);
+                    other
+                        .runs
+                        .push(other_call_reads(prep, call, ranks_of, rule));
+                    other.runs.len() - 1
+                })
+            });
+            other.of_answer.push(run);
+        }
+        other
+    }
+
+    /// The run alone of the throw answer `answer`, where its batches prefetch by the other answer.
+    fn of_answer(&self, answer: usize) -> Option<&OtherCallReads<'p>> {
+        let run = self.of_answer.get(answer).copied().flatten()?;
+        self.runs.get(run)
+    }
+
+    /// The texts of the runs' own taxonomy loads ([`OtherTexts`]).
+    fn texts(self) -> OtherTexts {
+        OtherTexts {
+            runs: self.runs.into_iter().map(|run| run.load_texts).collect(),
+            of_answer: self.of_answer,
+        }
+    }
+}
+
+/// The texts of the taxonomy loads of each batch's prefetch in the runs alone of the formats whose
+/// batches prefetch by the other answer (`OtherRuns`), by the batch's first query, for those
+/// formats' receivers (`ReportedPrefetch::other_texts`).
+#[derive(Default)]
+pub(super) struct OtherTexts {
+    /// By run.
+    pub(super) runs: Vec<Vec<(usize, Vec<u8>)>>,
+    /// By throw answer, the index of its run in `runs` (`None`: not by the other answer).
+    pub(super) of_answer: Vec<Option<usize>>,
+}
+
+impl OtherTexts {
+    /// The index in `runs` of the run of the throw answer `answer`, where its batches prefetch by
+    /// the other answer.
+    pub(super) fn run_of(&self, answer: usize) -> Option<usize> {
+        self.of_answer.get(answer).copied().flatten()
+    }
+}
+
+/// The rule of the run alone of the formats of the call's throw answer `answer` of `answers`
+/// (`shared::AloneRule`): whether their reports write the same where every load of a subject with
+/// a positive taxid throws (`db_subject::unchanged_by_load_throws`, of psiblast's formats as of
+/// blastp's, as `query_warning_lines` reads them, each as its writer reads the subjects:
+/// `read_outfmts`; psiblast's PSSM reads no letters of such a subject, `ListedTitles::pssm_reads`),
+/// and whether one of them is BLAST XML, which keeps its scope (`BatchScopes::xml`).
+fn alone_rule(
+    prep: &ReportPrep<'_, '_>,
+    (answers, read_outfmts): (
+        &crate::report::db_subject::FormatAnswers,
+        &[std::borrow::Cow<'_, [u8]>],
+    ),
+    answer: usize,
+) -> crate::algorithm::common::database::AloneRule {
+    let formats = || answer_formats(answers, read_outfmts.len(), answer);
+    crate::algorithm::common::database::AloneRule {
+        unchanged_by_load_throws: crate::report::db_subject::unchanged_by_load_throws_outfmts(
+            formats().map(|format| &read_outfmts[format]),
+            crate::blastinput::app::Program::Blastp,
+            prep.args.app.request_kind(),
+        ),
+        keeps_scope: crate::blastinput::query_batch::outfmts_have_xml(
+            formats().map(|format| prep.outputs.formats[format].outfmt),
+        ),
     }
 }
 
@@ -2788,7 +2901,7 @@ fn call_hit_loads<'r>(
     (answers, reads_of): (
         &crate::report::db_subject::FormatAnswers,
         &dyn Fn(
-            bool,
+            usize,
         ) -> (
             &'r crate::report::db_subject::CallReads,
             &'r [Option<BlastpHitList>],
@@ -2807,7 +2920,7 @@ fn call_hit_loads<'r>(
         .iter()
         .enumerate()
         .map(|(answer, &of_formats)| {
-            let (call_reads, reported_lists) = reads_of(of_formats.by_other);
+            let (call_reads, reported_lists) = reads_of(answer);
             answer_hit_loads(
                 prep,
                 reported_lists,
@@ -2953,7 +3066,7 @@ pub(super) fn subject_reads(
 fn check_call_reports<'r>(
     prep: &ReportPrep<'_, '_>,
     (lists_of, title_reads): (
-        &dyn Fn(bool) -> &'r [Option<BlastpHitList>],
+        &dyn Fn(usize) -> &'r [Option<BlastpHitList>],
         crate::algorithm::common::database::TitleReads,
     ),
     (answers, walks, stop_error_of): (
@@ -3011,7 +3124,7 @@ fn check_call_reports<'r>(
                 let limit = prep.batch_prefetch.limit();
                 (&own_plans[..], call_title_reads(args, own_outfmts, limit))
             };
-            let lists = (lists_of(answers.answers()[answer].by_other), title_reads);
+            let lists = (lists_of(answer), title_reads);
             let walk = (&walks[answer], domain, scope_next);
             let records = check_answer_reports(prep, (plans, writers), lists, walk)?;
             match stop_error_of(answer) {

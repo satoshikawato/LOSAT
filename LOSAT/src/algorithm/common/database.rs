@@ -7377,6 +7377,32 @@ pub(crate) struct TaxdbRun {
     /// (`TaxdbRun::refuse_cache_collision`); non-collision runs still share the run's taxonomy
     /// handle, open state, volume lookups, and `calls_before`.
     separate_xml2: bool,
+    /// The runs alone of a call's formats whose batches prefetch by the other answer than the
+    /// call's first format's, one per [`AloneRule`] of those formats ([`TaxdbRun::other_run`]),
+    /// made at the first call that asks for one and kept for the calls after it on the run's
+    /// database (psiblast's rounds); unset in every other run.
+    others: std::sync::OnceLock<std::sync::Mutex<Vec<(AloneRule, std::sync::Arc<TaxdbRun>)>>>,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-788
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// A run's prefetch of a batch catches a load that throws or ends the run there, as its formats'
+// reports read the subjects; its formatter keeps its scope across batches in BLAST XML only.
+/// What the run alone of formats of a call whose batches prefetch by the other answer than the
+/// call's first format's decides from at its batches' prefetches ([`TaxdbRun::other_run`]): the
+/// formats of one throw answer of the call (`report::db_subject::FormatAnswers`). The answers of
+/// equal rules share one run alone; those of other rules have one each, as NCBI runs each format
+/// alone (review RV-PORTS0 B1 and M4 of line RG item X7-2h PR 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AloneRule {
+    /// Whether that run's reports write the same where every load of a subject with a positive
+    /// taxid throws ([`PrefetchQueries::where_reports_unchanged_by_load_throws`]): its prefetch
+    /// catches such a load, else ends the run there.
+    pub(crate) unchanged_by_load_throws: bool,
+    /// Whether one of those formats is BLAST XML (outfmt 5), whose formatter keeps its scope
+    /// across query batches: the run's record is never reset ([`TaxdbRun::reset_scope`]), and its
+    /// batches' scopes of queries hold the batches before.
+    pub(crate) keeps_scope: bool,
 }
 
 /// The run's records of its loads ([`TaxdbRun`]'s), one per throw answer of its formats
@@ -8770,22 +8796,57 @@ impl TaxdbRun {
         }
     }
 
-    /// A record of its own, which has looked nothing up, for the run alone of a call's formats
-    /// whose batches prefetch by the other answer than the call's first format's (its batches'
-    /// [`batch_prefetch_reading`]): that run's taxonomy loads, which the call's first format does
-    /// not make, open the database and look taxids up as NCBI's run of those formats alone does. The
-    /// application's prefix and the record's scope are this run's.
-    pub(crate) fn of_other_answer(&self) -> TaxdbRun {
-        let record = self.volume_lookups.lock().expect("the volume lookups");
-        TaxdbRun {
+    /// The run alone of rule `rule` of a call's formats whose batches prefetch by the other answer
+    /// than the call's first format's ([`AloneRule`]), whose taxonomy loads at its batches'
+    /// prefetches ([`batch_prefetch_reading`]) the call's first format does not make: made at the
+    /// first call that asks for it, with a record of its own that has looked nothing up, as NCBI's
+    /// run of those formats alone opens the database and looks taxids up. The application's
+    /// prefix, whether the run reads every sequence again ([`TaxdbRun::sequential`]) and whether
+    /// calls before it loaded what no record holds ([`TaxdbRun::note_calls_before`], noted where
+    /// the run's database opens, before any call) are this run's; whether it keeps its scope is
+    /// `rule`'s. This run's [`TaxdbRun::restart`] and [`TaxdbRun::reset_scope`] reach it.
+    pub(crate) fn other_run(&self, rule: AloneRule) -> std::sync::Arc<TaxdbRun> {
+        let mut others = self
+            .others
+            .get_or_init(Default::default)
+            .lock()
+            .expect("the runs alone");
+        if let Some((_, run)) = others.iter().find(|(of, _)| *of == rule) {
+            return run.clone();
+        }
+        let sequential = self
+            .volume_lookups
+            .lock()
+            .expect("the volume lookups")
+            .sequential;
+        let mut run = TaxdbRun {
             app: self.app,
             volume_lookups: std::sync::Mutex::new(VolumeLookups {
-                sequential: record.sequential,
-                keeps_scope: record.keeps_scope,
+                sequential,
+                keeps_scope: rule.keeps_scope,
                 ..VolumeLookups::default()
             }),
+            calls_before: self.calls_before,
             ..TaxdbRun::default()
-        }
+        };
+        run.set_record_keeps_scope([Some(rule.keeps_scope)]);
+        let run = std::sync::Arc::new(run);
+        others.push((rule, run.clone()));
+        run
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-788
+    // The prefetch of a batch catches the exception of a lookup that throws on its id and writes
+    // its warning whether or not `taxdb.bti` is on the search path.
+    /// Whether the prefetches on `db` of the run alone of a call's formats whose batches prefetch
+    /// by the other answer than the call's first format's, which prefetches nothing, can post or
+    /// fail where that format's run does not, so that the program makes them
+    /// ([`TaxdbRun::other_run`]): a taxonomy load of this run can write a text or fail
+    /// ([`TaxdbRun::subject_reads_can_post`]), or the prefetch of a batch of that answer,
+    /// `prefetch`, fails at a subject whose lookup throws on its id
+    /// ([`BatchPrefetch::fails_somewhere`]). The one gate of those prefetches.
+    pub(crate) fn other_prefetch_can_post(&self, db: &SeqDb, prefetch: &BatchPrefetch) -> bool {
+        prefetch.fails_somewhere() || self.subject_reads_can_post(db)
     }
 
     /// The prefix of the run's posts: the running application's name, else `program`'s in lower
@@ -8821,6 +8882,17 @@ impl TaxdbRun {
             rows_open.lock().expect("the rows' texts").clear();
         }
         self.load_texts.clear();
+        for run in self.other_runs() {
+            run.restart();
+        }
+    }
+
+    /// The runs alone of [`TaxdbRun::other_run`] made so far (none where no call asked for one).
+    fn other_runs(&self) -> Vec<std::sync::Arc<TaxdbRun>> {
+        self.others.get().map_or_else(Vec::new, |others| {
+            let others = others.lock().expect("the runs alone");
+            others.iter().map(|(_, run)| run.clone()).collect()
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
@@ -8886,6 +8958,9 @@ impl TaxdbRun {
     pub(crate) fn reset_scope(&self) {
         for record in self.loaded.0.read().expect("the run's records").iter() {
             record.write().expect("the run's record").reset_scope();
+        }
+        for run in self.other_runs() {
+            run.reset_scope();
         }
         if self
             .texts

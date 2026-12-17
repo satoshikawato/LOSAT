@@ -1006,6 +1006,8 @@ fn run_inner(
                     &scope,
                     &mut posts,
                 )
+                // One format: one report.
+                .map(|(mut reports, _)| reports.swap_remove(0))
                 .inspect_err(drop_held)?;
                 batch_scopes.reported(queries);
                 report::render_queries(
@@ -1850,23 +1852,6 @@ impl<'a> BatchScopes<'a> {
     }
 }
 
-/// The reported sequences of the query batch `results` of a `-db` search, with its hit lists
-/// renamed to ranks (`ReportedSubjects::for_batch`, `asks`), from their titles (`titles`,
-/// `batch_titles`; `None`: no sequence could be read), and what NCBI does before the reports of a
-/// batch, for the format of `options`: its prefetch and the values of a custom tabular field
-/// list. NCBI's reader error stops the run at this batch, with no epilog. A run that holds its
-/// document drops it on a refusal from here (`blast_xml::drops_held_document`: of the XML2
-/// document, of a subject with parsed Seq-ids, or of the taxonomy database). The stop of the
-/// batch's prefetch asks the batch's queries (its scope `batch_scope`, `BatchScopes`; its error
-/// names query 0: each batch's reports are written before the next is searched,
-/// `reported_error`; its number in the run's record is the walk's, `BatchPrefetch::report_read`,
-/// RG-D pf-batch D3); a batch whose
-/// prefetch does not stop is recorded in the run (`ReportedSubjects::note_loaded`), without the
-/// loads of an outfmt 5 report that NCBI's XML stream cuts before its hits (`queries`, the reader
-/// batch's records: `XmlCuts`), as the loads of the batch numbered `queries_before` (the queries
-/// of the run before it), in whose scope its reports read (`ReportedSubjects::for_batch`); with
-/// outfmt 5 the run's queries number `run_queries` where the caller has counted them (the check of
-/// line RG item X7-1).
 /// Whether NCBI's XML stream cuts the outfmt 5 report of the query `query` of the reader batch
 /// `queries` before its hits (`names::iteration_cut_before_hits` of the record that the report
 /// shows, `query_batch::xml_shown_of` in the run's scopes `query_scopes`): such a report loads
@@ -1889,6 +1874,31 @@ fn xml_report_cut(
     })
 }
 
+/// The reported sequences of the query batch `results` of a `-db` search, with its hit lists
+/// renamed to ranks (`ReportedSubjects::for_batch`, `asks`), from their titles (`titles`,
+/// `batch_titles`; `None`: no sequence could be read), and what NCBI does before the reports of a
+/// batch, for the format of `options`: its prefetch and the values of a custom tabular field
+/// list. NCBI's reader error stops the run at this batch, with no epilog. A run that holds its
+/// document drops it on a refusal from here (`blast_xml::drops_held_document`: of the XML2
+/// document, of a subject with parsed Seq-ids, or of the taxonomy database). The stop of the
+/// batch's prefetch asks the batch's queries (its scope `batch_scope`, `BatchScopes`; its error
+/// names query 0: each batch's reports are written before the next is searched,
+/// `reported_error`; its number in the run's record is the walk's, `BatchPrefetch::report_read`,
+/// RG-D pf-batch D3); a batch whose
+/// prefetch does not stop is recorded in the run (`ReportedSubjects::note_loaded`), without the
+/// loads of an outfmt 5 report that NCBI's XML stream cuts before its hits (`queries`, the reader
+/// batch's records: `XmlCuts`), as the loads of the batch numbered `queries_before` (the queries
+/// of the run before it), in whose scope its reports read (`ReportedSubjects::for_batch`); with
+/// outfmt 5 the run's queries number `run_queries` where the caller has counted them (the check of
+/// line RG item X7-1).
+///
+/// It returns the reports that the call's writers read (line RG item X7-2h kept case 3, step B): the
+/// reported subjects of each throw answer that a format writes, the run-wide reads' first (the
+/// first format's answer, else the first with subjects: its prefetch, its reads one by one, the
+/// first format's tabular values and the caller's hit list), with the index in them of each
+/// format's (`FormatAnswers::writer_reports`). One report where the call has one answer, where
+/// the batch has no titles, and where every format failed alone (the batch's sequences without
+/// the reports' checks, for the call's hit list).
 pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
     database: &BlastxDatabase,
     search_subjects: Subjects<'_>,
@@ -1904,10 +1914,12 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     batch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     diagnostics: &mut dyn Write,
-) -> Result<ReportedSubjects> {
+) -> Result<(Vec<ReportedSubjects>, Vec<usize>)> {
     use super::x_timing::Run as XRun;
+    // One report, every format's.
+    let one = |reported: ReportedSubjects| (vec![reported], vec![0; formats.len()]);
     let Some(titles) = titles else {
-        return Ok(ReportedSubjects::default());
+        return Ok(one(ReportedSubjects::default()));
     };
     // The search's options: every format's but for the pairwise report's counts
     // (`local::write_run`'s `search_options`), 1:1 with `formats` (`resolved`).
@@ -1954,11 +1966,13 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         )
         .map_err(reported_error)?;
         ReportedSubjects::rank_lists(results, &titles);
-        return Ok(unchecked);
+        return Ok(one(unchecked));
     };
     ReportedSubjects::rank_lists(results, &titles);
-    // STEP A (line RG item X7-2h kept case 3, L2K3): the run-wide reads and the writers take the
-    // first answer's subjects that a format keeps; step B picks each format's answer.
+    // The run-wide reads take the first answer with subjects, the first format's where it has
+    // them (`FormatAnswers::writer_reports`' first report: the call's answers are in the order of
+    // their first format); each format's writer reads its own answer's (line RG item X7-2h kept
+    // case 3, step B).
     let reported = by_answer[first_answer]
         .as_mut()
         .expect("the first answer's subjects");
@@ -2136,8 +2150,12 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         }
     }
     // The XML2 and JSON formats: the taxonomy of the `Hit`s, after the batch's prefetch or its
-    // reports' reads (`ReportedSubjects::read_taxonomy`).
-    reported.read_taxonomy(database)?;
+    // reports' reads (`ReportedSubjects::read_taxonomy`), of each throw answer whose formats
+    // write them (nothing for another), as each format's run alone reads it, the first answer's
+    // first.
+    for subjects in by_answer.iter_mut().flatten() {
+        subjects.read_taxonomy(database)?;
+    }
     // The batch's prefetch (or its reports' reads one by one) did not stop: the run's record of
     // what NCBI's data loader loaded for it, for a later batch's stop
     // (`ReportedSubjects::note_loaded`, `BatchPrefetch::loads`): the subjects of its Seq-aligns
@@ -2175,8 +2193,10 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             crate::algorithm::common::database::XmlCuts::of(format.outfmt == 5, &xml_cut),
         );
     }
-    let mut reported = by_answer
-        .swap_remove(first_answer)
+    // Each format's report: its throw answer's subjects, the run-wide reads' first.
+    let (mut reports, report_of) = answers.writer_reports(by_answer, formats.len());
+    let (reported, later) = reports
+        .split_first_mut()
         .expect("the first answer's subjects");
     // The values of a custom tabular field list that reads more of the
     // definition lines than the default report (`sall*`) or the taxonomy
@@ -2186,11 +2206,16 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     if let Some(spec) = options.tabular {
         reported.read_tabular(database, spec, results, options.gapped)?;
     }
+    // The reads that the batch makes once for the call, which every report's writers read as the
+    // first's (the stored masks of the ranks, the texts of the reads one by one).
+    for subjects in later {
+        subjects.share_run_reads(reported);
+    }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259
     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:191
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     database.reset_scope();
-    Ok(reported)
+    Ok((reports, report_of))
 }
 
 /// The reported sequences of the query batch `results` (whose titles are `titles`) by throw

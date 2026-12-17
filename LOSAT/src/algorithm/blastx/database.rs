@@ -1841,6 +1841,17 @@ impl ReportedSubjects {
         Ok(())
     }
 
+    /// A later throw answer's subjects of a call (`native::reported_batch`, line RG item X7-2h
+    /// kept case 3, step B) take the reads that the batch makes once, with the run-wide reads'
+    /// answer `first`: the stored masks of the ranks (`read_db_masks`; the ranks and their ordinal
+    /// ids are every answer's) and the texts of the reads one by one (`fetch_by_query`), which its
+    /// writers read as the first's.
+    pub(crate) fn share_run_reads(&mut self, first: &ReportedSubjects) {
+        self.db_masks.clone_from(&first.db_masks);
+        self.query_fetches.clone_from(&first.query_fetches);
+        self.query_reads.clone_from(&first.query_reads);
+    }
+
     /// The subject masks that the pairwise rows `hits` show in a search with `-db_soft_mask` or
     /// `-db_hard_mask` (`read_db_masks`), by (query, rank), inclusive, by NCBI's Seq-id
     /// (`db_mask_search::shown_db_subject_masks`); `None` for a search without them.

@@ -998,9 +998,12 @@ fn write_run(
                 .find(|(_, refusal)| !refusal.refused());
             handle.set_muted(first.is_some_and(|(options, _)| options.outfmt != 11));
         }
-        // A database: the batch's reported sequences, and its hit lists named by their ranks.
+        // A database: the batch's reported sequences, and its hit lists named by their ranks:
+        // the report of each throw answer that a format writes, with the index of each format's
+        // (line RG item X7-2h kept case 3, step B); the first is the run-wide reads' (the hits
+        // made for the caller, the call's hit list).
         let scope = || batch_scopes.of_batch(queries);
-        let mut reported = match database {
+        let mut reports = match database {
             Some(run) => Some(reported_batch(
                 run.database,
                 search_subjects,
@@ -1042,15 +1045,14 @@ fn write_run(
             _ => Default::default(),
         };
         let shown = shown.with_seen(found.numbered_from(queries_before));
+        let first_report = reports.as_ref().map(|(reports, _)| &reports[0]);
         let hits = match made_hits {
             true => Some(
                 report::pairwise_hits(
                     search_options,
                     queries,
-                    reported
-                        .as_ref()
-                        .map_or(subjects, ReportedSubjects::records),
-                    &batch_shown(database.as_ref(), reported.as_ref(), shown),
+                    first_report.map_or(subjects, ReportedSubjects::records),
+                    &batch_shown(database.as_ref(), first_report, shown),
                     results,
                     None,
                 )
@@ -1137,17 +1139,30 @@ fn write_run(
                     _ => (&mut quiet, Some(caller_posts.take().unwrap_or(&mut shared))),
                 };
             // The values of a custom tabular field list are each format's (`reported_batch`
-            // read the first format's).
-            if let (Some(run), Some(reported), Some(spec), true) =
-                (database, reported.as_mut(), options.tabular, index > 0)
+            // read the first format's), read into its own answer's report.
+            if let (Some(run), Some((reports, report_of)), Some(spec), true) =
+                (database, reports.as_mut(), options.tabular, index > 0)
             {
-                reported.read_tabular(run.database, spec, results, options.gapped)?;
+                reports[report_of[index]].read_tabular(
+                    run.database,
+                    spec,
+                    results,
+                    options.gapped,
+                )?;
             }
+            // The format's report (`reported_batch`): the subjects of its throw answer. The hits
+            // made for the caller are the first report's.
+            let reported = reports
+                .as_ref()
+                .map(|(reports, report_of)| &reports[report_of[index]]);
+            let reads_first = reports
+                .as_ref()
+                .is_none_or(|(_, report_of)| report_of[index] == 0);
             // The BLAST archive (outfmt 11): one document per query batch, written from the
             // data of outfmt 8's Seq-aligns.
             if let (Some(handle), 11) = (archive, options.outfmt) {
                 let (subject_records, names, call_subjects): (_, _, &[FastaRecord]) =
-                    match (database, reported.as_ref()) {
+                    match (database, reported) {
                         (Some(run), Some(reported)) => (
                             None,
                             super::seqalign::SeqalignSubjects::database(
@@ -1195,10 +1210,8 @@ fn write_run(
                 warnings,
                 options,
                 queries,
-                reported
-                    .as_ref()
-                    .map_or(subjects, ReportedSubjects::records),
-                &batch_shown(database.as_ref(), reported.as_ref(), shown),
+                reported.map_or(subjects, ReportedSubjects::records),
+                &batch_shown(database.as_ref(), reported, shown),
                 results,
                 queries_before,
                 xml_scan.stops_after == Some(queries_before + queries.len()),
@@ -1212,7 +1225,7 @@ fn write_run(
                 Some(LocalReport {
                     probe: probe.as_mut(),
                     first_hsp,
-                    hits: hits.as_deref(),
+                    hits: hits.as_deref().filter(|_| reads_first),
                     refusal,
                     report: index,
                     html_posts: report_posts,
@@ -1239,14 +1252,14 @@ fn write_run(
         // order that it first names them. A pair whose sequence the scope finds as a query of the
         // batch has that query's id and length in the tables (`ReportedSubjects::seen_of`), and
         // so in the caller's records (`FormatObserver::found_subjects`).
+        // The run-wide reads' report (`reported_batch`).
+        let reported = reports.as_ref().map(|(reports, _)| &reports[0]);
         if wants_hits {
-            let finds = reported
-                .as_ref()
-                .is_some_and(ReportedSubjects::finds_queries);
+            let finds = reported.is_some_and(ReportedSubjects::finds_queries);
             for mut hit in hits.into_iter().flatten() {
                 let q_idx = hit.hit.q_idx as usize;
                 hit.hit.q_idx = u32::try_from(queries_before + q_idx)?;
-                if let (Some(run), Some(reported)) = (database, reported.as_ref()) {
+                if let (Some(run), Some(reported)) = (database, reported) {
                     let rank = hit.hit.s_idx as usize;
                     let ordinal = reported.ordinal(rank);
                     let place = match subject_places.entry(ordinal) {

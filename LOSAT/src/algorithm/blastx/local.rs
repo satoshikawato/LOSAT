@@ -84,6 +84,7 @@ pub fn run_local(
         args.strategy.as_ref(),
         archive.as_ref(),
         no_query,
+        None,
         |outputs| {
             search_records(
                 &args,
@@ -1335,11 +1336,14 @@ fn write_run(
 /// its output for a refusal that a later batch can still make, every format of the call is held
 /// in order (`report_batches`). An archive (outfmt 11) ends as the command line's does
 /// (`ReportOutputs::finish_archive`).
+/// `alone`: the search of a format of the call alone (`api::local_blast::run_database`), which the
+/// call's run of records takes (`ReportOutputs::run_records`).
 pub fn run_local_database(
     mut args: BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    alone: Option<&crate::api::local_blast::AloneSearch<'_>>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
@@ -1364,6 +1368,7 @@ pub fn run_local_database(
         args.strategy.as_ref(),
         archive.as_ref(),
         no_query,
+        alone,
         |outputs| {
             search_database(
                 &args,

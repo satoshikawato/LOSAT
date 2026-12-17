@@ -2234,9 +2234,9 @@ fn batch_scope_posts(
 /// The failure of the formats `formats` (positions in the call, ascending) of a throw answer
 /// whose batches prefetch by the other answer and stop at the batch of the searched queries
 /// `span` (`OtherCallReads::stop`) where the call's first format goes on (lead decision
-/// ad-RG-XT-78 of line RG item X7-2h PR 2 step b2): an [`AloneStop`], whose error the library's
-/// entry makes by the run of such a format alone, the search of the format alone
-/// (`blast_engine::alone_stop_errors`; lead items L2-STOPTEXT of ad-RG-XT-78 and Left 2 of
+/// ad-RG-XT-78 of line RG item X7-2h PR 2 step b2): an `api::local_blast::AloneStop`, whose error
+/// the library's entry makes by the run of such a format alone, the search of the format alone
+/// (`api::local_blast::alone_stop_errors`; lead items L2-STOPTEXT of ad-RG-XT-78 and Left 2 of
 /// ad-RG-XT-80): that run's error is the error with which it ends, as that run makes it, every
 /// text it writes before its stop with it (the taxonomy texts of `taxdb.bti`, NCBI's warnings of
 /// a UTF8String header and of a failed prefetch, psiblast's traceback lists, the refusals of a
@@ -2257,32 +2257,11 @@ fn other_stop_error(
     let Some(titles) = prep.listed_titles.as_ref() else {
         unreachable!("a prefetch's stop is a database's")
     };
-    anyhow::Error::new(AloneStop {
+    anyhow::Error::new(crate::api::local_blast::AloneStop {
         formats,
         refusal: titles.stop_refusal(ranks),
     })
 }
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// The failure of the formats `formats` (positions in the call, ascending) of a throw answer whose
-/// batches prefetch by the other answer and whose run alone stops at a batch's prefetch where the
-/// call's first format goes on (`other_stop_error`): the library's entry runs such a format alone
-/// for its error (`blast_engine::alone_stop_errors`), before the call's archive ends. It reads as
-/// `refusal`, LOSAT's refusal of that stop (`ListedTitles::stop_refusal`), which stays where that
-/// run writes its report.
-#[derive(Debug)]
-pub(super) struct AloneStop {
-    pub(super) formats: Vec<usize>,
-    pub(super) refusal: anyhow::Error,
-}
-
-impl std::fmt::Display for AloneStop {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.refusal, f)
-    }
-}
-
-impl std::error::Error for AloneStop {}
 
 /// What the run alone of the formats whose batches prefetch by the other answer (`OtherBatches`)
 /// reads and reports of the call (`other_call_reads`).

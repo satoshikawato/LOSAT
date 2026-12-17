@@ -18,11 +18,9 @@ use super::error::Error;
 use super::id::Id;
 use super::input::{check_archive_inputs, check_subject_id_families, is_protein, Inputs, Role};
 use super::local_blast::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-    run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst,
-    ReportOutputs, ReportedSubject,
+    run_database, run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn,
+    run_local_tblastx, with_run_pool, FormatObserver, FormatOutput, FoundSubject, HspIndex,
+    OutFile, OutputSink, PostsFirst, ReportOutputs, ReportedSubject,
 };
 use super::parts::Parts;
 use super::program::Program;
@@ -807,35 +805,7 @@ fn run_local_entry(
     // command line does (`InputRecords::id_scope`); a database search reads no subject record.
     super::input::set_id_scope(&mut command, inputs.id_scope);
     if inputs.database {
-        let settings = start.settings();
-        return match command {
-            Commands::Blastp(args) => {
-                run_local_database_blastp(args, query, end, settings, outputs)
-            }
-            Commands::Tblastn(args) => {
-                run_local_database_tblastn(args, query, end, settings, outputs)
-            }
-            Commands::Blastn(args) => {
-                run_local_database_blastn(args, query, end, settings, outputs)
-            }
-            Commands::Tblastx(args) => {
-                run_local_database_tblastx(args, query, end, settings, outputs)
-            }
-            Commands::Blastx(args) => {
-                run_local_database_blastx(args, query, end, settings, outputs)
-            }
-            Commands::Psiblast(args) => {
-                let args = psiblast_args(args, outputs)?;
-                run_local_database_blastp(args, query, end, settings, outputs)
-            }
-            Commands::Rpsblast(_)
-            | Commands::Deltablast(_)
-            | Commands::Rpstblastn(_)
-            | Commands::Makedb(_)
-            | Commands::Rpsbproc(_) => {
-                unreachable!("Program::parse admits the search programs only")
-            }
-        };
+        return run_database(command, query, end, start.settings(), outputs);
     }
     match command {
         Commands::Blastp(mut args) => {
@@ -922,7 +892,7 @@ fn run_local_entry(
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:233-241
 /// blastp's arguments for psiblast's search and its rounds (`algorithm::psiblast`,
 /// `PsiblastArgs::into_blastp_args`), after LOSAT's refusals of each requested format.
-fn psiblast_args(
+pub(super) fn psiblast_args(
     args: crate::algorithm::psiblast::PsiblastArgs,
     outputs: &ReportOutputs<'_>,
 ) -> anyhow::Result<crate::algorithm::blastp::args::BlastpArgs> {

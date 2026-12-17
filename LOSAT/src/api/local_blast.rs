@@ -11,6 +11,8 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
+use crate::blastinput::ncbi_environment::ApplicationSettings;
+use crate::cli::Commands;
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
 use crate::report::PairwiseHit;
@@ -23,13 +25,9 @@ pub(crate) const RUN_LOCAL_DB_REFUSAL: &str =
 
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:106-111
 pub use crate::algorithm::tblastx::blast_engine::run_local as run_local_tblastx;
-// NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:113-119
-pub use crate::algorithm::tblastx::blast_engine::run_local_database as run_local_database_tblastx;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:128-133
 pub use crate::algorithm::blastn::blast_engine::run_local as run_local_blastn;
-// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
-pub use crate::algorithm::blastn::blast_engine::run_local_database as run_local_database_blastn;
 
 // Re-export the pool of a run of several searches (`run_local` calls of one argv), which they
 // share instead of building one each (no NCBI counterpart: NCBI's CLI searches once per run).
@@ -38,20 +36,329 @@ pub use crate::utils::threading::with_run_pool;
 // Re-export BLASTP run function
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:167-299
 pub use crate::algorithm::blastp::blast_engine::run_local as run_local_blastp;
-// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:194-199
-pub use crate::algorithm::blastp::blast_engine::run_local_database as run_local_database_blastp;
 
 // Re-export the TBLASTN entry
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289-301
 pub use crate::algorithm::tblastn::run_local as run_local_tblastn;
-// NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:189-193
-pub use crate::algorithm::tblastn::run_local_database as run_local_database_tblastn;
 
 // Re-export BLASTX's shared entry (web ABI v2).
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
 pub use crate::algorithm::blastx::run_local as run_local_blastx;
+
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:113-119
+/// Runs one TBLASTX search of the records `query_records` against the database of `args` and
+/// writes every requested output format from the same result (`run_database`).
+pub fn run_local_database_tblastx(
+    args: crate::algorithm::tblastx::args::TblastxArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    run_database(
+        Commands::Tblastx(args),
+        query_records,
+        query_end,
+        settings,
+        outputs,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
+/// Runs one BLASTN search of the records `query_records` against the database of `args` and
+/// writes every requested output format from the same result (`run_database`).
+pub fn run_local_database_blastn(
+    args: crate::algorithm::blastn::args::BlastnArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    run_database(
+        Commands::Blastn(args),
+        query_records,
+        query_end,
+        settings,
+        outputs,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:194-199
+/// Runs one BLASTP search of the records `query_records` against the database of `args` and
+/// writes every requested output format from the same result (`run_database`).
+pub fn run_local_database_blastp(
+    args: crate::algorithm::blastp::args::BlastpArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    run_database(
+        Commands::Blastp(args),
+        query_records,
+        query_end,
+        settings,
+        outputs,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:189-193
+/// Runs one TBLASTN search of the records `query_records` against the database of `args` and
+/// writes every requested output format from the same result (`run_database`).
+pub fn run_local_database_tblastn(
+    args: crate::algorithm::tblastn::TblastnArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    run_database(
+        Commands::Tblastn(args),
+        query_records,
+        query_end,
+        settings,
+        outputs,
+    )
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200
-pub use crate::algorithm::blastx::run_local_database as run_local_database_blastx;
+/// Runs one BLASTX search of the records `query_records` against the database of `args` and
+/// writes every requested output format from the same result (`run_database`).
+pub fn run_local_database_blastx(
+    args: crate::algorithm::blastx::BlastxArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    run_database(
+        Commands::Blastx(args),
+        query_records,
+        query_end,
+        settings,
+        outputs,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// The library's search of the database of `command`'s `-db` for the records `query_records`,
+/// whose reading ended as `query_end`, with the NCBI application settings `settings`, which find
+/// the database, written in every requested output format of `outputs` from the same result: the
+/// program's `run_local_database` (psiblast's through blastp's, `api::run::psiblast_args`). Every
+/// entry of a `-db` search of the library comes here (`api::run`'s, LOSAT Web's, the
+/// `run_local_database_*` above). A format of a call of several formats whose run alone stops
+/// where the call's other formats go on (`AloneStop`) fails as that run fails: the search of
+/// that format alone (`AloneSearch`), which only a call of several formats can need, and which
+/// only a call with such a stop runs (`alone_stop_errors`, in the call's `run_records`).
+pub(crate) fn run_database(
+    command: Commands,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    let alone = (outputs.formats.len() > 1)
+        .then(|| AloneSearch::of(&command, query_records, query_end, &settings));
+    database_search(
+        command,
+        query_records,
+        query_end,
+        settings,
+        alone.as_ref(),
+        outputs,
+    )
+}
+
+/// The program's `run_local_database` of `command` (`run_database`), with the search alone of a
+/// format of the call (`alone`) where the call has several.
+fn database_search(
+    command: Commands,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: ApplicationSettings,
+    alone: Option<&AloneSearch<'_>>,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    use crate::algorithm::{blastn, blastp, blastx, tblastn, tblastx};
+    let (query, end) = (query_records, query_end);
+    match command {
+        Commands::Blastp(args) => {
+            blastp::blast_engine::run_local_database(args, query, end, settings, alone, outputs)
+        }
+        Commands::Psiblast(args) => {
+            let args = super::run::psiblast_args(args, outputs)?;
+            blastp::blast_engine::run_local_database(args, query, end, settings, alone, outputs)
+        }
+        Commands::Tblastn(args) => {
+            tblastn::run_local_database(args, query, end, settings, alone, outputs)
+        }
+        Commands::Blastn(args) => {
+            blastn::blast_engine::run_local_database(args, query, end, settings, alone, outputs)
+        }
+        Commands::Tblastx(args) => {
+            tblastx::blast_engine::run_local_database(args, query, end, settings, alone, outputs)
+        }
+        Commands::Blastx(args) => {
+            blastx::run_local_database(args, query, end, settings, alone, outputs)
+        }
+        Commands::Rpsblast(_)
+        | Commands::Deltablast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => {
+            unreachable!("Program::parse admits the search programs only")
+        }
+    }
+}
+
+/// The search of one format of a call of several formats alone (`run_database`): the call's
+/// arguments, without the call's search strategy file (the call's is the call's, `run_records`),
+/// its query records and their reading's end, and its application settings.
+pub(crate) struct AloneSearch<'s> {
+    command: Commands,
+    query_records: &'s [FastaRecord],
+    query_end: &'s crate::api::QueryEnd,
+    settings: ApplicationSettings,
+}
+
+impl<'s> AloneSearch<'s> {
+    /// The search alone of the formats of the call of `command` (`AloneSearch`).
+    fn of(
+        command: &Commands,
+        query_records: &'s [FastaRecord],
+        query_end: &'s crate::api::QueryEnd,
+        settings: &ApplicationSettings,
+    ) -> Self {
+        let mut command = command.clone();
+        match &mut command {
+            Commands::Blastp(args) => args.strategy = None,
+            Commands::Blastn(args) => args.strategy = None,
+            Commands::Tblastx(args) => args.strategy = None,
+            Commands::Tblastn(args) => args.strategy = None,
+            Commands::Blastx(args) => args.strategy = None,
+            // psiblast's search writes none (`PsiblastArgs::into_blastp_args`).
+            Commands::Psiblast(_)
+            | Commands::Rpsblast(_)
+            | Commands::Deltablast(_)
+            | Commands::Rpstblastn(_)
+            | Commands::Makedb(_)
+            | Commands::Rpsbproc(_) => {}
+        }
+        AloneSearch {
+            command,
+            query_records,
+            query_end,
+            settings: settings.clone(),
+        }
+    }
+
+    /// The error with which the run of the format `outfmt` alone ends, none where it writes its
+    /// report. Its bytes and posts are not the call's: the format failed in the call.
+    fn error_of(&self, outfmt: &[u8]) -> Option<anyhow::Error> {
+        let mut sink = Vec::new();
+        let mut diagnostics = Vec::new();
+        let mut alone = ReportOutputs {
+            formats: vec![FormatOutput {
+                outfmt,
+                sink: OutputSink::Writer(&mut sink),
+                refusal: FormatRefusal::FailsCall,
+            }],
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+            other_outfmts: &[],
+            html_posts: None,
+        };
+        database_search(
+            self.command.clone(),
+            self.query_records,
+            self.query_end,
+            self.settings.clone(),
+            None,
+            &mut alone,
+        )
+        .err()
+    }
+}
+
+/// The failure of the formats `formats` (positions in the call, ascending) of a call of several
+/// formats whose run alone stops where the call's other formats go on (lead decision ad-RG-XT-78
+/// of line RG item X7-2h PR 2 step b2; blastp's `report_prep::other_stop_error` makes it): its
+/// error is that run's, made by the search of such a format alone (`alone_stop_errors`), every
+/// text that run writes before its stop with it, and no model of that run in the call answers
+/// for it. The format writes nothing, as every format that fails in a call (`FormatRefusal`). It
+/// reads as `refusal`, LOSAT's refusal of that stop (blastp's `ListedTitles::stop_refusal`),
+/// which stays where that run writes its report.
+#[derive(Debug)]
+pub(crate) struct AloneStop {
+    pub(crate) formats: Vec<usize>,
+    pub(crate) refusal: anyhow::Error,
+}
+
+impl std::fmt::Display for AloneStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.refusal, f)
+    }
+}
+
+impl std::error::Error for AloneStop {}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// The result `called` of the run of a call of several formats whose outputs are `outputs`, with
+/// each error of a format whose run alone stops where the call's other formats go on
+/// (`AloneStop`) replaced by the error of that run, the search of that format alone (`alone`;
+/// lead items L2-STOPTEXT of line RG item X7-2h PR 2, ad-RG-XT-78, and Left 2 of ad-RG-XT-80; P2:
+/// each format refuses as its run alone does, with every text that run writes before its stop):
+/// under `FailsAlone` that format's (`FormatRefusal::Refused`), under `FailsCall` the call's,
+/// which is that of the first of the stop's formats that fails the call. It runs inside the
+/// call's run of records (`ReportOutputs::run_records`), before the call's archive ends, whose
+/// error archive is then that error's. Where that run writes its report after all, LOSAT's
+/// refusal stays (`AloneStop::refusal`). Only a call with such a stop searches again.
+#[cold]
+#[inline(never)]
+fn alone_stop_errors(
+    called: anyhow::Result<()>,
+    outputs: &mut ReportOutputs<'_>,
+    alone: &AloneSearch<'_>,
+) -> anyhow::Result<()> {
+    let stops = |error: &anyhow::Error| error.downcast_ref::<AloneStop>().is_some();
+    let refused_stop =
+        |refusal: &FormatRefusal| matches!(refusal, FormatRefusal::Refused(error) if stops(error));
+    if !called.as_ref().is_err_and(stops)
+        && !outputs
+            .formats
+            .iter()
+            .any(|format| refused_stop(&format.refusal))
+    {
+        return called;
+    }
+    for format in &mut outputs.formats {
+        if let FormatRefusal::Refused(error) = &mut format.refusal {
+            if stops(error) {
+                if let Some(error_alone) = alone.error_of(format.outfmt) {
+                    *error = error_alone;
+                }
+            }
+        }
+    }
+    let Err(error) = called else {
+        return called;
+    };
+    let Some(stop) = error.downcast_ref::<AloneStop>() else {
+        return Err(error);
+    };
+    let failing = stop.formats.iter().copied().find(|&at| {
+        outputs
+            .formats
+            .get(at)
+            .is_some_and(|format| matches!(format.refusal, FormatRefusal::FailsCall))
+    });
+    match failing.and_then(|at| alone.error_of(outputs.formats[at].outfmt)) {
+        Some(error_alone) => Err(error_alone),
+        None => Err(error),
+    }
+}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3441-3443
@@ -1284,15 +1591,25 @@ impl<'a> ReportOutputs<'a> {
     /// (`strategy::check_report_stream`), what a format was written before that point (NCBI's
     /// prolog) stays before the refusal, and a run that NCBI ends before it keeps what each format
     /// was written. The run sees each `File` sink as its file, kept from the run's first write to
-    /// its end (`with_kept_files`).
+    /// its end (`with_kept_files`). `alone`: the search of a format of the call alone, of a `-db`
+    /// call of several formats (`run_database`), whose formats that stop where the call's other
+    /// formats go on fail as their runs alone (`alone_stop_errors`) before the run ends.
     pub(crate) fn run_records(
         &mut self,
         strategy: Option<&crate::report::archive::strategy::StrategyExport>,
         archive: Option<&crate::report::archive::ArchiveHandle>,
         no_query: bool,
+        alone: Option<&AloneSearch<'_>>,
         run: impl FnOnce(&mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         self.with_kept_files(|outputs| {
+            let run = |outputs: &mut ReportOutputs<'_>| {
+                let called = run(outputs);
+                match alone {
+                    Some(alone) => alone_stop_errors(called, outputs, alone),
+                    None => called,
+                }
+            };
             let result = match archive {
                 Some(handle) => outputs.with_archive_diagnostics(handle.clone(), run),
                 None => run(outputs),

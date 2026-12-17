@@ -9061,7 +9061,7 @@ impl TaxdbRun {
     /// write the same bytes (review of line RG D-SO-5, H1). Without held batches, the record. The
     /// record of the first format's throw answer (`report::db_subject::FormatAnswers::FIRST`): a
     /// later format whose batches stop where the first goes on fails with the error of its search
-    /// alone (`blastp::report_prep::AloneStop`).
+    /// alone (`api::local_blast::AloneStop`).
     pub(crate) fn loads_at_stop<'s>(
         &self,
         before: impl IntoIterator<Item = (usize, PrefetchSubject<'s>)>,

@@ -1629,9 +1629,13 @@ pub fn run_local(
     let archive = args.archive.clone();
     let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input();
-    outputs.run_records(strategy.as_ref(), archive.as_ref(), no_query, |outputs| {
-        run_local_formats(args, query_records, query_end, subject_records, outputs)
-    })
+    outputs.run_records(
+        strategy.as_ref(),
+        archive.as_ref(),
+        no_query,
+        None,
+        |outputs| run_local_formats(args, query_records, query_end, subject_records, outputs),
+    )
 }
 
 /// `run_local` from the thread count on, with its archive and its search strategy set up.
@@ -1687,11 +1691,14 @@ fn run_local_formats(
 /// database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
 /// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
 /// ends as the command line's does (`ReportOutputs::finish_archive`).
+/// `alone`: the search of a format of the call alone (`api::local_blast::run_database`), which the
+/// call's run of records takes (`ReportOutputs::run_records`).
 pub fn run_local_database(
     mut args: TblastxArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    alone: Option<&crate::api::local_blast::AloneSearch<'_>>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The command line checks `-strand` when it reads it (NCBI's argument reader), before anything
@@ -1718,9 +1725,13 @@ pub fn run_local_database(
     let archive = args.archive.clone();
     let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input();
-    outputs.run_records(strategy.as_ref(), archive.as_ref(), no_query, |outputs| {
-        search_database(args, query_records, query_end, settings, outputs)
-    })
+    outputs.run_records(
+        strategy.as_ref(),
+        archive.as_ref(),
+        no_query,
+        alone,
+        |outputs| search_database(args, query_records, query_end, settings, outputs),
+    )
 }
 
 /// `run_local_database` from the taxid or seqid list on.

@@ -442,7 +442,7 @@ fn a_file_whose_writes_fail_fails_the_call_also_at_its_last_flush() {
     ) -> anyhow::Result<()> {
         let mut diagnostics = Vec::new();
         let mut outputs = ReportOutputs::single("6", OutputSink::File(full), &mut diagnostics);
-        outputs.run_records(None, None, false, body)
+        outputs.run_records(None, None, false, None, body)
     }
     let full = std::path::Path::new("/dev/full");
     if !full.exists() {

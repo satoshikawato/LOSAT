@@ -1722,6 +1722,22 @@ fn a_call_whose_formats_all_failed_alone_ends_the_run() {
     assert_all_failed_call_ends_run("blastp", (b'X', 10_000));
 }
 
+// BLASTP: a call whose formats all failed alone at the `-db` list's sums check ends there, before
+// the search (`assert_all_failed_at_the_sums_check_ends_there`; line RG item X7-2h PR 1, docs check
+// FC2H-7 3).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
+    super::support::assert_all_failed_at_the_sums_check_ends_there("blastp");
+}
+
+// BLASTP: a call whose formats all failed alone at a query batch's `-parse_deflines` check of its
+// found queries ends there, before the batch's prefetch
+// (`assert_all_failed_at_the_found_check_ends_there`; line RG item X7-2h PR 1, review RV2H-2 N1).
+#[test]
+fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
+    super::support::assert_all_failed_at_the_found_check_ends_there("blastp");
+}
+
 /// The `-db` command line (`-show_gis`, one description and alignment) of BLASTP's search of
 /// `db` for a first query of `pdbnorm`'s 1AB8 letters (`pdbnorm_1ab8_letters`, whose description
 /// line `-show_gis` refuses), padded past the first query batch with 10,000 `X`, and the second

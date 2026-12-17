@@ -760,3 +760,19 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
 fn a_call_whose_formats_all_failed_alone_ends_the_run() {
     assert_all_failed_call_ends_run("tblastn", (b'X', 20_000));
 }
+
+// TBLASTN: a call whose formats all failed alone at the `-db` list's sums check ends there, before
+// the search (`assert_all_failed_at_the_sums_check_ends_there`; line RG item X7-2h PR 1, docs check
+// FC2H-7 3).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
+    super::support::assert_all_failed_at_the_sums_check_ends_there("tblastn");
+}
+
+// TBLASTN: a call whose formats all failed alone at a query batch's `-parse_deflines` check of its
+// found queries ends there, before the batch's prefetch
+// (`assert_all_failed_at_the_found_check_ends_there`; line RG item X7-2h PR 1, review RV2H-2 N1).
+#[test]
+fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
+    super::support::assert_all_failed_at_the_found_check_ends_there("tblastn");
+}

@@ -442,6 +442,22 @@ pub(super) fn search_refusing_posts(
     Vec<Option<String>>,
     Vec<u8>,
 ) {
+    search_refusing_posts_with(argv, formats, false)
+}
+
+/// [`search_refusing_posts`], whose call takes the hits where `hits` (`ReportOutputs::hits`, as
+/// LOSAT Web's calls do: BLASTN and TBLASTX then report a query batch after its search instead of
+/// streaming it, `x_rpt_stream::refused_before_reading`'s `Off::Outputs`).
+pub(super) fn search_refusing_posts_with(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+) -> (
+    Result<(), String>,
+    Vec<Vec<u8>>,
+    Vec<Option<String>>,
+    Vec<u8>,
+) {
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
         run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -494,6 +510,7 @@ pub(super) fn search_refusing_posts(
     crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
+    let mut on_hits = |_| {};
     let mut outputs = ReportOutputs {
         other_outfmts: &[],
         html_posts: None,
@@ -512,7 +529,10 @@ pub(super) fn search_refusing_posts(
             .collect(),
         diagnostics: &mut diagnostics,
         later_warnings: None,
-        hits: None,
+        hits: match hits {
+            true => Some(&mut on_hits),
+            false => None,
+        },
         observer: None,
     };
     let database = !argv.iter().any(|word| word == "-subject");
@@ -689,15 +709,26 @@ pub(super) fn with_padded_first_record(fixture: &str, letter: u8, pad: usize) ->
 /// `q_dualx` (`pdbdualx`'s X, whose prefetch stops at the dual record, row
 /// `db.pdbchain.pf9b.blastp.on.6slen`). `program`'s query is back-translated where it is
 /// nucleotide (`make_pdbchain.py` BACK), and its databases the nucleotide twins where they are.
-pub(super) fn assert_all_failed_call_ends_run(program: &str, (letter, pad): (u8, usize)) {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let read = |path: &str| -> Vec<u8> {
-        let text = std::fs::read_to_string(manifest.join(path)).expect(path);
-        text.lines()
-            .filter(|line| !line.starts_with('>'))
-            .flat_map(|line| line.trim().bytes())
-            .collect()
-    };
+pub(super) fn assert_all_failed_call_ends_run(program: &str, padding: (u8, usize)) {
+    let (_fasta, argv) = all_failed_call_argv(program, padding);
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert_formats_as_alone(&argv, &[("0", true)]);
+}
+
+/// [`assert_all_failed_call_ends_run`] on LOSAT Web's path: the call takes the hits
+/// ([`search_refusing_posts_with`]), so BLASTN and TBLASTX report each query batch after its
+/// search (their ends of the call before a batch that stops the run, not those of the streamed
+/// reports), and it ends as the run of outfmt 0 alone, its posts included
+/// ([`assert_failed_alone_as_alone`]; line RG item X7-2h PR 1, docs check FC2H-7 note 1).
+pub(super) fn assert_all_failed_web_call_ends_run(program: &str, padding: (u8, usize)) {
+    let (_fasta, argv) = all_failed_call_argv(program, padding);
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert_failed_alone_as_alone_with(&argv, "0", &[], true);
+}
+
+/// The command line of [`assert_all_failed_call_ends_run`] for `program`, with its query file
+/// (kept in the returned `TempFasta`).
+fn all_failed_call_argv(program: &str, (letter, pad): (u8, usize)) -> (TempFasta, Vec<String>) {
     let protein = pdbnorm_1ab8_letters();
     let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
     let back = |residue: &u8| -> &'static [u8] {
@@ -727,9 +758,15 @@ pub(super) fn assert_all_failed_call_ends_run(program: &str, (letter, pad): (u8,
     };
     let (mut first, second) = if nucleotide_query {
         let first: Vec<u8> = protein.iter().flat_map(back).copied().collect();
-        (first, read("tests/db_search/pdbchain/q_dualx.fna"))
+        (
+            first,
+            fixture_letters("tests/db_search/pdbchain/q_dualx.fna"),
+        )
     } else {
-        (protein, read("tests/db_search/pdbchain/q_dualx.faa"))
+        (
+            protein,
+            fixture_letters("tests/db_search/pdbchain/q_dualx.faa"),
+        )
     };
     first.extend(std::iter::repeat_n(letter, pad));
     let fasta = TempFasta::new(
@@ -757,7 +794,96 @@ pub(super) fn assert_all_failed_call_ends_run(program: &str, (letter, pad): (u8,
         "-num_alignments",
         "1",
     ];
-    assert_formats_as_alone(&argv, &[("0", true)]);
+    (fasta, argv.iter().map(|word| (*word).to_owned()).collect())
+}
+
+/// A call whose formats all failed alone at the `-db` list's sums check
+/// (`common::database::check_formats_report_sums`) ends there, before the search, as each
+/// format's run alone ended with its refusal (line RG item X7-2h PR 1, docs check FC2H-7 3): LOSAT
+/// Web's call of outfmt 0 alone (FailsAlone) of `program` against `-db l5e18 l5e18`, whose alias
+/// files' LENGTH sum past `Int8` (rows `db.cnt.sum2.*`), neither reads the query batch, whose
+/// invalid residue the reader posts, nor searches it; until then it searched every batch (BLASTX:
+/// a failure of the first batch's search failed the call in place of the refusal).
+pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
+    let mut letters = fixture_letters(match program {
+        "blastp" | "tblastn" => "tests/db_search/taxfilter/q.faa",
+        _ => "tests/db_search/taxfilter/q.fna",
+    });
+    letters.insert(10, b'7');
+    let fasta = TempFasta::new(
+        &format!("sums_all_failed_{program}.fa"),
+        &[("q1 an invalid residue", &letters)],
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        program,
+        "-db",
+        "tests/db_search/dbcounts/l5e18 tests/db_search/dbcounts/l5e18",
+        "-query",
+        &query,
+    ];
+    assert_failed_alone_as_alone(&argv, "0", &[]);
+}
+
+/// A call whose formats all failed alone at a query batch's `-parse_deflines` check of its found
+/// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch, as each
+/// format's run alone ended with its refusal (line RG item X7-2h PR 1, review RV2H-2 N1): LOSAT
+/// Web's call of outfmt 0 alone (FailsAlone) of `program` against `hr2dl`'s A (with the holder
+/// line), B and C and `pdbdualx` (`pdbndualx` where the database is nucleotide) for one batch of
+/// the query `qz` (`>ref|XX_000009.1|`, the holder line's display id, which outfmt 0 refuses: rows
+/// `db.hr2.dl.*.qz.f0.reject`) and `q_dualx`, whose hit stops the prefetch at the dual record (row
+/// `db.pdbchain.pf9b.blastp.on.6slen`); until then the call prefetched that batch and failed with
+/// the prefetch's error in place of 0's refusal.
+pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
+    let ext = match program {
+        "blastp" | "tblastn" => "faa",
+        _ => "fna",
+    };
+    let fasta = TempFasta::new(
+        &format!("found_all_failed_{program}.fa"),
+        &[
+            (
+                "ref|XX_000009.1| qZ",
+                &fixture_letters(&format!("tests/db_search/hr2dl/qz.{ext}")),
+            ),
+            (
+                "qx",
+                &fixture_letters(&format!("tests/db_search/pdbchain/q_dualx.{ext}")),
+            ),
+        ],
+    );
+    let query = fasta.0.display().to_string();
+    let db = match program {
+        "blastp" | "blastx" => {
+            "tests/db_search/hr2dl/dlpAq tests/db_search/hr2dl/dlpB tests/db_search/hr2dl/dlpC \
+             tests/db_search/pdbchain/pdbdualx"
+        }
+        _ => {
+            "tests/db_search/hr2dl/dlnAq tests/db_search/hr2dl/dlnB tests/db_search/hr2dl/dlnC \
+             tests/db_search/pdbchain/pdbndualx"
+        }
+    };
+    let argv = [
+        "losat",
+        program,
+        "-db",
+        db,
+        "-query",
+        &query,
+        "-parse_deflines",
+    ];
+    assert_failed_alone_as_alone(&argv, "0", &[]);
+}
+
+/// The letters of the FASTA file `path` (of the crate), its title lines left out.
+fn fixture_letters(path: &str) -> Vec<u8> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(manifest.join(path)).expect(path);
+    text.lines()
+        .filter(|line| !line.starts_with('>'))
+        .flat_map(|line| line.trim().bytes())
+        .collect()
 }
 
 /// The letters of `pdbnorm`'s 1AB8 (record_letters(pdup, 2) of `make_pdbchain.py`; chain 200, no
@@ -782,6 +908,17 @@ pub(super) fn pdbnorm_1ab8_letters() -> Vec<u8> {
 /// run posted, and the files `files` (a search strategy file, PSSM files) hold what the run left
 /// in them (each is read, then removed, after each run).
 pub(super) fn assert_failed_alone_as_alone(argv: &[&str], outfmt: &str, files: &[&Path]) {
+    assert_failed_alone_as_alone_with(argv, outfmt, files, false);
+}
+
+/// [`assert_failed_alone_as_alone`], whose call takes the hits where `hits` (LOSAT Web's,
+/// [`search_refusing_posts_with`]); the run alone is the command line's (no hits).
+pub(super) fn assert_failed_alone_as_alone_with(
+    argv: &[&str],
+    outfmt: &str,
+    files: &[&Path],
+    hits: bool,
+) {
     let take = || -> Vec<Option<String>> {
         files
             .iter()
@@ -796,7 +933,7 @@ pub(super) fn assert_failed_alone_as_alone(argv: &[&str], outfmt: &str, files: &
     let (alone, alone_bytes, _, alone_posts) = search_refusing_posts(argv, &[(outfmt, false)]);
     let alone_files = take();
     let refusal = alone.expect_err("the format's run alone refuses");
-    let (call, bytes, refused, posts) = search_refusing_posts(argv, &[(outfmt, true)]);
+    let (call, bytes, refused, posts) = search_refusing_posts_with(argv, &[(outfmt, true)], hits);
     let call_files = take();
     assert_eq!(call, Ok(()), "the call");
     assert_eq!(refused, [Some(refusal)], "the call's refusal");

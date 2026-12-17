@@ -1421,6 +1421,13 @@ pub(crate) trait FormatRefusals {
     fn refused(&self, format: usize) -> bool;
     /// `FormatRefusal::check` of format `format`.
     fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool>;
+    /// `FormatRefusal::end_if_all_failed` of these refusals: `FormatsAllFailed` where every format
+    /// has failed alone (`refused`), else `Ok` (`BatchQueries::held`).
+    fn end_if_all_failed(&self) -> anyhow::Result<()> {
+        crate::api::local_blast::FormatRefusal::end_if_all_refused(
+            (0..self.len()).map(|format| self.refused(format)),
+        )
+    }
 }
 
 /// The refusals behind a reference: the call's refusals where a program's walks reach them

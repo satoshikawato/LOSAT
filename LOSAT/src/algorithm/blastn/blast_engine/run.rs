@@ -6972,6 +6972,10 @@ fn open_search_database(
                     .map(|format| (format.outfmt, &mut format.refusal)),
                 args.app().name(),
             )?;
+            // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above)
+            // end the call here, before the search, as each one's run alone ended with its refusal
+            // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
+            outputs.end_if_all_failed()?;
             Some(database)
         }
         None => None,
@@ -9264,10 +9268,10 @@ fn check_batch_found_queries(
         )
     };
     // A refusal of the call (`FailsCall`) is held as the union's was; a format that fails alone
-    // (`FailsAlone`) is dropped at once.
-    batch_queries.held(crate::report::query_bioseq::per_format(
-        &writers, refusals, walk,
-    ))
+    // (`FailsAlone`) is dropped at once. A call whose formats have then all failed alone at a
+    // `-parse_deflines` check ends here, before the batch's prefetch (`BatchQueries::held`).
+    let checked = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    batch_queries.held(checked, &*refusals)
 }
 
 /// The `-subject` records of a run under `-parse_deflines` as the reports show them

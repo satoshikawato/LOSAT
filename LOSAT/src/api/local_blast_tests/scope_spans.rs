@@ -423,3 +423,60 @@ fn run_collect_of_a_split_call_gives_the_statistics_of_its_records() {
     );
     assert_eq!(call.rounds, alone.rounds, "the records' rounds");
 }
+
+/// The openings of a search's database (`common::database::SEARCH_OPENINGS`) that `call` makes in
+/// this process.
+fn openings(call: impl FnOnce()) -> usize {
+    use std::sync::atomic::Ordering::Relaxed;
+    let openings = &crate::algorithm::common::database::SEARCH_OPENINGS;
+    let before = openings.load(Relaxed);
+    call();
+    openings.load(Relaxed) - before
+}
+
+// BLASTN's mixer sizes the first batch from the database's total (no `BATCH_SIZE`: 5,000 letters
+// here), which the call reads where a record meets an earlier one: two `lcl|dup2` of 400 letters
+// in the first batch, one search; the first 5,200 letters long, the second in the next batch, the
+// formats of each span apart. The call opens its database once per search, as each format's run
+// alone opens it once (`QueryBatchSizes::of_opened_database`: the first search takes the opening
+// of the size), and each format writes as its run alone. Until then the call opened it for the
+// size too (lead ad-RG-XT-92 (i) of line RG-XT item X7-2h V1: +90,000 instructions a call).
+#[test]
+fn a_blastn_call_opens_its_database_once_per_search() {
+    let test = "a_blastn_call_opens_its_database_once_per_search";
+    if !lib_child_support::in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let (program, db, query) = DUP2[1];
+    let records = records_of(&format!("tests/db_search/q1c/{query}"));
+    let long = records[0].1.repeat(5000 / records[0].1.len() + 1);
+    for (first, searches) in [(records[0].1.clone(), 1), (long, 2)] {
+        let fasta = TempFasta::new(
+            "scope_spans_openings.fna",
+            &[
+                (records[0].0.as_str(), first.as_slice()),
+                (records[1].0.as_str(), records[1].1.as_slice()),
+            ],
+        );
+        let query = fasta.0.display().to_string();
+        let argv = argv_of(program, db, &query);
+        for formats in CALLS {
+            for &(outfmt, _) in formats {
+                let alone = openings(|| {
+                    let (result, _, _) = search_refusing(&argv, &[(outfmt, false)]);
+                    assert_eq!(result, Ok(()), "outfmt {outfmt} alone");
+                });
+                assert_eq!(alone, 1, "outfmt {outfmt} alone opens the database once");
+            }
+            let call = openings(|| {
+                let (result, _, _) = search_refusing(&argv, formats);
+                assert_eq!(result, Ok(()), "the call of {formats:?}");
+            });
+            assert_eq!(
+                call, searches,
+                "the call of {formats:?}: {searches} search(es)"
+            );
+        }
+        assert_calls_as_alone(&argv);
+    }
+}

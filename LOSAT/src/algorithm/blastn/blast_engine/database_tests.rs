@@ -1384,3 +1384,60 @@ fn database_rows_show_the_masks_of_their_seq_id() {
         ]
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:338-345 (cited at
+// `shared::names_total_length`)
+// The total that BLASTN's mixer reads for its first size from the opening that the search takes
+// (`BlastnDatabase::open_for_total`, line RG-XT item X7-2h V1: one opening per call) is the
+// reports' total of the database opened alone (`pairwise_database`, as `open` reads it), for each
+// form: versions 4 and 5, volumes of an alias file, alias files of several databases, with
+// `LENGTH`, `NSEQ`, OID ranges and id lists, a `-db` of two names; 0 where the database does not
+// open.
+#[test]
+fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
+    let settings = ApplicationSettings::default();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut names: Vec<String> = [
+        "nucl_v4",
+        "nucl_v5",
+        "nucl_mv",
+        "mask_nucl_v5",
+        "mask_remap",
+    ]
+    .into_iter()
+    .map(fixture)
+    .collect();
+    names.push(format!("{} {}", fixture("nucl_v4"), fixture("nucl_v5")));
+    names.push(root.join("tests/db_search/nslice").display().to_string());
+    names.push(root.join("tests/seqdb/db/missing_db").display().to_string());
+    for dir in [
+        "tests/db_search/aliaskeys",
+        "tests/db_search/idlist",
+        "tests/db_search/oidrange",
+    ] {
+        let mut aliases: Vec<String> = std::fs::read_dir(root.join(dir))
+            .expect(dir)
+            .map(|entry| entry.expect(dir).path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "nal"))
+            .map(|path| path.with_extension("").display().to_string())
+            .collect();
+        aliases.sort();
+        names.extend(aliases);
+    }
+    let mut compared = 0;
+    for name in &names {
+        let (total, opened) = BlastnDatabase::open_for_total(name.as_bytes(), &settings);
+        if opened.is_err() {
+            assert_eq!(total, 0, "{name}: does not open");
+        }
+        if let Ok(database) = BlastnDatabase::open(name, &settings) {
+            assert_eq!(
+                total,
+                database.pairwise_database().total_letters,
+                "{name}: the reports' total"
+            );
+            compared += 1;
+        }
+    }
+    assert!(compared >= 20, "{compared} forms opened");
+}

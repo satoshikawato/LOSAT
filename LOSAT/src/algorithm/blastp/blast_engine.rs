@@ -6196,8 +6196,7 @@ fn alone_stop_errors(
 ) -> Result<()> {
     use crate::api::local_blast::{FormatOutput, FormatRefusal};
     let stops = |error: &anyhow::Error| error.downcast_ref::<report_prep::AloneStop>().is_some();
-    let refused_stop =
-        |refusal: &FormatRefusal| matches!(refusal, FormatRefusal::Refused(error) if stops(error));
+    let refused_stop = |refusal: &FormatRefusal| refusal.refused_error().is_some_and(stops);
     if !called.as_ref().is_err_and(stops)
         && !outputs
             .formats
@@ -6232,12 +6231,16 @@ fn alone_stop_errors(
         )
         .err()
     };
+    // The refusal's error, inside the place of the refusal in the order of the call's refusals
+    // (`FormatRefusal::refused_error_mut`).
     for format in &mut outputs.formats {
-        if let FormatRefusal::Refused(error) = &mut format.refusal {
-            if stops(error) {
-                if let Some(alone) = alone_error(format.outfmt) {
-                    *error = alone;
-                }
+        if let Some(error) = format
+            .refusal
+            .refused_error_mut()
+            .filter(|error| stops(error))
+        {
+            if let Some(alone) = alone_error(format.outfmt) {
+                *error = alone;
             }
         }
     }
@@ -7708,12 +7711,7 @@ fn blastp_query_scopes(
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
-            .with_batch_starts(
-                database.is_some()
-                    && crate::blastinput::query_batch::outfmts_have_both_spans(
-                        outputs.formats.iter().map(|format| format.outfmt),
-                    ),
-            )
+            .with_batch_starts(database.is_some())
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
             // scope alone (`held_report_maker`), also where BLAST XML gives the call the run's
             // scope: the batches keep their keys only in such a call (a psiblast library call).
@@ -12090,7 +12088,10 @@ fn live_reports(
 /// RG item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone;
 /// where every format has then failed alone, the call ends (`FormatsAllFailed`).
 fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
-    listed_titles: Option<&mut database::ListedTitles<'_>>,
+    (listed_titles, database): (
+        Option<&mut database::ListedTitles<'_>>,
+        Option<&database::BlastpDatabase>,
+    ),
     hit_lists: &[Option<BlastpHitList>],
     query_records: &[FastaRecord],
     args: &ResolvedBlastpArgs,
@@ -12145,6 +12146,18 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     // The records that the `-query_loc` range skips in the scope of a span, whose titles the
     // description lines write for a display id that finds them (line RG item X7-3 b-6b).
     let skipped = |first: usize| batch_scopes.skipped_records(first.checked_sub(scopes.first()));
+    // A later batch's query that outfmt 5's scope finds, with the reported sequence's letters
+    // (`SeenRun::later`).
+    let later_record = |item: usize| batch_scopes.run_record(item);
+    let later_letters = |ordinal: u32| {
+        database.and_then(|database| {
+            crate::report::query_bioseq::found_letters(database.seqdb(), ordinal)
+        })
+    };
+    let later = crate::report::query_bioseq::LaterQueries {
+        record: &later_record,
+        letters: &later_letters,
+    };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`). A walk
     // after the first reads the batches again from the call's first: the scopes' queries too
     // (`FoundShown::walk_again`), not as far as an earlier walk read them.
@@ -12170,6 +12183,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             load_texts: true,
             // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
             found: crate::report::query_bioseq::NOT_COMPARED,
+            later: Some(later),
         };
         // A call of the run's queries (not psiblast's rounds) reports its batches one by one: the
         // holders of a batch's reported sequence are the queries up to the batch's last, which
@@ -12280,6 +12294,7 @@ fn check_subject_finds(
             loads_found: false,
             load_texts: false,
             found: crate::report::query_bioseq::NOT_COMPARED,
+            later: None,
         };
         let mut check = |queries: std::ops::Range<usize>,
                          run: &crate::report::query_bioseq::SeenRun<'_, '_>|
@@ -13633,7 +13648,7 @@ fn pass_subjects(
     let mut refusals = crate::report::query_bioseq::HeldRefusals::of(formats);
     let mut pass = || -> Result<Vec<crate::report::db_subject::PassSubject>> {
         resolve_seen_queries(
-            Some(&mut titles),
+            (Some(&mut titles), Some(database)),
             hit_lists,
             query_records,
             args,
@@ -13797,7 +13812,7 @@ fn prefetch_call<'a>(
     // holds the queries, and the check runs as in any call.
     if !(dropped && !others_live && args.domain_formatter.is_some()) {
         resolve_seen_queries(
-            listed_titles.as_mut(),
+            (listed_titles.as_mut(), database),
             &hit_lists,
             query_records,
             &args,

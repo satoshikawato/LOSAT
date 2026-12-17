@@ -582,6 +582,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        later: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -649,6 +650,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         &SeenRun {
             record: &later_record,
             skipped: &no_skipped,
+            later: None,
             ..run
         },
         "BLASTP",
@@ -2565,6 +2567,7 @@ fn the_check_of_a_generated_find() {
             loads_found: false,
             load_texts: false,
             found: &compare,
+            later: None,
         };
         let mut seen = FoundShown::default();
         check(
@@ -2892,6 +2895,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         loads_found,
         load_texts: true,
         found: NOT_COMPARED,
+        later: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -3006,6 +3010,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        later: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -3245,6 +3250,7 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        later: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -3486,6 +3492,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             loads_found: false,
             load_texts: false,
             found: NOT_COMPARED,
+            later: None,
         };
         check(
             seen,
@@ -3543,6 +3550,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
                 loads_found: false,
                 load_texts: false,
                 found: NOT_COMPARED,
+                later: None,
             };
             check(
                 &mut FoundShown::default(),
@@ -3592,6 +3600,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             loads_found: false,
             load_texts: false,
             found: NOT_COMPARED,
+            later: None,
         };
         let refusal = check(
             &mut FoundShown::default(),
@@ -5413,6 +5422,7 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        later: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -5505,6 +5515,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        later: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -5968,6 +5979,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        later: None,
     };
     let mut seen = FoundShown::default();
     let refusal = check(
@@ -6566,6 +6578,7 @@ mod each_format_alone {
                     loads_found: false,
                     load_texts: false,
                     found: NOT_COMPARED,
+                    later: None,
                 };
                 if is_generated {
                     check(
@@ -6640,6 +6653,7 @@ mod each_format_alone {
                 loads_found: false,
                 load_texts: false,
                 found: NOT_COMPARED,
+                later: None,
             };
             check(
                 &mut FoundShown::default(),
@@ -7344,6 +7358,7 @@ fn check_finds_no_later_batchs_query_in_a_walk_of_one_batchs_formats() {
                 loads_found: false,
                 load_texts: false,
                 found: NOT_COMPARED,
+                later: None,
             },
             "BLASTP",
         )
@@ -7484,6 +7499,7 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        later: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -7528,4 +7544,220 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
     }
     // None in the reporting batch: nothing found, the sequence itself.
     assert_eq!(checked("gb|AAQ00002|", 3), (Ok(()), None));
+}
+
+// Line RG-XT item X7-2h-V3 (probe `self3` of h/lead90/SELF.md, NCBI BLAST+ 2.17.0): outfmt 5's
+// scope of the run finds a reported database sequence as a query of a later batch (`lcl|v3c`,
+// batch 2) by its own Seq-align id. NCBI writes the reporting batch's XML with the sequence itself
+// and searches the later query as the sequence: where the query is the sequence's own record
+// (`own_record`: one definition line, its ids, title and letters, no taxid) the check lets it
+// through (`later_own_record`) and notes nothing, in outfmt 5 alone and beside other formats;
+// another title, ids, letters or a taxid, letters that the caller dropped, no `SeenRun::later`
+// and a weak find keep LOSAT's refusal with its words.
+#[test]
+fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    // The first batch: query 0 (record 0); the second: queries 1 and 2 (records 1 and 2).
+    let first = read(b">lcl|v3a reporting\nMKVLA\n");
+    let second = read(b">lcl|v3b other\nWWWW\n>lcl|v3c later homolog\nMKVLAG\n");
+    let records: Vec<&crate::record::FastaRecord> = first.iter().chain(&second).collect();
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    scopes.add_batch(&first, &[false], 0).unwrap();
+    scopes.add_batch(&second, &[false, false], 1).unwrap();
+    let xml = blastp_writers(vec![FoundWriter::Xml]);
+    let call = blastp_writers(vec![
+        FoundWriter::Xml,
+        FoundWriter::Table(None),
+        FoundWriter::Annots,
+        FoundWriter::Pairwise,
+    ]);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(2);
+    // The callers give the reporting batch's queries alone (`query < end`).
+    let held = |query: usize| {
+        records
+            .get(query)
+            .filter(|_| query < 1)
+            .map(|record| QueryRecordRef::of(record))
+    };
+    let whole = |item: usize| records.get(item).map(|record| QueryRecordRef::of(record));
+    let dropped = |item: usize| {
+        records.get(item).map(|record| QueryRecordRef {
+            letters: &[],
+            ..QueryRecordRef::of(record)
+        })
+    };
+    let checked = |subject: &ParsedSubject,
+                   writers,
+                   record: &dyn Fn(usize) -> _,
+                   stored: &[u8],
+                   later: bool| {
+        let letters = |_: u32| Some(stored.to_vec());
+        let mut seen = FoundShown::default();
+        let result = check(
+            &mut seen,
+            subject,
+            Named::Database(&oid),
+            (0, 2),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &SeenRun {
+                shows: true,
+                known: 0..usize::MAX,
+                record: &held,
+                skipped: &no_skipped,
+                protein: true,
+                writers: Some(writers),
+                taxdb: false,
+                loads_found: false,
+                load_texts: false,
+                found: NOT_COMPARED,
+                later: later.then_some(LaterQueries {
+                    record,
+                    letters: &letters,
+                }),
+            },
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string());
+        (result, seen.of(0, 2).is_some())
+    };
+    let own = db_record(&[("lcl|v3c", "later homolog", None)]);
+    for writers in [&xml, &call] {
+        assert_eq!(
+            checked(&own, writers, &whole, b"MKVLAG", true),
+            (Ok(()), false)
+        );
+    }
+    let refused = |result: (Result<(), String>, bool)| {
+        let (Err(refusal), false) = &result else {
+            panic!("{result:?}");
+        };
+        assert!(
+            refusal.starts_with("database sequence 2 has the Seq-id of a query read with")
+                && refusal.contains("in the query batch that reports it"),
+            "{refusal}"
+        );
+    };
+    for subject in [
+        db_record(&[("lcl|v3c", "later homolog", Some(9606))]),
+        db_record(&[("lcl|v3c", "another title", None)]),
+        db_record(&[
+            ("lcl|v3c", "later homolog", None),
+            ("lcl|v3x", "later homolog", None),
+        ]),
+    ] {
+        refused(checked(&subject, &xml, &whole, b"MKVLAG", true));
+    }
+    for letters in [&b"MKVLAA"[..], b"MKVLA", b"MKVLAGG", b""] {
+        refused(checked(&own, &xml, &whole, letters, true));
+    }
+    refused(checked(&own, &xml, &dropped, b"MKVLAG", true));
+    refused(checked(&own, &xml, &whole, b"MKVLAG", false));
+    // `own_record` itself: the record's letters compare in upper case, and an empty title is the
+    // sequence's absent one.
+    let lower = read(b">lcl|v3c later homolog\nmkvlag\n");
+    assert!(own_record(&own, QueryRecordRef::of(&lower[0]), || Some(
+        b"MKVLAG".to_vec()
+    )));
+    let untitled = read(b">lcl|v3c\nMKVLAG\n");
+    let no_title = ParsedSubject::new(crate::seqid::DeflineSet {
+        deflines: vec![crate::seqid::BlastDefline {
+            title: None,
+            ids: believed("lcl|v3c").ids,
+            ..Default::default()
+        }],
+        utf8: false,
+    })
+    .unwrap();
+    assert!(own_record(
+        &no_title,
+        QueryRecordRef::of(&untitled[0]),
+        || { Some(b"MKVLAG".to_vec()) }
+    ));
+    assert!(!own_record(
+        &own,
+        QueryRecordRef::of(&untitled[0]),
+        || Some(b"MKVLAG".to_vec())
+    ));
+    // A sequence with another id beside the record's is not its own record.
+    let more_ids = db_record(&[("gi|779|lcl|v3c", "later homolog", None)]);
+    assert!(!own_record(
+        &more_ids,
+        QueryRecordRef::of(&second[1]),
+        || Some(b"MKVLAG".to_vec())
+    ));
+}
+
+// The same find where the run's scope matches the sequence's id weakly (`gb|AB000002|` of the
+// later query for the stored `gb|AB000002.1|`): NCBI's weak rule is not pinned (checklist item 3),
+// so the check keeps its refusal whatever the record holds.
+#[test]
+fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let first = read(b">lcl|v3a reporting\nMKVLA\n");
+    let second = read(b">gb|AB000002| later\nMKVLAG\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    scopes.add_batch(&first, &[false], 0).unwrap();
+    scopes.add_batch(&second, &[false], 1).unwrap();
+    let xml = blastp_writers(vec![FoundWriter::Xml]);
+    let oid = || crate::seqdb::Oid::of_unrestricted(1);
+    let held = |query: usize| first.get(query).map(QueryRecordRef::of);
+    let later = |item: usize| {
+        item.checked_sub(1)
+            .and_then(|at| second.get(at))
+            .map(QueryRecordRef::of)
+    };
+    let letters = |_: u32| Some(b"MKVLAG".to_vec());
+    let refusal = check(
+        &mut FoundShown::default(),
+        &db_record(&[("gb|AB000002.1|", "later", None)]),
+        Named::Database(&oid),
+        (0, 1),
+        &ReportedHsps {
+            num_ident: 1,
+            ranges: &Vec::new,
+            minus: false,
+        },
+        &BatchQueries::Shown(&scopes),
+        &SeenRun {
+            shows: true,
+            known: 0..usize::MAX,
+            record: &held,
+            skipped: &no_skipped,
+            protein: true,
+            writers: Some(&xml),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: NOT_COMPARED,
+            later: Some(LaterQueries {
+                record: &later,
+                letters: &letters,
+            }),
+        },
+        "BLASTP",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        refusal.contains("NCBI BLAST+'s scope can match weakly"),
+        "{refusal}"
+    );
 }

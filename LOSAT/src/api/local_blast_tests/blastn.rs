@@ -1111,11 +1111,13 @@ fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_blas
     }
 }
 
-// Formats of one throw answer (the same columns with and without qcovs; outfmt 8, which does not
-// prefetch, then outfmt 5) where one of them refuses alone (database sequences 1 and 0 of
-// njoined, whose Seq-align ids the columns with qcovs and outfmt 5 count as one sequence,
-// `refuse_joined_hits`): each format writes or refuses as its command line alone (line RG item
-// X7-2h, L2-ONEANSWER, lead decision PORT Q1 of ad-RG-XT-82; until then the call failed whole).
+// Formats of one throw answer (the same columns with and without qcovs) where one of them refuses
+// alone (database sequences 1 and 0 of njoined, whose Seq-align ids the columns with qcovs count
+// as one sequence, `refuse_joined_hits`): each format writes or refuses as its command line alone
+// through the checks of each answer (`query_bioseq::per_answer`, one answer too: line RG item
+// X7-2h, L2-ONEANSWER, lead decision PORT Q1 of ad-RG-XT-82). Outfmt 5 after outfmt 8, which
+// does not prefetch, is two answers whose batches differ; its test comes with the batches by
+// format (PORT_DESIGN P-bn, `outfmt_5_after_outfmt_8_refuses_as_alone`).
 #[test]
 fn formats_of_one_answer_write_or_refuse_as_alone() {
     let argv = [
@@ -1126,7 +1128,8 @@ fn formats_of_one_answer_write_or_refuse_as_alone() {
         "-query",
         "tests/seqid/fasta/qnucl.fa",
     ];
-    for outfmts in [["6 qseqid evalue", "6 qseqid evalue qcovs"], ["8", "5"]] {
-        super::support::assert_database_formats_as_alone(&argv, &outfmts);
-    }
+    super::support::assert_database_formats_as_alone(
+        &argv,
+        &["6 qseqid evalue", "6 qseqid evalue qcovs"],
+    );
 }

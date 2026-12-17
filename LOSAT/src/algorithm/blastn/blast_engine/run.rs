@@ -11795,9 +11795,13 @@ fn write_reports_untimed(
     ) {
         observer.database_subjects(reported.library_subjects(database)?);
     }
-    // Each report's tabular ids and letters (`report_of`): those of a format's answer.
+    // Each report's tabular ids and letters (`report_of`): those of a format's answer. A format
+    // that failed alone writes nothing, so none of its report's reads is its (its run alone's
+    // refusal is the format's, not the call's; review RV-L2K3TX B1).
     let writes = |at: usize, of: &dyn Fn(&BlastnOutputFormat) -> bool| {
-        (output_formats.iter().zip(&report_of)).any(|(format, &report)| report == at && of(format))
+        (output_formats.iter().zip(&report_of).zip(&outputs.formats)).any(
+            |((format, &report), output)| report == at && !output.refusal.refused() && of(format),
+        )
     };
     let database_subject_ids = match subjects.source {
         SubjectSource::Database(database) => (reported.iter().enumerate())

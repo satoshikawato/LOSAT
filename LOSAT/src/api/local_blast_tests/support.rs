@@ -656,7 +656,10 @@ pub(super) fn assert_refused_beside_refused_outfmt_5(
     let error = search_refusing(argv, &fails_call)
         .0
         .expect_err("the call fails");
-    assert_eq!(error, xml_error, "the call fails with outfmt 5's alone error");
+    assert_eq!(
+        error, xml_error,
+        "the call fails with outfmt 5's alone error"
+    );
 }
 
 /// The FASTA file `fixture` (under `LOSAT/tests/`) with `pad` letters `letter` after its first

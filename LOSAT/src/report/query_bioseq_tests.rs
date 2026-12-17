@@ -7222,7 +7222,9 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
             "BLASTP",
         )
         .map_err(|refusal| refusal.to_string());
-        let found = seen.of(query, 1).map(|bioseq| bioseq.tabular_ids()[0].clone());
+        let found = seen
+            .of(query, 1)
+            .map(|bioseq| bioseq.tabular_ids()[0].clone());
         (checked, found)
     };
     // Both versions in the reporting batch: the refusal of the batch's scope.

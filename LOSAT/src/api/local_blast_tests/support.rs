@@ -458,22 +458,30 @@ pub(super) fn search_refusing_posts_with(
     Vec<Option<String>>,
     Vec<u8>,
 ) {
-    search_refusing_later(argv, formats, hits, None)
+    let called = search_called(argv, formats, hits, None, None);
+    (called.result, called.sinks, called.refused, called.posts)
+}
+
+/// What a call of [`search_called`] gave: its result, each format's bytes, the error of each
+/// format that failed alone, the call's posts and the hit lists it handed over.
+pub(super) struct Called {
+    pub(super) result: Result<(), String>,
+    pub(super) sinks: Vec<Vec<u8>>,
+    pub(super) refused: Vec<Option<String>>,
+    pub(super) posts: Vec<u8>,
+    pub(super) hit_lists: usize,
 }
 
 /// [`search_refusing_posts_with`], whose call gives the later formats' warnings to `later`
-/// (`ReportOutputs::later_warnings`, as LOSAT Web's calls do) where it is given.
-pub(super) fn search_refusing_later(
+/// (`ReportOutputs::later_warnings`, as LOSAT Web's calls do) and its events to `observer`
+/// (`ReportOutputs::observer`) where they are given.
+pub(super) fn search_called(
     argv: &[&str],
     formats: &[(&str, bool)],
     hits: bool,
     later: Option<&mut [Vec<u8>]>,
-) -> (
-    Result<(), String>,
-    Vec<Vec<u8>>,
-    Vec<Option<String>>,
-    Vec<u8>,
-) {
+    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+) -> Called {
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
         run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -526,7 +534,8 @@ pub(super) fn search_refusing_later(
     crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
-    let mut on_hits = |_| {};
+    let mut hit_lists = 0;
+    let mut on_hits = |_| hit_lists += 1;
     let mut outputs = ReportOutputs {
         other_outfmts: &[],
         html_posts: None,
@@ -549,7 +558,7 @@ pub(super) fn search_refusing_later(
             true => Some(&mut on_hits),
             false => None,
         },
-        observer: None,
+        observer,
     };
     let database = !argv.iter().any(|word| word == "-subject");
     let settings = ApplicationSettings::default;
@@ -598,12 +607,13 @@ pub(super) fn search_refusing_later(
         .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
         .collect();
     drop(outputs);
-    (
-        result.map_err(|error| error.to_string()),
+    Called {
+        result: result.map_err(|error| error.to_string()),
         sinks,
         refused,
-        diagnostics,
-    )
+        posts: diagnostics,
+        hit_lists,
+    }
 }
 
 /// Each format of `formats` (outfmt, whether its command line alone refuses) of the command line

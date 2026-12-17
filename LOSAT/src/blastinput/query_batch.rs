@@ -234,8 +234,9 @@ pub(crate) struct BatchCount {
     /// (`later_batch_meets_earlier`): the scope's number of the first record of the batch being
     /// counted. `None`, nothing noted, in every search's own count.
     batch_first: Option<usize>,
-    /// Whether a record counted so far met the ids of a record numbered below `batch_first`, or
-    /// met records without one record found (`Meets::Repeat` of several, `Meets::Other`).
+    /// Whether a record counted so far met the ids of a record numbered below `batch_first`, or,
+    /// past the first batch, met records without one record found (`Meets::Repeat` of several,
+    /// `Meets::Other`).
     met_before: bool,
 }
 
@@ -292,14 +293,15 @@ impl BatchCount {
             self.met |= meets != Meets::New;
         }
         // A meeting that finds no one earlier record (of several, or by another kind of key)
-        // counts in any batch: which record NCBI's scope takes is not told here.
+        // counts in any batch after the first: which record NCBI's scope takes is not told here.
+        // In the first batch no record is an earlier batch's.
         if let Some(first) = self.batch_first {
             self.met_before |= match meets {
                 Meets::New => false,
                 Meets::Repeat {
                     first: Some((record, _)),
                 } => record < first,
-                Meets::Repeat { first: None } | Meets::Other => true,
+                Meets::Repeat { first: None } | Meets::Other => first > 0,
             };
         }
         let counted = match meets {
@@ -388,7 +390,8 @@ impl BatchCount {
     /// `query_range`: `-query_loc`, whose records past their end it skips), cut into the batches
     /// of the sizes `sizes` (the program's, read only here), reads a record whose ids meet those
     /// of a record of an earlier batch (`Meets::Repeat` of that one record; `Meets::Repeat` of
-    /// several and `Meets::Other`, which find no one record, in any batch): from that record on,
+    /// several and `Meets::Other`, which find no one record, in any batch after the first): from
+    /// that record on,
     /// outfmt 5, whose scope NCBI's formatter keeps for the run, reads the queries otherwise than
     /// a format whose scope holds one batch (the repeat in the earlier record's letters, the
     /// batches cut by those letters), so a call of both reads them apart

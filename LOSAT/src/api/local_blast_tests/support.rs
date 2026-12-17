@@ -827,51 +827,45 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 }
 
 /// A call whose formats all failed alone at a query batch's `-parse_deflines` check of its found
-/// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch, as each
-/// format's run alone ended with its refusal (line RG item X7-2h PR 1, review RV2H-2 N1): LOSAT
-/// Web's call of outfmt 0 alone (FailsAlone) of `program` against `ids/pshare_v5`
-/// (`ids/nordtag_v5` where the database is nucleotide; first, as the header read of a later
-/// volume cannot take its text tag: `seqdb::OrdinalTagError::StringTag`) and `hr2dl`'s A (with the
-/// holder line), B and C (all of version 5) for one batch of the query `qz` (`>ref|XX_000009.1|`, the holder line's display id,
-/// which outfmt 0 refuses: rows `db.hr2.dl.*.qz.f0.reject`) and `qt` (the letters of
-/// `ids/pshare_q2.faa`, BLASTX `ids/ids_q.fna`'s, TBLASTN `ids/nordtag_q.faa`'s, else
-/// `ids/nordtag_q.fna`'s), whose hit of `gnl|BL_ORD_ID|0`, which makeblastdb stores with a text
-/// tag, fails the batch's prefetch lookup, which posts `Error pre-fetching sequence data` (rows
-/// `db.im.bp.text0.12`, `db.id.pfb.*.pf1.b1.6`); until then the call prefetched that batch and
-/// posted the prefetch's warning, which the run alone, ended at 0's refusal, does not post.
+/// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch and
+/// later checks, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
+/// review RV2H-2 N1): LOSAT Web's call of outfmt 0 alone (FailsAlone) of `program` for one query
+/// of the letters of `pdbchain/q_pdb1ab1` (`.faa`, or `.fna` where the query is nucleotide) read
+/// with `-parse_deflines` and `-query_loc`, under which the scope's find of the query for a
+/// database sequence is refused, not shown (`common::database::refuse_id_of_a_query`). Against
+/// the protein database `pdbdualx` the query is `gb|AB600001.1|`, the Seq-id of its record
+/// `first`; its letters also find the dual record, whose load in the batch's prefetch fails
+/// (`oid headers do not contain target gi/seq_id`, rows `db.pdbchain.pf9.*`). Against the
+/// nucleotide databases `pdbn pdbndualx` it is `pdb|1AB1|A`, the Seq-id of `pdbn`'s first record
+/// and one of the dual record's, which a later check refuses (for its Seq-align id NCBI BLAST+
+/// writes `pdbn`'s record). Until then BLASTX, BLASTN, TBLASTN and TBLASTX went on past the
+/// refusal to that failure or refusal, which no run alone reaches (BLASTP ended there already).
 pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
-    let (ext, kind, tagged, tag_query) = match program {
-        "blastp" => ("faa", 'p', "pshare_v5", "pshare_q2.faa"),
-        "blastx" => ("fna", 'p', "pshare_v5", "ids_q.fna"),
-        "tblastn" => ("faa", 'n', "nordtag_v5", "nordtag_q.faa"),
-        _ => ("fna", 'n', "nordtag_v5", "nordtag_q.fna"),
+    let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
+    let letters = fixture_letters(match nucleotide_query {
+        true => "tests/db_search/pdbchain/q_pdb1ab1.fna",
+        false => "tests/db_search/pdbchain/q_pdb1ab1.faa",
+    });
+    let (id, db) = match program {
+        "blastp" | "blastx" => ("gb|AB600001.1| q1", "tests/db_search/pdbchain/pdbdualx"),
+        _ => (
+            "pdb|1AB1|A q1",
+            "tests/db_search/pdbchain/pdbn tests/db_search/pdbchain/pdbndualx",
+        ),
     };
-    let fasta = TempFasta::new(
-        &format!("found_all_failed_{program}.fa"),
-        &[
-            (
-                "ref|XX_000009.1| qZ",
-                &fixture_letters(&format!("tests/db_search/hr2dl/qz.{ext}")),
-            ),
-            (
-                "qt",
-                &fixture_letters(&format!("tests/db_search/ids/{tag_query}")),
-            ),
-        ],
-    );
+    let fasta = TempFasta::new(&format!("found_all_failed_{program}.fa"), &[(id, &letters)]);
     let query = fasta.0.display().to_string();
-    let db = format!(
-        "tests/db_search/ids/{tagged} tests/db_search/hr2dl/dl{kind}Aq \
-         tests/db_search/hr2dl/dl{kind}B tests/db_search/hr2dl/dl{kind}C"
-    );
+    let range = if nucleotide_query { "1-600" } else { "1-200" };
     let argv = [
         "losat",
         program,
         "-db",
-        &db,
+        db,
         "-query",
         &query,
         "-parse_deflines",
+        "-query_loc",
+        range,
     ];
     assert_failed_alone_as_alone(&argv, "0", &[]);
 }

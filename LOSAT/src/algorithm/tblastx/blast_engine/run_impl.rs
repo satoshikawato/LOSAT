@@ -3171,7 +3171,7 @@ struct ReportView<'a> {
 fn report_views<'a>(
     hits: Vec<TblastxHsp>,
     outputs: &mut ReportOutputs<'_>,
-    (runs, report_of): (&[TblastxReportRun<'a>], &[usize]),
+    (runs, report_of): (&'a [TblastxReportRun<'a>], &[usize]),
     output_formats: &[report::TblastxOutputFormat],
     (matrix, query_code, db_code): (ScoringMatrix, &GeneticCode, &GeneticCode),
 ) -> Result<Vec<ReportView<'a>>> {

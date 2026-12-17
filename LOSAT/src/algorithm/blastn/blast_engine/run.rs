@@ -5694,9 +5694,8 @@ fn finish_record_hit_lists(
 }
 
 /// Writes the call's formats of the final hit lists `hit_lists`: each format with the report of its
-/// throw answer (`reports[report_of[format]]`, `database::writer_subjects`), the run-wide reads (the
-/// caller's hit records, the observer, the warnings) with the first (`reports[0]`).
-#[allow(clippy::too_many_arguments)]
+/// throw answer (`reports[report_of[format]]`, `FormatAnswers::writer_reports`), the run-wide
+/// reads (the caller's hit records, the observer, the warnings) with the first (`reports[0]`).
 fn post_process_hits_and_write(
     mut hit_lists: Vec<Option<BlastnHitList>>,
     query_lengths: &[usize],
@@ -5785,8 +5784,9 @@ fn post_process_hits_and_write(
     // 0; for `-db`, class N HSPs reach the reports and each formatter handles them as NCBI does.
     shift_to_records(&mut hit_lists, report.ranges, report.ungapped);
     // The report of each throw answer that a format writes (`report_of`, by format;
-    // `database::writer_subjects`, line RG item X7-2h kept case 3): each format reads the subjects
-    // of its own answer, the caller's hit records those of the first report (the run-wide reads).
+    // `FormatAnswers::writer_reports`, line RG item X7-2h kept case 3): each format reads the
+    // subjects of its own answer, the caller's hit records those of the first report (the run-wide
+    // reads).
     // One report (a call of one answer, a subject set) makes each of these once, as before.
     let writes = |at: usize, of: &dyn Fn(&BlastnOutputFormat) -> bool| {
         (output_formats.iter().zip(report_of)).any(|(format, &report)| report == at && of(format))
@@ -11740,7 +11740,8 @@ fn write_reports_untimed(
     // titles, and their stored data where a report shows letters (outfmt 0, the hit records,
     // BLAST XML, the XML2 and JSON formats and the tabular fields of the alignment rows, such
     // as `sseq`; `database::reported_subjects`), those of each throw answer that a format writes,
-    // the run-wide reads' first, with the index of each format's (`database::writer_subjects`).
+    // the run-wide reads' first, with the index of each format's
+    // (`FormatAnswers::writer_reports`).
     let (reported, report_of) = match subjects.source {
         SubjectSource::Prepared(_) => (Vec::new(), vec![0; output_formats.len()]),
         SubjectSource::Database(database) => {
@@ -11781,7 +11782,7 @@ fn write_reports_untimed(
                 subjects.seen.numbered_from(written.queries),
                 x_pool,
             )?;
-            database::writer_subjects(by_answer, &answers, output_formats.len())
+            answers.writer_reports(by_answer, output_formats.len())
         }
     };
     let first = reported.first();

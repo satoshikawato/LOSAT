@@ -595,3 +595,38 @@ pub(super) fn assert_database_formats_as_alone(argv: &[&str], outfmts: &[&str]) 
         }
     }
 }
+
+/// Formats of `outfmts` of the `-db` command line `argv` ([`database_refusing`]) that each refuse
+/// alone, in one library call where every format fails alone (`FailsAlone`, line RG item X7-2h
+/// kept case 3): no answer of the call has subjects, so it writes no report; the call succeeds,
+/// and each format holds its alone error and the bytes of its run alone, which writes nothing after
+/// its refusal.
+pub(super) fn assert_database_formats_all_refuse_as_alone(argv: &[&str], outfmts: &[&str]) {
+    let alone: Vec<(Result<(), String>, Vec<u8>)> = outfmts
+        .iter()
+        .map(|&outfmt| {
+            let (result, mut sinks, _) = database_refusing(argv, &[(outfmt, false)]);
+            (result, sinks.remove(0))
+        })
+        .collect();
+    assert!(
+        alone.iter().all(|(result, _)| result.is_err()),
+        "{outfmts:?}: every format refuses alone"
+    );
+    let formats: Vec<(&str, bool)> = outfmts.iter().map(|&outfmt| (outfmt, true)).collect();
+    let (result, sinks, refused) = database_refusing(argv, &formats);
+    assert_eq!(result, Ok(()), "{outfmts:?}: the call");
+    for (((outfmt, sink), refused), (alone_result, alone_bytes)) in
+        outfmts.iter().zip(&sinks).zip(&refused).zip(&alone)
+    {
+        assert_eq!(
+            refused.as_ref(),
+            alone_result.as_ref().err(),
+            "{outfmts:?}: outfmt {outfmt}'s refusal"
+        );
+        assert!(
+            sink == alone_bytes,
+            "{outfmts:?}: outfmt {outfmt}: the bytes of its run alone"
+        );
+    }
+}

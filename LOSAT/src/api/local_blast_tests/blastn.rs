@@ -1114,8 +1114,8 @@ fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_blas
 // The same subject after a first format whose batches do not prefetch (outfmt 8, 9, 11, 12): the
 // second format is another throw answer, and writes with its own answer's reported subjects, as
 // its command line alone (line RG item X7-2h kept case 3, step B: each writer reads its answer's
-// subjects, `database::writer_subjects`; every writer read the first format's before). Outfmt 17
-// after these waits for the batches by format (PORT_DESIGN P-bn).
+// subjects, `FormatAnswers::writer_reports`; every writer read the first format's before).
+// Outfmt 17 after these waits for the batches by format (PORT_DESIGN P-bn).
 #[test]
 fn a_format_after_one_that_does_not_prefetch_writes_its_own_answers_subjects_in_blastn() {
     let db = "tests/db_search/hr2dl/dlnA tests/db_search/hr2dl/dlnB tests/db_search/hr2dl/dlnC";
@@ -1159,4 +1159,25 @@ fn formats_of_one_answer_write_or_refuse_as_alone() {
         &argv,
         &["6 qseqid evalue", "6 qseqid evalue qcovs"],
     );
+}
+
+// A call whose formats all fail alone in the checks of their answers (database sequences 1 and 0
+// of njoined, whose Seq-align ids outfmt 5 and outfmt 0 show as one hit, `refuse_joined_hits`):
+// no answer has subjects (`FormatAnswers::writer_reports` gives no report), so the writers read
+// the empty letters of a database without reported subjects, and each format holds its refusal
+// and the bytes of its run alone, as tblastx's call, which returns before its writers (line RG
+// item X7-2h kept case 3, step B).
+#[test]
+fn formats_that_all_fail_alone_write_nothing_more_than_alone_in_blastn() {
+    let argv = [
+        "losat",
+        "blastn",
+        "-db",
+        "tests/db_search/ids/njoined",
+        "-query",
+        "tests/seqid/fasta/qnucl.fa",
+    ];
+    for outfmts in [["5", "0"], ["0", "5"]] {
+        super::support::assert_database_formats_all_refuse_as_alone(&argv, &outfmts);
+    }
 }

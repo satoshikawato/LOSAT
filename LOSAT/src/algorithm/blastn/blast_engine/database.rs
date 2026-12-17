@@ -3188,40 +3188,6 @@ pub(super) fn reported_subjects(
     Ok(reported)
 }
 
-/// The reported subjects that the writers of a call of `formats` formats read
-/// (`reported_subjects`' by throw answer of `answers`, `None` for an answer whose formats all
-/// failed alone): those of each answer that a format writes, the run-wide reads' first (the hit
-/// records, the observer and the query reads read the first format's answer, else the first
-/// answer with subjects, as BLASTP's `report_prep::ReportedPrefetch::walks`), with the index in
-/// them of each format's (that of the first for a format of an answer without subjects, which
-/// failed alone and writes nothing). One answer: its subjects, every format's.
-pub(super) fn writer_subjects(
-    mut by_answer: Vec<Option<ReportedSubjects>>,
-    answers: &crate::report::db_subject::FormatAnswers,
-    formats: usize,
-) -> (Vec<ReportedSubjects>, Vec<usize>) {
-    let live = |answer: usize| by_answer.get(answer).is_some_and(Option::is_some);
-    let first = (formats > 0)
-        .then(|| answers.answer_of(0))
-        .filter(|&answer| live(answer))
-        .or_else(|| (0..by_answer.len()).find(|&answer| live(answer)));
-    let order: Vec<usize> = first
-        .into_iter()
-        .chain((0..by_answer.len()).filter(|&answer| live(answer) && Some(answer) != first))
-        .collect();
-    let report_of = (0..formats)
-        .map(|format| {
-            let answer = answers.answer_of(format);
-            order.iter().position(|&live| live == answer).unwrap_or(0)
-        })
-        .collect();
-    let reported = order
-        .iter()
-        .filter_map(|&answer| by_answer[answer].take())
-        .collect();
-    (reported, report_of)
-}
-
 /// What the formats of `output_formats` that `kept` keeps show of a reported sequence with parsed
 /// Seq-ids (`parsed_shown` of those formats), with the batches of the call's first format
 /// (`call.prefetched`: the formats' batches are the call's, `run_answers`).

@@ -8029,6 +8029,7 @@ fn search(
             epilog,
             x_prolog: true,
             x_queries_before: 0,
+            x_queries_apart: &[],
             xml2_carries: None,
             last_call: true,
             psi_round: None,
@@ -8446,6 +8447,7 @@ fn search(
                             epilog: epilog && is_last,
                             x_prolog: index == 0,
                             x_queries_before: block.start,
+                            x_queries_apart: &[],
                             xml2_carries: x_kinds
                                 .contains(&XBlockReport::Xml2)
                                 .then_some(&x_xml2_carries),
@@ -10494,6 +10496,7 @@ fn reports_then_batch_error(
         epilog: false,
         x_prolog: reports.x_prolog,
         x_queries_before: reports.x_queries_before,
+        x_queries_apart: reports.x_queries_apart,
         xml2_carries: reports.xml2_carries,
         // The engine error follows this report and ends the run: it is the run's last report
         // call (`BlastpXml::stops`: an XML2 or JSON report that NCBI holds back is not written).
@@ -10699,6 +10702,12 @@ struct BlastpReports<'a> {
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): the queries of the blocks before this one, which outfmt
     /// 7's last line counts with this call's (0 outside the block search).
     x_queries_before: usize,
+    /// psiblast's and deltablast's rounds (`psi_round::run_queries`): by the format's place in the
+    /// outputs, the rounds that the format's lines apart of the queries before formatted more
+    /// (or fewer) than the run's counts (`psi_round::RoundLine`; BLAST XML numbers its
+    /// `Iteration`s on from its own, `x_queries_before_of`). Empty where every format's counts
+    /// are the run's.
+    x_queries_apart: &'a [isize],
     /// The framing states of the run's outfmt 13 to 16 formats that its report calls hand on (the
     /// count of reports, the start of the document, the held report of a `-subject` or psiblast
     /// run; `blast_xml2::Xml2Carries`, by the format's place in the outputs), with the kept
@@ -10836,6 +10845,12 @@ impl RunRecords {
 }
 
 impl BlastpReports<'_> {
+    /// `x_queries_before` of the format at `format`, with its rounds apart (`x_queries_apart`).
+    fn x_queries_before_of(&self, format: usize) -> usize {
+        let apart = self.x_queries_apart.get(format).copied().unwrap_or(0);
+        self.x_queries_before.saturating_add_signed(apart)
+    }
+
     /// The run's searched queries of the batch that the call's queries `span` (numbered from the
     /// call's first, the run's searched query `searched_base`) are of: a round call's
     /// (`scope_records`: psiblast's round of a query, deltablast's call of a query of its batch)
@@ -10905,6 +10920,7 @@ impl<'a> BlastpReports<'a> {
             epilog: false,
             x_prolog,
             x_queries_before: 0,
+            x_queries_apart: &[],
             xml2_carries: None,
             last_call: false,
             psi_round: None,

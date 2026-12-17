@@ -4372,9 +4372,28 @@ impl ListedTitles<'_> {
         &self,
         database: &BlastpDatabase,
         reads: &PssmReads,
-        (hit_loads, domain): (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
+        walk: (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
         prefetch: &shared::BatchPrefetch,
     ) -> Result<Option<anyhow::Error>> {
+        let (held, refusal) = self.pssm_held(database, reads, walk, prefetch)?;
+        if reads.held.set(held).is_err() {
+            bail!("internal error of LOSAT's PSIBLAST: the PSSM's reads were answered twice");
+        }
+        Ok(refusal)
+    }
+
+    /// [`Self::pssm_holds`]'s answers of the reads `reads` by the walk `hit_loads` of a throw
+    /// answer of the call whose batches load as `prefetch` says, without keeping them: the
+    /// letters by query and rank (`PssmReads::held`) and LOSAT's refusal. The call's first
+    /// format's walk keeps them (`pssm_holds`); a library call compares those of its other throw
+    /// answers with them (`report_prep::PssmApart`).
+    pub(super) fn pssm_held(
+        &self,
+        database: &BlastpDatabase,
+        reads: &PssmReads,
+        (hit_loads, domain): (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
+        prefetch: &shared::BatchPrefetch,
+    ) -> Result<(PssmHeld, Option<anyhow::Error>)> {
         let mut held = std::collections::BTreeMap::new();
         let mut refusal = None;
         for (query, order) in &reads.order {
@@ -4474,10 +4493,7 @@ impl ListedTitles<'_> {
                 }
             }
         }
-        if reads.held.set(held).is_err() {
-            bail!("internal error of LOSAT's PSIBLAST: the PSSM's reads were answered twice");
-        }
-        Ok(refusal)
+        Ok((held, refusal))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1129-1140
@@ -5755,8 +5771,12 @@ pub(super) struct PssmReads {
     /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, between two
     /// sentinels as `read`'s, or `None` for no sequence), before `read`; set where a PSSM is
     /// made, after the call's walk, for the round only (nothing of it outlives the call).
-    held: std::sync::OnceLock<std::collections::BTreeMap<(usize, usize), Option<Vec<u8>>>>,
+    held: std::sync::OnceLock<PssmHeld>,
 }
+
+/// By query (of the call) and rank, the letters of psiblast's PSSM reads that another sequence
+/// holds after the query's report (`PssmReads::held`).
+pub(super) type PssmHeld = std::collections::BTreeMap<(usize, usize), Option<Vec<u8>>>;
 
 /// What the PSSM's reads of a query need beyond its hit list after the formatter's cut
 /// (`PssmReads::loads`): `kept`, that list's length, which `pssm_load_texts` checks; `beyond`, the
@@ -5870,15 +5890,17 @@ impl PssmReads {
     /// subject of rank `s_idx`: another sequence's that holds the id after the query's report
     /// (`held`), else what the lookup gives (`read`): another sequence's, `None` for no sequence,
     /// or `own()` (its own letters).
+    /// `apart`: the reads that another sequence holds by an apart answer's walk
+    /// (`ListedTitles::pssm_held`, `SubjectKeys::held`), in place of `held`.
     pub(super) fn letters<'s>(
         &'s self,
+        apart: Option<&'s PssmHeld>,
         query: usize,
         s_idx: u32,
         own: impl FnOnce() -> Result<std::borrow::Cow<'s, [u8]>>,
     ) -> Result<Option<std::borrow::Cow<'s, [u8]>>> {
-        let held = self
-            .held
-            .get()
+        let held = apart
+            .or_else(|| self.held.get())
             .and_then(|held| held.get(&(query, s_idx as usize)));
         match held.or_else(|| self.read.get(&(s_idx as usize))) {
             Some(read) => Ok(read
@@ -5886,6 +5908,12 @@ impl PssmReads {
                 .map(|between| std::borrow::Cow::Borrowed(&between[1..between.len() - 1]))),
             None => own().map(Some),
         }
+    }
+
+    /// The reads that another sequence holds, as the call's first format's walk answered them
+    /// (`ListedTitles::pssm_holds`; `None` before).
+    pub(super) fn held(&self) -> Option<&PssmHeld> {
+        self.held.get()
     }
 
     /// Whether the PSSM of the call's query `query` reads the subject of rank `rank` from another

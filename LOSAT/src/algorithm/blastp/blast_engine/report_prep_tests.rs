@@ -113,3 +113,56 @@ fn throw_answers_share_a_record_set_where_their_records_and_scope_reports_agree(
         (vec![0], vec![0])
     );
 }
+
+// Line RG item X7-2h PR 2, lead item b2p (option B1, lead ruling (1) of 2026-12-17): the lead walk
+// of a round's call, whose next PSSM the call's first line searches (`make_pssms`; the run's PSSM
+// files and posts follow it), is the walk of the call's lowest-position format that still stays.
+// A format that failed alone leads nothing, nor does a format of another line of the query's rounds
+// (`psi_round::LineMask` refuses it for the line's calls). The formats' bytes do not show which
+// walk leads (a walk whose reads differ from the lead's searches its later rounds apart either
+// way), so the choice is pinned here.
+#[test]
+fn the_lead_walk_is_the_first_staying_formats() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    use crate::report::db_subject::{FormatAnswer, FormatAnswers, FormatThrow};
+    let answer = |by_other| FormatAnswer {
+        throw: FormatThrow::Unread,
+        by_other,
+    };
+    // Formats 0 and 2 answer alike (answer 0), format 1 by the other batches (answer 1).
+    let answers = FormatAnswers::of_formats([answer(false), answer(true), answer(false)]);
+    assert_eq!(answers.answers().len(), 2);
+    let lead = |refused: [bool; 3]| {
+        let formats: Vec<FormatOutput<'_>> = refused
+            .iter()
+            .map(|&refused| FormatOutput {
+                outfmt: b"6",
+                sink: OutputSink::Stdout,
+                refusal: match refused {
+                    true => FormatRefusal::Refused(anyhow::anyhow!("failed alone")),
+                    false => FormatRefusal::FailsAlone,
+                },
+            })
+            .collect();
+        PssmApart::lead(
+            &answers,
+            &crate::report::query_bioseq::HeldRefusals::of(&formats),
+        )
+    };
+    assert_eq!(lead([false; 3]), FormatAnswers::FIRST);
+    assert_eq!(
+        lead([true, false, false]),
+        1,
+        "the first format failed alone: format 1's walk leads"
+    );
+    assert_eq!(
+        lead([true, true, false]),
+        FormatAnswers::FIRST,
+        "format 2 answers as format 0"
+    );
+    assert_eq!(
+        lead([true; 3]),
+        FormatAnswers::FIRST,
+        "no format stays: the call's first format's"
+    );
+}

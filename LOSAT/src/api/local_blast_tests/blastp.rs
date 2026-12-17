@@ -2057,11 +2057,14 @@ fn later_formats_whose_runs_alone_decide_apart_at_a_load_that_throws_write_or_fa
 // A later format whose batches prefetch by the other answer than the call's first format's
 // (outfmt 8 or 11, which prefetches nothing) writes and posts as its run alone over several
 // batches on a taxonomy database with the offset error, whose run alone resets its scope after
-// each batch (`ResetScopeHistory`; outfmt 6, 7 and 0) or keeps it (outfmt 5): `BATCH_SIZE=1`, the
-// letters of mix2_q.faa's first query twice (each a batch, both hitting `lda`'s one sequence, of
-// taxid 9606), `-evalue 1e-10`, `BLASTDB` = each of the `offset*` variants of `tests/seqdb/taxdb`
-// (each in a child process). The call's model of that run never reset its scope and took the
-// first format's (review RV-PORTS0 M2; line RG item X7-2h PR 2 fix round 1).
+// each batch (`ResetScopeHistory`; outfmt 6, 7 and 0) or keeps it (outfmt 5): `BATCH_SIZE=1`, a
+// query's letters twice (each a batch), `-evalue 1e-10`, `BLASTDB` = each of the `offset*`
+// variants of `tests/seqdb/taxdb` (each in a child process): mix2_q.faa's first query, both
+// hitting `lda`'s one sequence (taxid 9606), and `gi|7` of `tm_cache_gi` (twelve copies of one
+// protein, taxids 99990 and 150, each hit): more than ten sequences, whose loads NCBI's data
+// source does not all keep across a reset (`keeps_every_load`). The call's model of that run never
+// reset its scope and took the first format's (review RV-PORTS0 M2; line RG item X7-2h PR 2 fix
+// round 1).
 #[test]
 fn a_later_formats_own_prefetches_keep_or_reset_their_scope_as_its_run_alone() {
     let test = "a_later_formats_own_prefetches_keep_or_reset_their_scope_as_its_run_alone";
@@ -2078,24 +2081,29 @@ fn a_later_formats_own_prefetches_keep_or_reset_their_scope_as_its_run_alone() {
         let vars = [("BLASTDB", taxdb.as_str()), ("BATCH_SIZE", "1")];
         // The child runs the pass of its `BLASTDB` only.
         if lib_child_support::in_child(module_path!(), test, &vars) {
-            let letters = multidb_letters("mix2_q.faa", "mix2_u");
-            let query = TempFasta::new("twice.faa", &[("q1", &letters[..]), ("q2", &letters[..])]);
-            let query = query.0.display().to_string();
-            let database = multidb_volumes(&["lda"]);
-            let argv = [
-                "losat",
-                "blastp",
-                "-db",
-                database.as_str(),
-                "-query",
-                query.as_str(),
-                "-evalue",
-                "1e-10",
-            ];
+            let twice = |name: &str, letters: &[u8]| {
+                let query = TempFasta::new(name, &[("q1", letters), ("q2", letters)]);
+                (query.0.display().to_string(), query)
+            };
+            let (mix2, _mix2) = twice("twice.faa", &multidb_letters("mix2_q.faa", "mix2_u"));
+            let (gi, _gi) = twice(
+                "twice_gi.faa",
+                &db_search_letters("tm_cache_gi.faa", "gi|7"),
+            );
+            let (lda, cache) = (
+                multidb_volumes(&["lda"]),
+                db_search_volumes(&["tm_cache_gi"]),
+            );
+            let searches = [(mix2.as_str(), lda.as_str()), (gi.as_str(), cache.as_str())];
             let checked = std::panic::catch_unwind(|| {
-                for first in ["8", "11"] {
-                    for later in ["6", "7", "0", "5"] {
-                        assert_formats_post_as_alone(&argv, &[first, later]);
+                for (query, database) in searches {
+                    let argv = [
+                        "losat", "blastp", "-db", database, "-query", query, "-evalue", "1e-10",
+                    ];
+                    for first in ["8", "11"] {
+                        for later in ["6", "7", "0", "5"] {
+                            assert_formats_post_as_alone(&argv, &[first, later]);
+                        }
                     }
                 }
             });

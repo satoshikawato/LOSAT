@@ -3356,8 +3356,9 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
 // meet an earlier batch's record (`BatchCount::later_batch_meets_earlier`), the one condition on
 // which a call of outfmt 5 and a format of one batch's scope searches them apart
 // (`api::local_blast::ReportOutputs::search_spans_apart`): own, weak and several finds across
-// batches; none within a batch, without ids of the deflines, or without a repeat; BLASTN's mixed
-// sizes past their first batch; a record that `-query_loc` skips adds nothing to its batch.
+// batches (several and other-kind finds in any batch); none within a batch, without ids of the
+// deflines, or without a repeat; BLASTN's mixed sizes past their first batch; a record that
+// `-query_loc` skips adds nothing to its batch.
 #[test]
 fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
     use super::{BatchCount, BatchSizeMixer, LoopBatchSizes};
@@ -3376,8 +3377,16 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
     assert!(meets(own, fixed(5), None));
     // One batch: the repeat meets a record of its own batch.
     assert!(!meets(own, fixed(100), None));
-    // No repeated id, each record a batch.
+    // No repeated id, each record a batch; the sizes are not read (BLASTN's would open the
+    // database).
     assert!(!meets(b">q1\nMKVLA\n>q2\nMKV\n>q3\nMK\n", fixed(1), None));
+    assert!(!BatchCount::later_batch_meets_earlier(
+        "BLASTP",
+        true,
+        &parsed_records(b">q1\nMKVLA\n>q2\nMKV\n>q3\nMK\n"),
+        None,
+        || -> anyhow::Result<LoopBatchSizes> { panic!("the sizes of a run without a repeat") },
+    ));
     // Without ids of the deflines no record meets another.
     let records = parsed_records(own);
     assert!(!BatchCount::later_batch_meets_earlier(
@@ -3395,20 +3404,21 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
         None,
         || Err(anyhow::anyhow!("BATCH_SIZE")),
     ));
-    // Weak: BLASTN's accession without its version meets the earlier record with one (another
-    // Bioseq to the other programs' scope); a name without its accession meets the earlier
-    // record with both.
+    // A meeting that finds no one earlier record counts in any batch, one batch too (the call
+    // searches apart, each format's run alone): BLASTN's accession without its version meets the
+    // earlier record with one (`Meets::Other`; another Bioseq to the other programs' scope), a
+    // name without its accession the earlier record with both, and the ids of the third record
+    // find the records of two batches before (several).
     let version = b">ref|NM_000001.1| a\nMKVLA\n>ref|NM_000001| b\nMKV\n";
     assert!(meets_in("BLASTN", version, fixed(5), None));
-    assert!(!meets_in("BLASTN", version, fixed(100), None));
+    assert!(meets_in("BLASTN", version, fixed(100), None));
     assert!(!meets(version, fixed(5), None));
     let name = b">sp|P12345|NAMEA_HUMAN a\nMKVLA\n>sp||NAMEA_HUMAN b\nMKV\n";
     assert!(meets(name, fixed(5), None));
-    assert!(!meets(name, fixed(100), None));
-    // Several: the ids of the third record find the records of two earlier batches.
+    assert!(meets(name, fixed(100), None));
     let several = b">lcl|q1 a\nMKVLA\n>gi|5 b\nMKVLA\n>gi|5|lcl|q1 c\nMK\n";
     assert!(meets(several, fixed(5), None));
-    assert!(!meets(several, fixed(100), None));
+    assert!(meets(several, fixed(100), None));
     // BLASTN's application's sizes follow the search past the first batch (6 letters here):
     // a repeat within it is of one batch; one past it may be of a later batch.
     let mixed = || LoopBatchSizes::Mixed {

@@ -6174,8 +6174,10 @@ pub fn run_local_database(
                     args.import.as_ref(),
                     args.query_loc.as_deref(),
                 ),
+                // The size of the resolved options (deltablast's rounds decide it).
                 || {
-                    args.query_batch_size()
+                    args.resolve_without_files()
+                        .and_then(|resolved| resolved.query_batch_size())
                         .map(crate::blastinput::query_batch::LoopBatchSizes::Fixed)
                 },
             )

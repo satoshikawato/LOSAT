@@ -495,6 +495,29 @@ pub struct DeltaOptions {
 }
 
 impl BlastpArgs {
+    // No NCBI counterpart: NCBI's command line runs one search of one format.
+    /// These arguments for a later search of their call, which reads its queries apart from the
+    /// call's first (`api::local_blast::ReportOutputs::search_spans_apart`): its search strategy
+    /// written nowhere (`StrategyExport::later_search`) and none of its PSSM files kept
+    /// (`keep_no_pssm_files`): the call's files are its first search's.
+    pub(crate) fn later_search(&mut self) {
+        crate::report::archive::strategy::StrategyExport::later_search(&mut self.strategy);
+        self.keep_no_pssm_files();
+    }
+
+    /// None of psiblast's PSSM files kept (`-out_pssm`, `-out_ascii_pssm`; `RunFiles::unkept`), and
+    /// numbered in streams of their own (`PssmVersions`), for a search of the call after the one
+    /// that writes them (`later_search`; the rerun of a joined archive,
+    /// `api::archive_rerun::rerun_command`): it neither writes them again nor moves on the numbers
+    /// of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
+    /// arguments share with its other searches.
+    pub(crate) fn keep_no_pssm_files(&mut self) {
+        if let Some(pssm) = self.psiblast_pssm.as_mut() {
+            pssm.run_files = crate::report::run_files::RunFiles::unkept();
+            pssm.versions = crate::algorithm::psiblast::pssm::PssmVersions::default();
+        }
+    }
+
     // No NCBI counterpart: NCBI's programs read `CArgs` where their option handles take each value
     // (line RG DECISIONS K4i-3-1).
     /// The options of `args`, blastp's arguments as NCBI's argument reader read them
@@ -1038,29 +1061,6 @@ impl ResolvedBlastpArgs {
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpsblast_args.cpp:141-144
             // (`eRPSBlast` takes the default of `GetQueryBatchSize`, 10000, or `BATCH_SIZE`.)
             BlastpApp::Rpsblast => crate::blastinput::app::query_batch_size(10000),
-        }
-    }
-
-    // No NCBI counterpart: NCBI's command line runs one search of one format.
-    /// These arguments for a later search of their call, which reads its queries apart from the
-    /// call's first (`api::local_blast::ReportOutputs::search_spans_apart`): its search strategy
-    /// written nowhere (`StrategyExport::later_search`) and none of its PSSM files kept
-    /// (`keep_no_pssm_files`): the call's files are its first search's.
-    pub(crate) fn later_search(&mut self) {
-        crate::report::archive::strategy::StrategyExport::later_search(&mut self.strategy);
-        self.keep_no_pssm_files();
-    }
-
-    /// None of psiblast's PSSM files kept (`-out_pssm`, `-out_ascii_pssm`; `RunFiles::unkept`), and
-    /// numbered in streams of their own (`PssmVersions`), for a search of the call after the one
-    /// that writes them (`later_search`; the rerun of a joined archive,
-    /// `api::archive_rerun::rerun_command`): it neither writes them again nor moves on the numbers
-    /// of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
-    /// arguments share with its other searches.
-    pub(crate) fn keep_no_pssm_files(&mut self) {
-        if let Some(pssm) = self.psiblast_pssm.as_mut() {
-            pssm.run_files = crate::report::run_files::RunFiles::unkept();
-            pssm.versions = crate::algorithm::psiblast::pssm::PssmVersions::default();
         }
     }
 

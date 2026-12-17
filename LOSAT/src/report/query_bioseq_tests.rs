@@ -650,6 +650,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         &SeenRun {
             record: &later_record,
             skipped: &no_skipped,
+            later: None,
             ..run
         },
         "BLASTP",

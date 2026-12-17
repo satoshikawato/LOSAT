@@ -10,6 +10,8 @@ mod database_refusal;
 mod file_sink;
 mod format_refusal;
 mod later_warnings;
+#[path = "../../../tests/lib_child_support/mod.rs"]
+mod lib_child_support;
 mod outfmt13_14;
 mod phi;
 mod support;

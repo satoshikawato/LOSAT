@@ -5693,6 +5693,10 @@ fn finish_record_hit_lists(
     }
 }
 
+/// Writes the call's formats of the final hit lists `hit_lists`: each format with the report of its
+/// throw answer (`reports[report_of[format]]`, `database::writer_subjects`), the run-wide reads (the
+/// caller's hit records, the observer, the warnings) with the first (`reports[0]`).
+#[allow(clippy::too_many_arguments)]
 fn post_process_hits_and_write(
     mut hit_lists: Vec<Option<BlastnHitList>>,
     query_lengths: &[usize],
@@ -5703,11 +5707,13 @@ fn post_process_hits_and_write(
     query_titles: &[Arc<[u8]>],
     subject_title: &[u8],
     timing: Option<&BlastnTiming>,
-    report: &BlastnReportInputs<'_>,
+    (reports, report_of): (&[BlastnReportInputs<'_>], &[usize]),
     unsearched: &[bool],
     query_warnings: &[Posts],
     mut sam: Vec<Option<SamTarget<'_>>>,
 ) -> Result<()> {
+    // The run-wide reads' report (`reports[0]`); each format writes with its own, `report_of`.
+    let report = &reports[0];
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:183-187
     if verbose {
         let total_hits: usize = hit_lists
@@ -5778,89 +5784,110 @@ fn post_process_hits_and_write(
     // For `-subject`, `left_of_query_refusal` stopped batches with a Seq-align query start below
     // 0; for `-db`, class N HSPs reach the reports and each formatter handles them as NCBI does.
     shift_to_records(&mut hit_lists, report.ranges, report.ungapped);
-    let wants_rows =
-        outputs.hits.is_some() || output_formats.iter().any(|format| format.is_pairwise());
+    // The report of each throw answer that a format writes (`report_of`, by format;
+    // `database::writer_subjects`, line RG item X7-2h kept case 3): each format reads the subjects
+    // of its own answer, the caller's hit records those of the first report (the run-wide reads).
+    // One report (a call of one answer, a subject set) makes each of these once, as before.
+    let writes = |at: usize, of: &dyn Fn(&BlastnOutputFormat) -> bool| {
+        (output_formats.iter().zip(report_of)).any(|(format, &report)| report == at && of(format))
+    };
+    let pairwise_of = |at: usize| writes(at, &|format| format.is_pairwise());
+    let hit_records = outputs.hits.is_some();
+    let wants_rows = |at: usize| (at == 0 && hit_records) || pairwise_of(at);
     // EXPERIMENT (LOSAT_X_RPTSTREAM): the same masks, made once for every batch.
-    let subject_masks = (wants_rows && report.lcase_masking).then(|| {
-        // The records as read with `-subject_loc` (never packed), else the searched ones.
-        let subject_records = match report.ranges.subjects.records {
-            Some(records) => SubjectLetters::new(records, None),
-            None => report.subjects,
-        };
-        match report
-            .subject_cache
-            .and_then(|cache| cache.masks.as_deref())
-        {
-            Some(masks) => std::borrow::Cow::Borrowed(masks),
-            None => std::borrow::Cow::Owned(
-                (0..subject_records.records().len())
-                    .map(|index| subject_records.lowercase_masks(index))
-                    .collect::<Vec<_>>(),
-            ),
-        }
-    });
+    let subject_masks: Vec<_> = (reports.iter().enumerate())
+        .map(|(at, report)| {
+            (wants_rows(at) && report.lcase_masking).then(|| {
+                // The records as read with `-subject_loc` (never packed), else the searched ones.
+                let subject_records = match report.ranges.subjects.records {
+                    Some(records) => SubjectLetters::new(records, None),
+                    None => report.subjects,
+                };
+                match report
+                    .subject_cache
+                    .and_then(|cache| cache.masks.as_deref())
+                {
+                    Some(masks) => std::borrow::Cow::Borrowed(masks),
+                    None => std::borrow::Cow::Owned(
+                        (0..subject_records.records().len())
+                            .map(|index| subject_records.lowercase_masks(index))
+                            .collect::<Vec<_>>(),
+                    ),
+                }
+            })
+        })
+        .collect();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1580-1585
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:154-157
     // The stored masks of the reported sequences of a masked database search, by rank, of which
     // the displayed rows show those that meet an HSP in lowercase, by NCBI's Seq-id as every
     // program's database search shows them (`db_mask_search::DbRowMasks`; HSP ranges in the
     // searched letters, the subject's plus strand).
-    let database_masks = match (
-        wants_rows,
-        report.database_mask,
-        report.database_reader,
-        report.database_ordinals,
-    ) {
-        (true, Some(algo_id), Some(reader), Some(ordinals)) => {
-            use crate::algorithm::common::db_mask_search as db_mask;
-            let mut masks = crate::seqdb::MaskBlock::default();
-            let stored = ordinals
-                .iter()
-                .map(|&ordinal| reader.display_masks(ordinal, algo_id, &mut masks))
-                .collect::<Result<Vec<_>>>()?;
-            let hsps = hit_lists
-                .iter()
-                .flatten()
-                .flat_map(|hit_list| &hit_list.hsplist_array)
-                .flat_map(|hsp_list| &hsp_list.hsps)
-                .map(|hsp| {
-                    let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
-                    (hsp.q_idx, hsp.s_idx, range)
-                });
-            Some(db_mask::DbRowMasks::new(stored, hsps, |rank| {
-                db_mask::subject_id_keys(
-                    report
-                        .database_parsed
-                        .get(rank as usize)
-                        .and_then(Option::as_deref),
-                    reader.oid_map().oid(ordinals[rank as usize]),
-                )
-            }))
-        }
-        _ => None,
-    };
-    // The shown masks of every query and subject, made once for every window of queries.
-    let rows = wants_rows.then(|| {
-        PairwiseRows::new(
-            report.query_records,
-            report.subjects,
-            &DisplayMasks {
-                query: report.query_masks,
-                query_offsets: &report.ranges.queries.placements,
-                subject: subject_masks.as_deref(),
-                database: database_masks.as_ref(),
+    let database_masks = (reports.iter().enumerate())
+        .map(
+            |(at, report)| -> Result<Option<crate::algorithm::common::db_mask_search::DbRowMasks>> {
+                let (true, Some(algo_id), Some(reader), Some(ordinals)) = (
+                    wants_rows(at),
+                    report.database_mask,
+                    report.database_reader,
+                    report.database_ordinals,
+                ) else {
+                    return Ok(None);
+                };
+                use crate::algorithm::common::db_mask_search as db_mask;
+                let mut masks = crate::seqdb::MaskBlock::default();
+                let stored = ordinals
+                    .iter()
+                    .map(|&ordinal| reader.display_masks(ordinal, algo_id, &mut masks))
+                    .collect::<Result<Vec<_>>>()?;
+                let hsps = hit_lists
+                    .iter()
+                    .flatten()
+                    .flat_map(|hit_list| &hit_list.hsplist_array)
+                    .flat_map(|hsp_list| &hsp_list.hsps)
+                    .map(|hsp| {
+                        let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
+                        (hsp.q_idx, hsp.s_idx, range)
+                    });
+                Ok(Some(db_mask::DbRowMasks::new(stored, hsps, |rank| {
+                    db_mask::subject_id_keys(
+                        report
+                            .database_parsed
+                            .get(rank as usize)
+                            .and_then(Option::as_deref),
+                        reader.oid_map().oid(ordinals[rank as usize]),
+                    )
+                })))
             },
-            report_write::subject_names_of(report),
-            report.ungapped,
         )
-        .with_found(report.database_seen, report.database_ordinals)
-    });
-    // The rendered hits of the queries `queries`, under `-html` with their rows' masks in
-    // `html_masks` (`pairwise_hits`).
-    let rows_of = |queries: std::ops::Range<usize>,
+        .collect::<Result<Vec<_>>>()?;
+    // The shown masks of every query and subject, made once for every window of queries.
+    let rows: Vec<_> = (reports.iter().enumerate())
+        .map(|(at, report)| {
+            wants_rows(at).then(|| {
+                PairwiseRows::new(
+                    report.query_records,
+                    report.subjects,
+                    &DisplayMasks {
+                        query: report.query_masks,
+                        query_offsets: &report.ranges.queries.placements,
+                        subject: subject_masks[at].as_deref(),
+                        database: database_masks[at].as_ref(),
+                    },
+                    report_write::subject_names_of(report),
+                    report.ungapped,
+                )
+                .with_found(report.database_seen, report.database_ordinals)
+            })
+        })
+        .collect();
+    // The rendered hits of the queries `queries` with the rows of the report `at`, under `-html`
+    // with their rows' masks in `html_masks` (`pairwise_hits`).
+    let rows_of = |at: usize,
+                   queries: std::ops::Range<usize>,
                    html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>|
      -> Result<Vec<PairwiseHit>> {
-        let rows = rows
+        let rows = rows[at]
             .as_ref()
             .expect("the rows' inputs are made for outfmt 0");
         let mut hits = pairwise_hits(
@@ -5887,24 +5914,33 @@ fn post_process_hits_and_write(
     // invariants (`pairwise_hits`), so making them while the report is written changes no
     // run's output. The caller's hit records and a format observer (whose HSP numbers count
     // over the whole report) read every query's rows: those are made once, before any format
-    // is written.
+    // is written, by report.
     // Under `-html` the rows' masks of those hits (`HtmlRowMasks`, the spans of outfmt 0).
-    let mut html_masks = report.html.is_some().then(Vec::new);
-    let pairwise_hits = if outputs.hits.is_some()
-        || (outputs.observer.is_some() && output_formats.iter().any(|format| format.is_pairwise()))
-    {
-        Some(Arc::new(rows_of(0..hit_lists.len(), html_masks.as_mut())?))
-    } else {
-        None
-    };
+    let observed = outputs.observer.is_some();
+    let mut html_masks: Vec<_> = (reports.iter())
+        .map(|report| report.html.is_some().then(Vec::new))
+        .collect();
+    let pairwise_hits = (0..reports.len())
+        .map(|at| -> Result<_> {
+            Ok(if (at == 0 && hit_records) || (observed && pairwise_of(at)) {
+                Some(Arc::new(rows_of(
+                    at,
+                    0..hit_lists.len(),
+                    html_masks[at].as_mut(),
+                )?))
+            } else {
+                None
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
     // The caller receives the same final result that every formatter prints: a subject that the
     // scope finds as a query has that query's id and length (`FormatObserver::found_subjects`).
-    if let (Some(hits_sink), Some(hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref()) {
+    if let (Some(hits_sink), Some(hits)) = (outputs.hits.as_mut(), pairwise_hits[0].as_ref()) {
         hits_sink(Arc::clone(hits));
         if let (true, Some(rows), Some(observer)) = (
             report.database_seen.any(),
-            rows.as_ref(),
+            rows[0].as_ref(),
             outputs.observer.as_deref_mut(),
         ) {
             let subjects = crate::api::local_blast::FoundSubject::of_hits(hits, |q, s| {
@@ -5917,41 +5953,50 @@ fn post_process_hits_and_write(
     }
     // Built before any format is written, so that a report that cannot be made fails the
     // run without output.
-    let pairwise_data = if output_formats.iter().any(|format| format.is_pairwise()) {
-        Some(blastn_pairwise_report(
-            report,
-            unsearched.to_vec(),
-            query_titles,
-            report.pairwise_subject_title,
-        )?)
-    } else {
-        None
-    };
+    let pairwise_data = (reports.iter().enumerate())
+        .map(|(at, report)| {
+            pairwise_of(at)
+                .then(|| {
+                    blastn_pairwise_report(
+                        report,
+                        unsearched.to_vec(),
+                        query_titles,
+                        report.pairwise_subject_title,
+                    )
+                })
+                .transpose()
+        })
+        .collect::<Result<Vec<_>>>()?;
     // EXPERIMENT (LOSAT_X_RPTSTREAM): a subject set's ids made once for every batch where LOSAT
     // refuses none of them (`x_rpt_stream::SubjectCache`), so they are the ids made here.
-    let tabular = output_formats.iter().any(|format| format.is_tabular());
-    let subject_ids: std::borrow::Cow<'_, [crate::algorithm::common::tabular::SubjectId]> =
-        if tabular {
-            match (
-                report.database_subject_ids,
-                report.subject_cache.and_then(|cache| cache.ids.as_deref()),
-            ) {
-                (Some(ids), _) => std::borrow::Cow::Borrowed(ids),
-                (None, Some(ids)) => std::borrow::Cow::Borrowed(ids),
-                (None, None) => {
-                    std::borrow::Cow::Owned(tabular_subject_ids(report.subjects.records()))
+    let subject_ids: Vec<std::borrow::Cow<'_, [crate::algorithm::common::tabular::SubjectId]>> =
+        (reports.iter().enumerate())
+            .map(|(at, report)| {
+                if !writes(at, &|format| format.is_tabular()) {
+                    return std::borrow::Cow::Owned(Vec::new());
                 }
-            }
-        } else {
-            std::borrow::Cow::Owned(Vec::new())
-        };
+                match (
+                    report.database_subject_ids,
+                    report.subject_cache.and_then(|cache| cache.ids.as_deref()),
+                ) {
+                    (Some(ids), _) => std::borrow::Cow::Borrowed(ids),
+                    (None, Some(ids)) => std::borrow::Cow::Borrowed(ids),
+                    (None, None) => {
+                        std::borrow::Cow::Owned(tabular_subject_ids(report.subjects.records()))
+                    }
+                }
+            })
+            .collect();
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
     // The outfmt 0 descriptions and headings are made from the subjects' title bytes
     // (`report::defline::generate_defline`), by subject index.
     // EXPERIMENT (LOSAT_X_RPTSTREAM): the same titles, made once for every batch.
-    let subject_titles: std::borrow::Cow<'_, [Arc<[u8]>]> =
-        if output_formats.iter().any(|format| format.is_pairwise()) {
+    let subject_titles: Vec<std::borrow::Cow<'_, [Arc<[u8]>]>> = (reports.iter().enumerate())
+        .map(|(at, report)| {
+            if !pairwise_of(at) {
+                return std::borrow::Cow::Owned(Vec::new());
+            }
             match report
                 .subject_cache
                 .and_then(|cache| cache.titles.as_deref())
@@ -5959,36 +6004,46 @@ fn post_process_hits_and_write(
                 Some(titles) => std::borrow::Cow::Borrowed(titles),
                 None => report.subjects.records().iter().map(record_title).collect(),
             }
-        } else {
-            std::borrow::Cow::Owned(Vec::new())
-        };
+        })
+        .collect();
     // The records that the pairwise report and the query-anchored formats (outfmt 0 to 4) write
     // in the places of the reported sequences whose Bioseq NCBI's scope finds as a query (line
     // RG item X7-3, `report_write::found_records`).
-    let found_list = if output_formats.iter().any(|format| format.is_pairwise()) {
-        report_write::found_records(report, &hit_lists)
-    } else {
-        Vec::new()
-    };
-    let found_records = crate::report::pairwise::FoundRecords::new(&found_list);
-    // The query-anchored formats (outfmt 1 to 4) refuse the call before any format of it is written.
-    report_write::refuse_anchored_reports(
-        output_formats,
-        report,
-        &hit_lists,
-        pairwise_hits.as_deref().map(Vec::as_slice),
-        &subject_titles,
-        // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
-        &|queries| rows_of(queries, None),
-        (rows.as_ref(), found_records),
-    )?;
+    let found_list: Vec<_> = (reports.iter().enumerate())
+        .map(|(at, report)| match pairwise_of(at) {
+            true => report_write::found_records(report, &hit_lists),
+            false => Vec::new(),
+        })
+        .collect();
+    // The query-anchored formats (outfmt 1 to 4) refuse the call before any format of it is
+    // written: each report's formats with its subjects.
+    for (at, report) in reports.iter().enumerate() {
+        let formats: Vec<BlastnOutputFormat> = (output_formats.iter().zip(report_of))
+            .filter(|&(_, &report)| report == at)
+            .map(|(&format, _)| format)
+            .collect();
+        report_write::refuse_anchored_reports(
+            &formats,
+            report,
+            &hit_lists,
+            pairwise_hits[at].as_deref().map(Vec::as_slice),
+            &subject_titles[at],
+            // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
+            &|queries| rows_of(at, queries, None),
+            (
+                rows[at].as_ref(),
+                crate::report::pairwise::FoundRecords::new(&found_list[at]),
+            ),
+        )?;
+    }
+    // A subject set's (one report).
     report_write::refuse_described_records(
         output_formats,
         &mut outputs.formats,
         report,
         &hit_lists,
-        pairwise_hits.as_deref().map(Vec::as_slice),
-        &|queries| rows_of(queries, None),
+        pairwise_hits[0].as_deref().map(Vec::as_slice),
+        &|queries| rows_of(0, queries, None),
     )?;
     // The queries' result warnings that a structured first format does not write are each later
     // format's that writes them, to the caller's receiver of that format's
@@ -6026,6 +6081,10 @@ fn post_process_hits_and_write(
         if format.refusal.refused() {
             continue;
         }
+        // The format's report: its throw answer's subjects (`report_of`).
+        let at = report_of[format_index];
+        let report = &reports[at];
+        let found_records = crate::report::pairwise::FoundRecords::new(&found_list[at]);
         // The warnings that a format other than the archive writes are not the archive's
         // messages (a search with several formats, `run_local`), except the posts of its queries
         // that the first format writes and a run of the archive alone writes too, which the
@@ -6091,7 +6150,7 @@ fn post_process_hits_and_write(
         let written = (|| -> anyhow::Result<()> {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             if let BlastnOutputFormat::Pairwise(view) = output_format {
-                let (queries, pairwise_report) = pairwise_data
+                let (queries, pairwise_report) = pairwise_data[at]
                     .as_ref()
                     .expect("the pairwise report data is built for outfmt 0");
                 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:251-253
@@ -6127,7 +6186,7 @@ fn post_process_hits_and_write(
                             subject_placements: report.ranges.subjects.placements,
                             names: report_write::subject_names_of(report),
                             show_gis: report.show_gis,
-                            rows: rows
+                            rows: rows[at]
                                 .as_ref()
                                 .expect("the rows' inputs are made for outfmt 0 to 4"),
                             found: found_records,
@@ -6143,7 +6202,7 @@ fn post_process_hits_and_write(
                         &config,
                         queries,
                         range,
-                        &subject_titles,
+                        &subject_titles[at],
                         pairwise_report,
                         probe.as_mut(),
                         format_warnings.as_mut(),
@@ -6159,8 +6218,8 @@ fn post_process_hits_and_write(
                     // (`x_pairwise_par::alignment_end`).
                     .map_err(crate::cli::NativeError::of_writer)
                 };
-                match pairwise_hits.as_deref() {
-                    Some(hits) => write(hits, html_masks.as_deref(), 0..queries.len())?,
+                match pairwise_hits[at].as_deref() {
+                    Some(hits) => write(hits, html_masks[at].as_deref(), 0..queries.len())?,
                     None => {
                         // The windows of the parallel writer (`x_pairwise_par`).
                         let windows = pairwise_windows(
@@ -6177,7 +6236,7 @@ fn post_process_hits_and_write(
                             let lists =
                                 range.start.min(hit_lists.len())..range.end.min(hit_lists.len());
                             let mut masks = report.html.is_some().then(Vec::new);
-                            let hits = rows_of(lists, masks.as_mut())?;
+                            let hits = rows_of(at, lists, masks.as_mut())?;
                             write(&hits, masks.as_deref(), range)?;
                         }
                     }
@@ -6268,7 +6327,7 @@ fn post_process_hits_and_write(
                     query_titles,
                     query_lengths,
                     subject_title,
-                    &subject_ids,
+                    &subject_ids[at],
                     unsearched,
                     &mut writer,
                     format_warnings.as_mut(),
@@ -6287,7 +6346,7 @@ fn post_process_hits_and_write(
                     &hit_lists,
                     &mut writer,
                     query_ids,
-                    &subject_ids,
+                    &subject_ids[at],
                     report.database_loads,
                     output_format,
                     query_titles,
@@ -11681,9 +11740,10 @@ fn write_reports_untimed(
     // A database: the reported sequences, named by rank from here on, with their stored
     // titles, and their stored data where a report shows letters (outfmt 0, the hit records,
     // BLAST XML, the XML2 and JSON formats and the tabular fields of the alignment rows, such
-    // as `sseq`; `database::reported_subjects`).
-    let reported = match subjects.source {
-        SubjectSource::Prepared(_) => None,
+    // as `sseq`; `database::reported_subjects`), those of each throw answer that a format writes,
+    // the run-wide reads' first, with the index of each format's (`database::writer_subjects`).
+    let (reported, report_of) = match subjects.source {
+        SubjectSource::Prepared(_) => (Vec::new(), vec![0; output_formats.len()]),
         SubjectSource::Database(database) => {
             let letters = outputs.hits.is_some()
                 || output_formats.iter().any(|format| format.is_pairwise())
@@ -11722,40 +11782,47 @@ fn write_reports_untimed(
                 subjects.seen.numbered_from(written.queries),
                 x_pool,
             )?;
-            // STEP A (line RG item X7-2h kept case 3, L2K3): the writers read the first answer's
-            // subjects that a format keeps; step B picks each format's answer.
-            by_answer.into_iter().flatten().next()
+            database::writer_subjects(by_answer, &answers, output_formats.len())
         }
     };
+    let first = reported.first();
     // The library's records name a database's sequences through this event.
     if let (Some(reported), SubjectSource::Database(database), true, Some(observer)) = (
-        &reported,
+        first,
         subjects.source,
         outputs.hits.is_some(),
         outputs.observer.as_deref_mut(),
     ) {
         observer.database_subjects(reported.library_subjects(database)?);
     }
-    let database_subject_ids = match (&reported, subjects.source) {
-        (Some(reported), SubjectSource::Database(database))
-            if output_formats.iter().any(|format| format.is_tabular()) =>
-        {
-            Some(
-                reported.tabular_subject_ids(
-                    database,
-                    output_formats
-                        .iter()
-                        .any(|format| format.tabular_reads_subject()),
-                )?,
-            )
-        }
-        _ => None,
+    // Each report's tabular ids and letters (`report_of`): those of a format's answer.
+    let writes = |at: usize, of: &dyn Fn(&BlastnOutputFormat) -> bool| {
+        (output_formats.iter().zip(&report_of)).any(|(format, &report)| report == at && of(format))
     };
-    let subject_letters = match (&reported, subjects.source) {
-        (Some(reported), _) => SubjectLetters::new(&reported.records, reported.stores.as_deref())
-            .with_held(&reported.held),
-        (None, SubjectSource::Prepared(prepared)) => prepared.letters(),
-        (None, SubjectSource::Database(_)) => SubjectLetters::new(&[], None),
+    let database_subject_ids = match subjects.source {
+        SubjectSource::Database(database) => (reported.iter().enumerate())
+            .map(|(at, reported)| {
+                writes(at, &|format| format.is_tabular())
+                    .then(|| {
+                        reported.tabular_subject_ids(
+                            database,
+                            writes(at, &|format| format.tabular_reads_subject()),
+                        )
+                    })
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>>>()?,
+        SubjectSource::Prepared(_) => Vec::new(),
+    };
+    let subject_letters: Vec<SubjectLetters<'_>> = match subjects.source {
+        SubjectSource::Prepared(prepared) => vec![prepared.letters()],
+        SubjectSource::Database(_) if reported.is_empty() => vec![SubjectLetters::new(&[], None)],
+        SubjectSource::Database(_) => (reported.iter())
+            .map(|reported| {
+                SubjectLetters::new(&reported.records, reported.stores.as_deref())
+                    .with_held(&reported.held)
+            })
+            .collect(),
     };
     // The archive's `LCaseMask` holds the DUST intervals of every query, valid or not, whether
     // or not its batch was searched; with `-window_masker_db` those of WindowMasker (empty for a
@@ -11803,9 +11870,9 @@ fn write_reports_untimed(
     } else {
         Vec::new()
     };
-    let records_parsed = if args.parse_deflines && reported.is_none() {
+    let records_parsed = if args.parse_deflines && reported.is_empty() {
         crate::report::db_subject::parsed_records(
-            subject_letters
+            subject_letters[0]
                 .records()
                 .iter()
                 .map(|record| (record.believed(), record.title.as_slice())),
@@ -11822,7 +11889,7 @@ fn write_reports_untimed(
     // `Written::record_hits`). A stream's batch is refused before its reports, after those of the
     // batches before (`x_rpt_stream`), as the stream's other refusals.
     if !records_parsed.is_empty() {
-        let believed: Vec<_> = subject_letters
+        let believed: Vec<_> = subject_letters[0]
             .records()
             .iter()
             .map(|record| record.believed())
@@ -11901,7 +11968,7 @@ fn write_reports_untimed(
     }
     // The texts of the reads, made before the hit lists named the subjects by rank
     // (`database::reported_subjects`), by rank as the writers name them.
-    let query_reads = match &reported {
+    let query_reads = match first {
         Some(reported) => {
             crate::report::query_warnings::reads_by_rank(results.reads, &reported.ordinals)
         }
@@ -11927,7 +11994,7 @@ fn write_reports_untimed(
             queries.input,
             queries.first,
         ),
-        subjects: subject_letters,
+        subjects: subject_letters[0],
         ranges,
         subject_listing: subjects.listing,
         query_masks: results.query_masks,
@@ -11968,25 +12035,17 @@ fn write_reports_untimed(
         db_num_seqs: subjects.shown.num_seqs,
         db_len_total: subjects.shown.total_letters,
         database: subjects.shown.database.as_ref(),
-        database_subject_ids: database_subject_ids.as_deref(),
-        database_ordinals: reported
-            .as_ref()
-            .map(|reported| reported.ordinals.as_slice()),
+        database_subject_ids: database_subject_ids.first().and_then(Option::as_deref),
+        database_ordinals: first.map(|reported| reported.ordinals.as_slice()),
         database_reader: match subjects.source {
             SubjectSource::Database(database) => Some(database),
             SubjectSource::Prepared(_) => None,
         },
-        database_parsed: reported
-            .as_ref()
-            .map_or(records_parsed.as_slice(), |reported| {
-                reported.parsed.as_slice()
-            }),
-        database_sources: reported
-            .as_ref()
-            .map_or(&[][..], |reported| reported.sources.as_slice()),
-        database_loads: reported
-            .as_ref()
-            .map_or(&every_loaded, |reported| &reported.loads),
+        database_parsed: first.map_or(records_parsed.as_slice(), |reported| {
+            reported.parsed.as_slice()
+        }),
+        database_sources: first.map_or(&[][..], |reported| reported.sources.as_slice()),
+        database_loads: first.map_or(&every_loaded, |reported| &reported.loads),
         database_seen: subjects.seen.numbered_from(written.queries),
         epilog,
         stops: !epilog && !written.continues,
@@ -12025,6 +12084,23 @@ fn write_reports_untimed(
         app: subjects.shown.app,
         subject_taxdb: args.subject_taxdb.as_ref(),
     };
+    // The reports of the other answers that a format writes: the first's with their subjects.
+    let others: Vec<BlastnReportInputs<'_>> = (reported.iter())
+        .zip(&database_subject_ids)
+        .zip(&subject_letters)
+        .skip(1)
+        .map(|((reported, ids), &letters)| BlastnReportInputs {
+            subjects: letters,
+            database_subject_ids: ids.as_deref(),
+            database_ordinals: Some(&reported.ordinals),
+            database_parsed: &reported.parsed,
+            database_sources: &reported.sources,
+            database_loads: &reported.loads,
+            ..report_inputs.clone()
+        })
+        .collect();
+    let reports: Vec<BlastnReportInputs<'_>> =
+        std::iter::once(report_inputs).chain(others).collect();
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:482-496
     // The query ID of the tabular formats is the title's first word, or the local ID
     // (`FastaRecord::shown_id`).
@@ -12049,7 +12125,7 @@ fn write_reports_untimed(
         &query_titles,
         subject_title,
         None,
-        &report_inputs,
+        (&reports, &report_of),
         results.unsearched,
         results.warnings,
         sam_targets,

@@ -20,7 +20,9 @@
 //!   that an earlier or this boundary read holds a Seq-id that NCBI's places give for it: a line
 //!   of T with S's handle, or T's loaded line with a scope key or a weak key of S's Seq-align id
 //!   (`common::database::held_keys`, `asked_keys`);
-//! - (c) the first format's read gave S's own letters (`PssmReads::is_held` is false);
+//! - (c) the read of the walk whose PSSM it is gave S's own letters (`PssmReads::is_held` of
+//!   that walk is false: the call's lead walk's, or an apart answer's for the PSSM of a line
+//!   apart, `SubjectKeys::held`);
 //! - (d) no load posts a text, so no post depends on which loads came before
 //!   (`BlastpDatabase::loads_may_post`, and a UTF8String header at the lookup).
 //!
@@ -47,7 +49,8 @@ pub(crate) struct ReadKeys {
     pub(crate) own: bool,
     /// (b): the lookup of its Seq-align id gives it, and no call before may hold the id.
     pub(crate) lookup_gives_self: bool,
-    /// (c): the first format's read gave another sequence's letters (`PssmReads::is_held`).
+    /// (c): the read of the walk whose PSSM it is gave another sequence's letters
+    /// (`PssmReads::is_held` of that walk).
     pub(crate) held: bool,
     /// (d): a load of this run can post a text, or the lookup reads a UTF8String header.
     pub(crate) load_posts: bool,
@@ -64,7 +67,7 @@ pub(crate) struct ReadKeys {
 
 impl ReadKeys {
     /// The facts of the read of the database's sequence `oid`, whose parsed Seq-ids are `subject`
-    /// (`None`: it has none). `held`: `PssmReads::is_held`; `loads_may_post`:
+    /// (`None`: it has none). `held`: `PssmReads::is_held` of the PSSM's walk; `loads_may_post`:
     /// `BlastpDatabase::loads_may_post`.
     pub(crate) fn of(
         oid: u32,
@@ -114,8 +117,8 @@ impl Holder {
 /// What the call has read of its subjects over the rounds so far (R above), kept in
 /// `run_queries` for a call whose search shares its lists with an archive (`PsiRoundIo::
 /// archive_keys`), one for each line of a query's rounds (`psi_round::ArchiveLines`: a line apart
-/// starts from its first line's reads before the boundary that made its PSSM). One owner of the
-/// verdict at a boundary.
+/// starts from the reads of the line it leaves, the first line or a line apart, before the
+/// boundary that made its PSSM). One owner of the verdict at a boundary.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ArchiveReads {
     /// By the key of a handle, the sequences of R with a line holding it (`Lines::Every`).

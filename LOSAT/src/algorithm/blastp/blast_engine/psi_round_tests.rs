@@ -632,18 +632,97 @@ fn an_xml2_format_of_a_line_apart_where_a_line_holds_a_report_fails_as_losats_re
     }
 }
 
+/// The reads of the next PSSM of two included subjects without parsed Seq-ids (ranks 0 and 1 of
+/// `prot_v4`) as `PssmMaking::archive_reads` makes them (the producer of
+/// `RoundOutcome::archive_keys` and `ApartPssm::archive_keys`, through `next_of`), by the walk
+/// whose reads another sequence holds as `held` says: `None` for the call's lead walk, whose
+/// `PssmReads::held` holds nothing here, else the walk of a throw answer apart
+/// (`SubjectKeys::held`; as `PssmReads::letters`, a walk's held reads stand in place of the lead
+/// walk's).
+fn pssm_archive_keys(
+    held: Option<&super::super::database::PssmHeld>,
+) -> Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys> {
+    use crate::algorithm::psiblast::pssm::{PssmAlignment, PssmAncillary, PssmSeqAligns};
+    let args = match crate::cli::try_parse_from(["losat", "psiblast", "-db", "d"])
+        .expect("argv")
+        .command
+    {
+        crate::cli::Commands::Psiblast(args) => args.into_blastp_args().unwrap().resolve().unwrap(),
+        command => panic!("not psiblast: {command:?}"),
+    };
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/prot_v4");
+    let database = super::super::database::BlastpDatabase::open(
+        path.to_str().expect("UTF-8 path"),
+        &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+        "BLASTP",
+    )
+    .unwrap();
+    let karlin = KarlinBlk {
+        lambda: 0.267,
+        k: 0.041,
+        h: 0.14,
+    };
+    let next = NextPssm {
+        aligns: PssmSeqAligns::of(
+            [0u32, 1].iter().map(|&subject| PssmAlignment {
+                subject,
+                e_value: 1e-10,
+                q_start: 0,
+                s_start: 0,
+                q_length: 3,
+                ops: None,
+            }),
+            args.inclusion_ethresh,
+        ),
+        ancillary: PssmAncillary {
+            ungapped: karlin,
+            gapped: karlin,
+            psi_ungapped: None,
+            psi_gapped: None,
+        },
+        last: None,
+    };
+    let making = PssmMaking {
+        files: None,
+        next: None,
+        shown_subjects: ShownSubjects::Records(&[]),
+        listed_ordinals: None,
+        parsed: &[],
+        made: false,
+    };
+    let reads = super::super::database::PssmReads::default();
+    let ordinals = [0u32, 1];
+    let parsed = [None, None];
+    let keys = SubjectKeys {
+        listed_ordinals: Some((&ordinals, crate::seqdb::OidMap::unrestricted())),
+        parsed: &parsed,
+        reads: &reads,
+        held,
+    };
+    making.archive_reads(&args, &next, Some(&database), keys)
+}
+
 /// The archives (outfmt 11, at positions 1 to 3 of `[6, 11, 11, 11]`, each failing alone) that
 /// one boundary of `lines` stops (`ArchiveLines::boundary`), with the running line's PSSM `keys`,
-/// the PSSMs apart `aparts`, the formats of other lines `masked` and `(go, save_last)`; and the
-/// number of the lines apart's reads that it gives.
+/// the PSSMs apart (each with its reads, for the formats `[2]`) `aparts`, the formats of other
+/// lines `masked` and `(go, save_last)`; and the number of the lines apart's reads that it gives.
 fn archives_stopped(
     lines: &mut ArchiveLines,
     keys: Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>,
-    aparts: &mut [crate::algorithm::psiblast::rounds::ApartPssm],
+    aparts: Vec<Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>>,
     masked: &[usize],
     go: (bool, bool),
 ) -> (Vec<usize>, usize) {
     use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    let mut aparts: Vec<crate::algorithm::psiblast::rounds::ApartPssm> = (aparts.into_iter())
+        .map(|keys| crate::algorithm::psiblast::rounds::ApartPssm {
+            formats: vec![2],
+            next: Err(anyhow::anyhow!("not read here")),
+            next_warnings: Default::default(),
+            last: None,
+            archive_keys: Some(keys),
+        })
+        .collect();
     let mut sinks: [Vec<u8>; 4] = Default::default();
     let mut diagnostics: Vec<u8> = Vec::new();
     let formats = (sinks.iter_mut().zip(["6", "11", "11", "11"]))
@@ -664,7 +743,7 @@ fn archives_stopped(
     };
     let reads = ArchiveLines::boundary(
         Some(lines),
-        (Some(keys), aparts),
+        (Some(keys), &mut aparts[..]),
         (&mut outputs, masked),
         go,
     )
@@ -677,53 +756,58 @@ fn archives_stopped(
 
 // ad-RG-XT-88's ruling on row L1 psi_round.rs:2935 (the merge of #2097's archive check at rounds
 // into X7-2h PR 2's lines apart): an archive that shares psiblast's rounds is judged by the reads
-// of the line of the query's rounds that holds it, as its run alone reads (`ArchiveLines`): at a
-// boundary where some formats leave for a line apart, the archives that stay by the first line's
-// PSSM's reads, those that leave by their own line's PSSM's reads; an archive of another line
-// (masked) is never stopped by this one; a line apart's verdict is its own, and the first line's
-// stays its own after the line apart joins its reads. The merge as first carried (L1 27b5eedfec)
-// stopped every archive of the call by the running line's verdict, made of one set of reads that
-// every line's rounds added to.
+// of the line of the query's rounds that holds it, as its run alone reads (`ArchiveLines`). A
+// line apart arises where a throw answer's walk holds a PSSM read that the lead walk does not, or
+// the reverse (`report_prep::PssmApart`), so its PSSM's reads (`pssm_archive_keys`) are its own
+// walk's: fact (c) of `ArchiveReads`, the read that gave another sequence's letters (review
+// RV-P2D, finding 1: they were the lead walk's for every PSSM apart). At a boundary where some
+// formats leave for a line apart, the archives that stay are judged by the lead walk's PSSM, those
+// that leave by their line's; an archive of another line (masked) is never stopped by this one; a
+// running line apart judges by its own reads, and the first line's verdict stays its own after the
+// line apart joins its reads. The merge as first carried (L1 27b5eedfec) stopped every archive of
+// the call by the running line's verdict, made of one set of reads that every line's rounds added
+// to.
 #[test]
 fn an_archive_is_judged_by_the_reads_of_the_line_that_holds_it() {
-    use crate::algorithm::blastp::blast_engine::archive_reads::{ArchiveReads, ReadKeys};
-    use crate::algorithm::psiblast::rounds::ApartPssm;
-    // A read that gave the subject's own letters ("same"), one that gave another's ("may differ").
-    let same = || vec![ReadKeys::of(3, None, false, false)];
-    let differs = || vec![ReadKeys::of(4, None, true, false)];
-    let apart = |keys: Option<Vec<ReadKeys>>| ApartPssm {
-        formats: vec![2],
-        next: Err(anyhow::anyhow!("not read here")),
-        next_warnings: Default::default(),
-        last: None,
-        archive_keys: keys,
-    };
+    use crate::algorithm::blastp::blast_engine::archive_reads::ArchiveReads;
+    let none = super::super::database::PssmHeld::new();
+    let rank_1 = super::super::database::PssmHeld::from([((0, 1), None)]);
+    // The lead walk holds no read; the walk apart holds rank 1's: its PSSM's reads differ.
+    let lead = || pssm_archive_keys(None);
+    let apart_holding = || pssm_archive_keys(Some(&rank_1));
+    assert!(lead().iter().all(|read| !read.held));
+    assert!(apart_holding()[1].held && !apart_holding()[0].held);
+    // A lead walk that holds rank 1's read (as its `PssmReads::held` would), and a walk apart
+    // that holds none.
+    let lead_holding = || pssm_archive_keys(Some(&rank_1));
+    let apart = || pssm_archive_keys(Some(&none));
+    assert!(apart().iter().all(|read| !read.held));
     let go = (true, false);
     // Outfmt 11 at 2 leaves for a line apart; the one at 3 is of another line.
     let mut lines = ArchiveLines::new();
     let (stopped, apart_reads) =
-        archives_stopped(&mut lines, same(), &mut [apart(Some(differs()))], &[3], go);
+        archives_stopped(&mut lines, lead(), vec![apart_holding()], &[3], go);
     assert_eq!(
         (stopped, apart_reads),
         (vec![2], 1),
-        "the leaving archive's line differs"
+        "the leaving archive's line read another sequence's letters"
     );
     let mut lines = ArchiveLines::new();
-    let (stopped, _) =
-        archives_stopped(&mut lines, differs(), &mut [apart(Some(same()))], &[3], go);
-    assert_eq!(stopped, [1], "the first line differs");
-    let mut lines = ArchiveLines::new();
-    let (stopped, _) = archives_stopped(&mut lines, same(), &mut [apart(None)], &[3], go);
-    assert_eq!(stopped, [2], "a PSSM apart without its reads");
+    let (stopped, _) = archives_stopped(&mut lines, lead_holding(), vec![apart()], &[3], go);
+    assert_eq!(
+        stopped,
+        [1],
+        "the first line read another sequence's letters"
+    );
     // The last round: no line apart; the boundary counts where the last PSSM is saved only.
     let mut lines = ArchiveLines::new();
     assert_eq!(
-        archives_stopped(&mut lines, differs(), &mut [], &[3], (false, false)).0,
+        archives_stopped(&mut lines, lead_holding(), Vec::new(), &[3], (false, false)).0,
         Vec::<usize>::new()
     );
     let mut lines = ArchiveLines::new();
     assert_eq!(
-        archives_stopped(&mut lines, differs(), &mut [], &[3], (false, true)).0,
+        archives_stopped(&mut lines, lead_holding(), Vec::new(), &[3], (false, true)).0,
         [1, 2]
     );
     // A running line apart that holds outfmt 11 at 2: its own reads judge it, and the first
@@ -731,12 +815,12 @@ fn an_archive_is_judged_by_the_reads_of_the_line_that_holds_it() {
     let mut lines = ArchiveLines::new();
     ArchiveLines::start_apart(Some(&mut lines), Some(ArchiveReads::new()));
     assert_eq!(
-        archives_stopped(&mut lines, differs(), &mut [], &[0, 1, 3], go).0,
+        archives_stopped(&mut lines, apart_holding(), Vec::new(), &[0, 1, 3], go).0,
         [2]
     );
     ArchiveLines::end_apart(Some(&mut lines));
     assert_eq!(
-        archives_stopped(&mut lines, same(), &mut [], &[2], go).0,
+        archives_stopped(&mut lines, lead(), Vec::new(), &[2], go).0,
         Vec::<usize>::new()
     );
 }

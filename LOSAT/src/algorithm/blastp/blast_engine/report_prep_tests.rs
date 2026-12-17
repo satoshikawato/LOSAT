@@ -170,9 +170,9 @@ fn the_lead_walk_is_the_first_staying_formats() {
 // Line RG item X7-2h, review RV2H-1 A3, kept at the merge of PR 1 into PR 2 (ad-RG-XT-88's ruling
 // on row L1 report_prep.rs:115): a format that failed alone reads nothing in the call's rules of
 // what its reports do where a subject's load throws, of whether psiblast's XML2 and JSON reports
-// hold (and the first format's make the held reads) and of the titles they read
-// (`live_outfmts`), as its run alone ended with its refusal; the read outfmts keep their positions
-// for the call's throw answers (`read_outfmts_of`, `call_answers`).
+// hold (`held`; the held reads follow the first format's walk, `run_held_reads`) and of the
+// titles they read (`live_outfmts`), as its run alone ended with its refusal; the read outfmts
+// keep their positions for the call's throw answers (`read_outfmts_of`, `call_answers`).
 #[test]
 fn a_format_that_failed_alone_reads_nothing_in_the_calls_rules() {
     use crate::api::local_blast::FormatRefusal;
@@ -205,8 +205,28 @@ fn a_format_that_failed_alone_reads_nothing_in_the_calls_rules() {
     // The failed outfmt 15 holds no report.
     assert!(!live.iter().any(FormatThrow::is_xml2));
     assert!(outfmts.iter().any(FormatThrow::is_xml2));
-    // A live XML2 or JSON format after a failed one is the first that holds.
+    // A live XML2 or JSON format after a failed one holds the call's reports.
     refusals[1] = FormatRefusal::FailsAlone;
-    let first = live_outfmts(&outfmts, &refusals).next().unwrap();
-    assert!(FormatThrow::is_xml2(first));
+    assert!(live_outfmts(&outfmts, &refusals).any(FormatThrow::is_xml2));
+}
+
+// Review RV-P2D, finding 3: the held reads (`ReportedPrefetch::held_reads`) are those of the call's
+// first format, whose walk the held arrivals and the run-wide reads take (`FormatAnswers::FIRST`),
+// where a format that the call has not refused holds a report (`held`, of `live_outfmts`): one
+// format decides both. A first XML2 or JSON format that failed alone beside a live one stands for
+// it (their walks differ only where a lookup throws); a first format of another kind makes none,
+// whatever a later format holds; a call that holds no report makes none.
+#[test]
+fn the_held_reads_are_those_of_the_first_formats_walk() {
+    let outfmts = |list: &[&'static str]| -> Vec<std::borrow::Cow<'static, [u8]>> {
+        (list.iter())
+            .map(|outfmt| std::borrow::Cow::Borrowed(outfmt.as_bytes()))
+            .collect()
+    };
+    assert!(run_held_reads(true, &outfmts(&["16", "6"])));
+    assert!(run_held_reads(true, &outfmts(&["15", "16"])));
+    assert!(!run_held_reads(true, &outfmts(&["5", "16"])));
+    assert!(!run_held_reads(true, &outfmts(&["6", "14"])));
+    assert!(!run_held_reads(false, &outfmts(&["16", "6"])));
+    assert!(!run_held_reads(true, &[]));
 }

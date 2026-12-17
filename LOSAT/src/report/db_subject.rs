@@ -9692,6 +9692,38 @@ impl FormatAnswers {
         }
     }
 
+    /// The reports that the writers of a call of `formats` formats read, of a program's subjects
+    /// by answer `by_answer` (`None` for an answer whose formats all failed alone, as a program's
+    /// `reported_subjects` makes them): those of each answer with subjects, the run-wide reads'
+    /// first (the hit records, the observer, the batches' streaming loads and the query reads read
+    /// the first format's answer, else the first answer with subjects, as BLASTP's
+    /// `report_prep::ReportedPrefetch::walks`), with the index in them of each format's report
+    /// (that of the first for a format of an answer without subjects, which failed alone and
+    /// writes nothing). One answer: its subjects, every format's. Empty where every format failed
+    /// alone.
+    pub fn writer_reports<T>(
+        &self,
+        mut by_answer: Vec<Option<T>>,
+        formats: usize,
+    ) -> (Vec<T>, Vec<usize>) {
+        // The answers in the order of their first format (`FIRST` the call's first format's): the
+        // first with subjects is the run-wide reads'.
+        let order: Vec<usize> = (0..by_answer.len())
+            .filter(|&answer| by_answer[answer].is_some())
+            .collect();
+        let report_of = (0..formats)
+            .map(|format| {
+                let answer = self.answer_of(format);
+                order.iter().position(|&live| live == answer).unwrap_or(0)
+            })
+            .collect();
+        let reports = order
+            .iter()
+            .filter_map(|&answer| by_answer[answer].take())
+            .collect();
+        (reports, report_of)
+    }
+
     /// The throw answers of a run of `program` in `app`'s application, with `-html` where
     /// `html`: the one producer of every program's (line RG item X7-2h, lead answer L14), at the
     /// open of its database and in each call, which walk them by the same index. Each format's

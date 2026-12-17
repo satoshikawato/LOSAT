@@ -341,29 +341,36 @@ impl FormatObserver for Seen {
     }
 }
 
-// A call whose outfmt 5 and outfmt 6 read the repeat of `lcl|dup2` in the second batch apart
-// (blastp, `BATCH_SIZE=50`: the first `lcl|dup2` cut to 50 letters fills the first batch, and the
-// second batch is another query and the second `lcl|dup2`, which outfmt 5 reads past its earlier
-// record's end, an invalid context, and outfmt 6 as its own 146 letters): its observer gets
-// outfmt 5's statistics of each query, as the call of outfmt 5 alone gives them, once per query,
-// and the HSPs of outfmt 6, the call's second format, whose rows the call's one hit list marks
-// (`FormatObserver::query_stats`, `ReportOutputs::hits`; review RV-V1 finding 5).
-#[test]
-fn the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows() {
-    let test = "the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows";
-    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "50")]) {
-        return;
-    }
-    let (program, db, query) = DUP2[0];
+/// The query file of the split calls of the statistics' tests (blastp, `BATCH_SIZE=50`): the first
+/// `lcl|dup2` cut to 50 letters fills the first batch, and the second batch is another query and
+/// the second `lcl|dup2`, which outfmt 5 reads past its earlier record's end, an invalid context,
+/// and outfmt 6 as its own 146 letters.
+fn statistics_queries() -> TempFasta {
+    let (_, _, query) = DUP2[0];
     let records = records_of(&format!("tests/db_search/q1c/{query}"));
-    let fasta = TempFasta::new(
+    TempFasta::new(
         "scope_spans_statistics.faa",
         &[
             (records[0].0.as_str(), &records[0].1[..50]),
             ("lcl|qc another query", &records[1].1[..20]),
             (records[1].0.as_str(), records[1].1.as_slice()),
         ],
-    );
+    )
+}
+
+// A call whose outfmt 5 and outfmt 6 read the repeat of `lcl|dup2` in the second batch apart
+// (`statistics_queries`): its observer gets the statistics of each query of the search of outfmt 6,
+// the call's second format, once per query, with the HSPs of outfmt 6, whose rows the call's one
+// hit list marks (`FormatObserver::query_stats`, `ReportOutputs::hits`; one producer of the records
+// and their statistics, review RV-V1b finding 1: round 1 gave outfmt 5's statistics beside them).
+#[test]
+fn the_split_call_gives_the_statistics_and_the_hits_of_the_rows() {
+    let test = "the_split_call_gives_the_statistics_and_the_hits_of_the_rows";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "50")]) {
+        return;
+    }
+    let (program, db, _) = DUP2[0];
+    let fasta = statistics_queries();
     let query = fasta.0.display().to_string();
     let argv = argv_of(program, db, &query);
     let mut xml = Seen::default();
@@ -384,6 +391,44 @@ fn the_split_call_gives_outfmt_5s_statistics_and_the_hits_of_the_rows() {
     assert_eq!(called.result, Ok(()), "the call");
     assert_eq!(called.hit_lists, 1, "one hit list");
     assert_eq!(seen.stats.len(), 3, "once per query");
-    assert_eq!(seen.stats, xml.stats, "outfmt 5's statistics");
+    assert_eq!(
+        seen.stats, tabular.stats,
+        "the statistics of outfmt 6's search"
+    );
     assert_eq!(seen.formats, [1], "the HSPs of outfmt 6");
+}
+
+// `api::run_collect` of outfmt 5 and 6 on `statistics_queries`: the HSP records and each query's
+// statistics (`Outcome::query_stats`, `rounds`) are those of `run_collect` of outfmt 6 alone, the
+// search they come from; the second `lcl|dup2` has records and statistics (review RV-V1b finding
+// 1: round 1 gave it outfmt 5's, `None`, beside the five records of outfmt 6).
+#[test]
+fn run_collect_of_a_split_call_gives_the_statistics_of_its_records() {
+    let test = "run_collect_of_a_split_call_gives_the_statistics_of_its_records";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "50")]) {
+        return;
+    }
+    let (_, db, _) = DUP2[0];
+    let fasta = statistics_queries();
+    let search = crate::api::validate(crate::api::Program::Blastp, &["-parse_deflines"]).unwrap();
+    let bytes = std::fs::read(&fasta.0).unwrap();
+    let (records, _) = crate::api::read_inputs(&search, &bytes, b"").unwrap();
+    let query = fasta.0.display().to_string();
+    let inputs = crate::api::Inputs::database(&records, db).named(&query, "ignored");
+    let alone = crate::api::run_collect(&search, inputs, &["6"]).unwrap();
+    let call = crate::api::run_collect(&search, inputs, &["5", "6"]).unwrap();
+    assert!(
+        alone.hsps.iter().any(|record| record.q_idx == 2),
+        "the second lcl|dup2 has records"
+    );
+    assert_eq!(call.hsps, alone.hsps, "outfmt 6's records");
+    assert!(
+        call.query_stats[2].is_some(),
+        "statistics beside its records"
+    );
+    assert_eq!(
+        call.query_stats, alone.query_stats,
+        "the records' statistics"
+    );
+    assert_eq!(call.rounds, alone.rounds, "the records' rounds");
 }

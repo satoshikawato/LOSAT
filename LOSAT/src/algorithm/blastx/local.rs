@@ -948,15 +948,22 @@ fn write_run(
         // (`native::batch_titles`). Then the prefetch before the batch's reports reads
         // `PRE_FETCH_SEQS_LIMIT` (not with the archive alone): a value that NCBI cannot convert
         // stops the first batch here (`app::check_prefetch_environment`).
+        // A title that some formats refuse alone and others write is refused for those formats
+        // (`TitleNotes::refuse`), before the batch's reports.
         let titles = match database {
-            Some(run) => super::native::batch_titles(
-                run.database,
-                search_subjects,
-                results,
-                search_options.gapped,
-                asks,
-                (&mut *diagnostics, archive),
-            )?,
+            Some(run) => {
+                let notes = crate::algorithm::common::database::TitleNotes::default();
+                let made = super::native::batch_titles(
+                    run.database,
+                    search_subjects,
+                    results,
+                    search_options.gapped,
+                    (asks, &notes),
+                    (&mut *diagnostics, archive),
+                );
+                run.database
+                    .refuse_titles(notes, made, resolved, &mut *refusals)?
+            }
             // `-subject`: the remap of the batch's Seq-aligns may stop the run here
             // (`native::subject_remap_stop`).
             None => {

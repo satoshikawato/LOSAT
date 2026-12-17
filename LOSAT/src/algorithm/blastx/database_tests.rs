@@ -189,6 +189,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             true,
             (false, Default::default()),
             Default::default(),
+            &Default::default(),
         )
         .unwrap();
         let reported = ReportedSubjects::for_batch(
@@ -277,6 +278,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             true,
             (false, Default::default()),
             Default::default(),
+            &Default::default(),
         )
         .unwrap();
         let mut reported = ReportedSubjects::for_batch(
@@ -429,8 +431,16 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
             &database,
             &batches,
             true,
-            (true, shared::TitleReads::Reports),
+            (
+                true,
+                shared::CallTitleReads {
+                    any: shared::TitleReads::Reports,
+                    every: shared::TitleReads::Reports,
+                    posts: shared::TitleReads::Reports,
+                },
+            ),
             Default::default(),
+            &Default::default(),
         )
     };
     // Multi-volume specs sort volumes by path, so locate bare_v4 (length 20) vs tc_dmg_p
@@ -467,4 +477,65 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
         "expected damaged-header ErrorAfterBatchReports to win over shown-source refusal, got: {err_damaged_after:#}"
     );
     std::fs::remove_dir_all(&cwd).unwrap();
+}
+
+// Line RG item X7-2h PR 2, L2-TITLE: a call whose formats alone read the titles apart
+// (`shared::CallTitleReads`) notes a stored title that some of them refuse alone and others write
+// (`shared::check_call_title`, by its place in the batch's reads), which
+// `shared::TitleNotes::refuse` gives to the formats that refuse it; a failed read of a later
+// header of the batch drops the note, as each format's run alone stops at that error whatever
+// title it refused before (`ReportedSubjects::read_titles`). `tc_dmg_p`: OID 0 has a 0xE9 title
+// byte (refused where the reports read it), OID 1 a damaged header.
+#[test]
+fn read_titles_gives_a_noted_title_to_its_formats_unless_a_later_header_read_fails() {
+    use crate::api::local_blast::FormatRefusal;
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_dmg_p");
+    let database =
+        BlastxDatabase::open(path.to_str().unwrap(), &ApplicationSettings::default()).unwrap();
+    // Format 0 refuses OID 0's title alone (its reports read it), format 1 writes it (only its
+    // Seq-aligns read it).
+    let reads = [shared::TitleReads::Reports, shared::TitleReads::SeqAligns];
+    let call = shared::CallTitleReads {
+        any: reads[0],
+        every: reads[1],
+        posts: reads[0],
+    };
+    let read = |lists: &[(usize, i32)], refusals: &mut [FormatRefusal]| {
+        let notes = shared::TitleNotes::default();
+        let made = ReportedSubjects::read_titles(
+            &database,
+            &one_query(lists),
+            true,
+            (false, call),
+            Default::default(),
+            &notes,
+        );
+        notes.refuse(
+            &database.db,
+            made.map(|_| ()),
+            |_, format| reads[format],
+            refusals,
+            database.program,
+        )
+    };
+    let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
+    assert!(read(&[(0, 90)], &mut refusals).is_ok());
+    assert!(
+        matches!(&refusals[0], FormatRefusal::Refused(error)
+            if format!("{error:#}").contains("stored title with a byte outside")),
+        "{refusals:?}"
+    );
+    assert!(!refusals[1].refused(), "{refusals:?}");
+    let error = read(
+        &[(0, 90), (1, 80)],
+        &mut [FormatRefusal::FailsCall, FormatRefusal::FailsCall],
+    )
+    .expect_err("the damaged header");
+    assert!(
+        error
+            .downcast_ref::<crate::blastinput::app::ErrorAfterBatchReports>()
+            .is_some(),
+        "the damaged header's error for every format, not the noted title: {error:#}"
+    );
 }

@@ -1998,6 +1998,159 @@ fn a_later_format_whose_own_prefetch_fails_gets_its_warning_as_its_run_alone_wit
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-788
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:259-277
+// Later formats of a call whose first format (outfmt 8 or 11) prefetches nothing, and whose runs
+// alone decide apart at a taxonomy load that throws, each write or fail as their runs alone: the
+// table `6 qseqid evalue` alone catches the throw at its prefetch and writes its rows, outfmt 0
+// alone is refused (mix2_q.faa on `lda`, `-evalue 1e-10`, `BLASTDB` = a copy of
+// `tests/seqdb/taxdb/good` whose `taxdb.btd` does not open, mode 000). The call modelled one run
+// alone for both, by the rule of all the call's formats, and refused the table (review RV-PORTS0
+// B1; line RG item X7-2h PR 2 fix round 1). A user that reads every file (root) opens the copy:
+// the test then checks nothing.
+#[cfg(unix)]
+#[test]
+fn later_formats_whose_runs_alone_decide_apart_at_a_load_that_throws_write_or_fail_as_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let test =
+        "later_formats_whose_runs_alone_decide_apart_at_a_load_that_throws_write_or_fail_as_alone";
+    // Made again (and unused) in the child, which reads the parent's from `BLASTDB`.
+    let taxdb = crate::utils::test_dir::TempDir::unique("btd000");
+    let good = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good");
+    for file in ["taxdb.btd", "taxdb.bti"] {
+        std::fs::copy(good.join(file), taxdb.join(file)).expect(file);
+    }
+    let btd = taxdb.join("taxdb.btd");
+    std::fs::set_permissions(&btd, std::fs::Permissions::from_mode(0o000)).expect("mode 000");
+    if std::fs::File::open(&btd).is_ok() {
+        return;
+    }
+    let blastdb = taxdb.display().to_string();
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", blastdb.as_str())]) {
+        return;
+    }
+    let database = multidb_volumes(&["lda"]);
+    let argv = [
+        "losat",
+        "blastp",
+        "-db",
+        database.as_str(),
+        "-query",
+        "tests/db_search/multidb/mix2_q.faa",
+        "-evalue",
+        "1e-10",
+    ];
+    let refuses_alone = |outfmt: &str| search_refusing(&argv, &[(outfmt, false)]).0.is_err();
+    let table = "6 qseqid evalue";
+    assert!(!refuses_alone(table), "the table alone writes");
+    assert!(refuses_alone("0"), "outfmt 0 alone is refused");
+    for first in ["8", "11"] {
+        let first = (first, refuses_alone(first));
+        for later in [[(table, false), ("0", true)], [("0", true), (table, false)]] {
+            assert_formats_as_alone(&argv, &[first, later[0], later[1]]);
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-788
+// A later format whose batches prefetch by the other answer than the call's first format's
+// (outfmt 8 or 11, which prefetches nothing) writes and posts as its run alone over several
+// batches on a taxonomy database with the offset error, whose run alone resets its scope after
+// each batch (`ResetScopeHistory`; outfmt 6, 7 and 0) or keeps it (outfmt 5): `BATCH_SIZE=1`, the
+// letters of mix2_q.faa's first query twice (each a batch, both hitting `lda`'s one sequence, of
+// taxid 9606), `-evalue 1e-10`, `BLASTDB` = each of the `offset*` variants of `tests/seqdb/taxdb`
+// (each in a child process). The call's model of that run never reset its scope and took the
+// first format's (review RV-PORTS0 M2; line RG item X7-2h PR 2 fix round 1).
+#[test]
+fn a_later_formats_own_prefetches_keep_or_reset_their_scope_as_its_run_alone() {
+    let test = "a_later_formats_own_prefetches_keep_or_reset_their_scope_as_its_run_alone";
+    let taxdbs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb");
+    for pass in [
+        "offset_last_past_end",
+        "offset_last_at_end",
+        "offset_mid_past_end",
+        "offset_next_past_end",
+        "offsets_equal",
+        "offsets_swapped",
+    ] {
+        let taxdb = taxdbs.join(pass).display().to_string();
+        let vars = [("BLASTDB", taxdb.as_str()), ("BATCH_SIZE", "1")];
+        // The child runs the pass of its `BLASTDB` only.
+        if lib_child_support::in_child(module_path!(), test, &vars) {
+            let letters = multidb_letters("mix2_q.faa", "mix2_u");
+            let query = TempFasta::new("twice.faa", &[("q1", &letters[..]), ("q2", &letters[..])]);
+            let query = query.0.display().to_string();
+            let database = multidb_volumes(&["lda"]);
+            let argv = [
+                "losat",
+                "blastp",
+                "-db",
+                database.as_str(),
+                "-query",
+                query.as_str(),
+                "-evalue",
+                "1e-10",
+            ];
+            let checked = std::panic::catch_unwind(|| {
+                for first in ["8", "11"] {
+                    for later in ["6", "7", "0", "5"] {
+                        assert_formats_post_as_alone(&argv, &[first, later]);
+                    }
+                }
+            });
+            // The child's pass is its `BLASTDB`, not this iteration's.
+            let blastdb = std::env::var("BLASTDB").unwrap_or_default();
+            assert!(
+                checked.is_ok(),
+                "BLASTDB={blastdb}: a format not as alone (above)"
+            );
+            return;
+        }
+    }
+}
+
+/// Each format of `formats` of the command line `argv`, in one library call where each fails
+/// alone (`FailsAlone`) and the later formats take their query warnings
+/// (`ReportOutputs::later_warnings`), writes, fails and posts as its command line alone: the
+/// call's posts are the first format's alone, each later format's receiver holds its posts alone.
+fn assert_formats_post_as_alone(argv: &[&str], formats: &[&str]) {
+    let alone: Vec<Refusing> = formats
+        .iter()
+        .map(|&outfmt| search_receiving(argv, &[(outfmt, false)], true).0)
+        .collect();
+    let fails_alone: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
+    let ((result, sinks, refused, diagnostics), received) =
+        search_receiving(argv, &fails_alone, true);
+    assert_eq!(result, Ok(()), "{formats:?}: the call");
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    for (at, (outfmt, alone)) in formats.iter().zip(&alone).enumerate() {
+        assert_eq!(
+            refused[at],
+            alone.0.clone().err(),
+            "{formats:?}: outfmt {outfmt} refused as alone"
+        );
+        if alone.0.is_ok() {
+            assert!(
+                sinks[at] == alone.1[0],
+                "{formats:?}: outfmt {outfmt} writes as alone"
+            );
+        }
+        if at > 0 {
+            assert_eq!(
+                text(&received[at]),
+                text(&alone.3),
+                "{formats:?}: outfmt {outfmt} posts as alone"
+            );
+        }
+    }
+    assert_eq!(
+        text(&diagnostics),
+        text(&alone[0].3),
+        "{formats:?}: the first format's posts"
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // A format whose batches prefetch by the other answer than the call's first format's, and whose

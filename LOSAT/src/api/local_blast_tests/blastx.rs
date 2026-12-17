@@ -1094,6 +1094,22 @@ fn a_call_whose_formats_all_failed_alone_ends_the_run() {
     assert_all_failed_call_ends_run("blastx", (b'N', 10_002));
 }
 
+// BLASTX: a call whose formats all failed alone at the `-db` list's sums check ends there, before
+// the search (`assert_all_failed_at_the_sums_check_ends_there`; line RG item X7-2h PR 1, docs check
+// FC2H-7 3).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
+    super::support::assert_all_failed_at_the_sums_check_ends_there("blastx");
+}
+
+// BLASTX: a call whose formats all failed alone at a query batch's `-parse_deflines` check of its
+// found queries ends there, before the batch's prefetch
+// (`assert_all_failed_at_the_found_check_ends_there`; line RG item X7-2h PR 1, review RV2H-2 N1).
+#[test]
+fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
+    super::support::assert_all_failed_at_the_found_check_ends_there("blastx");
+}
+
 // BLASTX: a call whose formats all failed alone at the run's checks of the `-subject` records
 // (`RecordsParsed::of`: outfmt 0 refuses a protein title that NCBI's outfmt 0 reads past the end
 // of) ends there, as the format's run alone (line RG item X7-2h PR 1, F7h, write 3): no outfmt 0

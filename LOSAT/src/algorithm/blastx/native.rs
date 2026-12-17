@@ -1953,10 +1953,10 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             )
         };
         // A refusal of the call is held as the union's was; a format that fails alone
-        // (`FailsAlone`) is dropped at once.
-        queries.held(crate::report::query_bioseq::per_format(
-            &writers, refusals, walk,
-        ))?
+        // (`FailsAlone`) is dropped at once. A call whose formats have then all failed alone at a
+        // `-parse_deflines` check ends here, before the batch's prefetch (`BatchQueries::held`).
+        let checked = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+        queries.held(checked, &*refusals)?
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:286-291
     // Before the reports of a batch NCBI fetches every subject that the batch

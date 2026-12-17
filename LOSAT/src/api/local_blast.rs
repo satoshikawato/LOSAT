@@ -640,8 +640,14 @@ impl FormatRefusal {
     /// line's, whose one format fails the call (`FailsCall`, never `Refused`). One pass, which
     /// stops at the first format that is still written.
     pub(crate) fn all_failed<'r>(refusals: impl IntoIterator<Item = &'r FormatRefusal>) -> bool {
-        let mut refusals = refusals.into_iter().peekable();
-        refusals.peek().is_some() && refusals.all(FormatRefusal::refused)
+        FormatRefusal::all_refused(refusals.into_iter().map(FormatRefusal::refused))
+    }
+
+    /// [`Self::all_failed`] of the formats' answers to `refused`, in their order
+    /// ([`Self::end_if_all_refused`]).
+    pub(crate) fn all_refused(refused: impl IntoIterator<Item = bool>) -> bool {
+        let mut refused = refused.into_iter().peekable();
+        refused.peek().is_some() && refused.all(std::convert::identity)
     }
 
     /// The end of a call whose formats have all failed alone (`all_failed`): `FormatsAllFailed`,
@@ -650,7 +656,15 @@ impl FormatRefusal {
     pub(crate) fn end_if_all_failed<'r>(
         refusals: impl IntoIterator<Item = &'r FormatRefusal>,
     ) -> anyhow::Result<()> {
-        if FormatRefusal::all_failed(refusals) {
+        FormatRefusal::end_if_all_refused(refusals.into_iter().map(FormatRefusal::refused))
+    }
+
+    /// [`Self::end_if_all_failed`] of the formats' answers to `refused`, in their order (a walk's
+    /// refusals, `report::query_bioseq::FormatRefusals::end_if_all_failed`).
+    pub(crate) fn end_if_all_refused(
+        refused: impl IntoIterator<Item = bool>,
+    ) -> anyhow::Result<()> {
+        if FormatRefusal::all_refused(refused) {
             return Err(FormatsAllFailed.into());
         }
         Ok(())

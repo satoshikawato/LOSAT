@@ -3419,6 +3419,13 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
     let several = b">lcl|q1 a\nMKVLA\n>gi|5 b\nMKVLA\n>gi|5|lcl|q1 c\nMK\n";
     assert!(meets(several, fixed(5), None));
     assert!(meets(several, fixed(100), None));
+    // A superset-only meeting: the other-kind keys find `gb||NAMEA_HUMAN` for the name of
+    // `sp|P0C000|NAMEA_HUMAN`, which NCBI's weak match does not take (`relation::weak_match_holds`):
+    // it counts too, so the call searches apart, which writes each format as its run alone in
+    // either case.
+    let superset = b">sp|P0C000|NAMEA_HUMAN a\nMKVLA\n>gb||NAMEA_HUMAN b\nMKV\n";
+    assert!(meets(superset, fixed(5), None));
+    assert!(meets(superset, fixed(100), None));
     // BLASTN's application's sizes follow the search past the first batch (6 letters here):
     // a repeat within it is of one batch; one past it may be of a later batch.
     let mixed = || LoopBatchSizes::Mixed {

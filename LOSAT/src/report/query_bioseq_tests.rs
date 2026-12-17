@@ -5521,7 +5521,7 @@ mod each_format_alone {
     #[test]
     fn the_first_formats_stop_fails_the_formats_of_its_kind_as_their_runs_alone() {
         use FormatRefusal::{FailsAlone, FailsCall, Refused};
-        let kind = |format: usize| format % 2 == 0;
+        let kind = |format: usize| format.is_multiple_of(2);
         let asked = std::cell::RefCell::new(Vec::new());
         let alone = |format: usize| {
             asked.borrow_mut().push(format);

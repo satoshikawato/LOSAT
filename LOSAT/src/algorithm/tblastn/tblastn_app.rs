@@ -1944,12 +1944,20 @@ impl FoundCheck<'_> {
                 all_xml.then_some(usize::MAX),
             )
         };
+        let no_xml_generated =
+            || scope_of_batch(self.pssm, self.input_records, batch_input.clone(), None);
         let end_record = self.pssm.map_or(batch_input.end, |_| usize::MAX);
         let all_queries = crate::blastinput::query_batch::BatchQueries::of(
             self.scopes,
             &all_generated,
             None,
             // The PSSM's query has no number of the run.
+            end_record,
+        );
+        let no_xml_queries = crate::blastinput::query_batch::BatchQueries::of(
+            self.scopes,
+            &no_xml_generated,
+            None,
             end_record,
         );
         let any_refused = formats.iter().any(|format| format.refusal.refused());
@@ -1984,25 +1992,10 @@ impl FoundCheck<'_> {
                         crate::blastinput::query_batch::outfmts_have_xml(kept_outfmts),
                     )
                 };
-            let generated = || {
-                scope_of_batch(
-                    self.pssm,
-                    self.input_records,
-                    batch_input.clone(),
-                    xml.then_some(usize::MAX),
-                )
-            };
-            let own_queries;
             let queries_ref = if xml == all_xml {
                 &all_queries
             } else {
-                own_queries = crate::blastinput::query_batch::BatchQueries::of(
-                    self.scopes,
-                    &generated,
-                    None,
-                    end_record,
-                );
-                &own_queries
+                &no_xml_queries
             };
             let run = crate::report::query_bioseq::SeenRun {
                 shows: writers.shows_shown() && !self.ranged && !database.loads_write_texts(),

@@ -601,9 +601,13 @@ def ordinary_records(program: str) -> dict[str, list[tuple[bytes, bytes]]]:
     # Two queries of one id (the first query's, with another title and letters): in one batch, and in a later
     # batch of the multi-batch set.
     twin = (queries[0][0].split(b" ")[0] + b" second of the name", queries[3][1])
+    # A self-search's query set (`add_self`): the multi-batch set and a homolog of the first gene (an id and a title
+    # of its own) after the last gene, in a later batch than the first gene's query.
+    homolog = (b"query0h homolog of query 0", letters(0, 750, query_side))
     records = {"subjects": subjects, "subjects-ctrla": ctrla(subjects, alternatives), "queries": queries,
                "queries-ctrla": ctrla(queries), "multi": multi, "multi-ctrla": ctrla(multi),
-               "queries-dupq": [*queries[:3], twin], "multi-dupq": [*multi[:-1], twin]}
+               "queries-dupq": [*queries[:3], twin], "multi-dupq": [*multi[:-1], twin],
+               "self": [*multi, homolog]}
     for kind, tail in TITLE_BYTES.items():
         records[f"subjects-{kind}"] = titled(subjects, tail)
         records[f"queries-{kind}"] = titled(queries, tail)
@@ -665,6 +669,39 @@ def add_ordinary(matrix: Matrix, tools: Tools, programs: set[str]) -> None:
 
 
 PROGRAMS_ORDER = ("blastp", "blastn", "blastx", "tblastn", "tblastx", "psiblast")
+# A self-search of ordinary use (line RG-XT, lead ad-RG-XT-90 probe SELF, 2026-12-18: PR #2098's case 2, a database
+# sequence found as an earlier query batch's query): the database made of the query file (`ordinary_records`'
+# `self`; for blastx the frame 1 translation of each query, for tblastn its back-translation, each under the query's
+# definition line), version 5 and 4 with -parse_seqids and version 5 without, -parse_deflines off and on, default
+# settings; LOSAT Web's calls of the own formats `SELF_OWNS` (5, and 0 and 6 without outfmt 5 in the call).
+SELF_FORMS = ("v5p", "v4p", "v5")
+SELF_OWNS = ("5", "0", "6")
+
+
+def add_self(matrix: Matrix, tools: Tools, programs: set[str]) -> None:
+    """The self-search variants (`SELF_FORMS`): key `ord.<program>@self@self.<form>.<np|pd>[.it3]`."""
+    absent = tools.taxdb("tax-absent")
+    for program in PROGRAMS_ORDER:
+        if program not in programs:
+            continue
+        records = ordinary_records(program)["self"]
+        query_side, molecule = SIDES[program]
+        convert = {("n", "p"): translated, ("p", "n"): back_translated}.get((query_side, molecule))
+        subjects = fasta_bytes([(defline, convert(letters) if convert else letters) for defline, letters in records])
+        query = tools.file("query", fasta_bytes(records))
+        for form in SELF_FORMS:
+            name = tools.database(subjects, molecule, "4" if form == "v4p" else "5", parse=form != "v5")
+            if name.startswith("makeblastdb"):
+                matrix.skip(f"self {form}", name)
+                continue
+            for parse in ("np", "pd"):
+                for rounds in (("1", "3") if program == "psiblast" else ("1",)):
+                    argv = ["-db", name, "-query", str(query)]
+                    argv += ["-parse_deflines"] if parse == "pd" else []
+                    argv += ["-num_iterations", rounds] if rounds != "1" else []
+                    axes = f"self.{form}.{parse}" + (f".it{rounds}" if rounds != "1" else "")
+                    matrix.add(Variant(f"ord.{program}@self@{axes}", f"ord.{program}", "self", axes, program, argv,
+                                       {"BLASTDB": absent}, "none", list(SELF_OWNS)))
 
 
 def data_set(case: diff.Case) -> tuple[str, str | None, str | None, str | None]:
@@ -722,6 +759,10 @@ def prepare(example: Path, data: Path, env: dict[str, str], programs: set[str], 
         add_forms(matrix, tools, case, env, web_owns(case.program))
     if ordinary:
         add_ordinary(matrix, tools, programs)
+        add_self(matrix, tools, programs)
+    if only:
+        # The variants of ordinary use by key too (a cell's variants hold its stem, which `only` filtered).
+        matrix.variants = [variant for variant in matrix.variants if only in variant.key]
     with open(data / "variants.jsonl", "w") as out:
         for variant in matrix.variants:
             out.write(json.dumps(asdict(variant)) + "\n")

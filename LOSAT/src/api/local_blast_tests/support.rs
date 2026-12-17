@@ -838,8 +838,11 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// (`oid headers do not contain target gi/seq_id`, rows `db.pdbchain.pf9.*`). Against the
 /// nucleotide databases `pdbn pdbndualx` it is `pdb|1AB1|A`, the Seq-id of `pdbn`'s first record
 /// and one of the dual record's, which a later check refuses (for its Seq-align id NCBI BLAST+
-/// writes `pdbn`'s record). Until then BLASTX, BLASTN, TBLASTN and TBLASTX went on past the
-/// refusal to that failure or refusal, which no run alone reaches (BLASTP ended there already).
+/// writes `pdbn`'s record). Under `-export_search_strategy`, whose file holds what the run alone
+/// left in it. Until then BLASTX, BLASTN, TBLASTN and TBLASTX went on past the refusal to that
+/// failure or refusal, which no run alone reaches, and BLASTP, whose check of the call's reported
+/// sequences (`resolve_seen_queries`) left the call without a report, released the call's search
+/// strategy requests, which the run alone, ended by the refusal, does not write.
 pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
     let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
     let letters = fixture_letters(match nucleotide_query {
@@ -856,6 +859,8 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
     let fasta = TempFasta::new(&format!("found_all_failed_{program}.fa"), &[(id, &letters)]);
     let query = fasta.0.display().to_string();
     let range = if nucleotide_query { "1-600" } else { "1-200" };
+    let strategy = temp_path(&format!("found_all_failed_{program}.asn"));
+    let strategy_path = strategy.display().to_string();
     let argv = [
         "losat",
         program,
@@ -866,8 +871,10 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
         "-parse_deflines",
         "-query_loc",
         range,
+        "-export_search_strategy",
+        &strategy_path,
     ];
-    assert_failed_alone_as_alone(&argv, "0", &[]);
+    assert_failed_alone_as_alone(&argv, "0", &[strategy.as_path()]);
 }
 
 /// A call whose formats all failed alone at the `-subject` records' finds of its first query

@@ -1731,8 +1731,9 @@ fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
 }
 
 // BLASTP: a call whose formats all failed alone at a query batch's `-parse_deflines` check of its
-// found queries ends there, before the batch's prefetch
-// (`assert_all_failed_at_the_found_check_ends_there`; line RG item X7-2h PR 1, review RV2H-2 N1).
+// found queries (`resolve_seen_queries`) ends there, before the batch's prefetch, without the
+// call's search strategy requests (`assert_all_failed_at_the_found_check_ends_there`; line RG
+// item X7-2h PR 1, review RV2H-2 N1 and K2 of the audit of the `-subject` finds checks).
 #[test]
 fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
     super::support::assert_all_failed_at_the_found_check_ends_there("blastp");

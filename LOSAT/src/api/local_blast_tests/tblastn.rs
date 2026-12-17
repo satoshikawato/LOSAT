@@ -678,7 +678,10 @@ fn a_subject_find_that_no_writer_makes_fails_the_call_under_fails_alone_too() {
 
 /// A library call of `tblastn -db tests/db_search/tchar/tc_pst_n` on `query` (under
 /// `tests/db_search/tchar/`) writing `formats` (outfmt, `FailsAlone` if `true` else `FailsCall`).
-fn tblastn_pst_call(query: &str, formats: &[(&str, bool)]) -> super::database_refusal::DatabaseCall {
+fn tblastn_pst_call(
+    query: &str,
+    formats: &[(&str, bool)],
+) -> super::database_refusal::DatabaseCall {
     use crate::api::local_blast::FormatRefusal;
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let query_rel = format!("tests/db_search/tchar/{query}");
@@ -816,10 +819,7 @@ fn tblastn_formats_with_null_mapped_parsed_source_and_replaced_title_match_alone
             ("0", zero_needle),
         ] {
             let err = call(&[(fmt, false)]).0.expect_err("format refuses alone");
-            assert!(
-                err.contains(needle),
-                "{query}: outfmt {fmt} alone: {err}"
-            );
+            assert!(err.contains(needle), "{query}: outfmt {fmt} alone: {err}");
         }
         for (formats, pos11) in [
             ([("6", true), ("7", true), ("11", false), ("0", true)], 2),
@@ -876,7 +876,10 @@ fn tblastn_held_batch_with_replaced_parsed_title_matches_each_format_alone() {
     let call = |formats: &[(&str, bool)]| tblastn_pst_call("tc_qpsth.faa", formats);
     let (res8, sinks8, _, posts8) = call(&[("8", false)]);
     assert_eq!(res8, Ok(()), "outfmt 8 alone");
-    assert!(sinks8[0] == expected_f8, "outfmt 8 alone matches NCBI 2.17.0");
+    assert!(
+        sinks8[0] == expected_f8,
+        "outfmt 8 alone matches NCBI 2.17.0"
+    );
     assert_eq!(posts8.as_slice(), expected_posts, "outfmt 8 alone posts");
     let (res11, sinks11, _, posts11) = call(&[("11", false)]);
     assert_eq!(res11, Ok(()), "outfmt 11 alone");
@@ -887,7 +890,10 @@ fn tblastn_held_batch_with_replaced_parsed_title_matches_each_format_alone() {
     assert_eq!(posts11.as_slice(), expected_posts, "outfmt 11 alone posts");
     let (res6, _, _, posts6) = call(&[("6", false)]);
     let err6 = res6.expect_err("outfmt 6 alone refuses lcl|Query_2");
-    assert!(err6.contains("has the Seq-id lcl|Query_2"), "outfmt 6: {err6}");
+    assert!(
+        err6.contains("has the Seq-id lcl|Query_2"),
+        "outfmt 6: {err6}"
+    );
     assert_eq!(posts6.as_slice(), expected_posts, "outfmt 6 alone posts");
     for formats in [[("8", false), ("6", true)], [("6", true), ("8", false)]] {
         super::blastp::assert_call_formats_as_alone(call, &formats);

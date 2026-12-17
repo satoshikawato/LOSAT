@@ -3070,10 +3070,11 @@ impl LineEnd {
 /// (`LOSAT_X_PSIARCH`, `ArchiveShare::Checked`; `archive_reads`), by line of a query's rounds
 /// (`RoundLine`; ad-RG-XT-88's ruling on the merge of #2097 into X7-2h PR 2): an archive is judged
 /// by the reads of the line that holds it, as its own run reads, the first line's by the first
-/// line's (#2097), an archive of a line apart by that line's own, which start from the first
-/// line's reads before the boundary that made the line's PSSM; no line stops an archive that it
-/// does not hold. The first line's go on over the run's queries; a line apart's join them where it
-/// ends (`ArchiveReads::join`).
+/// line's (#2097), an archive of a line apart by that line's own (the reads of its PSSMs' walk,
+/// `SubjectKeys::held`), which start from the reads of the line it leaves (the first line, or a
+/// line apart for a line made inside it) before the boundary that made the line's PSSM; no line
+/// stops an archive that it does not hold. The first line's go on over the run's queries; a line
+/// apart's join them where it ends (`ArchiveReads::join`).
 struct ArchiveLines {
     first: super::archive_reads::ArchiveReads,
     /// The running line apart's (`None` in the first line).
@@ -3125,10 +3126,11 @@ impl ArchiveLines {
         let mut apart_reads = Vec::with_capacity(aparts.len());
         for apart in aparts {
             let mut reads = before.clone();
-            // "Same" only where proven (`ArchiveReads`): a PSSM apart without its reads stops the
-            // archives of its line.
-            let same = (apart.archive_keys.take()).is_some_and(|keys| reads.boundary(&keys));
-            if !same {
+            // The reads of the PSSM apart, by its own walk (`PssmMaking::next_of` under
+            // `PsiRoundIo::archive_keys`, which every round's call of such a run sets).
+            let keys = (apart.archive_keys.take())
+                .expect("a PSSM apart of a call whose archives share the search has its reads");
+            if !reads.boundary(&keys) {
                 stop_archives(outputs, |at| apart.formats.contains(&at))?;
             }
             apart_reads.push(reads);
@@ -3136,10 +3138,14 @@ impl ArchiveLines {
         Ok(apart_reads)
     }
 
-    /// A line apart starts with its reads (`RoundLine::archive_reads`).
+    /// A line apart starts with its reads (`RoundLine::archive_reads`, which `boundary` gives
+    /// each line apart of a call whose archives share the search).
     fn start_apart(lines: Option<&mut Self>, reads: Option<super::archive_reads::ArchiveReads>) {
         if let Some(lines) = lines {
-            lines.apart = reads;
+            lines.apart = Some(
+                reads
+                    .expect("a line apart of a call whose archives share the search has its reads"),
+            );
         }
     }
 
@@ -4304,7 +4310,7 @@ impl PssmMaking<'_> {
                 super::archive_reads::ReadKeys::of(
                     oids.oid(ordinals[s_idx as usize]).get(),
                     keys.parsed.get(s_idx as usize).and_then(Option::as_deref),
-                    keys.reads.is_held(0, s_idx as usize),
+                    keys.reads.is_held(keys.held, 0, s_idx as usize),
                     posts,
                 )
             })

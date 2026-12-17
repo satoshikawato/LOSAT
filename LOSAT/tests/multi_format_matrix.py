@@ -673,13 +673,15 @@ PROGRAMS_ORDER = ("blastp", "blastn", "blastx", "tblastn", "tblastx", "psiblast"
 # sequence found as an earlier query batch's query): the database made of the query file (`ordinary_records`'
 # `self`; for blastx the frame 1 translation of each query, for tblastn its back-translation, each under the query's
 # definition line), version 5 and 4 with -parse_seqids and version 5 without, -parse_deflines off and on, default
-# settings; LOSAT Web's calls of the own formats `SELF_OWNS` (5, and 0 and 6 without outfmt 5 in the call).
-SELF_FORMS = ("v5p", "v4p", "v5")
+# settings; LOSAT Web's calls of the own formats `SELF_OWNS` (5, and 0 and 6 without outfmt 5 in the call). A form
+# `<form>.m` makes the database of the query file without its last record (the later batch's homolog): the earlier
+# queries are in the database, the query that finds them is not.
+SELF_FORMS = ("v5p", "v4p", "v5", "v5p.m", "v5.m")
 SELF_OWNS = ("5", "0", "6")
 
 
 def add_self(matrix: Matrix, tools: Tools, programs: set[str]) -> None:
-    """The self-search variants (`SELF_FORMS`): key `ord.<program>@self@self.<form>.<np|pd>[.it3]`."""
+    """The self-search variants (`SELF_FORMS`): key `ord.<program>@self@self.<form>[.m].<np|pd>[.it3]`."""
     absent = tools.taxdb("tax-absent")
     for program in PROGRAMS_ORDER:
         if program not in programs:
@@ -687,10 +689,12 @@ def add_self(matrix: Matrix, tools: Tools, programs: set[str]) -> None:
         records = ordinary_records(program)["self"]
         query_side, molecule = SIDES[program]
         convert = {("n", "p"): translated, ("p", "n"): back_translated}.get((query_side, molecule))
-        subjects = fasta_bytes([(defline, convert(letters) if convert else letters) for defline, letters in records])
         query = tools.file("query", fasta_bytes(records))
         for form in SELF_FORMS:
-            name = tools.database(subjects, molecule, "4" if form == "v4p" else "5", parse=form != "v5")
+            base, _, minus = form.partition(".")
+            subjects = fasta_bytes([(defline, convert(letters) if convert else letters)
+                                    for defline, letters in (records[:-1] if minus else records)])
+            name = tools.database(subjects, molecule, "4" if base == "v4p" else "5", parse=base != "v5")
             if name.startswith("makeblastdb"):
                 matrix.skip(f"self {form}", name)
                 continue

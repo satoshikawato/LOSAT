@@ -100,6 +100,23 @@ pub fn blast_formatter_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>
     crate::blast_formatter::read_files(words)
 }
 
+/// The outfmt (13 or 14) and the `-out` file of a `blast_formatter` run with `words` that writes
+/// outfmt 13 or 14 to a file (`blast_formatter::xinclude_output`); `None` for another run.
+pub fn blast_formatter_xinclude(words: &[&str]) -> Option<(u32, String)> {
+    let (number, out) = crate::blast_formatter::xinclude_output(words)?;
+    Some((u32::try_from(number).ok()?, out.into_string().ok()?))
+}
+
+/// The base of the side files of outfmt `number` (13: `.json`, else `.xml`) of a run whose `-out`
+/// is `out`, with its directory: the side files are `<base>_<n>.json` or `<base>_<n>.xml`
+/// (`report::blast_xml2::base_name`, NCBI's `s_GetBaseName`). LOSAT Web names the master file of
+/// its ZIP archive of 13 or 14 after it (web/adapter `run::master_name`).
+pub fn side_file_base(out: &str, number: u32) -> String {
+    let base =
+        crate::report::blast_xml2::files::base_name(std::path::Path::new(out), number != 13, true);
+    String::from_utf8_lossy(&base).into_owned()
+}
+
 pub use crate::report::log_inputs::SearchDatabases;
 
 /// File names that `seqdb` checks or opens for the databases `databases` of a search of `program`
@@ -844,6 +861,18 @@ pub use crate::algorithm::blastn::coordination::{
 pub use crate::algorithm::blastn::scoring::{check_losat_limits, check_scoring_options};
 pub use crate::algorithm::blastn::BlastnArgs;
 
+/// The counts of BLASTN's report (the hit list size and the pairwise format's numbers) of a run
+/// that writes the output formats `outfmts`, as the run derives them before its checks of the
+/// options (`process_options`: `blastn::scoring::report_counts_of`, from an imported search
+/// strategy's `HitlistSize` where `args` has one), used by `web/adapter`'s `validate` for those
+/// checks (`check_scoring_options`).
+pub fn blastn_report_counts(
+    args: &BlastnArgs,
+    outfmts: &[i32],
+) -> anyhow::Result<crate::blastinput::report_counts::ReportCounts> {
+    crate::algorithm::blastn::scoring::report_counts_of(args, outfmts).map(|(counts, _)| counts)
+}
+
 /// Gives BLASTN's `-filtering_db` its repeat search with the run's `settings` (the lookup of the
 /// database as of `-db`: the run's working directory and registry), as the command line does
 /// before a search; nothing without the option (`BlastnArgs::resolve_repeat_filter`).
@@ -900,6 +929,23 @@ pub fn psiblast_search_cuts(command: &Commands, numbers: &[i32]) -> Vec<ListCut>
     crate::api::search_cuts(command, numbers)
 }
 
+/// The counts (the hit list size and the pairwise format's numbers) that the command line derives
+/// for the output format `outfmt` from the options of `command`, from an imported search
+/// strategy's `HitlistSize` where it has one, as each program counts the format
+/// (`api::report_counts_of`), used by `web/adapter` to group formats into searches and for the
+/// formatting handler's warnings of a format.
+pub fn report_counts_of(
+    command: &Commands,
+    outfmt: i32,
+) -> crate::blastinput::report_counts::ReportCounts {
+    crate::api::report_counts_of(command, outfmt)
+}
+
+// The end of psiblast's archive that shares a search of rounds with other formats
+// (`api::archive_rerun`): how it ended, and the command and writer of its run alone, which
+// `web/adapter` runs for LOSAT Web's archive as `api::run` does for a joined archive.
+pub use crate::api::archive_rerun::{archive_end, rerun_command, ArchiveEnd, SkippingWriter};
+
 // The searches: each program's `run_local` over records in memory and its `run_local_database`
 // over the database of `-db` (opened by name with the run's application settings, as the command
 // line opens it: LOSAT Web's host gives the engine the run's working directory, line WQA D12a), the
@@ -908,7 +954,7 @@ pub use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, FormatRefusal, HspIndex, OutputSink, ReportOutputs,
+    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink, ReportOutputs,
     ReportedSubject,
 };
 pub use crate::report::blast_xml2::SideFileSink;
@@ -933,11 +979,14 @@ pub use crate::blastinput::app::{
 
 // The hit list sizes of the formats (`blastinput/report_counts.rs`), the scoring matrices that
 // `describe` lists, and the `-query_loc`/`-subject_loc` ranges (`blastinput/seq_range.rs`).
-pub use crate::blastinput::report_counts::{report_counts, run_report_counts};
+pub use crate::blastinput::report_counts::report_counts;
 pub use crate::blastinput::seq_range::{
     parse_optional_range, record_interval, RangeRole, RecordInterval,
 };
 pub use crate::config::ScoringMatrix;
+// The `-outfmt` field names and outfmt 7's names of them (`report::tabular`), which `describe`
+// lists as the columns of a format with fields (line WUX's WUX-3 W1).
+pub use crate::report::tabular::field_names;
 
 // The FASTA reader (the port of CBlastFastaInputSource, `blastinput/fasta_reader`) that reads
 // the registered inputs; its records are `api::FastaRecord`. The inputs of a run whose reading
@@ -946,8 +995,12 @@ pub use crate::config::ScoringMatrix;
 // A query is read as the command line's query batches read it (`read_query_records`): the records
 // before the reader's error, and the error, which the run meets in its batch. What the run writes
 // of the records (`RecordFiles`: the BLAST archive, the search strategy) sets what its reader keeps.
+// The archive that a run does not ask for is read with the run's reader, which keeps the deflines
+// for it and does not refuse its records: LOSAT's refusal of those records in the archive
+// (`archive_records_refusal`) fails it alone.
 pub use crate::api::input::{
-    parse_deflines_of, read_query_records, read_search_inputs, set_id_scope, RecordFiles,
+    archive_records_refusal, parse_deflines_of, read_query_records, read_search_inputs,
+    set_id_scope, RecordFiles,
 };
 // The ids of the reading of both inputs under `-parse_deflines` (`InputRecords::id_scope`), which a
 // run of them keeps as the command line keeps its readers' (`set_id_scope`, line RG-XT item X7-6).

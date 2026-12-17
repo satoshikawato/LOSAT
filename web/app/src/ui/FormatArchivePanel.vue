@@ -79,7 +79,7 @@ const summary = computed(
 
 const sessionArchives = computed(() => {
   void appState.value.runs;
-  return props.coordinator.sessionOutfmt11Archives();
+  return props.coordinator.sessionArchives();
 });
 
 watch(
@@ -124,7 +124,11 @@ announceMessages(() => state.value.message);
 const ARCHIVE_SOURCES: readonly { readonly id: ArchiveSourceKind; readonly label: string }[] = [
   { id: 'file', label: 'Archive file' },
   { id: 'paste', label: 'Paste archive' },
-  { id: 'session', label: 'Session outfmt 11' },
+  // A search of the session that keeps its archive (WUX-3 design §5.6, `sessionArchiveOf`; `archiveOf`), not only one that
+  // asked for -outfmt 11: the engine writes every search's archive (ABI v2 stream 13, since version 19; one with no bytes is
+  // none, line WUX's D-33-1, 2026-12-09): the source is a search of the session, and its count is the searches whose archive
+  // is stored.
+  { id: 'session', label: 'Session search' },
 ];
 
 function pickArchive(file: File | undefined): void {
@@ -239,6 +243,7 @@ function onSessionChange(event: Event): void {
       <div v-else class="param-row">
         <label class="param-label" for="bf-session-select">Search run</label>
         <div class="param-control">
+          <!-- The archive's name is long (`losat-run3-blastn-megablast-<time>.outfmt11.asn`): the select is clipped to the row. -->
           <span class="select-clip">
             <select
               id="bf-session-select"

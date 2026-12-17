@@ -35,7 +35,7 @@ export interface BlastFormatterDraftState extends ToolFormState {
 }
 
 export interface BlastFormatterDraftDeps extends ToolDraftCoreDeps {
-  /** Reads the `-outfmt 11` output of a search of this session as the archive file. */
+  /** Reads the archive of a search of this session (`Coordinator.getArchiveFile`) as the archive file. */
   readonly getSessionArchiveFile: (runId: string, fileName: string) => Promise<File>;
 }
 

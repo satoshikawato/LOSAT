@@ -1,6 +1,6 @@
 // Engine side of the run output channel (ports/run-output.ts). The Engine worker (S09) and
 // the FakeEngine write through it.
-import type { RunOutput } from '../../domain/output-format.js';
+import type { StoredOutput } from '../../domain/output-format.js';
 import type { OutputPlace } from '../../domain/run-files.js';
 import type { OutputStream, RunOutputMessage, RunOutputSink } from '../../ports/run-output.js';
 
@@ -34,7 +34,7 @@ export class RunOutputWriter {
    * searches, also where none of its chunks was sent. The chunks sent still count in the totals of
    * `end`.
    */
-  discard(stream: RunOutput, error: OutputPlace): void {
+  discard(stream: StoredOutput, error: OutputPlace): void {
     if (this.ended) throw new Error('the output of this run has already ended');
     const message: RunOutputMessage = { type: 'discard', stream, error };
     this.port.postMessage(message, []);

@@ -224,7 +224,7 @@ export async function chooseRun(page: Page, run: number): Promise<void> {
 export async function showOutput(page: Page, run: number, format: 0 | 6 | 7, choose = true): Promise<void> {
   if (choose) await chooseRun(page, run);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId(`format-${format}`).click();
+  await page.getByTestId('output-format').selectOption(String(format));
   await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `${run}:${format}`);
 }
 

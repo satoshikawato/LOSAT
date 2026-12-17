@@ -30,14 +30,17 @@ test(`paste, run, view and export with ${BUILD_HAS_ENGINE ? 'the engine' : 'the 
   await expect(page.getByTestId('tab-results')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '1');
   await page.getByTestId('results-view-outputs').click();
+  // The run's own format (0) first, then another that the run stored.
+  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:0');
+  await expect(page.getByTestId('result-command')).toHaveText(
+    commandPattern('losat tblastx -query ', { source: madeName(1, 'tblastx', 'query') }, ' -subject ', { source: madeName(1, 'tblastx', 'subject') }, ' -outfmt 0'),
+  );
+  await page.getByTestId('output-format').selectOption('6');
   await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:6');
   await expect(page.getByTestId('result-command')).toHaveText(
     commandPattern('losat tblastx -query ', { source: madeName(1, 'tblastx', 'query') }, ' -subject ', { source: madeName(1, 'tblastx', 'subject') }, ' -outfmt 6'),
   );
-  await page.getByTestId('format-0').click();
-  await expect(page.getByTestId('result-command')).toHaveText(
-    commandPattern('losat tblastx -query ', { source: madeName(1, 'tblastx', 'query') }, ' -subject ', { source: madeName(1, 'tblastx', 'subject') }, ' -outfmt 0'),
-  );
+  await page.getByTestId('output-format').selectOption('0');
   await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:0');
   await expect(page.getByTestId('result-output')).toContainText(BUILD_HAS_ENGINE ? 'TBLASTX (LOSAT ' : 'FAKE ENGINE OUTPUT');
 

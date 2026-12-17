@@ -5088,10 +5088,7 @@ pub fn run(
             &args,
             &settings,
             &mut *diagnostics,
-            crate::api::input::RecordFiles {
-                archive: archive.is_some(),
-                strategy: args.strategy.is_some(),
-            },
+            crate::api::input::RecordFiles::new(archive.is_some(), args.strategy.is_some()),
         ) {
             Ok(subjects) => subjects,
             Err(error) => {
@@ -5718,10 +5715,10 @@ fn search_cli(
             .as_deref()
             .is_some_and(|path| path.as_os_str() == "-");
     let mut query_config = ReaderConfig::query(args.app.name(), true, settings.data_loaders)
-        .with_record_files(crate::api::input::RecordFiles {
-            archive: args.archive.is_some(),
-            strategy: args.strategy.is_some(),
-        })
+        .with_record_files(crate::api::input::RecordFiles::new(
+            args.archive.is_some(),
+            args.strategy.is_some(),
+        ))
         .with_parse_deflines(args.parse_deflines);
     // deltablast's `-out_pssm` holds the query's definition line as read (`cdd_query_pssm`).
     if args.delta.is_some()
@@ -5915,7 +5912,22 @@ fn search_pssm_query(
     // the search's reports wait for it (`xinclude_error_comes`; NCBI 2.17.0, line RG F/d36 probe
     // ps.pssm.o14: `Please provide a file name for outfmt 14.`).
     if !xinclude_error_comes(xinclude) {
-        crate::algorithm::psiblast::in_pssm::check_in_pssm_options(&resolved, psi, &outfmts)?;
+        crate::algorithm::psiblast::in_pssm::check_in_pssm_options(
+            &resolved,
+            psi,
+            &mut outputs.formats,
+        )?;
+    }
+    // A call whose every format failed alone there (LOSAT Web's archive in a search of its own,
+    // docs/web/abi_v2.md §5 row 13) writes nothing more: it ends without searching, as the
+    // command line's run of that format alone ends at its refusal.
+    if !outputs.formats.is_empty()
+        && outputs
+            .formats
+            .iter()
+            .all(|format| format.refusal.refused())
+    {
+        return Ok(());
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:482-484 (the formatter's
     // `believe_query` is `-parse_deflines`, with `-in_pssm` too)
@@ -15111,7 +15123,10 @@ fn report_call(
         // The first format's writer also writes the texts of the subjects that the reports
         // read one by one (`ReportedPrefetch::subject_reads`).
         let first_lines = warning_lines.take();
-        let own = format.later_warnings(kept.is_some(), &mut outputs.later_warnings, format_index);
+        let crate::api::local_blast::LaterReceivers {
+            warnings: own,
+            archive_posts,
+        } = format.later_receivers(kept.is_some(), &mut outputs.later_warnings, format_index);
         let mut warnings = (first_lines.is_some()
             || own.is_some()
             || !prefetched.title_decodes.is_empty()
@@ -15131,6 +15146,7 @@ fn report_call(
                 &mut *outputs.diagnostics,
             )
             .with_later(&query_posts, own)
+            .with_archive_posts(archive_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs

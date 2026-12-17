@@ -416,7 +416,7 @@ pub(crate) fn write_blastp_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            &mut *warnings.sink,
+            warnings.archive_post_sink(),
         )
     })
 }
@@ -511,9 +511,6 @@ impl import::StrategyArgs for BlastpArgs {
             dbsize: &mut self.dbsize,
             searchsp: &mut self.searchsp,
             formatting: &mut self.formatting,
-            num_descriptions: self.num_descriptions,
-            num_alignments: self.num_alignments,
-            outfmt: &self.outfmt,
             import: &mut self.import,
         }
     }

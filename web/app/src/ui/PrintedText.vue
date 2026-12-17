@@ -29,6 +29,6 @@ const problem = useStore(saver.problem);
     <p class="muted" data-testid="printed-note">The command above prints this text and runs no search.</p>
     <OutputText :text="text" :label="`The command line's ${kind}`" data-testid="printed-output" />
     <p v-if="problem" class="results-message error" role="alert" data-testid="printed-problem">{{ problem }}</p>
-    <button type="button" data-testid="export-printed" @click="saver.savePrinted(run)">Export {{ kind }}</button>
+    <button type="button" data-testid="export-printed" @click="saver.savePrinted(run)">Download {{ kind }}</button>
   </div>
 </template>

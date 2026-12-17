@@ -48,7 +48,8 @@ inputs of line WQA's D13 and D16 (`scan_d13`: gap lines, joined lines, Seq-id fi
 `-conffile` with `[BLAST] DATA_LOADERS=none`, whose registry file the host registers as kind 2), and BLASTN
 `-filtering_db` (line RG item D4): with `-db` (`REPEAT_ROWS`, `REPEAT_FAILURE_ROWS`) and with `-subject`
 (`repeat_subject`, `"run_directory": true`: the subject is registered as for every search, and the run goes to
-the instance whose `/work` holds the repeat database), and PSIBLAST runs whose `-out_pssm` the run cannot open
+the instance whose `/work` holds the repeat database), the BLASTN `-subject` searches of a query that the subject
+file holds too (`found_queries`, `-parse_deflines`), and PSIBLAST runs whose `-out_pssm` the run cannot open
 (`out_pssm_names`: the CLI's error words and report, line WQA D34).
 `--group fasta_input` writes that group of the full suite alone.
 
@@ -373,6 +374,35 @@ def repeat_subject() -> list[dict]:
             search["frozen"][outfmt] = row["stdout_sha256"]
         searches.append(search)
     return searches
+
+
+def found_queries() -> list[dict]:
+    """BLASTN `-subject` searches under `-parse_deflines` whose subject file holds records that NCBI's scope finds as a
+    query of the run (lines RG-XT items X7-6 and X7-6c, 2026-12-08 and 2026-12-15): the NCBI-frozen `db.x76.blastn` rows of
+    tests/db_search_manifest whose run needs no environment variable, one search per argv with the frozen hashes of
+    its formats 0, 6 and 7. The archive, which holds the found query's Bioseq in the record's place, is compared with the
+    native CLI's `-outfmt 11` like every search's. A search is named by its rows' names without their format
+    (`db.x76.blastn.own_lcl.p2`): the run writes 0, 6, 7 and the archive whatever formats the rows froze, and the
+    others (`.f5`, `.f20`, ...) are not compared here (review of W1, B L1, 2026-12-16)."""
+    sys.path.insert(0, str(REPO / "LOSAT/tests"))
+    import db_search_fixtures  # noqa: E402  (the manifest reader)
+    searches: dict[tuple, dict] = {}
+    for row in db_search_fixtures.read_manifest()[1]:
+        if not row["row_id"].startswith("db.x76.blastn.") or not row["db"].startswith("subject:") \
+                or (row["kind"], row["rc"]) != ("ncbi", "0"):
+            continue
+        extra = shlex.split(row["extra_args"])
+        if "=" in extra[0] or "-html" in extra:
+            continue  # a run with an environment variable (`BATCH_SIZE=1`), and a report in HTML
+        argv = ["blastn", "-query", row["query"], "-subject", row["db"].removeprefix("subject:"), *extra]
+        search = searches.setdefault(tuple(argv), {"program": "blastn", "argv": argv, "cwd": str(REPO / "LOSAT"),
+                                                   "cases": [], "frozen": {}})
+        name = re.sub(r"\.f[0-9A-Za-z]+$", "", row["row_id"])
+        if name not in search["cases"]:
+            search["cases"].append(name)
+        if row["outfmt"] in FORMATS["blastn"]:
+            search["frozen"][row["outfmt"]] = row["stdout_sha256"]
+    return list(searches.values())
 
 
 def window_masker() -> list[dict]:
@@ -1627,6 +1657,7 @@ def main() -> int:
         searches += reader_error()
         searches += own_search()
         searches += database()
+        searches += found_queries()
         searches += scan_d13()
         searches += failed_outputs()
         searches += out_pssm_names()

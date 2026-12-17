@@ -442,10 +442,7 @@ impl TblastnArgs {
             // read without a message and reported when the formatter sets up the subjects
             // (`before_prolog`).
             let config = ReaderConfig::subject("TBLASTN", false, settings.data_loaders)
-                .with_record_files(crate::api::input::RecordFiles {
-                    archive: archive.is_some(),
-                    strategy: args.strategy.is_some(),
-                })
+                .with_record_files(crate::api::input::RecordFiles::new(archive.is_some(), args.strategy.is_some()))
                 .with_parse_deflines(args.parse_deflines);
             // EXPERIMENT (LOSAT_X_TBNSTORE): each record's letters packed as it is read
             // (`x_read_subject_stores`), with a subject range after the record is cut to its
@@ -991,10 +988,10 @@ fn search_cli(
     // standard input too, `cin` has reached its end (a failed stream), so NCBI gets no
     // position for the query either, and its reader is at its end: no query batch is read.
     let config = ReaderConfig::query("TBLASTN", true, settings.data_loaders)
-        .with_record_files(crate::api::input::RecordFiles {
-            archive: args.archive.is_some(),
-            strategy: args.strategy.is_some(),
-        })
+        .with_record_files(crate::api::input::RecordFiles::new(
+            args.archive.is_some(),
+            args.strategy.is_some(),
+        ))
         .with_parse_deflines(args.parse_deflines);
     let (mut query_source, query_empty) = match query_input {
         Input::File(query_file) => {
@@ -1102,11 +1099,10 @@ fn search_pssm_query(
     // An XInclude format without a file name ends the run with NCBI's error before the search
     // (`ReportOutputs::xinclude_check` below): LOSAT's refusals of the search's reports wait for it (NCBI
     // 2.17.0, line RG F/d36 probes tbnp.o13, tbnp.o14: `Please provide a file name for outfmt
-    // 14.`).
-    if outputs.xinclude_check(args.out.as_deref()).is_ok() {
-        for &outfmt in outfmts {
-            super::in_pssm::check_limits(args, &resolved, psi, outfmt)?;
-        }
+    // 14.`). A call whose formats are all left to the formatting handler (`read_formats`) checks
+    // none.
+    if !outfmts.is_empty() && outputs.xinclude_check(args.out.as_deref()).is_ok() {
+        super::in_pssm::check_limits(args, &resolved, psi, &mut outputs.formats)?;
     }
     // The query record's refusal comes before any output, in a run that searches.
     let searches = psi.searches(args.strategy.is_some(), database.is_some());

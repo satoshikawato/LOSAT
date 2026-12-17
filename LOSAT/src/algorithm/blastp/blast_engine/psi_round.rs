@@ -1135,6 +1135,11 @@ fn write_delta_batch_archive(
             continue;
         }
         handle.set_format(format_index, true);
+        // The archive's posts after the call's first format go to the caller's receiver of the
+        // format (`local_blast::later_receivers`).
+        let posts = format
+            .later_receivers(false, &mut outputs.later_warnings, format_index)
+            .archive_posts;
         let written = requests.with_batch(batch_slice, first_placement, |request| {
             let batch = crate::report::archive::BatchArchive {
                 request: *request,
@@ -1159,7 +1164,10 @@ fn write_delta_batch_archive(
                 &batch,
                 &mut aligns,
                 &mut writer,
-                &mut *outputs.diagnostics,
+                match posts {
+                    Some(receiver) => receiver,
+                    None => &mut *outputs.diagnostics,
+                },
             )?;
             writer.flush()?;
             Ok(())

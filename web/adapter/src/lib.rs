@@ -76,7 +76,11 @@ fn words(argv: &str) -> Vec<&str> {
     words
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 18 since `losat_web2_start` takes a tool's argv
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 19 since every run that searches writes its
+/// BLAST archive (the command line's `-outfmt 11`) on stream 13 (`emit::STREAM_ARCHIVE`), unless its
+/// own `-outfmt` is 11, *describe* gives each program's `outfmts`, `fields` and `delimiter`, and a
+/// `blast_formatter` tool run of `-outfmt` 13 or 14 with `-out` gives its files as one ZIP archive,
+/// that of a search's own 13 or 14 (line WUX's WUX-3 W1, 2026-12-15); 18 since `losat_web2_start` takes a tool's argv
 /// and says what its run prints in place of its run (`prints`, `tool::start_json`; line WQA WSR-B2,
 /// 2026-12-01); 17 since `losat_web2_tool` and
 /// `losat_web2_validate` run and check `makeblastdb`, which writes, reads back, renames and removes
@@ -119,7 +123,7 @@ fn words(argv: &str) -> Vec<&str> {
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    18
+    19
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {

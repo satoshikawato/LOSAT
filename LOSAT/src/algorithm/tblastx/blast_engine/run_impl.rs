@@ -1147,10 +1147,10 @@ fn read_subject_set(
     let mut subject_source = FastaInputSource::from_file(
         subject_file,
         ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
-            .with_record_files(crate::api::input::RecordFiles {
-                archive: args.archive.is_some(),
-                strategy: args.strategy.is_some(),
-            })
+            .with_record_files(crate::api::input::RecordFiles::new(
+                args.archive.is_some(),
+                args.strategy.is_some(),
+            ))
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());
@@ -1545,10 +1545,10 @@ fn search_cli(
     let mut query_source = FastaInputSource::from_file(
         query_file,
         ReaderConfig::query(args.app().name(), false, settings.data_loaders)
-            .with_record_files(crate::api::input::RecordFiles {
-                archive: args.archive.is_some(),
-                strategy: args.strategy.is_some(),
-            })
+            .with_record_files(crate::api::input::RecordFiles::new(
+                args.archive.is_some(),
+                args.strategy.is_some(),
+            ))
             .with_parse_deflines(args.parse_deflines)
             .with_strand(&args.strand),
     );
@@ -2717,7 +2717,10 @@ fn write_tblastx_outputs(
         // and the Seq-annots' streams replace (`write_tblastx_archives`,
         // `seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let later = format.later_warnings(keeps_later, &mut outputs.later_warnings, format_index);
+        let crate::api::local_blast::LaterReceivers {
+            warnings: later,
+            archive_posts,
+        } = format.later_receivers(keeps_later, &mut outputs.later_warnings, format_index);
         let mut warnings = (warning_lines.is_some()
             || later.is_some()
             || !run.title_decodes.is_empty()
@@ -2739,6 +2742,7 @@ fn write_tblastx_outputs(
                 &mut *outputs.diagnostics,
             )
             .with_later(run.warnings, later)
+            .with_archive_posts(archive_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs

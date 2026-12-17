@@ -5,7 +5,7 @@
 // ParameterDescription, and output file naming. Nothing here lists option defaults, value lists or
 // ranges: all of those come from `ToolEngine.describeTool(...)`.
 import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
-import { exportPrefix, FORMAT_NAMES } from './output-format';
+import { exportPrefix, formatLabel, FORMATTER_FORMATS } from './output-format';
 import type { ParameterField } from './programs';
 
 /** Structural mirror of `ParameterDescription` so the domain layer stays independent of `ports`. */
@@ -167,15 +167,15 @@ export const BLAST_FORMATTER_USAGE_ORDER: readonly string[] = Object.freeze([
 ]);
 
 /**
- * The `-outfmt` choices of the Format Archive tab: the formats that LOSAT's `blast_formatter` writes
- * (`docs/manual/src/programs/blast_formatter.md`); "Other / custom format…" takes any other value.
- * Each PR that makes `blast_formatter` write another format adds it here, and the e2e test runs every
- * choice on the engine (`tests/e2e/blast-formatter-tool.spec.ts`).
+ * The `-outfmt` choices of the Format Archive tab: the formats that LOSAT's `blast_formatter` writes on this page
+ * (`FORMATTER_FORMATS`, the same list as a run's formats in the Outputs), named as the Outputs name them (`formatLabel`:
+ * `0 — Pairwise`); "Other / custom format…" takes any other value.
+ * The e2e test runs every choice on the engine (`tests/e2e/blast-formatter-tool.spec.ts`).
  */
 export const BLAST_FORMATTER_OUTFMT_CHOICES: readonly { readonly value: string; readonly label: string }[] = Object.freeze(
-  ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 20] as const).map((num) => ({
+  FORMATTER_FORMATS.map((num) => ({
     value: String(num),
-    label: `${num} — ${FORMAT_NAMES[num]}`,
+    label: formatLabel(String(num)),
   })),
 );
 

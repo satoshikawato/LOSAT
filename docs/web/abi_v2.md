@@ -335,14 +335,16 @@ the WASI imports.
   in every format, as on the CLI, these cases fail the run whatever the argv's `-outfmt`: in `blastx` and
   `tblastn`, a subject that NCBI BLAST+ maps as one sequence with the query; and a subject found as a query that is
   not in the run's first query batch.
-  With `-db`, two more cases refuse a stream that its CLI run alone writes: where the argv's `-outfmt` is 5 in
-  `blastp`, `blastn` or `tblastx`, a stream 0, 6 or 7 of the same search (below) fails alone where a reported
-  sequence has the id of a query of an earlier query batch and that stream would show the query apart from the
-  sequence (in `blastx` and `tblastn` too, stream 0, where that id is the one of the sequence's description
-  line and the query was read with `-parse_deflines`; in these five programs, stream 0 also where NCBI's scope
-  can match that line's id to several queries of the run and the query batch that reports the sequence holds
-  no query that NCBI's scope finds by that id); and the run fails where a reported sequence has an id that
-  another sequence of the database also holds and NCBI's lookup gives that other sequence first.
+  With `-db`, two more cases refuse a stream that its CLI run alone writes: where the argv's `-outfmt` is 5,
+  in `blastp`, `blastn` or `tblastx` a stream 0, 6 or 7 of the same search (below) fails alone where a
+  reported sequence has the id of a query of an earlier query batch and that stream would show the query apart
+  from the sequence (and, in `blastp`, `blastn`, `blastx`, `tblastn` and `tblastx`, stream 0 of the same
+  search fails alone where the sequence's description line's id is the id of a query read with
+  `-parse_deflines` in an earlier batch, or, where no query of the run has it, can be matched weakly by NCBI's
+  scope to one, or can be matched by NCBI's scope to several queries of the run, all by that id or all weakly,
+  and the query batch that reports the sequence holds no query that NCBI's scope finds by that id); and the
+  run fails where a reported sequence has an id that another sequence of the database also holds and NCBI's
+  lookup gives that other sequence first.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
   (`blast_args.cpp:2894-2973`): format 0 keeps the larger of `-num_descriptions` (500) and `-num_alignments` (250) where
@@ -363,8 +365,11 @@ the WASI imports.
   formats first, then format 0 if its size differs; `psiblast` also searches its formats 5, 13 to 16, 11 and 18 apart
   from the others (on the Web the run's own `-outfmt 11` is always a search of its own). Without
   `-num_descriptions` and `-num_alignments`, and outside those `psiblast` formats, this is the one search of
-  today. A search whose streams have all failed alone (above) ends there, as the CLI run of each of them ends
-  at its refusal: in `psiblast` it makes no later round and searches no later query. Each stream is the
+  today. A search whose streams have all failed alone (above) ends there in every program, as the CLI run of
+  each of those streams ends at its refusal: the run shows those streams' refusals rather than a later query
+  batch's error, in `blastx` it searches no later query batch, and in `psiblast` it makes no later round and
+  searches no later query. Only that search ends: the run's other searches (the argv's own format among them)
+  still run and write. Each stream is the
   CLI's output for that format alone with the same options (but for the refusals above), because the
   hit list size takes part in the search (a smaller list is not a prefix of a larger one: the preliminary list evicts
   subjects before their alignments are extended). With two searches the run costs about twice the time of one. Its

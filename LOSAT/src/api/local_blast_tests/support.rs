@@ -620,7 +620,8 @@ pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
 /// and TBLASTN, whose rows do not read the found query's letters): the other format writes alone
 /// and refuses it beside outfmt 5 (`refusal`), and outfmt 5 fails with its alone error. Where the
 /// formats fail alone, each holds its refusal; where every format fails the call, the call fails
-/// with the refusal of the first format of the list (lead answer Q1).
+/// with the error of the first format whose command line alone refuses, outfmt 5's (lead answer
+/// Q1).
 pub(super) fn assert_refused_beside_refused_outfmt_5(
     argv: &[&str],
     formats: &[&str],
@@ -655,7 +656,7 @@ pub(super) fn assert_refused_beside_refused_outfmt_5(
     let error = search_refusing(argv, &fails_call)
         .0
         .expect_err("the call fails");
-    assert_error(formats[0], &error);
+    assert_eq!(error, xml_error, "the call fails with outfmt 5's alone error");
 }
 
 /// The FASTA file `fixture` (under `LOSAT/tests/`) with `pad` letters `letter` after its first

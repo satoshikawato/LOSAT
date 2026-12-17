@@ -7132,3 +7132,89 @@ fn a_refusal_of_the_xml2_formats_leaves_the_others() {
         (Ok(()), vec![None])
     );
 }
+
+// Line RG item X7-2h (review RV2H-2 N2): beside outfmt 5, a walk of formats that keep one batch's
+// scope (no outfmt 5: `FoundWriters::keeps_run_scope`) finds by a Seq-align id that the run's
+// scope matches to several queries (`Found::Several`) what the reporting batch's scope alone
+// finds, as their command lines alone: of several queries of that batch, the refusal of the
+// batch's scope (`refuse_id_of_a_query`, not the words of both outcomes); of one query of it, that
+// query; of none, nothing.
+#[test]
+fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    // The first batch: queries 0 to 2; the second: queries 3 and 4.
+    let first =
+        read(b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n");
+    let second = read(b">gb|AAQ00001.2| four\nMKV\n>gb|AAQ00005.1| five\nMKV\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    scopes.add_batch(&first, &[false; 3], 0).unwrap();
+    scopes.add_batch(&second, &[false; 2], 3).unwrap();
+    let queries = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
+        (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
+        (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
+        (believed("gb|AAQ00001.2|"), &b"four"[..], 3),
+        (believed("gb|AAQ00005.1|"), &b"five"[..], 3),
+    ];
+    let record = records(&queries);
+    let table = blastp_writers(vec![FoundWriter::Table(None)]);
+    let run = SeenRun {
+        shows: true,
+        known: 0..usize::MAX,
+        record: &record,
+        skipped: &no_skipped,
+        protein: true,
+        writers: Some(&table),
+        taxdb: false,
+        loads_found: false,
+        load_texts: false,
+        found: NOT_COMPARED,
+    };
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(5);
+    let checked = |id: &str, query: usize| {
+        let mut seen = FoundShown::default();
+        let checked = check(
+            &mut seen,
+            &db_record(&[(id, "subject", None)]),
+            Named::Database(&oid),
+            (query, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string());
+        let found = seen.of(query, 1).map(|bioseq| bioseq.tabular_ids()[0].clone());
+        (checked, found)
+    };
+    // Both versions in the reporting batch: the refusal of the batch's scope.
+    let (several, _) = checked("gb|AAQ00002|", 0);
+    let several = several.unwrap_err();
+    assert!(
+        several.contains(
+            "has the Seq-align id gb|AAQ00002|, which NCBI BLAST+'s scope can match weakly to the \
+             id of a query read with -parse_deflines (or of the PSSM query of -in_pssm) in the \
+             query batch that reports it (in any with outfmt 5)"
+        ) && !several.contains(SEVERAL_QUERIES_EFFECT),
+        "{several}"
+    );
+    // One version in each batch: the reporting batch's query.
+    for (query, own) in [(0, "gb|AAQ00001.1|"), (3, "gb|AAQ00001.2|")] {
+        let (checked, found) = checked("gb|AAQ00001|", query);
+        assert_eq!(checked, Ok(()), "{query}");
+        assert_eq!(found, Some(own.as_bytes().to_vec()), "{query}");
+    }
+    // None in the reporting batch: nothing found, the sequence itself.
+    assert_eq!(checked("gb|AAQ00002|", 3), (Ok(()), None));
+}

@@ -2140,6 +2140,127 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// The reads of the batches after the stop of the call's first format's batches are those of the
+// later formats' runs alone, which go on (line RG item X7-2h PR 2, lead item L2L4, ruling on Left
+// 5 of ad-RG-XT-82): `a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports` in
+// the other order. `BATCH_SIZE=1`, queries ldo_c then `tc_qv5` on `lda ldp tc_v5_p`: outfmt 0, 6
+// and 7 alone stop at the first batch's prefetch and post nothing; outfmt 8 (and 11) alone read
+// the title with 0xE9 in the second batch and write, with NCBI's post 803.7. The call where the
+// stopping formats fail alone writes the later format's alone bytes and posts its alone posts,
+// once: none of the stopped formats' reads of the later batches (their prefetches' loads and
+// title posts, psiblast's PSSM reads and run records) shows; the call where they fail the call
+// fails with the first format's alone error and posts what its run alone posts.
+#[test]
+fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp() {
+    let test = "the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp";
+    if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        assert_reads_after_first_stop("blastp", &[]);
+    }
+}
+
+// `the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp` with psiblast.
+#[test]
+fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast() {
+    let test = "the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast";
+    if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        assert_reads_after_first_stop("psiblast", &[]);
+    }
+}
+
+// `the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast` with three rounds:
+// the later format's PSSM reads and run records of the rounds after the stop.
+#[test]
+fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast_rounds() {
+    let test = "the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast_rounds";
+    if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        assert_reads_after_first_stop("psiblast", &["-num_iterations", "3"]);
+    }
+}
+
+/// The checks of `the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp` for
+/// `program` with the words `more`.
+fn assert_reads_after_first_stop(program: &str, more: &[&str]) {
+    let tchar = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar");
+    let qv5 = std::fs::read_to_string(tchar.join("tc_qv5.faa")).expect("tc_qv5.faa");
+    let qv5: Vec<u8> = qv5.lines().skip(1).flat_map(str::bytes).collect();
+    let query = TempFasta::new(
+        "reads_after_first_stop.faa",
+        &[
+            ("ldo_c", &multidb_letters("ldo_qc.faa", "ldo_c ")),
+            ("qv5", &qv5),
+        ],
+    );
+    let query = query.0.display().to_string();
+    let database = format!(
+        "{} {}",
+        multidb_volumes(&["lda", "ldp"]),
+        tchar.join("tc_v5_p").display()
+    );
+    let mut argv = vec![
+        "losat",
+        program,
+        "-query",
+        query.as_str(),
+        "-db",
+        database.as_str(),
+    ];
+    argv.extend_from_slice(more);
+    let lossy = |posts: &[u8]| String::from_utf8_lossy(posts).into_owned();
+    for stops in ["0", "6", "7"] {
+        let (result, _, _, posts) = search_refusing(&argv, &[(stops, false)]);
+        let error = result.expect_err("a format that prefetches alone stops");
+        assert!(
+            error.contains("DB contains no accession info."),
+            "{program} {more:?}: outfmt {stops} alone: {error}"
+        );
+        assert!(
+            posts.is_empty(),
+            "{program} {more:?}: outfmt {stops} alone posts {}",
+            lossy(&posts)
+        );
+    }
+    let laters: &[&str] = match program {
+        "blastp" => &["8", "11"],
+        _ => &["8"],
+    };
+    for &later in laters {
+        let (result, _, _, later_posts) = search_refusing(&argv, &[(later, false)]);
+        assert_eq!(result, Ok(()), "{program} {more:?}: outfmt {later} alone");
+        let calls: [&[(&str, bool)]; 3] = [
+            &[("0", true), (later, false)],
+            &[("6", true), (later, false)],
+            &[("0", true), ("6", true), ("7", true), (later, false)],
+        ];
+        for formats in calls {
+            assert_formats_as_alone(&argv, formats);
+            let fails_alone: Vec<(&str, bool)> =
+                formats.iter().map(|&(outfmt, _)| (outfmt, true)).collect();
+            let (result, _, _, posts) = search_refusing(&argv, &fails_alone);
+            assert_eq!(result, Ok(()), "{program} {more:?}: {formats:?}");
+            assert_eq!(
+                lossy(&posts),
+                lossy(&later_posts),
+                "{program} {more:?}: the call {formats:?} where the stopping formats fail alone \
+                 posts outfmt {later}'s alone posts"
+            );
+            let fails_call: Vec<(&str, bool)> =
+                formats.iter().map(|&(outfmt, _)| (outfmt, false)).collect();
+            let (result, _, _, posts) = search_refusing(&argv, &fails_call);
+            assert!(
+                result.is_err(),
+                "{program} {more:?}: the call {formats:?} that fails"
+            );
+            assert_eq!(
+                lossy(&posts),
+                "",
+                "{program} {more:?}: the call {formats:?} where every format fails the call posts \
+                 the first format's alone posts"
+            );
+        }
+    }
+}
+
 // Two tabular formats that one answer writes (one throw and both prefetching: the same columns
 // with and without qcovs) where one of them refuses alone: database sequences 6 and 7 of
 // pfound_v5 (gb|DDD00004| and gb|DDD00004.1|) follow each other in query 1's hits with Seq-align

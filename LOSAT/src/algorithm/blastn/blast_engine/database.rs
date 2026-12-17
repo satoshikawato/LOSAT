@@ -1964,7 +1964,7 @@ impl BlastnDatabase {
             |_, format| {
                 shared::TitleReads::of_outfmt(
                     crate::report::archive::options::RequestKind::Blastn,
-                    output_formats[format].report_format() as i32,
+                    output_formats[format].report_format().number(),
                     shared::prefetch_seqs_limit(),
                 )
             },

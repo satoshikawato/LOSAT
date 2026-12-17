@@ -21,6 +21,9 @@ use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::{try_parse_from, Cli, Commands};
 
+#[path = "../../../tests/lib_child_support/mod.rs"]
+mod lib_child_support;
+
 /// The last three are the custom tabular reports of the shared writer (line CLI C2, PR 2).
 const FORMATS: [&str; 13] = [
     "0",
@@ -670,5 +673,250 @@ fn a_subject_find_that_no_writer_makes_fails_the_call_under_fails_alone_too() {
         assert_eq!(result.err().as_deref(), Some(alone[0].as_str()));
         assert!(sinks.iter().all(Vec::is_empty));
         assert!(refused.iter().all(|refused| !refused));
+    }
+}
+
+/// A library call of `tblastn -db tests/db_search/tchar/tc_pst_n` on `query` (under
+/// `tests/db_search/tchar/`) writing `formats` (outfmt, `FailsAlone` if `true` else `FailsCall`).
+fn tblastn_pst_call(query: &str, formats: &[(&str, bool)]) -> super::database_refusal::DatabaseCall {
+    use crate::api::local_blast::FormatRefusal;
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let query_rel = format!("tests/db_search/tchar/{query}");
+    let query_bytes = std::fs::read(manifest.join(&query_rel)).expect("-query");
+    let argv = [
+        "losat",
+        "tblastn",
+        "-db",
+        "tests/db_search/tchar/tc_pst_n",
+        "-query",
+        query_rel.as_str(),
+        "-num_threads",
+        "1",
+    ];
+    let command = try_parse_from(argv).expect("argv").command;
+    let records = crate::api::input::read_search_inputs(
+        crate::api::Program::Tblastn,
+        &command,
+        None,
+        true,
+        &query_bytes,
+        &[],
+    )
+    .expect("records");
+    let args = match command {
+        Commands::Tblastn(args) => args,
+        _ => unreachable!("tblastn command"),
+    };
+    let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+    let mut diagnostics: Vec<u8> = Vec::new();
+    let mut outputs = ReportOutputs {
+        other_outfmts: &[],
+        html_posts: None,
+        formats: formats
+            .iter()
+            .zip(sinks.iter_mut())
+            .map(|(&(outfmt, fails_alone), sink)| FormatOutput {
+                outfmt: outfmt.as_bytes(),
+                refusal: if fails_alone {
+                    FormatRefusal::FailsAlone
+                } else {
+                    FormatRefusal::FailsCall
+                },
+                sink: OutputSink::Writer(sink),
+            })
+            .collect(),
+        diagnostics: &mut diagnostics,
+        later_warnings: None,
+        hits: None,
+        observer: None,
+    };
+    let result = run_local_database_tblastn(
+        args,
+        &records.query,
+        &records.query_end,
+        ApplicationSettings::default(),
+        &mut outputs,
+    );
+    let refused: Vec<Option<String>> = outputs
+        .formats
+        .iter_mut()
+        .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
+        .collect();
+    drop(outputs);
+    (
+        result.map_err(|error| error.to_string()),
+        sinks,
+        refused,
+        diagnostics,
+    )
+}
+
+fn ncbi_pst_reference(file: &str) -> Vec<u8> {
+    let raw = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/unit/helpers/ncbi_reference_data")
+            .join(file),
+    )
+    .expect("NCBI reference output");
+    crate::wording::losat_output_bytes(&raw).into_owned()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1146-1169
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// Line RG-XT item X7-2h PR 2, TTW: `tc_pst_n` has parsed Seq-ids and taxid 9606, with OID 0
+// holding an empty first defline (`lcl|pst1`) and a second defline (`lcl|pst1b`) whose stored
+// title holds 0xE9, and OID 2 (`lcl|pst3`) holding a clean empty defline. With an empty
+// `taxdb.btd` (`btd_empty`, where NCBI BLAST+ 2.17.0 faults in `s_PreFetchSeqs` for outfmt 0, 6
+// and 7, while outfmt 11 writes the archive and posts 803.7), each of the Web lists [6, 7, 11, 0],
+// [11, 6, 7, 0] and [0, 6, 7, 11] judges every format and posts as its run alone.
+#[test]
+fn tblastn_formats_with_null_mapped_parsed_source_and_replaced_title_match_alone() {
+    let test = "tblastn_formats_with_null_mapped_parsed_source_and_replaced_title_match_alone";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/btd_empty");
+    let taxdb = taxdb.display().to_string();
+    let vars = [("BLASTDB", taxdb.as_str()), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let expected_posts = b"Error: (803.7) [tblastn] Blast-def-line-set.E.title\n\
+        Bad char [0xE9] in string at byte 55\nfam\xe9one\n";
+    for (query, expected_f11, zero_needle) in [
+        (
+            "tc_q1.faa",
+            "tblastn_tc_pst_q1_btd_empty_f11.out",
+            "stored title with a byte outside",
+        ),
+        (
+            "tc_qpst.faa",
+            "tblastn_tc_pst_qpst_b1_btd_empty_f11.out",
+            "stored title with a byte outside",
+        ),
+        (
+            "tc_qpstn.faa",
+            "tblastn_tc_pst_qpstn_b1_btd_empty_f11.out",
+            "reaches past the mapped end of the file (0 bytes)",
+        ),
+    ] {
+        let expected_archive = ncbi_pst_reference(expected_f11);
+        let call = |formats: &[(&str, bool)]| tblastn_pst_call(query, formats);
+        let (res11, sinks11, _, posts11) = call(&[("11", false)]);
+        assert_eq!(res11, Ok(()), "{query}: outfmt 11 alone");
+        assert!(
+            sinks11[0] == expected_archive,
+            "{query}: outfmt 11 alone matches NCBI 2.17.0"
+        );
+        assert_eq!(
+            posts11.as_slice(),
+            expected_posts,
+            "{query}: outfmt 11 alone posts"
+        );
+        for (fmt, needle) in [
+            ("6", "stored title with a byte outside"),
+            ("7", "stored title with a byte outside"),
+            ("0", zero_needle),
+        ] {
+            let err = call(&[(fmt, false)]).0.expect_err("format refuses alone");
+            assert!(
+                err.contains(needle),
+                "{query}: outfmt {fmt} alone: {err}"
+            );
+        }
+        for (formats, pos11) in [
+            ([("6", true), ("7", true), ("11", false), ("0", true)], 2),
+            ([("11", false), ("6", true), ("7", true), ("0", true)], 0),
+            ([("0", true), ("6", true), ("7", true), ("11", false)], 3),
+        ] {
+            super::blastp::assert_call_formats_as_alone(call, &formats);
+            let (_, sinks, _, posts) = call(&formats);
+            assert!(
+                sinks[pos11] == expected_archive,
+                "{query} {formats:?}: outfmt 11 bytes"
+            );
+            assert_eq!(
+                posts.as_slice(),
+                expected_posts,
+                "{query} {formats:?}: posts match outfmt 11 alone"
+            );
+            let all_alone = formats.map(|(outfmt, _)| (outfmt, true));
+            let (result, sinks_all, refused_all, posts_all) = call(&all_alone);
+            assert_eq!(result, Ok(()), "{query} {all_alone:?}");
+            assert!(
+                sinks_all[pos11] == expected_archive,
+                "{query} {all_alone:?}: outfmt 11 bytes"
+            );
+            assert_eq!(refused_all[pos11], None, "{query} {all_alone:?}");
+            assert_eq!(
+                posts_all.as_slice(),
+                expected_posts,
+                "{query} {all_alone:?}: posts"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// Line RG-XT item X7-2h PR 2, TTW (`held_batch`): with `BATCH_SIZE=1` and `bad_magic`, query 2 of
+// `tc_qpsth.faa` (`lcl|Query_2`) reports OID 1 (`lcl|Query_2`, a held generated-id refusal for
+// formats that read the Bioseq) and OID 0 (`lcl|pst1`, taxid 9606, second defline holding 0xE9).
+// Outfmt 8 and 11 write NCBI 2.17.0's bytes and 803.7 post; `[8, 6]`, `[6, 8]` and the Web lists
+// match each format's run alone in result, bytes, errors and posts.
+#[test]
+fn tblastn_held_batch_with_replaced_parsed_title_matches_each_format_alone() {
+    let test = "tblastn_held_batch_with_replaced_parsed_title_matches_each_format_alone";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let taxdb = taxdb.display().to_string();
+    let vars = [("BLASTDB", taxdb.as_str()), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let expected_posts = b"Error: (803.7) [tblastn] Blast-def-line-set.E.title\n\
+        Bad char [0xE9] in string at byte 55\nfam\xe9one\n";
+    let expected_f8 = ncbi_pst_reference("tblastn_tc_pst_qpsth_b1_bad_magic_f8.out");
+    let expected_f11 = ncbi_pst_reference("tblastn_tc_pst_qpsth_b1_bad_magic_f11.out");
+    let call = |formats: &[(&str, bool)]| tblastn_pst_call("tc_qpsth.faa", formats);
+    let (res8, sinks8, _, posts8) = call(&[("8", false)]);
+    assert_eq!(res8, Ok(()), "outfmt 8 alone");
+    assert!(sinks8[0] == expected_f8, "outfmt 8 alone matches NCBI 2.17.0");
+    assert_eq!(posts8.as_slice(), expected_posts, "outfmt 8 alone posts");
+    let (res11, sinks11, _, posts11) = call(&[("11", false)]);
+    assert_eq!(res11, Ok(()), "outfmt 11 alone");
+    assert!(
+        sinks11[0] == expected_f11,
+        "outfmt 11 alone matches NCBI 2.17.0"
+    );
+    assert_eq!(posts11.as_slice(), expected_posts, "outfmt 11 alone posts");
+    let (res6, _, _, posts6) = call(&[("6", false)]);
+    let err6 = res6.expect_err("outfmt 6 alone refuses lcl|Query_2");
+    assert!(err6.contains("has the Seq-id lcl|Query_2"), "outfmt 6: {err6}");
+    assert_eq!(posts6.as_slice(), expected_posts, "outfmt 6 alone posts");
+    for formats in [[("8", false), ("6", true)], [("6", true), ("8", false)]] {
+        super::blastp::assert_call_formats_as_alone(call, &formats);
+        let (_, _, _, posts) = call(&formats);
+        assert_eq!(
+            posts.as_slice(),
+            expected_posts,
+            "{formats:?}: posts match outfmt 8 alone"
+        );
+        let fails_call = formats.map(|(outfmt, _)| (outfmt, false));
+        let (res, _, _, fail_posts) = call(&fails_call);
+        assert_eq!(res, Err(err6.clone()), "{fails_call:?}");
+        assert_eq!(
+            fail_posts.as_slice(),
+            expected_posts,
+            "{fails_call:?}: posts match outfmt 6 alone"
+        );
+    }
+    for formats in [
+        [("6", true), ("7", true), ("11", false), ("0", true)],
+        [("11", false), ("6", true), ("7", true), ("0", true)],
+        [("0", true), ("6", true), ("7", true), ("11", false)],
+    ] {
+        super::blastp::assert_call_formats_as_alone(call, &formats);
+        let (_, _, _, posts) = call(&formats);
+        assert_eq!(
+            posts.as_slice(),
+            expected_posts,
+            "{formats:?}: posts match outfmt 11 alone"
+        );
     }
 }

@@ -84,7 +84,7 @@ impl TblastxDatabase {
                     crate::report::archive::options::RequestKind::Tblastx,
                     formats[format]
                         .report_format()
-                        .map_or(-1, |format| format as i32),
+                        .map_or(-1, crate::blastinput::app::ReportFormat::number),
                     limit,
                 )
             },

@@ -203,8 +203,8 @@ fn a_format_that_failed_alone_reads_nothing_in_the_calls_rules() {
         outfmts.iter().map(|outfmt| &outfmt[..]).collect()
     ));
     // The failed outfmt 15 holds no report.
-    assert!(!live.iter().any(|outfmt| FormatThrow::is_xml2(outfmt)));
-    assert!(outfmts.iter().any(|outfmt| FormatThrow::is_xml2(outfmt)));
+    assert!(!live.iter().any(FormatThrow::is_xml2));
+    assert!(outfmts.iter().any(FormatThrow::is_xml2));
     // A live XML2 or JSON format after a failed one is the first that holds.
     refusals[1] = FormatRefusal::FailsAlone;
     let first = live_outfmts(&outfmts, &refusals).next().unwrap();

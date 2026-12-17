@@ -638,7 +638,11 @@ fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_format
 // another next PSSM search the later rounds as a line of their own (`psi_round::RoundLine`), the
 // archive with outfmt 8 or alone, beside outfmt 6 or 0, and also with outfmt 8 in the first line
 // (`[8, 6, 11]`). Each report of the call, the archive first in the list too (a search of its own),
-// is the one of its format alone, at two rounds and three, with one query and two.
+// is the one of its format alone, at two rounds and three, with one query and two. On these
+// databases each line's reads at round 1's boundary may differ from the archive's own run's
+// (`ArchiveReads`: the weak answer), so the archive stops there in its line and runs alone; the
+// verdicts by line are pinned by `psi_round`'s test
+// `an_archive_is_judged_by_the_reads_of_the_line_that_holds_it`.
 #[test]
 fn psiblast_archive_of_a_line_of_rounds_apart_is_its_formats_alone() {
     let database = "tests/db_search/multidb/xpP tests/db_search/multidb/vpP";

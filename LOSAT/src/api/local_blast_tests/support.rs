@@ -882,9 +882,15 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
 /// and LOSAT Web's (which takes the hits), of `program` with `options` against
 /// `tests/db_search/x76/kcp.fa` (`kcn.fa` where the subjects are nucleotide) for the records of
 /// `query`, a find of which `outfmt` refuses (rows `db.x76.*.reject`), a record of `pad` letters
-/// `letter` that fills the batch, and a second batch's record with a hyphen and an invalid
-/// residue, which the reader posts, under `-export_search_strategy`: until then the call went on
-/// to the batch's request, search or reports, or to the later batch, which no such run does.
+/// `letter` with a hyphen and an invalid residue, which fills the batch and which the reader
+/// posts, and a second batch's record that the reader posts too, under
+/// `-export_search_strategy`: until then the call went on to the batch's request, search or
+/// reports, or to the later batch, or left out the batch's messages at the stop that its end
+/// made (`ReportOutputs::end_if_all_failed_before`), which no such run does. The archive (outfmt
+/// 11) is compared but for its bytes: the call writes there at its end the error archive of the
+/// messages saved before (`ReportOutputs::finish_archive`), where its run alone, ended by LOSAT's
+/// refusal, writes none (`archive::error_lines`): a difference of the end of a call whose archive
+/// failed alone, which this test does not decide.
 pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
     program: &str,
     query: &str,
@@ -905,7 +911,9 @@ pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
     let mut second = records[0].1[..60].to_vec();
     second.extend_from_slice(b"-1");
     second.extend_from_slice(&records[0].1[60..120]);
-    records.push(("filler".to_owned(), vec![letter; pad]));
+    let mut filler = vec![letter; pad];
+    filler.splice(60..60, *b"-1");
+    records.push(("filler a hyphen and an invalid residue".to_owned(), filler));
     records.push(("second a hyphen and an invalid residue".to_owned(), second));
     let named: Vec<(&str, &[u8])> = records
         .iter()
@@ -937,8 +945,9 @@ pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
         &strategy_path,
     ];
     argv.extend_from_slice(options);
+    let bytes = outfmt != "11";
     for hits in [false, true] {
-        assert_failed_alone_as_alone_with(&argv, outfmt, &[strategy.as_path()], hits);
+        assert_failed_alone_as_alone_in(&argv, outfmt, &[strategy.as_path()], (hits, bytes));
     }
 }
 
@@ -985,6 +994,17 @@ pub(super) fn assert_failed_alone_as_alone_with(
     files: &[&Path],
     hits: bool,
 ) {
+    assert_failed_alone_as_alone_in(argv, outfmt, files, (hits, true));
+}
+
+/// [`assert_failed_alone_as_alone_with`], the format's bytes compared where `bytes_as_alone` (else
+/// the refusal, the posts and the files only).
+fn assert_failed_alone_as_alone_in(
+    argv: &[&str],
+    outfmt: &str,
+    files: &[&Path],
+    (hits, bytes_as_alone): (bool, bool),
+) {
     let take = || -> Vec<Option<String>> {
         files
             .iter()
@@ -1003,7 +1023,10 @@ pub(super) fn assert_failed_alone_as_alone_with(
     let call_files = take();
     assert_eq!(call, Ok(()), "the call");
     assert_eq!(refused, [Some(refusal)], "the call's refusal");
-    assert!(bytes == alone_bytes, "outfmt {outfmt}'s bytes as alone");
+    assert!(
+        !bytes_as_alone || bytes == alone_bytes,
+        "outfmt {outfmt}'s bytes as alone"
+    );
     assert_eq!(
         String::from_utf8_lossy(&posts),
         String::from_utf8_lossy(&alone_posts),

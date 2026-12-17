@@ -1113,7 +1113,7 @@ fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
 // BLASTX: a call whose formats all failed alone at the `-subject` records' finds of its first query
 // batch (`native::SubjectRecords::resolve`: outfmt 0 of a record found weakly as the query, row
 // `db.x76.blastx.weak_pir.p1.f0.reject`) ends there, before the batch's search strategy request
-// and search, as the format's run alone
+// and search, after the batch's reader messages, as the format's run alone
 // (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
 // `-subject` finds checks).
 #[test]

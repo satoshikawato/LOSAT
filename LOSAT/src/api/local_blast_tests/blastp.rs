@@ -1741,7 +1741,7 @@ fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
 // BLASTP: a call whose formats all failed alone at the `-subject` records' finds of its first query
 // batch (`QueryBatches::resolve_run_finds`: the archive, outfmt 11, of a record found weakly as two
 // queries, row `db.x76.blastp.several.f11.reject`) ends there, before the batch's search strategy
-// request and search, as the format's run alone
+// request and search, after the batch's reader messages, as the format's run alone
 // (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
 // `-subject` finds checks).
 #[test]

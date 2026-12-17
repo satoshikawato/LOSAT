@@ -2617,6 +2617,19 @@ fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
     super::support::assert_all_failed_at_the_found_check_ends_there("blastp");
 }
 
+// BLASTP: a call whose formats all failed alone at the `-subject` records' finds of its first query
+// batch (`QueryBatches::resolve_run_finds`) ends there, before the batch's search strategy request
+// and search, as the format's run alone (`assert_all_failed_at_the_subject_finds_ends_there`; line
+// RG item X7-2h PR 1, audit of the `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "blastp",
+        "tests/db_search/x76/qpp_disp_several.faa",
+        (b'X', 10_000),
+    );
+}
+
 /// The `-db` command line (`-show_gis`, one description and alignment) of BLASTP's search of
 /// `db` for a first query of `pdbnorm`'s 1AB8 letters (`pdbnorm_1ab8_letters`, whose description
 /// line `-show_gis` refuses), padded past the first query batch with 10,000 `X`, and the second

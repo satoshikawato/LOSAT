@@ -2506,8 +2506,13 @@ impl<'a> SubjectRecords<'a> {
             )
             .map_err(|refused| refused.error)
         };
+        // Where every format has now failed alone, the call ends here
+        // (`FormatRefusals::end_if_all_failed`), by the refusal's exit, as each format's run alone
+        // did: before the batch's search (line RG item X7-2h PR 1, audit of the `-subject` finds
+        // checks).
         let finds =
-            crate::report::query_bioseq::per_format_or_run_wide(self.writers(), refusals, walk)?;
+            crate::report::query_bioseq::per_format_or_run_wide(self.writers(), refusals, walk)
+                .and_then(|finds| refusals.end_if_all_failed().map(|()| finds))?;
         if !finds.archived().is_empty() && self.archived.get().is_none() {
             let records = archived_records(
                 finds.archived(),

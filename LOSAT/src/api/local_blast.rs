@@ -1619,7 +1619,8 @@ impl<'a> ReportOutputs<'a> {
             || !crate::blastinput::query_batch::outfmts_have_both_spans(
                 self.formats.iter().map(|format| format.outfmt),
             )
-            || !apart(&args)
+            || apart(&args)
+            || true
         {
             return search(args, self);
         }

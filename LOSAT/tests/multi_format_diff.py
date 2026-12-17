@@ -51,9 +51,9 @@ its run alone. Each list is the call, `*` marking its FailsCall format (`[6*,7,1
 above, with a format refused in the call (`<out>.<n>.refused`): passing alone, OVER-REFUSAL; failing alone,
 BOTH-REFUSE, or ERROR-TEXT where the refusal is not its alone error; a failing call is COLLATERAL for a format that
 passes alone only where a FailsCall format of the call fails alone. Lead rulings of 2026-12-17 (line RG-XT, X7-2h
-completion test): G1, a row of the archive 11 failing alone under `-parse_deflines` in a class of `STOP_CLASSES` has
-the note `after-2072` (PR #2072's archive_records_refusal and RecordFiles.unasked_archive are not on this branch)
-and is counted apart, outside the exit status; G2, what the example does not make as the adapter does is not run,
+completion test): G1, a row of the archive 11 failing alone under `-parse_deflines`, `-query_loc` or `-subject_loc`
+(`AFTER_2072_OPTIONS`) in a class of `STOP_CLASSES` has the note `after-2072` (PR #2072's archive_records_refusal
+and RecordFiles.unasked_archive are not on this branch) and is counted apart, outside the exit status; G2, what the example does not make as the adapter does is not run,
 counted by reason (`NOT_RUN_WEB`). The table's multi_rc is the call's status, `r` added where the format was refused
 in it.
 
@@ -377,8 +377,13 @@ def run_case(example: Path, case: Case, work: Path) -> tuple[list[list[str]], co
 Call = tuple[tuple[str, bool], ...]
 # The key of a cell's own format in the argv lines and the calls: `<stem> | <own>`.
 WEB_KEY = " | "
-# Lead ruling G1 (2026-12-17): the archive 11 failing alone under -parse_deflines differs here until PR #2072 is in.
+# Lead ruling G1 (2026-12-17): the archive 11 failing alone differs here until PR #2072 is in, where the records are
+# read for it as for the archive (`RecordFiles::unasked_archive`: their deflines and, where a range cuts them, their
+# whole letters; `archive_records_refusal`), which this branch's reader does only for an argv of outfmt 11: under the
+# options that make that reading differ, `-parse_deflines` and a range of the records (probe DRV3 2026-12-17: a
+# `-query_loc 2-120` call [6*,7,11,0] writes the range's 119 letters in its archive, the archive alone the whole 148).
 AFTER_2072 = "after-2072"
+AFTER_2072_OPTIONS = ("-parse_deflines", "-query_loc", "-subject_loc")
 # Why a cell, an own format or a call of LOSAT Web is not run (`--calls`), as the summary counts them; G2 = lead ruling
 # G2 (2026-12-17): what the example does not make as LOSAT Web's adapter does.
 NOT_RUN_WEB = {
@@ -515,8 +520,10 @@ def classify_web(position: int, call: Call, alone: dict[str, Result], multi: Web
 
 
 def after_2072(case: Case, outfmt: str, fails: bool, cls: str) -> bool:
-    """Lead ruling G1: a row of the archive 11 failing alone under -parse_deflines in a class of `STOP_CLASSES`."""
-    return cls in STOP_CLASSES and outfmt.split()[0] == "11" and not fails and "-parse_deflines" in case.argv
+    """Lead ruling G1: a row of the archive 11 failing alone under an option of `AFTER_2072_OPTIONS` in a class of
+    `STOP_CLASSES`."""
+    return (cls in STOP_CLASSES and outfmt.split()[0] == "11" and not fails
+            and any(option in case.argv for option in AFTER_2072_OPTIONS))
 
 
 def web_rows(case: Case, text: str, call: Call, alone: dict[str, Result], multi: WebResult) -> list[list[str]]:
@@ -580,7 +587,8 @@ def summary(rows: list[list[str]], skipped: collections.Counter, cells: int) -> 
     after = [row for row in rows if row[index["note"]].startswith(AFTER_2072)]
     if after:
         counts = collections.Counter(row[index["class"]] for row in after)
-        lines.append(f"{AFTER_2072} rows (G1: the archive 11 failing alone under -parse_deflines; not stop rows, run "
+        lines.append(f"{AFTER_2072} rows (G1: the archive 11 failing alone under {'/'.join(AFTER_2072_OPTIONS)}; not "
+                     f"stop rows, run "
                      f"again once PR #2072 is in dev and dev in this branch): {len(after)} ("
                      + ", ".join(f"{name} {count}" for name, count in sorted(counts.items())) + ")")
     over = {row[index["stem"]] for row in rows if row[index["class"]] == "OVER-REFUSAL"}

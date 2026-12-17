@@ -220,6 +220,11 @@ class WebCallTests(unittest.TestCase):
         rows = diff.web_rows(plain, "[6*,7,11,0]", self.CALL, alone, self.web(0, [b"a", b"b", b"c", b"d"]))
         self.assertEqual(diff.exit_status(rows), 1)
         self.assertFalse(diff.after_2072(self.CASE, "11", True, "MULTI-ONLY-WRITE"))
+        self.assertFalse(diff.after_2072(self.CASE, "11", False, "EQUAL"))
+        self.assertFalse(diff.after_2072(self.CASE, "6", False, "BYTES-DIFFER"))
+        # A range of the query: the archive alone keeps the whole record (probe DRV3 2026-12-17).
+        ranged = diff.Case("db.x7.bp.tail.ql", "blastp", ["-db", "d", "-query", "q", "-query_loc", "2-120"], {}, [])
+        self.assertTrue(diff.after_2072(ranged, "11", False, "BYTES-DIFFER"))
 
     def test_a_refused_format_is_marked_in_the_table(self):
         alone = {"6": result(0, b"a"), "7": result(0, b"b"), "11": result(0, b"c"), "0": result(1, b"", stderr=b"e\n")}

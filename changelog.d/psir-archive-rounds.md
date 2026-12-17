@@ -21,7 +21,8 @@
 - Fixed: at two rounds or more, the BLAST archive that a library call of `psiblast` writes after the organism report
   (`-outfmt 18`) is now the archive's own, as written alone: it was written from the report's reads of the
   subjects, so a later round's PSSM, and the archive, could differ (a missing taxonomy database message, other hits).
-  Where a PSSM file is written, with `-phi_pattern`, and with `-subject` and `-in_pssm` or `-in_msa`, the archive now
-  has a search of its own there: the report is written whole before the archive's error of a `-subject` search, and
-  a call that writes a PSSM file is refused, as other calls whose formats take two searches are (search those
-  formats in calls of their own). `LOSAT_X_PSIARCH=0` keeps the former behavior.
+  The archive still shares the report's search while the check at each round boundary allows it. Where a PSSM file
+  is written, with `-phi_pattern`, and with `-subject` and `-in_pssm` or `-in_msa`, the archive is now searched alone
+  after the report's search: the report is written whole before the archive's error of a `-subject` search, and the
+  call's PSSM file is still the one the report's search writes, written once. `LOSAT_X_PSIARCH=0` keeps the former
+  behavior.

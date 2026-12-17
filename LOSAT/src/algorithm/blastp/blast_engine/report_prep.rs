@@ -237,13 +237,14 @@ impl<'a> BatchScopes<'a> {
         }
     }
 
-    /// The number `N` of the last generated id `Query_N` that NCBI's scope holds at the prefetch
-    /// of the batch of the searched queries `span` (`query_batch::GeneratedQueries::new`): that of
-    /// the batch's last input record (`batch_records`), any with the PSSM's query of `-in_pssm`.
-    pub(super) fn prefetch_end(self, span: &Range<usize>) -> usize {
+    /// The input records of the batch of the searched queries `span`, as the numbers `N` of their
+    /// generated ids `Query_N` count them (`query_batch::GeneratedQueries::new`: the last that
+    /// NCBI's scope holds at the batch's prefetch, and the last of the batches before it):
+    /// `batch_records`, any with the PSSM's query of `-in_pssm`.
+    pub(super) fn generated_batch(self, span: &Range<usize>) -> Range<usize> {
         match self.in_pssm() {
-            Some(_) => usize::MAX,
-            None => self.batch_records(span).1.end,
+            Some(_) => 0..usize::MAX,
+            None => self.batch_records(span).1,
         }
     }
 
@@ -474,7 +475,7 @@ pub(super) fn note_generated_ids(
             crate::blastinput::query_batch::GeneratedQueries::new(
                 &scope,
                 None,
-                scopes.prefetch_end(&batch.searched),
+                scopes.generated_batch(&batch.searched),
             )
             .with_records(&record, true),
         );
@@ -3543,14 +3544,22 @@ fn make_pssms(
 /// ids read (`ListedTitles::refuse_display_ids`). The check of the generated ids judges each
 /// format as its command line alone (`refusals`, the call's formats: line RG item X7-2h), each
 /// throw answer of the call apart with its records (`query_bioseq::per_answer`), the rest the
-/// call's.
+/// call's. `dropped` is the refusal of the call's XML2 and JSON reports made
+/// after NCBI dropped the call's queries (`prefetch_call`: `refuse_dropped_loads`,
+/// `refuse_dropped_hits`), made once before: each walk of those reports' writers
+/// (`FoundWriter::Structured`) ends with it, after their refusals here, as their command lines
+/// alone check it after these (review RV2H-1 A3), so such a format fails alone where its contract
+/// says so and the others go on.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1412
 pub(super) fn refuse_unreportable(
     prep: &ReportPrep<'_, '_>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
     prefetched: &ReportedPrefetch,
-    refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
+    (refusals, dropped): (
+        &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
+        Option<anyhow::Error>,
+    ),
 ) -> Result<()> {
     let ReportPrep {
         args,
@@ -3655,8 +3664,9 @@ pub(super) fn refuse_unreportable(
     // ids of the queries), so a format refuses only where its command line alone refuses and the
     // call's error under `FailsCall` is the first refused format's alone (lead answer Q1). Each is
     // a writer's refusal: only the pairwise and query-anchored formats make the first two and the
-    // last (the walk of the other writers passes them). Nothing is walked where neither the check
-    // of the generated ids nor a pairwise format is.
+    // last (the walk of the other writers passes them); the refusal of the XML2 and JSON reports
+    // made after the drop (`dropped`) is theirs alone, after the others. Nothing is walked where
+    // none of them can refuse (below).
     // A database search whose queries are read without `-parse_deflines` (line RG item X7,
     // decision XT-X7-1b; T3a review 2 D2 and D1, PS15a-1, PS15a-2): a reported database sequence
     // whose Seq-align id is the generated id (`lcl|Query_N`, or the local id of a PSSM's query) of
@@ -3685,7 +3695,19 @@ pub(super) fn refuse_unreportable(
     let call_writers;
     let writers = match &check {
         Some(check) => &check.writers,
-        None if pairwise_views.is_empty() => return Ok(()),
+        // Without the check of the generated ids the walk refuses only by a query-anchored
+        // format's merge or section (`anchored_view`) and by the display ids of the queries whose
+        // ids the reports show (`listed_titles` with `reports.query_scopes`), each with a
+        // pairwise or query-anchored format, and by the refusal of the XML2 and JSON reports
+        // made after the drop (`dropped`): where the call has none of these, no walk refuses,
+        // so none is made, nor the call's writers (no heap where nothing is refused).
+        None if dropped.is_none()
+            && (pairwise_views.is_empty()
+                || (anchored_view.is_none()
+                    && (listed_titles.is_none() || reports.query_scopes.is_none()))) =>
+        {
+            return Ok(())
+        }
         None => {
             call_writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
             &call_writers
@@ -3702,6 +3724,7 @@ pub(super) fn refuse_unreportable(
     // that pass. Its description lines are those of its pairwise and query-anchored formats
     // (every query-anchored view sorts the hits alike, `PairwiseView::report_sort`, so the
     // call's views of a kind stand for each of them).
+    let mut dropped = dropped.map(crate::report::query_bioseq::SharedRefusal::of);
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk,
                 (answer, _): (usize, &dyn Fn(usize) -> bool)|
@@ -3803,13 +3826,30 @@ pub(super) fn refuse_unreportable(
                         // local display id), as the Seq-align check makes it, not for every batch
                         // (XT-X7-1y).
                         let none = crate::seqid::relation::QueryIndex::default();
+                        // Beside outfmt 5, whose scope holds the run's queries, the description
+                        // lines' holds the batch's alone (line RG item X7-2h).
+                        let scopes = prep.batch_scopes();
+                        let own = std::cell::OnceCell::new();
                         let batch_scope = |_: usize| {
-                            crate::seqid::relation::QueryFinds::Index(match queries {
-                                crate::blastinput::query_batch::BatchQueries::Generated(
-                                    generated,
-                                ) => generated.scope(),
-                                crate::blastinput::query_batch::BatchQueries::Shown(_) => &none,
-                            })
+                            crate::algorithm::common::database::DisplayIdScope::of_batch(
+                                match queries {
+                                    crate::blastinput::query_batch::BatchQueries::Generated(_)
+                                        if scopes.xml =>
+                                    {
+                                        own.get_or_init(|| {
+                                            BatchScopes {
+                                                xml: false,
+                                                ..scopes
+                                            }
+                                            .batch_scope(&batch.searched, true)
+                                        })
+                                    }
+                                    crate::blastinput::query_batch::BatchQueries::Generated(
+                                        generated,
+                                    ) => generated.scope(),
+                                    crate::blastinput::query_batch::BatchQueries::Shown(_) => &none,
+                                },
+                            )
                         };
                         held_records(held, scoped).try_for_each(|held| {
                             check.titles.refuse_display_ids(
@@ -3859,6 +3899,17 @@ pub(super) fn refuse_unreportable(
                     |q_idx| described((pairwise, anchored), q_idx),
                 )
             })?;
+        }
+        // The refusal of the XML2 and JSON reports made after the drop (`dropped`), theirs alone.
+        // `per_format` keeps the error of a walk of one writer alone (the one live format, or a
+        // format alone).
+        if let Some(refusal) = dropped.as_mut().filter(|_| {
+            (writers.writers.iter()).any(|writer| matches!(writer, FoundWriter::Structured))
+        }) {
+            return Err(match writers.writers.len() {
+                1 => refusal.own(),
+                _ => refusal.copy(),
+            });
         }
         Ok(after_reports)
     };
@@ -4038,7 +4089,7 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             crate::blastinput::query_batch::GeneratedQueries::new(
                 &scope,
                 None,
-                batch_scopes.prefetch_end(&batch.searched),
+                batch_scopes.generated_batch(&batch.searched),
             )
             .with_records(&record, true),
         );

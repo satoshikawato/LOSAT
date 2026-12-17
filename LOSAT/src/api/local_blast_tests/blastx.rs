@@ -7,8 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_observer_ranges, assert_tabular_ranges, fixture_sequence, reader_records,
-    run_formats_with, temp_path, Run,
+    assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
+    assert_later_batch_find_as_alone, assert_observer_ranges, assert_tabular_ranges,
+    fixture_sequence, pdbnorm_1ab8_letters, reader_records, run_formats_with, temp_path, Run,
+    TempFasta,
 };
 use crate::algorithm::blastx::BlastxArgs;
 use crate::api::local_blast::{
@@ -887,15 +889,58 @@ fn hit_record_rows_show_the_lowercase_masks() {
     }
 }
 
+// A query of a later query batch that finds a database sequence by the Seq-id of an earlier
+// batch's query under `-parse_deflines`: lcl|kco1, padded past BLASTX's query batch of 10002
+// nucleotides, fills the first batch alone and has no hit (its letters are lcl|qa's reversed),
+// and lcl|qa of the second batch finds the database sequence lcl|kco1. NCBI BLAST+ 2.17.0 writes
+// the database sequence in outfmt 0 and 6 alone, whose scope holds one batch ("kc12c own_lcl
+// subject", `Length=120`); its outfmt 5 finds lcl|kco1's record and leaves the hit out with an
+// error (`CreateTranslatedDensegFromNADenseg(): Widths already exist`), which LOSAT's BLASTX
+// refuses alone. Beside outfmt 5 the other formats refuse the find too, until each format writes
+// with its own scope (`batch_starts` of `local::search_database`; line RG item X7-2h step 6a,
+// lead answer L17; review RV2H-1 B2-2).
+#[test]
+fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_format() {
+    let fasta = super::support::with_padded_first_record(
+        "tests/db_search/x76/qpn_batch_rev.fna",
+        b'N',
+        10_002,
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastx",
+        "-query",
+        &query,
+        "-db",
+        "tests/db_search/kb12c/kcp",
+        "-parse_deflines",
+        "-evalue",
+        "1e-10",
+    ];
+    for formats in [["5", "6"], ["0", "5"]] {
+        super::support::assert_refused_beside_refused_outfmt_5(
+            &argv,
+            &formats,
+            "the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
+             keeps the run's scope, which holds that query, only for outfmt 5, and shows the \
+             sequence itself in the formats whose scope holds one batch",
+        );
+    }
+}
+
 // Line RG-XT item X7-2h step 5 (lead answer L9): BLASTX judges a `-subject` record that the scope
 // finds as a query (line RG-XT item X7-6) format by format, where the loop takes the batch
 // (`native::SubjectRecords::resolve`) and where the batch reports it
 // (`native::check_subject_finds`). Where the formats fail alone (`FormatRefusal::FailsAlone`, LOSAT
 // Web's setting), each format that writes the find alone writes its bytes alone, and each that
-// refuses it alone holds the error of its call alone. The query pir||KCPIR7 finds the record
-// pir|KCPIR7| weakly, which the pairwise report (outfmt 0) and the archive (outfmt 11) refuse where
-// the loop takes the batch, the table (outfmt 6) where the batch reports it, and which the
-// organism report (outfmt 18) writes; the query lcl|kcd8 finds gi|91008|lcl|kcd8 by its display
+// refuses it alone holds the error of its call alone; where every format fails the call
+// (`FormatRefusal::FailsCall`, the library's setting), the call fails with the alone error of the
+// first format that refuses alone (lead answer Q1). The query pir||KCPIR7 finds the record
+// pir|KCPIR7| weakly, which the pairwise report (outfmt 0) refuses where the loop takes the batch
+// and the table (outfmt 6) where the batch reports it, and which the organism report (outfmt 18)
+// and the archive (outfmt 11, row `db.x76.blastx.weak_pir.p1.f11`, line RG-XT item X7-6c)
+// write; the query lcl|kcd8 finds gi|91008|lcl|kcd8 by its display
 // id, which the query-anchored report (outfmt 2) refuses and the table writes; the query lcl|kco1
 // finds lcl|kco1 by its own id, which the remap's mapper of BLASTX takes for one sequence (NCBI's
 // `eBadAlignment` in every format): a refusal that no writer makes is the run's (lead answer L12),
@@ -911,7 +956,7 @@ fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
         (
             "tests/db_search/x76/qpn_weak_pir_1.fna",
             false,
-            &[("0", false), ("6", false), ("18", true), ("11", false)],
+            &[("0", false), ("6", false), ("18", true), ("11", true)],
         ),
         (
             "tests/db_search/x76/qpn_disp_1.fna",
@@ -950,6 +995,17 @@ fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
                     .map_err(|error| error.to_string())
             })
             .collect();
+        // Where every format fails the call (`FailsCall`, the library's), the call fails with
+        // the alone error of the first format that refuses alone (lead answer Q1), a run-wide
+        // refusal too.
+        assert_eq!(
+            try_run_as(&inputs, records, &formats, &extra, false)
+                .0
+                .map_err(|error| error.to_string())
+                .err(),
+            alone.iter().find_map(|each| each.as_ref().err().cloned()),
+            "{query} {formats:?}: the call fails with the first refused format's alone error"
+        );
         let formats = formats.as_slice();
         let (result, sinks, _, refused) = try_run_as(&inputs, records, formats, &extra, true);
         if run_wide {
@@ -987,4 +1043,76 @@ fn a_format_that_refuses_a_subject_find_alone_leaves_the_others_as_alone() {
             }
         }
     }
+}
+
+// A query that finds the database sequence `lcl|Query_2`, the generated id of the second query,
+// in the first query batch (its record padded past BLASTX's batch of 10002 letters, as
+// `BATCH_SIZE=1` splits row `db.x7.bx.q2x.b1.f5.reject`): outfmt 5 alone refuses it and the table
+// alone writes it, and a library call of both judges each as alone, whichever comes first (review
+// RV2H-1 F1 of line RG item X7-2h: the walks of a call took `later`, the later batches' generated
+// ids, from the call's first format). `-evalue 0.01` leaves out the second query's own weak finds
+// of that sequence (E-values 0.2 to 9.5, NCBI 2.17.0), which the table refuses in any batch.
+#[test]
+fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone() {
+    assert_later_batch_find_as_alone(
+        "blastx",
+        ("tests/db_search/x7r/bx2.fa", b'N', 10_002),
+        &["-db", "tests/db_search/x7r/pq2x", "-evalue", "0.01"],
+        "6",
+    );
+}
+
+// The refusals of outfmt 0 to 4 that BLASTX's writer makes before the rows of a `-db` call's
+// batch (`report::render_queries_with`) are each format's (line RG item X7-2h, review RV2H-1
+// A-F5): the query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the
+// record lcl|kcd8 that `-query_loc` skips (rows db.x73.bx.disp.skip.ql.*;
+// `common::database::refuse_display_ids_in_run_scopes`): outfmt 0 refuses it alone and outfmt 6
+// and 7 write it, also in one call (LOSAT Web's outfmt 0 beside the argv's 6).
+#[test]
+fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
+    let argv = [
+        "losat",
+        "blastx",
+        "-db",
+        "tests/db_search/kb12c/kcp",
+        "-query",
+        "tests/db_search/kb12c/qnn_skip_1.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+        "-query_loc",
+        "41-400",
+    ];
+    assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
+}
+
+// BLASTX: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
+// line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
+// first query batch instead of the second batch's prefetch error.
+#[test]
+fn a_call_whose_formats_all_failed_alone_ends_the_run() {
+    assert_all_failed_call_ends_run("blastx", (b'N', 10_002));
+}
+
+// BLASTX: a call whose formats all failed alone at the run's checks of the `-subject` records
+// (`RecordsParsed::of`: outfmt 0 refuses a protein title that NCBI's outfmt 0 reads past the end
+// of) ends there, as the format's run alone (line RG item X7-2h PR 1, F7h, write 3): no outfmt 0
+// prolog, and the first batch is neither read (its records' reader messages) nor searched.
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subjects_checks_ends_there() {
+    let subject = TempFasta::new(
+        "all_failed_head_subject.faa",
+        &[("s1 , ,", &pdbnorm_1ab8_letters())],
+    );
+    let subject = subject.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastx",
+        "-query",
+        "tests/fixtures/fasta_input/batch_late_warn.nuc.fa",
+        "-subject",
+        &subject,
+        "-parse_deflines",
+    ];
+    assert_failed_alone_as_alone(&argv, "0", &[]);
 }

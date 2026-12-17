@@ -724,6 +724,7 @@ fn found_writers_of(
                 17 => FoundWriter::Sam {
                     target_letters: false,
                 },
+                5 => FoundWriter::Xml,
                 _ => FoundWriter::Structured,
             })
             .collect(),
@@ -751,35 +752,13 @@ pub(super) fn subject_found_writers(
 /// or the formats of them that `report::query_bioseq::per_format` walks) show NCBI's bytes for a
 /// reported sequence that the scope finds as a query of its batch by its `-parse_deflines` id,
 /// without `-query_loc` (`ranged`): `FoundWriters::shows_shown`, which keeps RPSTBLASTN's
-/// refusal, with the `-subject` archive read as the Seq-annots that the format is in a database
-/// search (its finds are `SubjectFinds::resolve`'s).
+/// refusal and shows a find in the `-subject` archive (outfmt 11), whose finds are
+/// `SubjectFinds::resolve`'s (line RG-XT item X7-6c).
 pub(super) fn shows_query_bioseqs_in(
     writers: &crate::report::query_bioseq::FoundWriters<'_>,
     ranged: bool,
 ) -> bool {
-    use crate::report::query_bioseq::{FoundWriter, FoundWriters};
-    if ranged {
-        return false;
-    }
-    if !writers
-        .writers
-        .iter()
-        .any(|writer| matches!(writer, FoundWriter::SubjectArchive))
-    {
-        return writers.shows_shown();
-    }
-    FoundWriters {
-        writers: writers
-            .writers
-            .iter()
-            .map(|writer| match writer {
-                FoundWriter::SubjectArchive => FoundWriter::Annots,
-                other => *other,
-            })
-            .collect(),
-        ..*writers
-    }
-    .shows_shown()
+    !ranged && writers.shows_shown()
 }
 
 /// The number of HSPs that the reports of `batches` show (`has_seqalign`).

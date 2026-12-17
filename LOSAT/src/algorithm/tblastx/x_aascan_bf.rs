@@ -80,7 +80,9 @@ pub fn print_summary() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
 /// `s_blast_aa_scan_subject_one_range` with the presence test
 /// made branch-free (see the module text). Same arguments, same result, same `s_range`;
-/// `offset_pairs` must hold `array_size + X_SCAN_BF_SLACK` entries.
+/// `offset_pairs` must hold `array_size + X_SCAN_BF_SLACK` entries. Unlike that function, this
+/// scan does not check that the scan range lies in `subject`, and it reads the presence vector
+/// unchecked, so its letter codes must be below 28; the caller keeps both.
 pub(crate) fn x_scan_one_range_bf(
     lookup: &BlastAaLookupTable,
     subject: &[u8],
@@ -111,8 +113,10 @@ pub(crate) fn x_scan_one_range_bf(
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107 (ComputeTableIndex)
     let mut index: usize = 0;
     for i in 0..(word_length - 1) {
-        // SAFETY: as in `s_blast_aa_scan_subject_one_range`: the scan range follows NCBI's
-        // sentinel-backed subject contract.
+        // SAFETY: the caller keeps `s_range[2] + word_length <= subject.len()` (its subject
+        // holds a word's letters past the last word it scans) and `s_range[1] <= s_range[2]`
+        // (returned above otherwise), so `s_first + i < subject.len()`. This scan does not
+        // check that bound; `s_blast_aa_scan_subject_one_range` asserts it.
         let ch = unsafe { *subject.get_unchecked(s_first + i) } as usize;
         index = (index << charsize) | ch;
     }
@@ -135,7 +139,9 @@ pub(crate) fn x_scan_one_range_bf(
             // SAFETY: the first `n` candidates were written above.
             let c = unsafe { c.assume_init() };
             let s_off = (c >> 32) as u32;
-            // SAFETY: a masked index, as above.
+            // SAFETY: a candidate's presence bit is set, and the builders set no bit past the
+            // backbone. This scan does not check that; `s_blast_aa_scan_subject_one_range`
+            // asserts it.
             let cell = unsafe { &*backbone.add((c & 0xffff_ffff) as usize) };
             let numhits = cell.num_used;
             if numhits > array_size - totalhits {
@@ -203,7 +209,8 @@ fn x_candidates_w3c5(
         let new_char = unsafe { *letters.add(k) } as usize;
         ix = ((ix << 5) | new_char) & X_MASK_W3C5;
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
-        // SAFETY: `ix` is masked to the backbone space the presence vector covers.
+        // SAFETY: the caller's letter codes are below 28 (`x_block_candidates`), so `ix` is below
+        // the backbone size, which the presence vector covers. This scan does not check that.
         let bit = (unsafe { *pv.add(ix >> PV_ARRAY_BTS) } >> (ix & PV_ARRAY_MASK)) & 1;
         // SAFETY: `n <= k < X_BLOCK`.
         unsafe { out.add(n).write(position | ix as u64) };
@@ -219,7 +226,9 @@ fn x_candidates_w3c5(
 /// many; `index` is the rolling index of the word before `block.0` and becomes that of
 /// `block.1`. `table` = (word size, letter width, mask); `pv` is the table's presence vector.
 /// The words read are those of NCBI's loop over the same positions (`subject[s + word size - 1]`
-/// for every `s` of the block), which the caller's subject must hold.
+/// for every `s` of the block), which the caller's subject must hold, with letter codes below
+/// 28: the presence vector covers the indices of such words only, and this scan reads it
+/// unchecked.
 #[inline(always)]
 pub(crate) fn x_block_candidates(
     subject: &[u8],
@@ -263,7 +272,8 @@ fn x_candidates<const WORD: usize, const CHARSIZE: usize>(
         let new_char = unsafe { *subject.get_unchecked(s + word_length - 1) } as usize;
         ix = ((ix << charsize) | new_char) & mask;
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
-        // SAFETY: `ix` is masked to the backbone space the presence vector covers.
+        // SAFETY: the caller's letter codes are below 28 (`x_block_candidates`), so `ix` is below
+        // the backbone size, which the presence vector covers. This scan does not check that.
         let bit = (unsafe { *pv.add(ix >> PV_ARRAY_BTS) } >> (ix & PV_ARRAY_MASK)) & 1;
         // SAFETY: `n <= s - block.0 < X_BLOCK`.
         unsafe {

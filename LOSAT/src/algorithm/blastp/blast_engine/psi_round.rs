@@ -1022,14 +1022,17 @@ impl crate::report::archive::AlignSource for DeltaBatchAligns<'_> {
 /// subject)` calls: `ka-blocks` and `search-stats` come from the batch's first result
 /// (`(*results)[0]`), while `EffectiveSearchSpace` in `algorithm-options` is the space left in the
 /// shared options handle by the batch's last query (`prefetched.last()`). Its `-subject` records
-/// are listed as `listing` (the run's, `RunRecords::listing`).
+/// are listed as `listing` (the run's, `RunRecords::listing`), and those that NCBI's scope finds as
+/// a query hold that query's Bioseq: the SET's finds (`args`, the run's, as resolved before
+/// `subject_results` gives each call its record's alone), whose queries are the run's input
+/// records `query_records` (line RG-XT item X7-6c).
 #[allow(clippy::too_many_arguments)]
 fn write_delta_batch_archive(
     args: &ResolvedBlastpArgs,
     plan: &PsiRoundPlan,
     modes: RoundModes,
     batch_queries: std::ops::Range<usize>,
-    searched_queries: &[FastaRecord],
+    (query_records, searched_queries): (&[FastaRecord], &[FastaRecord]),
     query_input: &seq_range::QueryInput,
     subject_source: BlastpSubjectSource<'_>,
     listing: &crate::report::db_subject::ArchiveListing,
@@ -1090,8 +1093,17 @@ fn write_delta_batch_archive(
         database.map(|db| db.pairwise_database_masked(args.db_mask_resolved.as_ref()));
     let db_title = pairwise_database.as_ref().map(|p| p.definition.as_slice());
     let request_subjects = database.is_none().then(|| subject_source.fasta_records());
-    let requests = super::super::archive::requests(request_subjects, args.lcase_masking, None)
-        .with_listing(listing);
+    let found = super::super::archive::FoundQueries {
+        archived: args
+            .subject_finds
+            .as_deref()
+            .map_or(&[][..], |finds| finds.archived()),
+        records: super::super::archive::FoundRecords::From(query_records, 0),
+    };
+    let requests = found.requests(
+        super::super::archive::requests(request_subjects, args.lcase_masking, None)
+            .with_listing(listing),
+    );
     let first_placement = query_input.placements.get(batch_queries.start);
     let batch_slice = &searched_queries[batch_queries];
     for format in outputs.formats.iter_mut() {
@@ -1173,7 +1185,8 @@ impl DeltaCall<'_> {
 /// NCBI's prefetch, also where its query has no hit) where a subject of the batch has parsed
 /// Seq-ids, and the subjects of the calls after it that its walk loads with its own
 /// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
-/// of the run is XML), and, for each call, what the other calls give the prefetch
+/// of the run is XML; `formats`: the run's formats, whose refusals the calls' own steps read),
+/// and, for each call, what the other calls give the prefetch
 /// (`BlastpReports::batch_others`): whether a subject of theirs fails it (a lookup that throws on
 /// the id): NCBI decides once for the batch, and writes the warning of its failed prefetch once,
 /// which the batch's first call with a subject of parsed Seq-ids does
@@ -1185,7 +1198,7 @@ fn batch_pass(
     run: &RoundsRun<'_>,
     scope_records: super::ScopeRecords<'_>,
     held: &mut [(DeltaCall<'_>, super::SearchedCall<'_>)],
-    xml: bool,
+    (xml, formats): (bool, &[crate::api::local_blast::FormatOutput<'_>]),
 ) -> (
     usize,
     Vec<crate::report::db_subject::PassSubject>,
@@ -1263,6 +1276,7 @@ fn batch_pass(
             std::slice::from_ref(&run.searched_queries[call.query]),
             (database, xml),
             (&call.ranges(run.query_records), &reports),
+            formats,
             &mut skip,
         ));
     }
@@ -1861,7 +1875,8 @@ fn search_delta_batch(
                     &call.reports(batches, searched_queries, scope_records, None),
                 );
                 match done {
-                    Ok((searched, done)) => domain_prefetched.push((call, searched, done)),
+                    Ok(Some((searched, done))) => domain_prefetched.push((call, searched, done)),
+                    Ok(None) => {}
                     Err(error) => return Err(domain_call_error(error, domain, outputs)?),
                 }
             }
@@ -1870,7 +1885,8 @@ fn search_delta_batch(
         let xml = crate::blastinput::query_batch::outfmts_have_xml(
             outputs.formats.iter().map(|format| format.outfmt),
         );
-        let (pass_call, pass, others) = batch_pass(run, scope_records, &mut held, xml);
+        let (pass_call, pass, others) =
+            batch_pass(run, scope_records, &mut held, (xml, &outputs.formats));
         let last = held.len().saturating_sub(1);
         for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);
@@ -1936,7 +1952,8 @@ fn search_delta_batch(
                 &reports,
             );
             match done {
-                Ok((searched, done)) => prefetched.push((call, searched, done)),
+                Ok(Some((searched, done))) => prefetched.push((call, searched, done)),
+                Ok(None) => {}
                 Err(error) => {
                     if error.is::<ErrorAfterBatchReports>() {
                         return Err(round_call_error(
@@ -1994,7 +2011,7 @@ fn search_delta_batch(
         plan,
         modes,
         batch_queries.clone(),
-        searched_queries,
+        (query_records, searched_queries),
         query_input,
         subject_source,
         &record_hits.listing,
@@ -2772,12 +2789,18 @@ fn run_queries(
             .database()
             .filter(|_| super::report_write::scope_reset_after_batch(args))
         {
-            database.refuse_dropped_loads(
+            if let Err(refusal) = database.refuse_dropped_loads(
                 &args.dropped_queries,
                 batches.searched_span(first_query),
                 Vec::new,
                 true,
-            )?;
+            ) {
+                // The refusal of the XML2 and JSON reports alone (line RG item X7-2h). Formats
+                // that have all failed alone end the call here, as each one's run alone ended
+                // with its refusal here (`ReportOutputs::end_if_all_failed`).
+                crate::report::query_bioseq::refuse_xml2_formats(&mut outputs.formats, refusal)?;
+                outputs.end_if_all_failed()?;
+            }
             database.reset_scope();
         }
     }
@@ -2802,6 +2825,11 @@ fn run_queries(
             .is_some_and(|failure| failure.fails_at_end(batches.searched_done)),
         };
         write_round_epilogs(args, subject_source, subject_label, outputs, &ends)?;
+        // Formats that have all failed alone, at their epilogs or before, end the call here: no
+        // request, PSSM file, reader message or error of a batch that stops the run follows
+        // (`search_rounds`), as each one's run alone ended with its refusal
+        // (`ReportOutputs::end_if_all_failed`).
+        outputs.end_if_all_failed()?;
     }
     Ok(())
 }
@@ -3307,38 +3335,56 @@ fn write_round_epilogs(
     // that throws fails the report there, and none of its `-db` `Hit`s loads. Their loads write
     // no text (`refuse_held_xml2_reports`: a domain database whose loads write texts is refused).
     // Those of a report made before (`HeldCarry::made_first`) fail none (`epilog_held_loads`).
-    let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
-        Some(side) if !ends.domain_held.hits.is_empty() => {
-            let held = ends.domain_held;
-            epilog_held_loads(side.database(), held, (None, in_scope), args.app.name())?.2
-        }
-        _ => None,
+    let make_held = || -> Result<_> {
+        let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
+            Some(side) if !ends.domain_held.hits.is_empty() => {
+                let held = ends.domain_held;
+                epilog_held_loads(side.database(), held, (None, in_scope), args.app.name())?.2
+            }
+            _ => None,
+        };
+        Ok(match subject_source.database() {
+            _ if domain_failure.is_some() => (domain_failure, None, None, Vec::new()),
+            Some(database) if !ends.held.hits.is_empty() => {
+                let (call, loads, failure, records) =
+                    epilog_made_loads(args, database, (ends.held, in_scope))?;
+                let made = loads.made().first().cloned();
+                let arrival = match made.as_ref().filter(|_| first_xml2) {
+                    Some(made) => {
+                        let hits: Vec<crate::report::db_subject::HeldHit> = made
+                            .hits
+                            .iter()
+                            .filter_map(|key| match *key {
+                                crate::report::db_subject::HeldKey::Carried(place) => {
+                                    call.held_in.get(place).cloned()
+                                }
+                                crate::report::db_subject::HeldKey::Key(_) => None,
+                            })
+                            .collect();
+                        Some(database.held_arrival(made, &hits, &call.held_found)?)
+                    }
+                    None => None,
+                };
+                (failure, arrival, made, records)
+            }
+            _ => (None, None, None, Vec::new()),
+        })
     };
-    let (held_failure, held_arrival, held_made, made_records) = match subject_source.database() {
-        _ if domain_failure.is_some() => (domain_failure, None, None, Vec::new()),
-        Some(database) if !ends.held.hits.is_empty() => {
-            let (call, loads, failure, records) =
-                epilog_made_loads(args, database, (ends.held, in_scope))?;
-            let made = loads.made().first().cloned();
-            let arrival = match made.as_ref().filter(|_| first_xml2) {
-                Some(made) => {
-                    let hits: Vec<crate::report::db_subject::HeldHit> = made
-                        .hits
-                        .iter()
-                        .filter_map(|key| match *key {
-                            crate::report::db_subject::HeldKey::Carried(place) => {
-                                call.held_in.get(place).cloned()
-                            }
-                            crate::report::db_subject::HeldKey::Key(_) => None,
-                        })
-                        .collect();
-                    Some(database.held_arrival(made, &hits, &call.held_found)?)
-                }
-                None => None,
-            };
-            (failure, arrival, made, records)
+    // Only the XML2 and JSON formats that have not failed alone make the held report, and LOSAT's
+    // refusal of its loads is theirs alone (line RG item X7-2h, review RV2H-1 A3).
+    let xml2_live = outputs.formats.iter().any(|format| {
+        !format.refusal.refused() && crate::report::db_subject::FormatThrow::is_xml2(format.outfmt)
+    });
+    let made = match xml2_live {
+        true => make_held(),
+        false => Ok(Default::default()),
+    };
+    let (held_failure, held_arrival, held_made, made_records) = match made {
+        Ok(made) => made,
+        Err(refusal) => {
+            crate::report::query_bioseq::refuse_xml2_formats(&mut outputs.formats, refusal)?;
+            Default::default()
         }
-        _ => (None, None, None, Vec::new()),
     };
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         // A format that failed alone writes nothing more (`FormatRefusal`).

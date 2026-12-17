@@ -4943,22 +4943,30 @@ fn query_with_shown_ids(program: &str) -> &'static str {
 /// LOSAT's refusal of a database sequence that a description table shows (outfmt 0 to 4, the
 /// first `-num_descriptions` subjects) whose display id (`ParsedSubject::display_id`, the id of its
 /// description line) is, or is matched weakly by NCBI's scope to, the id of a query of the scope
-/// `queries` (`seqid::relation::QueryFinds::display_found`): the description line looks its title up again by that
+/// `queries` (`DisplayIdScope::find`): the description line looks its title up again by that
 /// id, a second lookup after the one by the Seq-align id (`refuse_id_of_a_query`, every format),
 /// and NCBI's scope finds the query, so NCBI BLAST+ shows the query's title there (`gi|779|lcl|abc`
 /// and a query `lcl|abc`; review 3 of line RG item T3a). `queries` holds the ids of queries read
 /// with `-parse_deflines` (or of the PSSM query of `-in_pssm`), or, with `generated`, the local
 /// ids `Query_N` of queries read without it (`report::query_bioseq::GENERATED_QUERY_ID`; line RG
-/// item X7-1: in outfmt 0 too, probe `bp.qgi.f0`).
-pub(crate) fn refuse_display_id_of_a_query(
+/// item X7-1: in outfmt 0 too, probe `bp.qgi.f0`). Beside outfmt 5, whose scope is the run's, a
+/// query of an earlier batch, or several, whose batches that scope does not tell, is refused with
+/// the words of that find (`DisplayFind::Run`, `report::query_bioseq::earlier_batch_refusal`).
+fn refuse_display_id_of_a_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: crate::seqdb::Oid,
-    queries: crate::seqid::relation::QueryFinds<'_>,
+    queries: DisplayIdScope<'_>,
     generated: bool,
     program: &str,
 ) -> Result<()> {
-    if queries.display_found(subject.reported_keys()).is_none() {
-        return Ok(());
+    match queries.find(subject.reported_keys()) {
+        None => return Ok(()),
+        Some(DisplayFind::Run(find)) => {
+            return Err(crate::report::query_bioseq::earlier_batch_refusal(
+                subject, oid, program, find,
+            ));
+        }
+        Some(DisplayFind::Batch) => {}
     }
     let mut display = Vec::new();
     if let Some(id) = subject.display_id() {
@@ -5016,6 +5024,71 @@ where
     Ok(unshown)
 }
 
+/// The scope that the description lines of one query's report ask for a display id
+/// (`refuse_display_ids_of_queries`): a scope of the query's batch, or, beside outfmt 5, the run's,
+/// with the batches that tell which of its queries the description lines (outfmt 0 to 4), whose
+/// scope holds that batch alone, can find (`QueryScopes::batch_of_display_find`; line RG item X7-2h,
+/// review RV2H-1 B2-1).
+#[derive(Clone, Copy)]
+pub(crate) struct DisplayIdScope<'s> {
+    finds: crate::seqid::relation::QueryFinds<'s>,
+    /// The run's scopes and the call's query whose report asks.
+    run: Option<(crate::blastinput::query_batch::QueryScopesFrom<'s>, usize)>,
+}
+
+/// What a `DisplayIdScope` finds for a display id.
+enum DisplayFind {
+    /// A query, or several, of the batch that reports the sequence.
+    Batch,
+    /// Beside outfmt 5, a query of an earlier batch, or several queries of the run.
+    Run(crate::report::query_bioseq::EarlierFind),
+}
+
+impl<'s> DisplayIdScope<'s> {
+    /// The scope of the call's query `query` in the run's `scopes`.
+    pub(crate) fn of_run(
+        scopes: crate::blastinput::query_batch::QueryScopesFrom<'s>,
+        query: usize,
+    ) -> Self {
+        Self {
+            finds: scopes.of_query(query),
+            run: Some((scopes, query)),
+        }
+    }
+
+    /// The scope `queries` of the query's batch alone.
+    pub(crate) fn of_batch(queries: &'s crate::seqid::relation::QueryIndex) -> Self {
+        Self {
+            finds: crate::seqid::relation::QueryFinds::Index(queries),
+            run: None,
+        }
+    }
+
+    /// What the scope finds by the display id of a sequence with the scope keys `keys`. Not a
+    /// query of a later batch: each format writes that sequence as its command line alone (the
+    /// description lines' scope does not hold the query, and outfmt 5 does not look a display id
+    /// up).
+    fn find(&self, keys: &crate::seqid::relation::ReportedKeys) -> Option<DisplayFind> {
+        use crate::blastinput::query_batch::BatchOfFind;
+        use crate::report::query_bioseq::EarlierFind;
+        let found = self.finds.display_found(keys)?;
+        let Some((scopes, query)) = self.run else {
+            return Some(DisplayFind::Batch);
+        };
+        let (found, batch) = scopes.batch_of_display_find(query, keys, found);
+        let weak = found.weak();
+        match batch {
+            BatchOfFind::Reporting => Some(DisplayFind::Batch),
+            BatchOfFind::Earlier => Some(DisplayFind::Run(EarlierFind::Display { weak })),
+            BatchOfFind::Untold => Some(DisplayFind::Run(EarlierFind::Several {
+                display: true,
+                weak,
+            })),
+            BatchOfFind::Later => None,
+        }
+    }
+}
+
 /// The scope of the batch of a query for `refuse_display_ids_of_queries` (BLASTN, TBLASTN, TBLASTX
 /// and BLASTX; BLASTP's own is `ListedTitles::refuse_display_ids_of_queries`): the one scope of
 /// the run's reader (`scopes`: made where the reports show the queries' Seq-ids, with
@@ -5034,10 +5107,10 @@ fn display_id_scope_of<'s>(
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'s>>,
     shown: &'s crate::blastinput::query_batch::AnchoredBatchScopes<'_>,
     query: usize,
-) -> crate::seqid::relation::QueryFinds<'s> {
+) -> DisplayIdScope<'s> {
     match scopes {
-        Some(scopes) => scopes.of_query(query),
-        None => crate::seqid::relation::QueryFinds::Index(shown.of_query(query)),
+        Some(scopes) => DisplayIdScope::of_run(scopes, query),
+        None => DisplayIdScope::of_batch(shown.of_query(query)),
     }
 }
 
@@ -5077,7 +5150,7 @@ pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
 /// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's range
 /// of query indexes) that reports a sequence (`reported`, by rank) with parsed Seq-ids whose
 /// display id the scope of the query's batch finds a query for (`scope_of`;
-/// `QueryFinds::display_found`), with queries read without `-parse_deflines` (`generated`, their
+/// `DisplayIdScope::find`), with queries read without `-parse_deflines` (`generated`, their
 /// `lcl|Query_N`) or with it, `refuse_display_id_of_a_query` of each sequence
 /// whose description line its report shows (`described`, by rank: the description line looks the
 /// title up again by that id and NCBI shows the query's title there). The display id is that of
@@ -5104,7 +5177,7 @@ pub(crate) fn refuse_display_ids_of_queries<'s>(
         &[(usize, crate::report::shown_bioseq::ShownBioseq)],
     ),
     oid_of: impl Fn(u32) -> crate::seqdb::Oid,
-    scope_of: impl Fn(usize) -> crate::seqid::relation::QueryFinds<'s>,
+    scope_of: impl Fn(usize) -> DisplayIdScope<'s>,
     generated: bool,
     program: &str,
 ) -> Result<()> {
@@ -5125,7 +5198,7 @@ pub(crate) fn refuse_display_ids_of_queries<'s>(
             parsed_of(rank).is_some_and(|subject| {
                 asked
                     .get_or_insert_with(|| scope_of(query))
-                    .display_found(subject.reported_keys())
+                    .find(subject.reported_keys())
                     .is_some()
             })
         }) {

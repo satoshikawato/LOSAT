@@ -4439,3 +4439,26 @@ fn a_report_joined_by_the_next_batch_is_made_by_the_first_later_query_of_another
     let next = NextBatch::after(&batches, &searched, 2).unwrap();
     assert_eq!((next.query, next.start, next.end), (4, 3, 6));
 }
+
+// A call whose formats have all failed alone writes no report, and psiblast's rounds end after it
+// (`formats_all_failed`, line RG item X7-2h, review RV2H-1 A3): only where it has formats and
+// each of them failed alone; a library call of hits only has none and goes on.
+#[test]
+fn a_call_ends_only_where_every_one_of_its_formats_failed_alone() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    let output = |refused: bool| FormatOutput {
+        outfmt: b"5",
+        sink: OutputSink::Stdout,
+        refusal: if refused {
+            FormatRefusal::Refused(anyhow::anyhow!("refused alone"))
+        } else {
+            FormatRefusal::FailsAlone
+        },
+    };
+    assert!(!formats_all_failed(&[]), "a call of hits only");
+    assert!(!formats_all_failed(&[output(false)]));
+    assert!(formats_all_failed(&[output(true)]));
+    assert!(!formats_all_failed(&[output(true), output(false)]));
+    assert!(!formats_all_failed(&[output(false), output(true)]));
+    assert!(formats_all_failed(&[output(true), output(true)]));
+}

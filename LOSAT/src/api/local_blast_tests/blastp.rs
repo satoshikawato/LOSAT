@@ -5,8 +5,11 @@
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_observer_ranges, assert_tabular_ranges, field, read_records, reader_records,
-    run_formats, run_formats_with, temp_path, Run, TempFasta,
+    assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
+    assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
+    assert_tabular_ranges, field, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
+    run_formats_with, search_refusing, search_refusing_posts, temp_path, with_padded_first_record,
+    Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1324,153 +1327,6 @@ fn deltablasts_round_1_archive_of_subjects_is_checked() {
     );
 }
 
-/// A library call of BLASTP's engine with the command line `argv` (blastp's or psiblast's, with
-/// `-subject` or `-db`; paths under `tests/` are the crate's) that writes the formats `formats`
-/// (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`), each to its
-/// own writer: the call's result, each format's bytes, the error of each format that failed
-/// alone and the call's posts (`ReportOutputs::diagnostics`). The records are read as the library's call reads them (`api::input::read_search_inputs`,
-/// whose ids under `-parse_deflines` the search keeps: `api::input::set_id_scope`).
-fn search_refusing(
-    argv: &[&str],
-    formats: &[(&str, bool)],
-) -> (
-    Result<(), String>,
-    Vec<Vec<u8>>,
-    Vec<Option<String>>,
-    Vec<u8>,
-) {
-    use crate::api::local_blast::{run_local_database_blastp, FormatRefusal};
-    use crate::blastinput::ncbi_environment::ApplicationSettings;
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let argv: Vec<String> = argv
-        .iter()
-        .map(|word| match word.starts_with("tests/") {
-            true => manifest.join(word).display().to_string(),
-            false => (*word).to_owned(),
-        })
-        .collect();
-    let file = |option: &str| match argv.iter().position(|word| word == option) {
-        Some(at) => std::fs::read(&argv[at + 1]).expect(option),
-        None => Vec::new(),
-    };
-    let mut command = try_parse_from(&argv).expect("argv").command;
-    let program = match command {
-        Commands::Blastp(_) => crate::api::Program::Blastp,
-        _ => crate::api::Program::Psiblast,
-    };
-    let crate::api::InputRecords {
-        query,
-        query_end,
-        subject,
-        id_scope,
-    } = crate::api::input::read_search_inputs(
-        program,
-        &command,
-        None,
-        true,
-        &file("-query"),
-        &file("-subject"),
-    )
-    .expect("records");
-    crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
-    let args = match command {
-        Commands::Blastp(args) => args,
-        Commands::Psiblast(args) => args.into_blastp_args().expect("psiblast args"),
-        _ => unreachable!("blastp's or psiblast's arguments"),
-    };
-    let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
-    let mut diagnostics: Vec<u8> = Vec::new();
-    let mut outputs = ReportOutputs {
-        other_outfmts: &[],
-        html_posts: None,
-        formats: formats
-            .iter()
-            .zip(sinks.iter_mut())
-            .map(|(&(outfmt, fails_alone), sink)| FormatOutput {
-                outfmt: outfmt.as_bytes(),
-                refusal: if fails_alone {
-                    FormatRefusal::FailsAlone
-                } else {
-                    FormatRefusal::FailsCall
-                },
-                sink: OutputSink::Writer(sink),
-            })
-            .collect(),
-        diagnostics: &mut diagnostics,
-        later_warnings: None,
-        hits: None,
-        observer: None,
-    };
-    let result = match argv.iter().any(|word| word == "-subject") {
-        true => run_local_blastp(args, &query, &query_end, &subject, "", "", &mut outputs),
-        false => run_local_database_blastp(
-            args,
-            &query,
-            &query_end,
-            ApplicationSettings::default(),
-            &mut outputs,
-        ),
-    };
-    let refused: Vec<Option<String>> = outputs
-        .formats
-        .iter_mut()
-        .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
-        .collect();
-    drop(outputs);
-    (
-        result.map_err(|error| error.to_string()),
-        sinks,
-        refused,
-        diagnostics,
-    )
-}
-
-/// Each format of `formats` (outfmt, whether its command line alone refuses) of the command line
-/// `argv` is judged in one library call as its command line alone (line RG item X7-2h, lead
-/// answers L8 and Q1): the formats marked refuse alone and the others write; the call where the
-/// marked formats fail alone (`FailsAlone`, the Web's) holds their alone errors and writes the
-/// others' alone bytes; the call where every format fails the call (`FailsCall`, the library's)
-/// fails with the first marked format's alone error.
-fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
-    let alone: Vec<Result<Vec<u8>, String>> = formats
-        .iter()
-        .map(|&(outfmt, _)| {
-            let (result, mut sinks, ..) = search_refusing(argv, &[(outfmt, false)]);
-            result.map(|()| sinks.remove(0))
-        })
-        .collect();
-    for (&(outfmt, refuses), alone) in formats.iter().zip(&alone) {
-        assert_eq!(
-            alone.as_ref().err().is_some(),
-            refuses,
-            "outfmt {outfmt} alone: {:?}",
-            alone.as_ref().err()
-        );
-    }
-    let alone_errors: Vec<Option<String>> = alone
-        .iter()
-        .map(|alone| alone.as_ref().err().cloned())
-        .collect();
-    let (result, sinks, refused, _) = search_refusing(argv, formats);
-    assert_eq!(result, Ok(()), "the call");
-    assert_eq!(refused, alone_errors, "the formats that failed alone");
-    for ((&(outfmt, _), sink), alone) in formats.iter().zip(&sinks).zip(&alone) {
-        if let Ok(bytes) = alone {
-            assert!(
-                sink == bytes,
-                "outfmt {outfmt} as the call of outfmt {outfmt} alone"
-            );
-        }
-    }
-    let fails_call: Vec<(&str, bool)> =
-        formats.iter().map(|&(outfmt, _)| (outfmt, false)).collect();
-    assert_eq!(
-        search_refusing(argv, &fails_call).0.err(),
-        alone_errors.into_iter().flatten().next(),
-        "the call that fails with the first refused format's alone error"
-    );
-}
-
 // The merge of NCBI BLAST+'s query-anchored section of an `-ungapped` search that shows an HSP of
 // length 0 (`empty_alignments::refuse_merge_frees`; NCBI BLAST+ 2.17.0 crashed on outfmt 1 and
 // wrote outfmt 6 and 0 alone) is a refusal of the query-anchored formats' writers: the other
@@ -1713,7 +1569,7 @@ fn assert_later_format_fails_as_alone(argv: &[&str], what: &str) {
             "LOSAT database error: DB contains no accession info.",
             "{what}: outfmt {later} alone"
         );
-        let (result, sinks, refused, _) = search_refusing(argv, &[("8", true), (later, true)]);
+        let (result, sinks, refused) = search_refusing(argv, &[("8", true), (later, true)]);
         assert_eq!(
             result,
             Ok(()),
@@ -1785,7 +1641,7 @@ fn assert_archive_beside_later_stop(argv: &[&str], what: &str) {
     let alone = search_refusing(argv, &[("6", false)])
         .0
         .expect_err("outfmt 6 alone stops at its prefetch");
-    let (result, sinks, refused, _) = search_refusing(argv, &[("11", true), ("6", true)]);
+    let (result, sinks, refused) = search_refusing(argv, &[("11", true), ("6", true)]);
     assert_eq!(result, Ok(()), "{what}: the call where formats fail alone");
     assert!(sinks[0] == archive_alone[0], "{what}: the archive as alone");
     assert_eq!(
@@ -1920,7 +1776,7 @@ fn a_format_whose_own_batches_stop_refuses_first_where_its_reports_before_the_st
         alone.contains("has the display id ref|NP_000002.1|"),
         "outfmt 0 alone: {alone}"
     );
-    let (result, sinks, refused, _) = search_refusing(&argv, &[("8", true), ("0", true)]);
+    let (result, sinks, refused) = search_refusing(&argv, &[("8", true), ("0", true)]);
     assert_eq!(result, Ok(()), "the call where formats fail alone");
     assert!(sinks[0] == eight_alone[0], "outfmt 8 as alone");
     assert_eq!(refused[0], None, "outfmt 8 goes on");
@@ -2081,7 +1937,7 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
         "-db",
         database.as_str(),
     ];
-    let (eight, _, _, eight_posts) = search_refusing(&argv, &[("8", false)]);
+    let (eight, _, _, eight_posts) = search_refusing_posts(&argv, &[("8", false)]);
     assert_eq!(eight, Ok(()), "outfmt 8 alone");
     assert_eq!(
         String::from_utf8_lossy(&eight_posts),
@@ -2091,7 +1947,7 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
         ),
         "outfmt 8 alone posts NCBI's error"
     );
-    let (zero, _, _, zero_posts) = search_refusing(&argv, &[("0", false)]);
+    let (zero, _, _, zero_posts) = search_refusing_posts(&argv, &[("0", false)]);
     let zero = zero.expect_err("outfmt 0 alone stops");
     assert!(
         zero.contains("DB contains no accession info."),
@@ -2099,7 +1955,7 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
     );
     assert!(zero_posts.is_empty(), "outfmt 0 alone reads no title");
     assert_formats_as_alone(&argv, &[("8", false), ("0", true)]);
-    let (_, _, _, posts) = search_refusing(&argv, &[("8", true), ("0", true)]);
+    let (_, _, _, posts) = search_refusing_posts(&argv, &[("8", true), ("0", true)]);
     assert!(
         posts == eight_posts,
         "the call where outfmt 0 fails alone posts outfmt 8's alone posts"
@@ -2152,7 +2008,7 @@ fn search_ending(
         }
     };
     remove();
-    let (result, sinks, _, posts) = search_refusing(argv, formats);
+    let (result, sinks, _, posts) = search_refusing_posts(argv, formats);
     let pssm = file.and_then(|file| std::fs::read(file).ok());
     remove();
     (result, sinks, posts, pssm)
@@ -2385,4 +2241,446 @@ fn a_format_that_fails_alone_gets_no_round_end_of_the_formats_that_stay() {
     let mut reversed = formats;
     reversed.reverse();
     assert_formats_end_as_alone(&argv, &reversed, Some(file.0.as_path()));
+}
+
+// psiblast's XML2 and JSON reports of a query that NCBI drops from its scope, where the batch's
+// prefetch loads a database sequence that holds the query's id (row `db.x72c.ps.f1c_m1b.f15`):
+// LOSAT refuses outfmt 15 and 16 alone (`refuse_dropped_loads`: in the call of one round; with
+// more rounds at the end of the query's batch, `psi_round::run_queries`), and outfmt 5 writes. In
+// one call each format writes or refuses as its command line alone, in any order: the call where
+// the refused formats fail alone writes outfmt 5, that of a query after the refused one too, and
+// the call where every format fails the call fails with the first refused format's alone error
+// (line RG item X7-2h, review RV2H-1 A3; until then that refusal failed the whole call).
+#[test]
+fn psiblasts_refusal_of_a_dropped_querys_loads_is_its_xml2_and_json_formats_alone() {
+    let one = "tests/db_search/x72c/ab_lcl_q.faa";
+    let mut records =
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(one)).expect("the query");
+    records.extend_from_slice(b"\n>lcl|zz next q\nKTPAIRLLDKAKIPYELH\n");
+    let two = TempFasta(temp_path("dropped_query_then_another.fa"));
+    std::fs::write(&two.0, records).expect("write the two queries");
+    for query in [one, two.0.to_str().expect("a UTF-8 path")] {
+        for rounds in ["1", "2"] {
+            let argv = [
+                "losat",
+                "psiblast",
+                "-db",
+                "tests/db_search/x72c/m1b",
+                "-query",
+                query,
+                "-parse_deflines",
+                "-num_iterations",
+                rounds,
+            ];
+            assert_formats_as_alone(&argv, &[("15", true), ("5", false)]);
+            assert_formats_as_alone(&argv, &[("5", false), ("16", true), ("15", true)]);
+        }
+    }
+}
+
+// A psiblast format that failed alone is not a format beside the others, where NCBI's scope finds
+// a query for a reported database sequence, whose rows outfmt 13 to 16 and outfmt 5 show apart
+// (LOSAT refuses the call that writes both): the call writes or refuses the live format as its
+// command line alone, whichever of the two failed (line RG item X7-2h, review RV2H-1 A3; until
+// then the call failed with "-outfmt 13 to 16 with another format").
+#[test]
+fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
+    // Outfmt 15 refuses the query that NCBI drops and outfmt 5 writes (row
+    // `db.x72c.ps.qc_then_other.f15`).
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/x72c/c3p",
+        "-query",
+        "tests/db_search/x72c/qc_then_other.faa",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(&argv, &[("15", true), ("5", false)]);
+    assert_formats_as_alone(&argv, &[("5", false), ("15", true)]);
+    // Outfmt 5 refuses the find of a generated query id and fails alone as its command line (row
+    // `db.x72c.ps.gen_maker.f15`). Outfmt 15, which its command line writes, refuses the find
+    // beside outfmt 5, whose scope is the run's (as
+    // `a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_refuses_the_other_format`).
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/x72c/g2",
+        "-query",
+        "tests/db_search/x72c/g_serp_lig.faa",
+    ];
+    let alone = search_refusing(&argv, &[("5", false)]).0.err();
+    assert!(alone.is_some(), "outfmt 5 alone");
+    for formats in [[("15", true), ("5", true)], [("5", true), ("15", true)]] {
+        let (result, _, refused) = search_refusing(&argv, &formats);
+        assert_eq!(result, Ok(()), "{formats:?}");
+        let five = formats.iter().position(|&(outfmt, _)| outfmt == "5");
+        assert_eq!(refused[five.expect("outfmt 5")], alone, "{formats:?}");
+    }
+}
+
+// A psiblast call whose formats all failed alone writes no report: it does not go on to the
+// prefetch of the reported database sequences, whose load a run alone of any of its formats never
+// reaches (line RG item X7-2h, review RV2H-1 A3; until then the call failed with the prefetch's
+// error of a database sequence whose Bioseq load throws).
+#[test]
+fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
+    // Outfmt 15 and outfmt 5 alone refuse the database sequence that holds a query's Seq-id in
+    // the second round, and the first round reports a database sequence whose load throws (row
+    // `db.pdbchain.dltx.psiblast.xb.13` with two rounds).
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/pdbchain/pdbdualx",
+        "-query",
+        "tests/db_search/pdbchain/q_dualxb.faa",
+        "-parse_deflines",
+        "-num_iterations",
+        "2",
+    ];
+    assert_formats_as_alone(&argv, &[("15", true), ("5", true)]);
+    assert_formats_as_alone(&argv, &[("5", true), ("15", true)]);
+}
+
+// A psiblast call whose formats all failed alone at the end of a query batch ends there, as the
+// format's run alone ends with its refusal: without the reader's error of the batch that stops the
+// run after it (`search_rounds`). Outfmt 15 or 16 alone refuses the query that NCBI drops from its
+// scope at the end of its batch of two rounds (`refuse_dropped_loads`, row
+// `db.x72c.ps.f1c_m1b.f15`, as in
+// `psiblasts_refusal_of_a_dropped_querys_loads_is_its_xml2_and_json_formats_alone`), and the next
+// query has no residues (`Sequence contains no data`, as row `db.phi.elast.6`) (line RG item X7-2h
+// PR 1, F7h; until then the call failed with that batch's error).
+#[test]
+fn a_psiblast_call_whose_formats_all_failed_at_a_batch_end_ends_there() {
+    let fasta = TempFasta::new(
+        "dropped_query_then_empty.fa",
+        &[
+            ("lcl|AB000001 q ab", b"KTPAIRLLDKAKIPYELH"),
+            ("elast empty last", b""),
+        ],
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/x72c/m1b",
+        "-query",
+        &query,
+        "-parse_deflines",
+        "-num_iterations",
+        "2",
+    ];
+    for outfmt in ["15", "16"] {
+        assert_failed_alone_as_alone(&argv, outfmt, &[]);
+    }
+}
+
+// A psiblast call whose formats all failed alone at the epilog ends there, as the format's run
+// alone ends with its refusal: without the write failure of an `-out_ascii_pssm` file that cannot
+// be opened, which ends a run whose reports are all written (`RoundFiles::end`; in one round
+// `PssmFiles::end`, which BLASTP's `report_call` reaches after its formats). Outfmt 15 or 16
+// alone of one query's one or two rounds against a database, with the matrix name `blosum62`,
+// which NCBI's XML report data does not know, fails where the epilog makes the held report
+// (`XmlMatrixFailure::SecondQueryOrEnd`), after the query's PSSM save (line RG item X7-2h PR 1,
+// F7h; until then the call failed with the write failure).
+#[test]
+fn a_psiblast_call_whose_formats_all_failed_at_the_epilog_ends_there() {
+    let missing = temp_path("all_failed_epilog_no_dir").join("p.txt");
+    let missing = missing.display().to_string();
+    for rounds in ["1", "2"] {
+        let argv = [
+            "losat",
+            "psiblast",
+            "-db",
+            "tests/db_search/paja",
+            "-query",
+            "tests/fasta/psiblast/tk.faa",
+            "-num_iterations",
+            rounds,
+            "-matrix",
+            "blosum62",
+            "-save_pssm_after_last_round",
+            "-out_ascii_pssm",
+            &missing,
+        ];
+        for outfmt in ["15", "16"] {
+            assert_failed_alone_as_alone(&argv, outfmt, &[]);
+        }
+    }
+}
+
+// A psiblast call whose formats all failed alone in the reports of the queries up to a PSSM that
+// stops the run (`psiblast::pssm::PssmStop`: the search again of those queries, BLASTP's `search`)
+// ends as the format's run alone ends with its refusal: the PSSM file as that run left it, its
+// posts, and not the stop's refusal after it. One round of qo, then qx, whose database copy
+// `lcl|Query_2` NCBI's scope finds as that query, so that LOSAT refuses qx's saved PSSM (as
+// `one_round_saves_the_pssm_of_the_query_before_a_found_query` of tests/psiblast_pssm_files.rs),
+// with the matrix name `blosum62`, which NCBI's XML report data does not know: outfmt 5 alone
+// refuses that copy (NCBI's BLAST XML takes the query for it) before qo's PSSM is saved, and
+// outfmt 15 or 16 alone fails where qx's report is held (`XmlMatrixFailure::SecondQueryOrEnd`),
+// after it. The call ends at `report_call`'s raise after its formats, or else at `search`'s after
+// the search again (line RG item X7-2h PR 1, F7h).
+#[test]
+fn a_psiblast_call_whose_formats_all_failed_before_a_pssm_stop_ends_as_alone() {
+    let file = temp_path("all_failed_pssm_stop.pssm");
+    let path = file.display().to_string();
+    let argv = [
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/x7r/r4pexact2",
+        "-query",
+        "tests/db_search/x7r/r4qox.fa",
+        "-num_iterations",
+        "1",
+        "-matrix",
+        "blosum62",
+        "-save_pssm_after_last_round",
+        "-out_ascii_pssm",
+        &path,
+    ];
+    for outfmt in ["5", "15", "16"] {
+        assert_failed_alone_as_alone(&argv, outfmt, &[file.as_path()]);
+    }
+}
+
+// A query of a later query batch that finds a database sequence whose id is the generated id of
+// an earlier batch's query (`lcl|Query_1`, without `-parse_deflines`): NCBI BLAST+ 2.17.0 keeps
+// the run's scope for outfmt 5 and one batch's for the other formats, so outfmt 5 shows that
+// query for it and the others the sequence. Until each format writes with its own scope, the
+// other formats refuse the find beside outfmt 5 and each format alone writes (line RG item X7-2h
+// step 6a, lead answer L17).
+#[test]
+fn a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_refuses_the_other_format() {
+    let fasta = with_padded_first_record("tests/db_search/x7r/two_rev.fa", b'X', 10_000);
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastp",
+        "-query",
+        &query,
+        "-db",
+        "tests/db_search/x7r/pb1",
+        "-evalue",
+        "0.1",
+    ];
+    for formats in [["5", "6"], ["0", "5"]] {
+        assert_refused_beside_outfmt_5(
+            &argv,
+            &formats,
+            "the generated id of an earlier query batch's query: NCBI BLAST+ keeps the run's \
+             scope, which holds that query, only for outfmt 5, and shows the sequence itself in \
+             the formats whose scope holds one batch",
+        );
+    }
+}
+
+// BLASTX's test of this name (review RV2H-1 F1 of line RG item X7-2h), for BLASTP: the
+// first record padded past its first query batch, as `BATCH_SIZE=1` splits row
+// `db.x7.bp.qid2.b1.f5.reject`.
+#[test]
+fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone() {
+    assert_later_batch_find_as_alone(
+        "blastp",
+        ("tests/db_search/of1/qid_q2.fa", b'X', 10_000),
+        &["-db", "tests/db_search/of1/qid", "-evalue", "1"],
+        "6",
+    );
+}
+
+/// `length` letters of a protein drawn from `seed` (a 64-bit LCG over the 20 amino acids): two
+/// seeds give sequences that no search of `-evalue 1e-10` aligns.
+pub(super) fn drawn_protein(seed: u64, length: usize) -> Vec<u8> {
+    const AMINO_ACIDS: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
+    let mut state = seed;
+    (0..length)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            AMINO_ACIDS[(state >> 33) as usize % AMINO_ACIDS.len()]
+        })
+        .collect()
+}
+
+// A query of the second query batch (`gi|77|lcl|qx`) that the first batch's query (`lcl|qa`)
+// meets by the display id of its database sequence `gi|91|lcl|qx` (outfmt 0's description line),
+// and that finds its own sequence `gi|77` after a sequence `lcl|qa` of the earlier batch's query,
+// beside outfmt 5 (whose scope is the run's): outfmt 0 refuses the earlier batch's find (kept
+// case 2 of line RG item X7-2h) and outfmt 5 writes as alone. Each walk of the call reads the
+// scope's queries again from the first batch (`FoundShown::walk_again`): a walk of outfmt 0 alone
+// after the call's walk, which read the second batch, does not meet `gi|77|lcl|qx` at the first
+// batch, where no query of its record is held, nor keeps it as one whose Bioseq LOSAT refuses
+// (review RV2H-1 A-F4 of PR #2098: outfmt 5 then refused `gi|77` and failed the call).
+#[test]
+fn a_later_batchs_query_met_by_a_display_id_leaves_outfmt_5_as_alone() {
+    let (a, x) = (drawn_protein(11, 120), drawn_protein(29, 120));
+    // `gi|77` is a weaker hit of `qx` than `lcl|qa` (ten letters changed).
+    let mut weaker = x.clone();
+    for at in (5..120).step_by(12) {
+        weaker[at] = if weaker[at] == b'W' { b'A' } else { b'W' };
+    }
+    let dir = temp_path("display_find_db");
+    std::fs::create_dir_all(&dir).expect("database folder");
+    let records = TempFasta::new(
+        "display_find_db.fa",
+        &[
+            ("gi|91|lcl|qx sequence of qa", &a),
+            ("lcl|qa sequence of qx", &x),
+            ("gi|77 weaker sequence of qx", &weaker),
+        ],
+    );
+    let db = dir.join("db").display().to_string();
+    let records_path = records.0.display().to_string();
+    crate::api::run_makeblastdb(
+        &[
+            "-in",
+            &records_path,
+            "-dbtype",
+            "prot",
+            "-parse_seqids",
+            "-out",
+            &db,
+        ],
+        &mut std::io::empty(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+    // The first query fills the first batch (10000 letters, `with_padded_first_record`).
+    let padded: Vec<u8> = a.iter().copied().chain([b'X'; 10_000]).collect();
+    let queries = TempFasta::new(
+        "display_find_queries.fa",
+        &[("lcl|qa query a", &padded), ("gi|77|lcl|qx query x", &x)],
+    );
+    let query = queries.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastp",
+        "-query",
+        &query,
+        "-db",
+        &db,
+        "-parse_deflines",
+        "-evalue",
+        "1e-10",
+    ];
+    // Outfmt 0 refuses database sequence 1 (`lcl|qa`, found as the earlier batch's query).
+    let refusal = "database sequence 1 ";
+    // Outfmt 0 fails alone and outfmt 5 fails the call: the call writes outfmt 5 as alone.
+    let (result, mut alone, _) = search_refusing(&argv, &[("5", false)]);
+    assert_eq!(result, Ok(()), "outfmt 5 alone");
+    let (result, sinks, refused) = search_refusing(&argv, &[("0", true), ("5", false)]);
+    assert_eq!(
+        result,
+        Ok(()),
+        "the call of outfmt 0 failing alone and outfmt 5"
+    );
+    assert!(
+        refused[0]
+            .as_ref()
+            .is_some_and(|error| error.contains(refusal)),
+        "outfmt 0: {:?}",
+        refused[0]
+    );
+    assert_eq!(refused[1], None, "outfmt 5");
+    assert!(sinks[1] == alone.remove(0), "outfmt 5 as alone");
+    // Both fail alone, or both fail the call.
+    assert_refused_beside_outfmt_5(&argv, &["0", "5"], refusal);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// BLASTP: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
+// line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
+// first query batch instead of the second batch's prefetch error.
+#[test]
+fn a_call_whose_formats_all_failed_alone_ends_the_run() {
+    assert_all_failed_call_ends_run("blastp", (b'X', 10_000));
+}
+
+/// The `-db` command line (`-show_gis`, one description and alignment) of BLASTP's search of
+/// `db` for a first query of `pdbnorm`'s 1AB8 letters (`pdbnorm_1ab8_letters`, whose description
+/// line `-show_gis` refuses), padded past the first query batch with 10,000 `X`, and the second
+/// query `second` (the first of the second batch), with `extra` words; the query file is kept in
+/// the returned `TempFasta`.
+fn all_failed_blastp_argv(
+    name: &str,
+    db: &str,
+    second: &[u8],
+    extra: &[&str],
+) -> (TempFasta, Vec<String>) {
+    let mut first = pdbnorm_1ab8_letters();
+    first.extend(std::iter::repeat_n(b'X', 10_000));
+    let fasta = TempFasta::new(
+        name,
+        &[("q8 the letters of pdbnorm's 1AB8", &first), ("q2", second)],
+    );
+    let query = fasta.0.display().to_string();
+    let mut argv: Vec<String> = [
+        "losat",
+        "blastp",
+        "-db",
+        db,
+        "-query",
+        &query,
+        "-show_gis",
+        "-num_descriptions",
+        "1",
+        "-num_alignments",
+        "1",
+    ]
+    .iter()
+    .map(|word| (*word).to_owned())
+    .collect();
+    argv.extend(extra.iter().map(|word| (*word).to_owned()));
+    (fasta, argv)
+}
+
+// BLASTP: a call whose formats all failed alone in the reports of the batches before a batch whose
+// prefetch fails (`assert_all_failed_call_ends_run`'s queries) writes the search strategy file as
+// the format's run alone, which ends with its refusal: without the failed batch's request, which
+// the search again of the batches before released after their reports (`NextRequest`), nor
+// anything else (line RG item X7-2h PR 1, F7h, lead ruling 2026-12-17 04:53).
+#[test]
+fn an_all_failed_call_writes_the_search_strategy_as_alone() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(manifest.join("tests/db_search/pdbchain/q_dualx.faa"))
+        .expect("q_dualx");
+    let second: Vec<u8> = text
+        .lines()
+        .filter(|line| !line.starts_with('>'))
+        .flat_map(|line| line.trim().bytes())
+        .collect();
+    let strategy = temp_path("all_failed_strategy.asn");
+    let strategy_path = strategy.display().to_string();
+    let (_fasta, argv) = all_failed_blastp_argv(
+        "all_failed_strategy.fa",
+        "tests/db_search/pdbchain/pdbnorm tests/db_search/pdbchain/pdbdualx",
+        &second,
+        &["-export_search_strategy", &strategy_path],
+    );
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert_failed_alone_as_alone(&argv, "0", &[strategy.as_path()]);
+}
+
+// BLASTP: a call of two query batches (no batch fails) whose formats all failed alone at the
+// first batch's report posts as the format's run alone, which ends with its refusal: not the
+// reader messages of the second batch (a hyphen and an invalid residue in its query) (line RG
+// item X7-2h PR 1, F7h, lead ruling 2026-12-17 04:53).
+#[test]
+fn an_all_failed_call_of_two_batches_posts_as_alone() {
+    let mut second = pdbnorm_1ab8_letters()[..60].to_vec();
+    second.extend_from_slice(b"-1");
+    second.extend_from_slice(&pdbnorm_1ab8_letters()[60..120]);
+    let (_fasta, argv) = all_failed_blastp_argv(
+        "all_failed_two_batches.fa",
+        "tests/db_search/pdbchain/pdbnorm",
+        &second,
+        &[],
+    );
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert_failed_alone_as_alone(&argv, "0", &[]);
 }

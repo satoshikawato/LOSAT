@@ -824,7 +824,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
       describe: (p) => engine.describe(p),
       describeTool: (t) => engine.describeTool(t),
       runs: coordinator.state,
-      verification: { ncbi: '2.17.0', sources: [], programs: {} },
+      verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),
     });
     const failedQueued = await coordinator.enqueueTool({
       tool: 'windowmasker',
@@ -988,7 +988,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
       describe: (p) => engine.describe(p),
       describeTool: (t) => engine.describeTool(t),
       runs: serialCoord.state,
-      verification: table,
+      verification: async () => table,
     });
     const supportedId = (await serialCoord.enqueueTool(sampleMkCountsRequest())).runId!;
     await runEnd(serialCoord, supportedId);
@@ -1029,7 +1029,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
       describe: (p) => engine.describe(p),
       describeTool: (t) => engine.describeTool(t),
       runs: fakeCoord.state,
-      verification: table,
+      verification: async () => table,
     });
     const fakeId = (await fakeCoord.enqueueTool(sampleMkCountsRequest())).runId!;
     await runEnd(fakeCoord, fakeId);

@@ -1663,7 +1663,7 @@ fn the_display_id_refusal_reads_the_holders_line_where_the_reports_write_it() {
             |_| Ok(vec![0]),
             (&parsed, held),
             |_| crate::seqdb::Oid::of_unrestricted(2),
-            |_| crate::seqid::relation::QueryFinds::Index(scope),
+            |_| DisplayIdScope::of_batch(scope),
             false,
             "BLASTP",
         )
@@ -1737,6 +1737,122 @@ fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
         "{text}"
     );
     refuse(None).unwrap();
+}
+
+// Line RG item X7-2h, review RV2H-1 B2-1: beside outfmt 5 the description lines of BLASTN,
+// BLASTX, TBLASTN and TBLASTX (and of BLASTP, `ListedTitles::refuse_display_ids_of_queries`) ask
+// the run's scope (`QueryScopes::with_batch_starts`), where outfmt 0 to 4 alone hold one batch's:
+// a query of the batch that reports the sequence keeps the refusal of outfmt 0 alone; one of an
+// earlier batch, and several, get the words of that find; one of a later batch is none, which
+// each format alone writes. An id of another batch's query does not hide a query of the reporting
+// batch that outfmt 0 alone finds weakly. Without the batches' starts (outfmt 5 alone, or a
+// format beside it that keeps the run's scope) every find is the batch's own.
+#[test]
+fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
+    use crate::blastinput::query_batch::{AnchoredBatchScopes, QueryScopeSpan, QueryScopes};
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    const BATCH: &str = "in the query batch that reports it, or an id that NCBI BLAST+'s scope \
+                         matches weakly to it: NCBI BLAST+ shows that query's title in its \
+                         description line (outfmt 0 to 4)";
+    const EARLIER: &str = "has the display id gb|AAQ00001.1| (the id of its description line), \
+                           the id of an earlier query batch's query read with -parse_deflines: \
+                           NCBI BLAST+ keeps the run's scope, which holds that query, only for \
+                           outfmt 5, and shows the sequence itself in the formats whose scope \
+                           holds one batch";
+    const EARLIER_WEAK: &str = "has the display id gb|AAQ00001| (the id of its description line), \
+                                which NCBI BLAST+'s scope can match weakly to the id of an \
+                                earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
+                                keeps the run's scope, which holds that query, only for outfmt 5, \
+                                and shows the sequence itself in the formats whose scope holds \
+                                one batch";
+    const SEVERAL: &str =
+        "has the display id gb|AAQ00001| (the id of its description line), which \
+                           NCBI BLAST+'s scope can match weakly to the ids of several queries of \
+                           the run read with -parse_deflines: NCBI BLAST+ keeps the run's scope, \
+                           which holds them, only for outfmt 5, and in the description lines \
+                           (outfmt 0 to 4), whose scope holds one batch, can show the title of \
+                           one of them where the query batch that reports it holds one, else \
+                           shows the sequence's own title";
+    let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTP", true, false)
+        .with_parse_deflines(true);
+    let read = |id: &str| {
+        let fasta = format!(">{id} q\nMKV\n");
+        let mut source =
+            crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
+        crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let local_ids = ["Query_1"; 3];
+    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..3]);
+    // Three batches of one query each; the second reports the sequence `gb|AAQ00001` with the
+    // version `version`.
+    let judged = |ids: [&str; 3], version: Option<i32>, both_spans: bool| {
+        let mut scopes =
+            QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(both_spans);
+        for (first, id) in ids.into_iter().enumerate() {
+            scopes.add_batch(&read(id), &[false], first).unwrap();
+        }
+        let subject = ParsedSubject::new(DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: vec![ParsedSeqId::Genbank(TextseqId {
+                    accession: Some(b"AAQ00001".to_vec()),
+                    version,
+                    ..Default::default()
+                })],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        })
+        .unwrap();
+        let parsed = [Some(std::sync::Arc::new(subject))];
+        // The call's one query is the run's second.
+        refuse_display_ids_in_run_scopes(
+            0..1,
+            |_| vec![0],
+            |_| Ok(vec![0]),
+            &parsed,
+            |_| crate::seqdb::Oid::of_unrestricted(1),
+            (Some(scopes.numbered_from(1)), &shown),
+            "BLASTP",
+        )
+        .map_err(|refusal| format!("{refusal:#}"))
+    };
+    let (one, two, other, last) = (
+        "gb|AAQ00001.1|",
+        "gb|AAQ00001.2|",
+        "gb|AAQ00008.1|",
+        "gb|AAQ00009.1|",
+    );
+    for (ids, version, words) in [
+        ([other, one, last], Some(1), Some(BATCH)),
+        ([one, other, last], Some(1), Some(EARLIER)),
+        ([other, last, one], Some(1), None),
+        ([other, one, last], None, Some(BATCH)),
+        ([one, other, last], None, Some(EARLIER_WEAK)),
+        ([other, last, one], None, None),
+        ([one, two, last], None, Some(SEVERAL)),
+        ([other, one, two], None, Some(SEVERAL)),
+        ([one, last, two], None, Some(SEVERAL)),
+        // The id itself in another batch, and a weak match in the one that reports.
+        (["gb|AAQ00001|", one, last], None, Some(BATCH)),
+        ([other, one, "gb|AAQ00001|"], None, Some(BATCH)),
+        // The id itself in a later batch, and a weak match in an earlier one: the reporting
+        // batch's scope finds neither.
+        ([one, other, "gb|AAQ00001|"], None, None),
+    ] {
+        let case = format!("{ids:?} {version:?}");
+        match (judged(ids, version, true), words) {
+            (Ok(()), None) => {}
+            (Err(refusal), Some(words)) => {
+                assert!(refusal.contains(words), "{case}: {refusal}");
+            }
+            (judged, _) => panic!("{case}: {judged:?}"),
+        }
+        let refusal = judged(ids, version, false).unwrap_err();
+        assert!(refusal.contains(BATCH), "{case}: {refusal}");
+    }
 }
 
 // blast_seqsrc.c:467-519: each HSP widened by 1024 bases within the sequence, sorted by

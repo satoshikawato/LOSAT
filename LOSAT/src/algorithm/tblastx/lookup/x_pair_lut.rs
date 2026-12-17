@@ -389,7 +389,7 @@ impl XPairLutQuery {
             };
             let backbone: &mut [BackboneCell] = &mut backbone_block[..backbone_len];
             let slot: &mut [u32] = &mut slot_block[..];
-            let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
+            let pv_size = x_pv_words(backbone_size, mask);
             let mut pv: Vec<u32> = vec![0u32; pv_size];
             let mut overflow_size = 0usize;
             let mut longest_chain: i32 = 0;
@@ -410,11 +410,13 @@ impl XPairLutQuery {
             let next: &mut [usize] = &mut next_block[..backbone_size];
             let mut overflow_cursor = 0usize;
             let mut kept = 0usize;
+            // The bits go through NCBI's entries (`x_pv_ncbi_words`).
+            let bits = &mut pv[..x_pv_ncbi_words(backbone_size)];
             for (idx, &count) in counts.iter().enumerate() {
                 if count == 0 {
                     continue;
                 }
-                pv_set(&mut pv, idx);
+                pv_set(bits, idx);
                 let at = if compact {
                     slot[idx] = kept as u32;
                     kept += 1;
@@ -518,7 +520,7 @@ impl XPairLutQuery {
             BlastAaLookupTable {
                 backbone: XStore::default(),
                 overflow: XStore::default(),
-                pv: vec![0u32; (backbone_size >> PV_ARRAY_BTS) + 1],
+                pv: vec![0u32; x_pv_words(backbone_size, mask)],
                 frame_bases,
                 num_contexts: contexts.len(),
                 query_length: self.query_length,
@@ -548,9 +550,11 @@ pub(crate) fn x_cells_with_entries(
         full || table.backbone.len() < backbone_size,
         "group backbone size"
     );
+    // NCBI's entries (`x_pv_ncbi_words`) hold every set bit.
     table
         .pv
         .iter()
+        .take(x_pv_ncbi_words(backbone_size))
         .enumerate()
         .flat_map(|(word, &bits)| {
             (0..32usize)

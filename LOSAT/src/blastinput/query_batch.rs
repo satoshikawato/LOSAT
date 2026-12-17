@@ -389,7 +389,9 @@ impl BatchCount {
     /// so the cut by the run's scope is each format's. BLASTN's application's sizes after its
     /// first batch follow the search (`LoopBatchSizes::Mixed`): past that batch any meeting
     /// counts. A count of the records alone, as each program's reader counts them: no search; a
-    /// size that does not convert, or a single record, is no such read.
+    /// size that does not convert, or a single record, is no such read. The sizes are read only
+    /// where some record meets an earlier one (`meets_any`), which records of distinct ids never
+    /// do.
     pub(crate) fn later_batch_meets_earlier(
         program: &'static str,
         believed: bool,
@@ -401,9 +403,6 @@ impl BatchCount {
         if !believed || records.len() < 2 {
             return false;
         }
-        let Ok(sizes) = sizes() else {
-            return false;
-        };
         let lengths: Vec<usize> = records.iter().map(|record| record.seq().len()).collect();
         let skipped: Vec<bool> = lengths
             .iter()
@@ -412,6 +411,25 @@ impl BatchCount {
                     .is_some_and(|range| record_interval(&range, length) == RecordInterval::PastEnd)
             })
             .collect();
+        let read = |count: &mut Self, start: usize, size: u32| {
+            Self::next_batch(
+                Some(count),
+                &|record| records[record].believed_shared(),
+                &lengths,
+                &skipped,
+                start,
+                size,
+            )
+            .0
+        };
+        if !Self::meets_any(program, records.len(), &mut |count, start| {
+            read(count, start, u32::MAX)
+        }) {
+            return false;
+        }
+        let Ok(sizes) = sizes() else {
+            return false;
+        };
         let mut count = Self::new(QueryScopeSpan::Run, program);
         count.batch_first = Some(0);
         let mut start = 0;
@@ -424,14 +442,7 @@ impl BatchCount {
                 }
                 sizes => sizes.current(),
             };
-            let (end, _) = Self::next_batch(
-                Some(&mut count),
-                &|record| records[record].believed_shared(),
-                &lengths,
-                &skipped,
-                start,
-                size,
-            );
+            let end = read(&mut count, start, size);
             if count.met_before {
                 return true;
             }
@@ -442,6 +453,28 @@ impl BatchCount {
             start = end;
         }
         false
+    }
+
+    /// Whether a record of the `records` records of a search of `program` meets the ids of an
+    /// earlier one (`later_batch_meets_earlier`), the run read as one batch by `read` (of the count
+    /// and the first record; the end of what it read).
+    fn meets_any(
+        program: &'static str,
+        records: usize,
+        read: &mut dyn FnMut(&mut Self, usize) -> usize,
+    ) -> bool {
+        let mut count = Self::new(QueryScopeSpan::Run, program);
+        let mut start = 0;
+        while start < records && !count.met_before {
+            // Any record of the scope is an earlier one.
+            count.batch_first = Some(usize::MAX);
+            let end = read(&mut count, start);
+            if end <= start {
+                break;
+            }
+            start = end;
+        }
+        count.met_before
     }
 }
 

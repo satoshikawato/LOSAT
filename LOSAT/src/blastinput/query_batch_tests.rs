@@ -3376,8 +3376,16 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
     assert!(meets(own, fixed(5), None));
     // One batch: the repeat meets a record of its own batch.
     assert!(!meets(own, fixed(100), None));
-    // No repeated id, each record a batch.
+    // No repeated id, each record a batch; the sizes are not read (BLASTN's would open the
+    // database).
     assert!(!meets(b">q1\nMKVLA\n>q2\nMKV\n>q3\nMK\n", fixed(1), None));
+    assert!(!BatchCount::later_batch_meets_earlier(
+        "BLASTP",
+        true,
+        &parsed_records(b">q1\nMKVLA\n>q2\nMKV\n>q3\nMK\n"),
+        None,
+        || -> anyhow::Result<LoopBatchSizes> { panic!("the sizes of a run without a repeat") },
+    ));
     // Without ids of the deflines no record meets another.
     let records = parsed_records(own);
     assert!(!BatchCount::later_batch_meets_earlier(

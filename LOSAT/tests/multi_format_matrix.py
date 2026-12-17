@@ -67,9 +67,9 @@ import gzip
 import hashlib
 import json
 import os
+import random
 import shutil
 import subprocess
-import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -471,6 +471,29 @@ def finding_cells(env: dict[str, str], tools: Tools, programs: set[str], skipped
     add("find.ports0.lda", "blastp", ["-db", "tests/db_search/multidb/lda", "-query",
                                       "tests/db_search/multidb/mix2_q.faa", "-evalue", "1e-10"],
         {"BLASTDB": tools.taxdb("tax-000")})
+    # RV-PORTS0 B2 (a UTF8String title of the copy pdo5_same beside pds5, a hit list that reports both) and M2 (offset
+    # taxonomy databases over several batches).
+    add("find.ports0.dup5", "blastp", ["-db", "tests/db_search/t5/pdo5_same tests/db_search/t5/pds5", "-query",
+                                       "tests/db_search/t5/hd_q02.faa", "-evalue", "1e-5"])
+    add("find.ports0.u8off", "blastp", ["-db", "tests/db_search/o4b2_9_u8mid tests/db_search/t5/pdo5_same "
+                                        "tests/db_search/t5/pds5", "-query", "tests/db_search/o4b2_9_u8_q6.faa",
+                                        "-evalue", "1e-5", "-max_target_seqs", "1"],
+        {"BLASTDB": str(ENGINE / "tests/seqdb/taxdb/offset_last_past_end")})
+    # RV-TTW B2 and M4: a title with a replaced byte (tc_pst_n) in one batch beside a reported sequence whose lookup
+    # stops the prefetch (the databases of the db.ldo rows) in a later one.
+    pst_db = root / "tchar/tc_pst_n.nin"
+    if (root / "tchar/tc_qpst.faa").is_file() and pst_db.is_file():
+        first = next(record for record in fasta_records((root / "tchar/tc_qpst.faa").read_bytes())
+                     if record[0].startswith(b"qp pst1"))
+        query = tools.file("query", fasta_bytes(
+            [first, *fasta_records((root / "multidb/mix2_qt.faa").read_bytes())]))
+        for name, extra in (("b1", {"BATCH_SIZE": "1"}), ("one", {})):
+            add(f"find.ttw.ldo.{name}", "tblastn",
+                ["-db", "tests/db_search/tchar/tc_pst_n tests/db_search/multidb/ldbn tests/db_search/multidb/ldpn",
+                 "-query", str(query), "-evalue", "1e-10"],
+                {"BLASTDB": str(ENGINE / TAXDB["tax-magic"]), **extra})
+    else:
+        skipped["cell: find.ttw.ldo (RV-TTW B2, M4): its fixture (tchar/tc_pst_n) is not on this head"] += 2
     # RV-TTW B1: tblastn tc_pst_n, an empty taxdb.btd, OID 0's query then OID 2's, BATCH_SIZE=1 and one batch (the
     # fixture of feature/rg-xt-x76-2ltw).
     pst, pstn = root / "tchar/tc_qpst.faa", root / "tchar/tc_qpstn.faa"
@@ -509,12 +532,129 @@ def finding_cells(env: dict[str, str], tools: Tools, programs: set[str], skipped
     return cases
 
 
+# --- ordinary use (DECISIONS 159, Owner 2026-12-17 Q-RGXT-NORMAL=A) -----------------------------------------
+# LOSAT Web's ordinary searches: sequences pasted (several queries, also more than a query batch), a database made
+# with makeblastdb (with or without -parse_seqids, with taxids as NCBI's, version 4 or 5) or subject sequences,
+# default settings, optionally a query subrange (-query_loc) or a subject one (-subject_loc), -parse_deflines,
+# table columns of names of the taxonomy (with or without a taxonomy database), nr-style definition lines (several
+# joined by Ctrl-A) in the subjects or the queries; every own format of `web_owns`.
+ORDINARY_GENES = 4
+# A query set of more than one query batch: the default batch size of each program (blastp and psiblast 10000
+# residues, tblastn 20000, blastx and tblastx 10002 bases, blastn's megablast 5000000), and the length of its fillers.
+ORDINARY_BATCH = {"blastp": (10000, 1000), "psiblast": (10000, 1000), "tblastn": (20000, 1000),
+                  "blastx": (10002, 3000), "tblastx": (10002, 3000), "blastn": (5000000, 1000000)}
+ORDINARY_FORMS = ("v5tax", "v5p", "v5", "v4p", "sub")
+PROTEIN_IDS = ("sp|Q8{g}{c}11|PRT{g}{c}_HUMAN Uncharacterized protein {g}.{c} [Homo sapiens]",
+               "ref|NP_00100{g}{c}.1| hypothetical protein {g}.{c} [Homo sapiens]",
+               "gb|AAB0{g}{c}12.1| putative protein {g}.{c} [Mus musculus]",
+               "lcl|myseq{g}{c} my own protein {g}.{c}")
+NUCLEOTIDE_IDS = ("gb|AB00{g}{c}11.1| Homo sapiens gene {g}.{c} mRNA, complete cds",
+                  "ref|NM_00100{g}{c}.2| Homo sapiens gene {g}.{c} transcript variant 1, mRNA",
+                  "emb|X0{g}{c}111.1| Mus musculus gene {g}.{c}",
+                  "lcl|contig_{g}{c} assembly contig {g}.{c}")
+
+
+def mutated_bases(letters: str, seed: int, rate: float) -> str:
+    generator = random.Random(seed)
+    return "".join(generator.choice("ACGT".replace(base, "")) if generator.random() < rate else base
+                   for base in letters)
+
+
+def ordinary_records(program: str) -> dict[str, list[tuple[bytes, bytes]]]:
+    """The records of an ordinary search of `program`: `subjects` (two homologs of each of `ORDINARY_GENES` genes),
+    `queries` (one of each gene), `multi` (them among fillers that hit nothing, more than a query batch), and each
+    with nr-style definition lines (`subjects-ctrla`, `queries-ctrla`, `multi-ctrla`)."""
+    query_side, subject_side = SIDES[program]
+    genes = [diff.protein(500 + gene, 300) for gene in range(ORDINARY_GENES)]
+
+    def letters(gene: int, seed: int, molecule: str) -> bytes:
+        if molecule == "p":
+            return diff.mutated(genes[gene], seed, 24).encode()
+        return mutated_bases(diff.dna(genes[gene]), seed, 0.03).encode()
+
+    subjects, alternatives = [], []
+    for gene in range(ORDINARY_GENES):
+        for copy in (1, 2):
+            ids = PROTEIN_IDS if subject_side == "p" else NUCLEOTIDE_IDS
+            subjects.append((ids[gene].format(g=gene, c=copy).encode(), letters(gene, 600 + 10 * gene + copy,
+                                                                               subject_side)))
+            alternatives.append((f"sp|Q9{gene}{copy}22|ALT{gene}{copy}_MOUSE Alternative name [Mus musculus]"
+                                 if subject_side == "p" else f"gb|CD00{gene}{copy}22.1| Mus musculus clone "
+                                 f"{gene}.{copy}").encode())
+    queries = [(f"query{gene} sample query {gene}".encode(), letters(gene, 700 + gene, query_side))
+               for gene in range(ORDINARY_GENES)]
+    batch, length = ORDINARY_BATCH[program]
+    fillers = [(f"filler{number} no hit".encode(),
+                (diff.protein(800 + number, length) if query_side == "p"
+                 else "".join(random.Random(800 + number).choice("ACGT") for _ in range(length))).encode())
+               for number in range(batch // length + 1)]
+    middle = len(fillers) // 2
+    multi = [queries[0], *fillers[:middle], queries[1], *fillers[middle:], queries[2], queries[3]]
+
+    def ctrla(records: list[tuple[bytes, bytes]], others: list[bytes] | None = None) -> list[tuple[bytes, bytes]]:
+        return [(defline + b"\x01" + (others[number] if others else defline.split(b" ")[0] + b"b second name"),
+                 body) for number, (defline, body) in enumerate(records)]
+
+    return {"subjects": subjects, "subjects-ctrla": ctrla(subjects, alternatives), "queries": queries,
+            "queries-ctrla": ctrla(queries), "multi": multi, "multi-ctrla": ctrla(multi)}
+
+
+def add_ordinary(matrix: Matrix, tools: Tools, programs: set[str]) -> None:
+    """The variants of ordinary use (`ORDINARY_*`): program x form (`ORDINARY_FORMS`: a version 5 database with taxids
+    9606 and -parse_seqids, with -parse_seqids, plain, version 4 with -parse_seqids, -subject) x nr-style lines (none,
+    in the subjects, in the queries) x range (none, -query_loc, -subject_loc with -subject) x -parse_deflines x
+    taxonomy database (absent, good; -db only) x query set (one batch, several) x psiblast rounds (1, 3; -db only)."""
+    absent, good = tools.taxdb("tax-absent"), tools.taxdb("tax-ok")
+    for program in PROGRAMS_ORDER:
+        if program not in programs:
+            continue
+        records = ordinary_records(program)
+        molecule = SIDES[program][1]
+        query_range = "21-280" if SIDES[program][0] == "p" else "61-840"
+        subject_range = "11-290" if molecule == "p" else "31-870"
+        for form in ORDINARY_FORMS:
+            for lines in ("plain", "ctrla-s", "ctrla-q"):
+                subjects = fasta_bytes(records["subjects-ctrla" if lines == "ctrla-s" else "subjects"])
+                if form == "sub":
+                    target = ["-subject", str(tools.file("subject", subjects))]
+                else:
+                    version = "4" if form == "v4p" else "5"
+                    name = tools.database(subjects, molecule, version, parse=form != "v5",
+                                          taxid=TAXID if form == "v5tax" else None)
+                    if name.startswith("makeblastdb"):
+                        matrix.skip(f"ordinary {form}", name)
+                        continue
+                    target = ["-db", name]
+                for qset in ("one", "multi"):
+                    key = "queries" if qset == "one" else "multi"
+                    query = tools.file("query", fasta_bytes(records[f"{key}-ctrla" if lines == "ctrla-q" else key]))
+                    ranges = {"all": [], "qloc": ["-query_loc", query_range]}
+                    if form == "sub":
+                        ranges["sloc"] = ["-subject_loc", subject_range]
+                    for range_name, range_words in ranges.items():
+                        for parse in ("np", "pd"):
+                            for taxdb in (("notax", "tax") if form != "sub" else ("notax",)):
+                                for rounds in (("1", "3") if program == "psiblast" and form != "sub" else ("1",)):
+                                    argv = [*target, "-query", str(query), *range_words]
+                                    argv += ["-parse_deflines"] if parse == "pd" else []
+                                    argv += ["-num_iterations", rounds] if rounds != "1" else []
+                                    axes = f"{form}.{lines}.{range_name}.{parse}.{taxdb}" + (
+                                        f".it{rounds}" if rounds != "1" else "")
+                                    matrix.add(Variant(f"ord.{program}@{qset}@{axes}", f"ord.{program}", qset, axes,
+                                                       program, argv, {"BLASTDB": absent if taxdb == "notax"
+                                                                       else good}, "none", web_owns(program)))
+
+
+PROGRAMS_ORDER = ("blastp", "blastn", "blastx", "tblastn", "tblastx", "psiblast")
+
+
 def data_set(case: diff.Case) -> tuple[str, str | None, str | None, str | None]:
     return (case.program, option(case.argv, "-db"), option(case.argv, "-subject"), option(case.argv, "-query"))
 
 
 def prepare(example: Path, data: Path, env: dict[str, str], programs: set[str], families: tuple[str, ...] | None,
-            axes: set[str] | None, plain_owns: str = "cell", only: str = "", limit: int = 0) -> Matrix:
+            axes: set[str] | None, plain_owns: str = "cell", only: str = "", limit: int = 0,
+            ordinary: bool = False) -> Matrix:
     """The matrix's variants and data (module docstring): `data`/variants.jsonl, argvs.tsv (`web_calls`' input) and
     skipped.json (the axis values not applied, with their reasons). `axes`: the axes cells' stems (None: the cells
     of `multi_format_diff.FAMILIES`)."""
@@ -523,13 +663,17 @@ def prepare(example: Path, data: Path, env: dict[str, str], programs: set[str], 
     matrix = Matrix()
     manifest, not_run = diff.manifest_cases(env, programs, families)
     matrix.skipped.update({f"cell: {name}": count for name, count in not_run.items()})
-    cells = [*manifest, *diff.scope_cases(env, data / "scope", programs, mkdir=True),
-             *finding_cells(env, tools, programs, matrix.skipped)]
+    findings = finding_cells(env, tools, programs, matrix.skipped) if axes != set() else []
+    if axes == set():
+        matrix.skip("cell", "finding cells (FINDING_CELLS.md): with axes cells only (v0.2.1, DECISIONS 159)")
+    cells = [*manifest, *diff.scope_cases(env, data / "scope", programs, mkdir=True), *findings]
     cells = [case for case in cells if only in case.stem]
     if limit:
         cells = cells[:limit]
 
     def is_axes(case: diff.Case) -> bool:
+        if axes == set():
+            return False
         if case.group != "manifest":
             return True
         family = fixtures.row_family(case.stem)
@@ -557,6 +701,8 @@ def prepare(example: Path, data: Path, env: dict[str, str], programs: set[str], 
             matrix.skip("place/form/lib", "a plain cell (LOSAT Web's calls of its base variant only)")
     for case in forms_of.values():
         add_forms(matrix, tools, case, env, web_owns(case.program))
+    if ordinary:
+        add_ordinary(matrix, tools, programs)
     with open(data / "variants.jsonl", "w") as out:
         for variant in matrix.variants:
             out.write(json.dumps(asdict(variant)) + "\n")
@@ -700,18 +846,21 @@ def run(example: Path, data: Path, calls_file: Path, table: Path | None, fail: P
         case = variant.case(env)
         case.calls = diff.web_calls(case, calls, counts.skipped)
         cases.append((variant, case))
-    lock = threading.Lock()
     counted: collections.Counter = collections.Counter()
     failing: list[list[str]] = []
     table_out = gzip.open(table, "wt", compresslevel=3) if table else None
     try:
         if table_out:
             table_out.write("\t".join(COLUMNS) + "\n")
-
-        def task(number: int, variant: Variant, case: diff.Case) -> None:
-            kept = variant.cell if (variant.place, variant.form) == ("base", "fix") else None
-            rows, done = run_variant(example, case, work / f"v{number}", kept, head_has_2072)
-            with lock:
+        # Processes, not threads: a thread pool's searches wait on one interpreter (ws 2026-12-17: 48 threads kept
+        # the load near 12).
+        with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, jobs)) as pool:
+            futures = {pool.submit(run_variant, example, case, work / f"v{number}",
+                                   variant.cell if (variant.place, variant.form) == ("base", "fix") else None,
+                                   head_has_2072): variant for number, (variant, case) in enumerate(cases)}
+            for future in concurrent.futures.as_completed(futures):
+                variant = futures[future]
+                rows, done = future.result()
                 counts.runs += done.runs
                 counts.skipped.update(done.skipped)
                 for row in rows:
@@ -720,11 +869,6 @@ def run(example: Path, data: Path, calls_file: Path, table: Path | None, fail: P
                         failing.append(row)
                 if table_out:
                     table_out.write("".join("\t".join(row) + "\n" for row in rows))
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-            futures = [pool.submit(task, number, variant, case) for number, (variant, case) in enumerate(cases)]
-            for future in futures:
-                future.result()
     finally:
         if table_out:
             table_out.close()

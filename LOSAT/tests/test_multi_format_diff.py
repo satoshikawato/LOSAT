@@ -360,6 +360,18 @@ class MatrixTests(unittest.TestCase):
         done = matrix.finished(row, "lib", result(1, b"", stderr=b"warning\nerror of 5\n"), b"", b"w\nerror of 0\n")
         self.assertEqual(done[11:], ["lib", "warning", "call: error of 0 | alone: error of 5"])
 
+    def test_ordinary_records(self):
+        for program in matrix.SIDES:
+            records = matrix.ordinary_records(program)
+            self.assertEqual(len(records["subjects"]), 2 * matrix.ORDINARY_GENES)
+            self.assertIn(b"\x01", records["subjects-ctrla"][0][0])
+            self.assertIn(b"\x01", records["queries-ctrla"][0][0])
+            batch, _ = matrix.ORDINARY_BATCH[program]
+            self.assertGreater(sum(len(letters) for _, letters in records["multi"]), batch)
+            self.assertEqual(records["multi"][0], records["queries"][0])
+        self.assertEqual(matrix.ordinary_records("tblastn")["subjects"][0][1][:3], b"".join(
+            [matrix.ordinary_records("tblastn")["subjects"][0][1][:3]]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -704,7 +704,10 @@ def main() -> int:
     parser.add_argument("--matrix-prepare", type=Path, metavar="DIR",
                         help="the completion matrix (multi_format_matrix.py): write its data, variants and argv lines")
     parser.add_argument("--matrix", type=Path, metavar="DIR", help="run the completion matrix prepared in DIR")
-    parser.add_argument("--axes", type=Path, help="--matrix-prepare: the cells that run every axis (one stem a line)")
+    parser.add_argument("--axes", type=Path,
+                        help="--matrix-prepare: the cells that run every axis (one stem a line), or none")
+    parser.add_argument("--ordinary", action="store_true",
+                        help="--matrix-prepare: add the variants of ordinary use (DECISIONS 159)")
     parser.add_argument("--plain-owns", choices=("cell", "all"), default="cell",
                         help="--matrix-prepare: the own formats of a plain cell's Web calls")
     parser.add_argument("--fail", type=Path, help="--matrix: the rows outside EQUAL and BOTH-REFUSE (TSV)")
@@ -727,10 +730,11 @@ def main() -> int:
         if args.matrix_prepare or args.matrix:
             import multi_format_matrix as matrix  # noqa: PLC0415 (the matrix imports this module)
             if args.matrix_prepare:
-                axes = None if args.axes is None else {line.strip() for line in args.axes.read_text().splitlines()
-                                                       if line.strip()}
+                axes = (None if args.axes is None else set() if str(args.axes) == "none"
+                        else {line.strip() for line in args.axes.read_text().splitlines() if line.strip()})
                 made = matrix.prepare(example, args.matrix_prepare.resolve(), env, programs,
-                                      families_of(args.families), axes, args.plain_owns, args.only, args.limit)
+                                      families_of(args.families), axes, args.plain_owns, args.only, args.limit,
+                                      args.ordinary)
                 print(f"variants {len(made.variants)}; not applied {sum(made.skipped.values())}")
                 return 0
             if args.calls is None:

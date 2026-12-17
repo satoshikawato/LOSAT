@@ -829,9 +829,10 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// A call whose formats all failed alone at a query batch's `-parse_deflines` check of its found
 /// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch, as each
 /// format's run alone ended with its refusal (line RG item X7-2h PR 1, review RV2H-2 N1): LOSAT
-/// Web's call of outfmt 0 alone (FailsAlone) of `program` against `hr2dl`'s A (with the holder
-/// line), B and C and `ids/pshare_v5` (`ids/nordtag_v5` where the database is nucleotide; all of
-/// version 5) for one batch of the query `qz` (`>ref|XX_000009.1|`, the holder line's display id,
+/// Web's call of outfmt 0 alone (FailsAlone) of `program` against `ids/pshare_v5`
+/// (`ids/nordtag_v5` where the database is nucleotide; first, as the header read of a later
+/// volume cannot take its text tag: `seqdb::OrdinalTagError::StringTag`) and `hr2dl`'s A (with the
+/// holder line), B and C (all of version 5) for one batch of the query `qz` (`>ref|XX_000009.1|`, the holder line's display id,
 /// which outfmt 0 refuses: rows `db.hr2.dl.*.qz.f0.reject`) and `qt` (the letters of
 /// `ids/pshare_q2.faa`, BLASTX `ids/ids_q.fna`'s, TBLASTN `ids/nordtag_q.faa`'s, else
 /// `ids/nordtag_q.fna`'s), whose hit of `gnl|BL_ORD_ID|0`, which makeblastdb stores with a text
@@ -860,8 +861,8 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
     );
     let query = fasta.0.display().to_string();
     let db = format!(
-        "tests/db_search/hr2dl/dl{kind}Aq tests/db_search/hr2dl/dl{kind}B \
-         tests/db_search/hr2dl/dl{kind}C tests/db_search/ids/{tagged}"
+        "tests/db_search/ids/{tagged} tests/db_search/hr2dl/dl{kind}Aq \
+         tests/db_search/hr2dl/dl{kind}B tests/db_search/hr2dl/dl{kind}C"
     );
     let argv = [
         "losat",

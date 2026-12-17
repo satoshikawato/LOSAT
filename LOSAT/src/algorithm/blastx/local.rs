@@ -1117,7 +1117,7 @@ fn write_run(
             // messages (a call with several formats, `run_local`): a run of the archive alone
             // writes none of the queries' result warnings (`write_blastx_archive`).
             if let Some(handle) = archive {
-                handle.set_muted(options.outfmt != 11);
+                handle.set_format(index, options.outfmt == 11);
             }
             // The warnings of the batch's queries are written once, with the first format that
             // is written; NCBI's posts of the bytes that a Seq-annot's stream replaces (outfmt 8,

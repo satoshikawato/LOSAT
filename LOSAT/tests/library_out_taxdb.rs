@@ -416,8 +416,8 @@ fn first_difference(left: &[u8], right: &[u8]) -> String {
 }
 
 /// The archive of `[first, "11"]` on `db` against `["11"]` alone (the same bytes) and the first
-/// format's report and the diagnostics against `[first]` alone (the same bytes): the archive
-/// alone and the first format alone.
+/// format's report and the diagnostics against `[first]` alone (the same bytes), also with two
+/// archives (`[first, "11", "11"]`): the archive alone and the first format alone.
 fn assert_archive_after(
     program: losat::api::Program,
     db: &Path,
@@ -440,6 +440,21 @@ fn assert_archive_after(
         both.diagnostics == single_first.diagnostics,
         "{program:?} [{first}, 11] diagnostics vs [{first}]: {}",
         first_difference(&both.diagnostics, &single_first.diagnostics)
+    );
+    // Two archives of one search: each is the archive alone.
+    let two = run_db_formats(program, db, query, &[first, "11", "11"]).unwrap();
+    for (index, report) in two.reports.iter().enumerate().skip(1) {
+        assert!(
+            report.bytes == alone.reports[0].bytes,
+            "{program:?} [{first}, 11, 11] archive {index} vs [11]: {}",
+            first_difference(&report.bytes, &alone.reports[0].bytes)
+        );
+    }
+    assert!(
+        two.reports[0].bytes == single_first.reports[0].bytes
+            && two.diagnostics == single_first.diagnostics,
+        "{program:?} [{first}, 11, 11] report 0 and diagnostics vs [{first}]: {}",
+        first_difference(&two.diagnostics, &single_first.diagnostics)
     );
     (alone, single_first)
 }

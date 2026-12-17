@@ -320,6 +320,7 @@ impl DeltablastArgs {
             batch_scope: self.batch_scope,
             pssm_versions: self.pssm_versions,
             pssm_check: self.pssm_check,
+            pssm_run_files: Default::default(),
         };
         let mut args = psi.into_blastp_args()?;
         args.app = BlastpApp::Deltablast;

@@ -1128,32 +1128,6 @@ pub(crate) fn hit_identities(
     })
 }
 
-/// What the formats of the run, `outfmts` as `-outfmt` gives them, do after a subject whose lookup
-/// throws where its batch's prefetch is off (`FormatThrow::of_outfmts`, for `hit_loads` and the
-/// run's `RunLoads`): the reports (`reported_subjects`) ask it of the run's formats alike (review 2
-/// of line DBID pfoff-1, N-M2),
-/// with the call's refusal over the `-outfmt` values of its other searches, `others`
-/// (`FormatThrow::of_search`, `ReportOutputs::other_outfmts`); `html`: the run has `-html` links
-/// (`TblastxArgs::html_links`, which the writer's `PairwiseConfig::html` gets too).
-pub(crate) fn after_throw<O: AsRef<[u8]>>(
-    outfmts: impl IntoIterator<Item = O>,
-    others: &[&str],
-    html: bool,
-) -> crate::report::db_subject::FormatThrow {
-    crate::report::db_subject::FormatThrow::of_outfmts(
-        outfmts,
-        crate::blastinput::app::Program::Tblastx,
-        crate::report::archive::options::RequestKind::Tblastx,
-        html,
-    )
-    .of_search(
-        others,
-        crate::blastinput::app::Program::Tblastx,
-        crate::report::archive::options::RequestKind::Tblastx,
-        html,
-    )
-}
-
 /// The throw answers of the run of the formats whose `-outfmt` values are `outfmts`
 /// (`db_subject::FormatAnswers::of_run`, the one producer of every program's; line RG item X7-2h,
 /// lead answer L14): each format's own, its run alone's, with the call's refusal over the
@@ -1190,6 +1164,27 @@ pub(crate) fn outputs_answers(
 ) -> crate::report::db_subject::FormatAnswers {
     let outfmts: Vec<&[u8]> = outputs.formats.iter().map(|format| format.outfmt).collect();
     run_answers(&outfmts, outputs.other_outfmts, html)
+}
+
+/// The streaming run's loads and rows (`run_impl::run_batch_loop`): the run of the first
+/// format's throw answer of the run's formats `outputs` ([`outputs_answers`], with `-html` links
+/// where `html`), whose run alone the batches' prefetch and the queries' own fetches are (the
+/// batches by format are not taken, lead decision PORT Q2 of ad-RG-XT-82; each answer's reports
+/// walk their own loads after their run record, [`reported_subjects`]), and the rows of that
+/// answer's first format that read the subjects' Bioseqs ([`answer_rows`]), as BLASTN's.
+pub(crate) fn first_answer_run(
+    outputs: &crate::api::local_blast::ReportOutputs<'_>,
+    html: bool,
+) -> (crate::report::db_subject::RunLoads, SubjectFetch) {
+    let answers = outputs_answers(outputs, html);
+    let formats: Vec<super::report::TblastxOutputFormat> = (outputs.formats.iter())
+        .map(|format| super::report::output_format(format.outfmt))
+        .collect();
+    let rows = answer_rows(&answers, &formats)[crate::report::db_subject::FormatAnswers::FIRST];
+    (
+        crate::report::db_subject::RunLoads::new(answers.first()),
+        rows,
+    )
 }
 
 /// The call's throw answers (`db_subject::FormatAnswers`) for [`reported_subjects`]: the run's

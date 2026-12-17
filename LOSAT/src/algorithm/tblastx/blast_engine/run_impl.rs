@@ -2136,6 +2136,14 @@ fn bioseq_lengths(
     lengths
 }
 
+/// The subjects of a report as `TblastxReportRun` reads them: their records, letters and, for a
+/// `-db` search, database (`BatchReports::write`, by report).
+type ReportSide<'a> = (
+    &'a [FastaRecord],
+    report::SubjectLetters<'a>,
+    Option<ReportDatabase<'a>>,
+);
+
 /// The database of a `-db` search as its reports show it.
 #[derive(Clone, Copy)]
 pub(crate) struct ReportDatabase<'a> {
@@ -2395,10 +2403,14 @@ fn archive_data<'a>(
 }
 
 fn write_tblastx_outputs(
-    mut hits: Vec<TblastxHsp>,
+    hits: Vec<TblastxHsp>,
     outputs: &mut ReportOutputs<'_>,
-    run: &TblastxReportRun<'_>,
+    (runs, report_of): (&[TblastxReportRun<'_>], &[usize]),
 ) -> Result<()> {
+    // The run-wide reads' report (`runs[0]`: the caller's hit records, the observer, the
+    // warnings, a subject set's refusals); each format writes with its own, `report_of`
+    // (`FormatAnswers::writer_reports`, line RG item X7-2h kept case 3).
+    let run = &runs[0];
     let args = run.args;
     let query_code = GeneticCode::from_id(args.query_gencode);
     let db_code = GeneticCode::from_id(args.db_gencode);
@@ -2516,129 +2528,34 @@ fn write_tblastx_outputs(
         TblastxMatrix::Table(matrix) => matrix,
         TblastxMatrix::Unknown | TblastxMatrix::Aborts => ScoringMatrix::Blosum62,
     };
-    let (engine_counts, seqalign_identities, pairwise, pairwise_masks) =
-        if matrix == ScoringMatrix::Blosum62 {
-            report_counts(
-                Blosum62Score,
-                &mut hits,
-                outputs,
-                run,
-                &output_formats,
-                &query_code,
-                &db_code,
-            )
-        } else {
-            report_counts(
-                matrix,
-                &mut hits,
-                outputs,
-                run,
-                &output_formats,
-                &query_code,
-                &db_code,
-            )
-        };
-    // The tabular rows print record coordinates (`report::shift_to_records`); the outfmt 0
-    // rows above were read from the searched letters first.
-    report::shift_to_records(
-        &mut hits,
-        &run.ranges.input.placements,
-        run.ranges.subject_placements,
-    );
-    let pairwise = pairwise.map(std::sync::Arc::new);
-    if let (Some(hits_sink), Some(pairwise)) = (outputs.hits.as_mut(), pairwise.as_ref()) {
-        hits_sink(std::sync::Arc::clone(pairwise));
-    }
-    // Built before any format is written, so that a report that cannot be made fails the
-    // run without output (`tabular_subject_ids`).
-    let subject_ids = if output_formats.iter().any(|format| format.is_tabular()) {
-        match &run.database {
-            Some(database) => database.reported.tabular_subject_ids(
-                database.oids,
-                output_formats
-                    .iter()
-                    .any(|format| format.tabular_reads_subject()),
-                run.args.app().name(),
-            )?,
-            None => tabular_subject_ids(run.subjects),
-        }
-    } else {
-        Vec::new()
-    };
-    // What the reports do at each subject (`report::db_subject::HitLoads`); a subject set's
-    // subjects are all loaded.
-    let every_loaded = crate::report::db_subject::HitLoads::default();
-    let loads = run
-        .database
-        .as_ref()
-        .map_or(&every_loaded, |database| &database.reported.loads);
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498
-    //
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
-    // The outfmt 0 descriptions and headings are made from the subjects' title bytes
-    // (`report::defline::generate_defline`), by subject index, as BLASTN's.
-    let subject_titles: Vec<Arc<[u8]>> = if output_formats.iter().any(|format| format.is_pairwise())
-    {
-        run.subjects
-            .iter()
-            .map(|subject| Arc::from(subject.title.as_slice()))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let views = report_views(
+        hits,
+        outputs,
+        (runs, report_of),
+        &output_formats,
+        (matrix, &query_code, &db_code),
+    )?;
     // The pairwise formats (outfmt 0 to 4): their refusals before any format of the call is
     // written (`anchored::refuse_pairwise_reports`: the description lines', and the query-anchored
-    // formats' of line RG T3c), each such format's (`FormatRefusal`); then the sequences of the
-    // query-anchored sections, made once.
-    let anchored_view = |format: &report::TblastxOutputFormat| match format {
-        report::TblastxOutputFormat::Pairwise(view)
-            if *view != crate::report::pairwise::PairwiseView::Pairwise =>
-        {
-            Some(*view)
-        }
-        _ => None,
-    };
-    for (format, output_format) in outputs.formats.iter_mut().zip(&output_formats) {
+    // formats' of line RG T3c), each such format's (`FormatRefusal`), of its report.
+    for (format_index, (format, output_format)) in
+        outputs.formats.iter_mut().zip(&output_formats).enumerate()
+    {
         if let report::TblastxOutputFormat::Pairwise(view) = output_format {
+            let at = report_of[format_index];
             format
                 .refusal
                 .check(super::super::anchored::refuse_pairwise_reports(
-                    run,
-                    &hits,
-                    seqalign_identities.as_deref(),
+                    &runs[at],
+                    &views[at].hits,
+                    views[at].seqalign_identities.as_deref(),
                     view.report_sort(args.formatting.report_sort()),
                     args.report_counts.num_descriptions,
                     &records_parsed,
                 ))?;
         }
     }
-    let anchored = output_formats
-        .iter()
-        .any(|format| anchored_view(format).is_some())
-        .then(|| super::super::anchored::AnchoredSequences {
-            queries: run.queries,
-            query_placements: &run.ranges.input.placements,
-            subjects: run.subjects,
-            subject_letters: run.subject_letters,
-            subject_placements: run.ranges.subject_placements,
-            names: seqalign_subjects(run),
-            show_gis: args.show_gis,
-            query_masks: run
-                .query_stats
-                .iter()
-                .zip(run.queries)
-                .enumerate()
-                .map(|(q_idx, (stats, query))| {
-                    report::query_frame_masks(
-                        stats,
-                        query.seq().len(),
-                        run.ranges.input.placements.offset(q_idx),
-                    )
-                })
-                .collect(),
-            query_code: report::DisplayCode::new(&query_code),
-            db_code: report::DisplayCode::new(&db_code),
-        });
+    let every_loaded = crate::report::db_subject::HitLoads::default();
     let database: Vec<u8> = match &run.database {
         Some(database) => database.name.to_vec(),
         None => tblastx_database_name(args),
@@ -2685,6 +2602,24 @@ fn write_tblastx_outputs(
         if format.refusal.refused() {
             continue;
         }
+        // The format's report: its answer's subjects, hits, rows and ids.
+        let run = &runs[report_of[format_index]];
+        let ReportView {
+            hits,
+            engine_counts,
+            seqalign_identities,
+            pairwise,
+            pairwise_masks,
+            subject_ids,
+            subject_titles,
+            anchored,
+        } = &views[report_of[format_index]];
+        // What the reports do at each subject (`report::db_subject::HitLoads`); a subject set's
+        // subjects are all loaded.
+        let loads = run
+            .database
+            .as_ref()
+            .map_or(&every_loaded, |database| &database.reported.loads);
         // The warnings that a format other than the archive writes are not the archive's
         // messages (a call with several formats, `run_local`), except the posts of its queries
         // that the first format writes and a run of the archive alone writes too, which the
@@ -3191,7 +3126,8 @@ fn stopped_subject(
 }
 
 /// Whether the outfmt 0 rows of every query are made before any format is written
-/// (`report_counts`): for the caller's hit records, for a format observer with outfmt 0 (its HSP
+/// (`report_counts`): for the caller's hit records (`hit_records`: the call's first report), for a
+/// format observer with outfmt 0 (its HSP
 /// numbers count over the whole report), and for outfmt 0 where the hits move into the records
 /// (`-query_loc`, `-subject_loc`: `report::shift_to_records` moves the hits that the rows are
 /// read from). Otherwise outfmt 0 makes the rows of a window of queries, writes them and drops
@@ -3200,27 +3136,172 @@ fn stopped_subject(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1585
 /// NCBI makes and prints the alignments of one query's result set at a time.
 fn rows_up_front(
-    outputs: &ReportOutputs<'_>,
+    (outputs, hit_records): (&ReportOutputs<'_>, bool),
     run: &TblastxReportRun<'_>,
     output_formats: &[report::TblastxOutputFormat],
 ) -> bool {
-    outputs.hits.is_some()
+    hit_records
         || (output_formats.iter().any(|format| format.is_pairwise())
             && (outputs.observer.is_some()
                 || run.ranges.input.placements.ranged()
                 || run.ranges.subject_placements.ranged()))
 }
 
+/// What each report of a call writes (`write_tblastx_outputs`'s `runs`, `report_of`): its hits
+/// with its display counts and in record coordinates, its Seq-aligns' counts, rows and masks
+/// (`report_counts`), its tabular ids, titles and query-anchored sequences, those that the formats
+/// of the report read (`report_views`).
+struct ReportView<'a> {
+    hits: Vec<TblastxHsp>,
+    engine_counts: Vec<(u32, u32)>,
+    seqalign_identities: Option<Vec<u32>>,
+    pairwise: Option<Arc<Vec<crate::report::pairwise::PairwiseHit>>>,
+    pairwise_masks: Option<Vec<crate::report::query_anchored::HspMasks>>,
+    subject_ids: Vec<crate::algorithm::common::tabular::SubjectId>,
+    subject_titles: Vec<Arc<[u8]>>,
+    anchored: Option<super::super::anchored::AnchoredSequences<'a>>,
+}
+
+/// The view of each report of the reports `runs` of a call (`ReportView`), the formats of
+/// `output_formats` reading the report `report_of` of theirs (`FormatAnswers::writer_reports`,
+/// line RG item X7-2h kept case 3), with the search's matrix `matrix`: each made of the call's
+/// `hits` as the formats of its report read them, the first's rows the caller's hit records
+/// (`outputs.hits`). One report (a call of one answer, a subject set) takes `hits` itself, as
+/// before; a later report counts a copy (its holders' letters are its own).
+fn report_views<'a>(
+    hits: Vec<TblastxHsp>,
+    outputs: &mut ReportOutputs<'_>,
+    (runs, report_of): (&[TblastxReportRun<'a>], &[usize]),
+    output_formats: &[report::TblastxOutputFormat],
+    (matrix, query_code, db_code): (ScoringMatrix, &GeneticCode, &GeneticCode),
+) -> Result<Vec<ReportView<'a>>> {
+    let mut call_hits = Some(hits);
+    let mut views = Vec::with_capacity(runs.len());
+    for (at, run) in runs.iter().enumerate() {
+        let mut hits = if at + 1 == runs.len() {
+            call_hits.take().expect("the call's hits")
+        } else {
+            call_hits.clone().expect("the call's hits")
+        };
+        let formats: Vec<report::TblastxOutputFormat> = (output_formats.iter().zip(report_of))
+            .filter(|&(_, &report)| report == at)
+            .map(|(&format, _)| format)
+            .collect();
+        let caller = (&mut *outputs, at == 0);
+        let (engine_counts, seqalign_identities, pairwise, pairwise_masks) =
+            if matrix == ScoringMatrix::Blosum62 {
+                report_counts(
+                    Blosum62Score,
+                    &mut hits,
+                    caller,
+                    run,
+                    &formats,
+                    query_code,
+                    db_code,
+                )
+            } else {
+                report_counts(
+                    matrix, &mut hits, caller, run, &formats, query_code, db_code,
+                )
+            };
+        // The tabular rows print record coordinates (`report::shift_to_records`); the outfmt 0
+        // rows above were read from the searched letters first.
+        report::shift_to_records(
+            &mut hits,
+            &run.ranges.input.placements,
+            run.ranges.subject_placements,
+        );
+        let pairwise = pairwise.map(std::sync::Arc::new);
+        if let (0, Some(hits_sink), Some(pairwise)) = (at, outputs.hits.as_mut(), pairwise.as_ref())
+        {
+            hits_sink(std::sync::Arc::clone(pairwise));
+        }
+        // Built before any format is written, so that a report that cannot be made fails the
+        // run without output (`tabular_subject_ids`).
+        let subject_ids = if formats.iter().any(|format| format.is_tabular()) {
+            match &run.database {
+                Some(database) => database.reported.tabular_subject_ids(
+                    database.oids,
+                    formats.iter().any(|format| format.tabular_reads_subject()),
+                    run.args.app().name(),
+                )?,
+                None => tabular_subject_ids(run.subjects),
+            }
+        } else {
+            Vec::new()
+        };
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498
+        //
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
+        // The outfmt 0 descriptions and headings are made from the subjects' title bytes
+        // (`report::defline::generate_defline`), by subject index, as BLASTN's.
+        let subject_titles: Vec<Arc<[u8]>> = if formats.iter().any(|format| format.is_pairwise()) {
+            run.subjects
+                .iter()
+                .map(|subject| Arc::from(subject.title.as_slice()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // The sequences of the query-anchored sections, made once.
+        let anchored = formats
+            .iter()
+            .any(|format| {
+                matches!(
+                    format,
+                    report::TblastxOutputFormat::Pairwise(view)
+                        if *view != crate::report::pairwise::PairwiseView::Pairwise
+                )
+            })
+            .then(|| super::super::anchored::AnchoredSequences {
+                queries: run.queries,
+                query_placements: &run.ranges.input.placements,
+                subjects: run.subjects,
+                subject_letters: run.subject_letters,
+                subject_placements: run.ranges.subject_placements,
+                names: seqalign_subjects(run),
+                show_gis: run.args.show_gis,
+                query_masks: run
+                    .query_stats
+                    .iter()
+                    .zip(run.queries)
+                    .enumerate()
+                    .map(|(q_idx, (stats, query))| {
+                        report::query_frame_masks(
+                            stats,
+                            query.seq().len(),
+                            run.ranges.input.placements.offset(q_idx),
+                        )
+                    })
+                    .collect(),
+                query_code: report::DisplayCode::new(query_code),
+                db_code: report::DisplayCode::new(db_code),
+            });
+        views.push(ReportView {
+            hits,
+            engine_counts,
+            seqalign_identities,
+            pairwise,
+            pairwise_masks,
+            subject_ids,
+            subject_titles,
+            anchored,
+        });
+    }
+    Ok(views)
+}
+
 /// The Seq-aligns' engine counts (outfmt 8, 12), their identities for the outfmt 0 rows and BLAST
 /// XML's thrown HSPs when the reports read them (`report::seqalign_identities`), the display
 /// counts of `hits` and the
 /// outfmt 0 rows made up front (`rows_up_front`), with the positives of the search's matrix
-/// `sc` (`write_tblastx_outputs`).
+/// `sc` (`report_views`); the caller's hit records read the rows of the call's first report
+/// (`first`).
 #[allow(clippy::too_many_arguments)]
 fn report_counts<S: TbxScore>(
     sc: S,
     hits: &mut [TblastxHsp],
-    outputs: &mut ReportOutputs<'_>,
+    (outputs, first): (&mut ReportOutputs<'_>, bool),
     run: &TblastxReportRun<'_>,
     output_formats: &[report::TblastxOutputFormat],
     query_code: &GeneticCode,
@@ -3232,6 +3313,8 @@ fn report_counts<S: TbxScore>(
     // Under `-html`, the rows' masks of those rows (`HtmlRowMasks`, the spans of outfmt 0).
     Option<Vec<crate::report::query_anchored::HspMasks>>,
 ) {
+    // The caller's hit records (the first report's).
+    let hit_records = first && outputs.hits.is_some();
     // The BLAST archive (outfmt 11) writes the same Seq-aligns.
     let seqalign = output_formats.iter().any(|format| {
         matches!(
@@ -3269,7 +3352,7 @@ fn report_counts<S: TbxScore>(
     // The rows of outfmt 0 and of the caller's hit records keep the engine's identities, read
     // before the display counts replace them, when the report reads them.
     let rows_read = run.args.formatting.report_sort().reads_hsp_scores()
-        && (outputs.hits.is_some() || output_formats.iter().any(|format| format.is_pairwise()));
+        && (hit_records || output_formats.iter().any(|format| format.is_pairwise()));
     // BLAST XML's `catch` of an HSP whose subject's lookup throws writes them too
     // (`XmlHsp::alignment_identities`): where the run writes BLAST XML and the load of some
     // subject of its database throws (`HitLoads::any_throws`). The one producer of both (review 1
@@ -3287,7 +3370,7 @@ fn report_counts<S: TbxScore>(
     let finds = found.any();
     // The display counts are read by the outfmt 0, 6 and 7 reports and the caller's hit
     // records only.
-    if outputs.hits.is_some()
+    if hit_records
         || output_formats
             .iter()
             .any(|format| format.reads_displayed_counts())
@@ -3320,7 +3403,7 @@ fn report_counts<S: TbxScore>(
     // The caller receives the same final result that every formatter prints, with the
     // displayed rows of outfmt 0. Otherwise outfmt 0 makes its rows a window of queries at a
     // time (`rows_up_front`).
-    let up_front = rows_up_front(outputs, run, output_formats);
+    let up_front = rows_up_front((&*outputs, hit_records), run, output_formats);
     // Under `-html` the rows' masks of those rows (`HtmlRowMasks`).
     let mut pairwise_masks = (up_front && run.args.html_links.is_some()).then(Vec::new);
     let mut pairwise = up_front
@@ -3365,8 +3448,7 @@ fn report_counts<S: TbxScore>(
     // (`FormatObserver::found_subjects`, line RG-XT item X7-6).
     if let (true, Some(rows)) = (finds, pairwise.as_mut()) {
         report::set_found_rows(rows, hits, run.queries, found, (query_code, db_code), sc);
-        if let (Some(_), Some(observer)) = (outputs.hits.as_ref(), outputs.observer.as_deref_mut())
-        {
+        if let (true, Some(observer)) = (hit_records, outputs.observer.as_deref_mut()) {
             let subjects =
                 crate::api::local_blast::FoundSubject::of_hits(rows, |q, s| found.of_pair(q, s));
             if !subjects.is_empty() {
@@ -4546,12 +4628,10 @@ fn run_batch_loop(
         .is_some();
     // Where a query's report of a batch whose prefetch is off ends the run at a subject whose
     // load throws, no report and no batch's prefetch after it loads anything
-    // (`database::report_loads`).
-    let run_loads = crate::report::db_subject::RunLoads::new(super::super::database::after_throw(
-        outputs.formats.iter().map(|format| format.outfmt),
-        outputs.other_outfmts,
-        args.html_links.is_some(),
-    ));
+    // (`database::report_loads`): the run of the first format's answer, with the rows of its
+    // first format that read the subjects' Bioseqs (`database::first_answer_run`).
+    let (run_loads, rows) =
+        super::super::database::first_answer_run(outputs, args.html_links.is_some());
     // Whether the reports write the same where every load of a subject with a positive taxid throws
     // (`db_subject::unchanged_by_load_throws`).
     let reports_unchanged_by_load_throws =
@@ -4580,8 +4660,6 @@ fn run_batch_loop(
             )
         }),
     );
-    // Which rows of the first format's report read the subjects' Bioseqs (`first_format_rows`).
-    let rows = first_format_rows(outputs);
     // Where the run's BLAST XML family formats fail for a matrix name that NCBI's XML does not
     // know (`BatchReports::xml_matrix_failure`; `None` for a name it knows).
     let xml_matrix_failure = reports.xml_matrix_failure(outputs);
@@ -5435,23 +5513,6 @@ fn run_batch_loop(
     reports.write_batches(outputs, done, &warnings, true)
 }
 
-/// Which rows of the first format's report of `outputs` read the subjects' Bioseqs, which NCBI's
-/// formatters fetch one by one where `PRE_FETCH_SEQS_LIMIT` turns a batch's prefetch off: a custom
-/// tabular report's only for fields that read them (`TabularSpec::subject_fetch`).
-fn first_format_rows(outputs: &ReportOutputs<'_>) -> SubjectFetch {
-    outputs
-        .formats
-        .first()
-        .map_or(SubjectFetch::Every, |format| {
-            match report::output_format(format.outfmt) {
-                report::TblastxOutputFormat::CustomTabular(spec) => {
-                    spec.subject_fetch(crate::blastinput::app::Program::Tblastx)
-                }
-                _ => SubjectFetch::Every,
-            }
-        })
-}
-
 /// NCBI's `CODON_LENGTH`: a query shorter than one codon has no frame of positive length.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:62-64
@@ -5641,17 +5702,27 @@ impl BatchReports<'_> {
         // (`-subject`, line RG-XT item X7-6).
         let seen = self.seen.borrow();
         // `-db`: the reported sequences by rank (their records hold the stored titles, their
-        // letters are read from the stored codes).
-        let reported_subjects;
-        let (subjects, subject_letters, database) = match self.subjects {
-            ShownSubjects::Fasta { records, x_stored } => (
-                *records,
-                match x_stored {
-                    Some((stores, ordinals)) => report::SubjectLetters::Stored { stores, ordinals },
-                    None => report::SubjectLetters::Records(records),
-                },
-                None,
-            ),
+        // letters are read from the stored codes) of each throw answer that a format writes, the
+        // run-wide reads' first, with the index of each format's (`report_of`,
+        // `FormatAnswers::writer_reports`, line RG item X7-2h kept case 3): each format writes
+        // its subjects as its run alone. One report (a call of one answer, a subject set): one of
+        // each below, as before.
+        let reported_subjects: Vec<super::super::database::ReportedSubjects>;
+        let report_of: Vec<usize>;
+        let sides: Vec<ReportSide<'_>> = match self.subjects {
+            ShownSubjects::Fasta { records, x_stored } => {
+                report_of = vec![0; outputs.formats.len()];
+                vec![(
+                    *records,
+                    match x_stored {
+                        Some((stores, ordinals)) => {
+                            report::SubjectLetters::Stored { stores, ordinals }
+                        }
+                        None => report::SubjectLetters::Records(records),
+                    },
+                    None,
+                )]
+            }
             ShownSubjects::Database {
                 database,
                 pairwise,
@@ -5741,101 +5812,114 @@ impl BatchReports<'_> {
                     before,
                 )?;
                 drop(titles);
-                // STEP A (line RG item X7-2h kept case 3, L2K3): the writers read the first
-                // answer's subjects that a format keeps; step B picks each format's answer.
+                (reported_subjects, report_of) = answers.writer_reports(by_answer, formats.len());
                 // None: every format of the call failed alone in these checks, so no report is
-                // written (`query_bioseq::per_format`).
-                let Some(first_answer) = by_answer.into_iter().flatten().next() else {
+                // written (`query_bioseq::per_answer`).
+                let Some(first_answer) = reported_subjects.first() else {
                     self.queries_written.set(reported.end);
                     return Ok(());
                 };
-                reported_subjects = first_answer;
                 // The texts of the reads, made before the hits named the subjects by rank, by
-                // rank as the writers name them.
+                // rank as the writers name them (the ranks and their ordinal ids are every
+                // answer's).
                 query_reads = crate::report::query_warnings::reads_by_rank(
                     &query_reads,
-                    &reported_subjects.ordinals,
+                    &first_answer.ordinals,
                 );
                 // The library's records name a database's sequences through this event.
                 if outputs.hits.is_some() {
                     if let Some(observer) = outputs.observer.as_deref_mut() {
-                        observer.database_subjects(reported_subjects.library_subjects(database)?);
+                        observer.database_subjects(first_answer.library_subjects(database)?);
                     }
                 }
-                (
-                    reported_subjects.records.as_slice(),
-                    report::SubjectLetters::Database {
-                        lengths: &reported_subjects.lengths,
-                        stores: &reported_subjects.stores,
-                        bioseqs: &reported_subjects.bioseqs,
-                    },
-                    Some(ReportDatabase {
-                        name: database.name(),
-                        pairwise,
-                        reported: &reported_subjects,
-                        oids: database.oid_map(),
-                    }),
-                )
+                (reported_subjects.iter())
+                    .map(|reported| {
+                        (
+                            reported.records.as_slice(),
+                            report::SubjectLetters::Database {
+                                lengths: &reported.lengths,
+                                stores: &reported.stores,
+                                bioseqs: &reported.bioseqs,
+                            },
+                            Some(ReportDatabase {
+                                name: database.name(),
+                                pairwise,
+                                reported,
+                                oids: database.oid_map(),
+                            }),
+                        )
+                    })
+                    .collect()
             }
         };
-        // `-db`, XML2 and JSON: the taxid of each reported sequence, and what the taxonomy
-        // database says about it (the refusals of both come before any byte).
-        let xml_taxa = match (&self.subjects, &database) {
-            (ShownSubjects::Database { database, .. }, Some(shown))
-                if outputs.formats.iter().any(|format| {
-                    matches!(
-                        report::output_format(format.outfmt),
-                        report::TblastxOutputFormat::Xml2(_)
-                    )
-                }) =>
-            {
-                database.read_taxids(shown.reported)?
-            }
-            _ => Default::default(),
+        // Whether a format of the report `at` is one that `of` takes.
+        let writes = |at: usize, of: &dyn Fn(report::TblastxOutputFormat) -> bool| {
+            (outputs.formats.iter().zip(&report_of))
+                .any(|(format, &report)| report == at && of(report::output_format(format.outfmt)))
         };
-        // `-db`, a custom tabular report that shows `staxid`, `staxids` or a taxonomy name: the
-        // taxonomy of each reported sequence (a header that does not decode is refused before
-        // any byte, `tabular`).
-        let tabular_taxonomy = match (&self.subjects, &database) {
-            (ShownSubjects::Database { database, .. }, Some(shown))
-                if outputs.formats.iter().any(|format| {
-                    matches!(
-                        report::output_format(format.outfmt),
-                        report::TblastxOutputFormat::CustomTabular(spec) if spec.needs().taxonomy
-                    )
-                }) =>
-            {
-                database.tabular_taxonomy(shown.reported)?
-            }
-            _ => Vec::new(),
-        };
-        // And the names of the taxonomy database that its rows look up (with their refusals,
+        // `-db`, XML2 and JSON: the taxid of each reported sequence of each report that such a
+        // format writes, and what the taxonomy database says about it (the refusals of both come
         // before any byte).
-        let custom_tabular = outputs
-            .formats
-            .iter()
-            .find_map(|format| match report::output_format(format.outfmt) {
-                report::TblastxOutputFormat::CustomTabular(spec) => Some(spec),
-                _ => None,
-            });
-        // A `-subject` search's organism report (outfmt 18) looks names up in the run's
-        // database.
-        let tabular_names = match (&self.subjects, custom_tabular) {
-            (ShownSubjects::Database { database, .. }, Some(spec)) => {
-                database.tabular_names(spec, &tabular_taxonomy)?
-            }
-            (_, Some(_)) => self
-                .args
-                .subject_taxdb
-                .as_ref()
-                .map(|taxdb| taxdb.report_names(Some(self.args.app().ncbi_name()))),
-            _ => None,
-        };
+        let xml_taxa = (sides.iter().enumerate())
+            .map(|(at, side)| match (&self.subjects, &side.2) {
+                (ShownSubjects::Database { database, .. }, Some(shown))
+                    if writes(at, &|format| {
+                        matches!(format, report::TblastxOutputFormat::Xml2(_))
+                    }) =>
+                {
+                    database.read_taxids(shown.reported)
+                }
+                _ => Ok(Default::default()),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        // `-db`, a custom tabular report that shows `staxid`, `staxids` or a taxonomy name: the
+        // taxonomy of each reported sequence of its report (a header that does not decode is
+        // refused before any byte, `tabular`).
+        let tabular_taxonomy = (sides.iter().enumerate())
+            .map(|(at, side)| match (&self.subjects, &side.2) {
+                (ShownSubjects::Database { database, .. }, Some(shown))
+                    if writes(at, &|format| {
+                        matches!(
+                            format,
+                            report::TblastxOutputFormat::CustomTabular(spec) if spec.needs().taxonomy
+                        )
+                    }) =>
+                {
+                    database.tabular_taxonomy(shown.reported)
+                }
+                _ => Ok(Vec::new()),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        // And the names of the taxonomy database that the rows of a report's first custom tabular
+        // format look up (with their refusals, before any byte).
+        let tabular_names = (0..sides.len())
+            .map(|at| -> Result<_> {
+                let custom_tabular = (outputs.formats.iter().zip(&report_of))
+                    .filter(|&(_, &report)| report == at)
+                    .find_map(|(format, _)| match report::output_format(format.outfmt) {
+                        report::TblastxOutputFormat::CustomTabular(spec) => Some(spec),
+                        _ => None,
+                    });
+                // A `-subject` search's organism report (outfmt 18) looks names up in the run's
+                // database.
+                Ok(match (&self.subjects, custom_tabular) {
+                    (ShownSubjects::Database { database, .. }, Some(spec)) => {
+                        database.tabular_names(spec, &tabular_taxonomy[at])?
+                    }
+                    (_, Some(_)) => self
+                        .args
+                        .subject_taxdb
+                        .as_ref()
+                        .map(|taxdb| taxdb.report_names(Some(self.args.app().ncbi_name()))),
+                    _ => None,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         // NCBI's posts of each read of a reported sequence's definition line by the rows or the
         // pairwise report, made where the database has a title that posts (`shared::title_decodes`);
         // each reader asks whether its read posts (`TabularWriter::title_posts`,
-        // `QueryWarnings::title_read`).
-        let title_decodes = match (&self.subjects, &database) {
+        // `QueryWarnings::title_read`): of the ranks' ordinal ids, every answer's.
+        let title_decodes = match (&self.subjects, &sides[0].2) {
             (ShownSubjects::Database { database, .. }, Some(shown)) => {
                 database.title_decodes(shown.reported)
             }
@@ -5846,39 +5930,41 @@ impl BatchReports<'_> {
             .as_ref()
             .map(|scopes| scopes.numbered_from(first));
         let query_lengths = bioseq_lengths(queries, &ranges.input.placements, call_scopes);
-        let written = write_tblastx_outputs(
-            hits,
-            outputs,
-            &TblastxReportRun {
-                record_hits: &self.record_hits,
-                listing: &self.listing,
-                args: self.args,
-                queries,
-                subjects,
-                subject_letters,
-                database,
-                query_ids: &query_ids,
-                query_stats: &done.query_stats,
-                searched: &done.searched,
-                filtered_empty: self.filtered_empty,
-                warnings: &warnings[reported.clone()],
-                query_reads: &query_reads,
-                ranges,
-                epilog,
-                queries_before: first,
-                numbers: self.numbers,
-                xml_taxa: &xml_taxa,
-                tabular_taxonomy: &tabular_taxonomy,
-                tabular_names: tabular_names.as_ref(),
-                title_decodes: &title_decodes,
-                archive_spans: &done.spans,
-                x_pool: crate::algorithm::tblastx::x_rpt_par::pool(self.x_search_pool),
-                x_pairwise_pool: crate::report::x_pairwise_par::pool(self.x_search_pool),
-                query_scopes: call_scopes,
-                query_lengths: &query_lengths,
-                seen: seen.numbered_from(first),
-            },
-        );
+        // Each report's run, whose subjects, letters, database and taxonomy reads are its own.
+        let runs: Vec<TblastxReportRun<'_>> = (sides.iter().enumerate())
+            .map(
+                |(at, &(subjects, subject_letters, database))| TblastxReportRun {
+                    record_hits: &self.record_hits,
+                    listing: &self.listing,
+                    args: self.args,
+                    queries,
+                    subjects,
+                    subject_letters,
+                    database,
+                    query_ids: &query_ids,
+                    query_stats: &done.query_stats,
+                    searched: &done.searched,
+                    filtered_empty: self.filtered_empty,
+                    warnings: &warnings[reported.clone()],
+                    query_reads: &query_reads,
+                    ranges,
+                    epilog,
+                    queries_before: first,
+                    numbers: self.numbers,
+                    xml_taxa: &xml_taxa[at],
+                    tabular_taxonomy: &tabular_taxonomy[at],
+                    tabular_names: tabular_names[at].as_ref(),
+                    title_decodes: &title_decodes,
+                    archive_spans: &done.spans,
+                    x_pool: crate::algorithm::tblastx::x_rpt_par::pool(self.x_search_pool),
+                    x_pairwise_pool: crate::report::x_pairwise_par::pool(self.x_search_pool),
+                    query_scopes: call_scopes,
+                    query_lengths: &query_lengths,
+                    seen: seen.numbered_from(first),
+                },
+            )
+            .collect();
+        let written = write_tblastx_outputs(hits, outputs, (&runs, &report_of));
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Output, t_output);
         self.queries_written.set(reported.end);
         written

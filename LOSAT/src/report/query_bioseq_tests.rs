@@ -3676,6 +3676,37 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         let refusal = checked(&mut FoundShown::default(), id, writers, true).unwrap_err();
         assert!(refusal.contains(EARLIER_BATCH_EFFECT), "{id}: {refusal}");
     }
+    // The walk of the table or the pairwise report as its command line alone past these
+    // refusals (`FoundWriters::alone_view`, where the call fails: `per_format`; review RV2H-2
+    // N3): its scope of one batch holds no earlier batch's query, so it finds none by the id
+    // itself, weakly (by NCBI's rule or by the weak keys alone), by the display id, by several
+    // queries' id or by a generated id, and writes the sequence itself; it notes the batch's own
+    // query as before.
+    for writers in [&table, &pairwise] {
+        let alone = writers.alone_view(1);
+        let finds = [
+            "gb|AY000001.1|",
+            "gb|AY000001|",
+            "pir|AB12|",
+            "gi|779|lcl|qd1",
+            "gb|AY000002|",
+        ];
+        for id in finds {
+            let mut seen = FoundShown::default();
+            assert_eq!(checked(&mut seen, id, &alone, false), Ok(()), "{id}");
+            assert!(
+                seen.of(6, 1).is_none() && seen.described_query(6, 1).is_none(),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            checked(&mut FoundShown::default(), "lcl|Query_1", &alone, true),
+            Ok(())
+        );
+        let mut own = FoundShown::default();
+        assert_eq!(checked(&mut own, "gb|AY000007.1|", &alone, false), Ok(()));
+        assert!(own.of(6, 1).is_some());
+    }
 }
 
 #[test]

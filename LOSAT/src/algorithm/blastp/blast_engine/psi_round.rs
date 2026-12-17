@@ -81,7 +81,7 @@ pub(super) fn search_rounds(
     // is written, so that they write nothing of it: the caller runs them alone
     // (`api::archive_rerun`), or the call fails where an archive fails it.
     if args.archive_share == Some(ArchiveShare::Alone) {
-        stop_archives(outputs)?;
+        stop_archives(outputs, |_| true)?;
     }
     let epilog = batches.stop.is_none();
     // The end of the rounds' PSSM files (`RoundFiles::end`).
@@ -266,11 +266,12 @@ fn start_round_documents(
 }
 
 /// The stop of the archives (outfmt 11) of a search that their own run may not write as it does
-/// (`api::archive_rerun::ArchiveDiverged`): an archive that fails alone writes no more of it
-/// (`FormatRefusal::FailsAlone`), one that fails the call fails it.
-fn stop_archives(outputs: &mut ReportOutputs<'_>) -> Result<()> {
-    for format in outputs.formats.iter_mut() {
-        if super::blastp_is_archive(format.outfmt) {
+/// (`api::archive_rerun::ArchiveDiverged`), of those at the positions that `holds` takes (the
+/// archives of a line of a query's rounds, `ArchiveLines`): an archive that fails alone writes no
+/// more of it (`FormatRefusal::FailsAlone`), one that fails the call fails it.
+fn stop_archives(outputs: &mut ReportOutputs<'_>, holds: impl Fn(usize) -> bool) -> Result<()> {
+    for (at, format) in outputs.formats.iter_mut().enumerate() {
+        if holds(at) && super::blastp_is_archive(format.outfmt) {
             format
                 .refusal
                 .check(Err(crate::api::archive_rerun::ArchiveDiverged.into()))?;
@@ -782,7 +783,7 @@ fn round_io(
         // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
         follows_query: false,
         follows_section: false,
-        archive_reads: None,
+        archive_keys: false,
     }
 }
 
@@ -2199,15 +2200,12 @@ fn run_queries(
     // LOSAT_X_PSIARCH: a call whose archives share the reads of its first format at rounds under
     // the rule (`BlastpArgs::archive_share`, `Checked`: after a format that cuts a copy of the
     // lists after the round's PSSM, or after the organism report) keeps the reads of its rounds,
-    // over its queries, which decide at each boundary whether the archive's own run would make the
-    // same PSSM (`ArchiveReads`). Where it may not, the archive's refusal decides (the stop below):
-    // one that fails alone stops there (`api::run` runs it alone), one that fails the call fails
-    // it.
-    let archive_reads = (args.archive_share == Some(ArchiveShare::Checked)).then(|| {
-        std::sync::Arc::new(std::sync::Mutex::new(
-            super::archive_reads::ArchiveReads::new(),
-        ))
-    });
+    // over its queries, by line of a query's rounds (`ArchiveLines`), which decide at each
+    // boundary whether the own run of an archive of the line would make the same PSSM
+    // (`ArchiveReads`). Where it may not, the archive's refusal decides (the stop below): one that
+    // fails alone stops there (`api::run` runs it alone), one that fails the call fails it.
+    let mut archive_lines =
+        (args.archive_share == Some(ArchiveShare::Checked)).then(ArchiveLines::new);
     // The rounds searched so far, and those formatted (`m_QueriesFormatted`: each round's
     // `PrintOneResultSet`; not PHI-BLAST's round 1, `PrintPhiResult`).
     let mut calls = 0usize;
@@ -2454,7 +2452,7 @@ fn run_queries(
                         break;
                     }
                     let round = state.number();
-                    let outcome = match round_one.take() {
+                    let mut outcome = match round_one.take() {
                         // deltablast's round 1, searched and reported with its batch.
                         Some(outcome) => outcome,
                         None => {
@@ -2540,7 +2538,7 @@ fn run_queries(
                             io.scope_letters = scope_first
                                 .filter(|_| cdd_query.is_none())
                                 .map(|first| first.seq().to_vec());
-                            io.archive_reads = archive_reads.clone();
+                            io.archive_keys = archive_lines.is_some();
                             // The result before is the query's round before, but round 1 of the
                             // batch's last query before deltablast's round 2 in a batch of several,
                             // whose report round 2 joins where `QueryBatches::rounds_join`.
@@ -2653,10 +2651,15 @@ fn run_queries(
                     // after its last round (its error archive at the run's end). No archive shares a
                     // search that saves it today: the option needs a PSSM file, and an archive whose
                     // search writes one runs alone (`writes_files` in `BlastpArgs::archive_joins`);
-                    // the term keeps that boundary for a rule without that term.
-                    if outcome.archive_may_differ && (state.go() || plan.save_last) {
-                        stop_archives(outputs)?;
-                    }
+                    // the term keeps that boundary for a rule without that term. Each archive by the
+                    // reads of its line (`ArchiveLines::boundary`; those of the lines apart below).
+                    let mut apart_reads = ArchiveLines::boundary(
+                        archive_lines.as_mut(),
+                        (outcome.archive_keys.take(), &mut outcome.apart[..]),
+                        (&mut *outputs, &masked),
+                        (state.go(), plan.save_last),
+                    )?
+                    .into_iter();
                     if delta.is_some() && plan.num_iterations == 1 {
                         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396
                         // One round: NCBI makes the last PSSM after the batch's reports.
@@ -2693,6 +2696,7 @@ fn run_queries(
                                     last_candidate: apart.last,
                                     counts: [calls, formatted, result_sets],
                                     held: LineEnd::held_of(&xml2_carries),
+                                    archive_reads: apart_reads.next(),
                                 });
                             }
                         }
@@ -2773,6 +2777,7 @@ fn run_queries(
                         [calls, formatted, result_sets],
                         &mut apart_rounds,
                     )?;
+                    ArchiveLines::end_apart(archive_lines.as_mut());
                 }
                 if branches.is_empty() {
                     break;
@@ -2794,6 +2799,7 @@ fn run_queries(
                 first_round_ancillary = line.first_round_ancillary;
                 first_round_alignments = line.first_round_alignments;
                 last_candidate = line.last_candidate;
+                ArchiveLines::start_apart(archive_lines.as_mut(), line.archive_reads);
             }
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396
@@ -2889,8 +2895,8 @@ fn run_queries(
 /// round's lead walk (`RoundOutcome::apart`) search the later rounds with it, after the first
 /// line's rounds, as their command lines alone do; the line starts from the state of the round
 /// that made its PSSM (its rounds, the query as that round searched it, round 1's data, the
-/// call's counts `calls`, `formatted` and `result_sets`, and the held reports of the XML2 and
-/// JSON documents, `LineEnd::held_of`).
+/// call's counts `calls`, `formatted` and `result_sets`, the held reports of the XML2 and JSON
+/// documents, `LineEnd::held_of`, and the reads of its archives' check, `ArchiveLines`).
 struct RoundLine {
     formats: Vec<usize>,
     state: IterationState,
@@ -2905,6 +2911,9 @@ struct RoundLine {
     )>,
     counts: [usize; 3],
     held: [crate::report::db_subject::HeldCarry; 2],
+    /// The reads of the line's PSSMs for its archives' check (`ArchiveLines`), where the call's
+    /// archive shares the search.
+    archive_reads: Option<super::archive_reads::ArchiveReads>,
 }
 
 /// The formats of a call that the running line of a query's rounds does not write
@@ -3046,6 +3055,91 @@ impl LineEnd {
             }
         }
         Ok(self.counts)
+    }
+}
+
+/// The reads of the PSSMs of a call whose archives share the search at rounds
+/// (`LOSAT_X_PSIARCH`, `ArchiveShare::Checked`; `archive_reads`), by line of a query's rounds
+/// (`RoundLine`; ad-RG-XT-88's ruling on the merge of #2097 into X7-2h PR 2): an archive is judged
+/// by the reads of the line that holds it, as its own run reads, the first line's by the first
+/// line's (#2097), an archive of a line apart by that line's own, which start from the first
+/// line's reads before the boundary that made the line's PSSM; no line stops an archive that it
+/// does not hold. The first line's go on over the run's queries; a line apart's join them where it
+/// ends (`ArchiveReads::join`).
+struct ArchiveLines {
+    first: super::archive_reads::ArchiveReads,
+    /// The running line apart's (`None` in the first line).
+    apart: Option<super::archive_reads::ArchiveReads>,
+}
+
+impl ArchiveLines {
+    /// The reads before the call's first boundary, its first line's.
+    fn new() -> Self {
+        Self {
+            first: super::archive_reads::ArchiveReads::new(),
+            apart: None,
+        }
+    }
+
+    /// The boundary after a round of the running line (`lines`, `None` where no archive shares the
+    /// search), whose call made a PSSM of the reads `keys` (`RoundOutcome::archive_keys`) and
+    /// those of its formats apart (`RoundOutcome::apart`, `ApartPssm::archive_keys`): the archives
+    /// of the line (`outputs`' formats not `masked`) that stay in it are stopped where its PSSM's
+    /// reads may differ from their own run's (`stop_archives`), where another round follows (`go`)
+    /// or the last PSSM is saved (`save_last`); with another round, those of each line apart where
+    /// the reads of its PSSM, after the line's before this boundary, may. Returns the reads of
+    /// each line apart, in the order of `apart`.
+    fn boundary(
+        lines: Option<&mut Self>,
+        (keys, apart): (
+            Option<Vec<super::archive_reads::ReadKeys>>,
+            &mut [crate::algorithm::psiblast::rounds::ApartPssm],
+        ),
+        (outputs, masked): (&mut ReportOutputs<'_>, &[usize]),
+        (go, save_last): (bool, bool),
+    ) -> Result<Vec<super::archive_reads::ArchiveReads>> {
+        let (Some(lines), Some(keys)) = (lines, keys) else {
+            return Ok(Vec::new());
+        };
+        let reads = lines.apart.as_mut().unwrap_or(&mut lines.first);
+        let aparts: &mut [crate::algorithm::psiblast::rounds::ApartPssm] = match go {
+            true => apart,
+            false => &mut [],
+        };
+        let before = (!aparts.is_empty()).then(|| reads.clone());
+        if !reads.boundary(&keys) && (go || save_last) {
+            let leaves = |at: usize| aparts.iter().any(|apart| apart.formats.contains(&at));
+            stop_archives(outputs, |at| !masked.contains(&at) && !leaves(at))?;
+        }
+        let Some(before) = before else {
+            return Ok(Vec::new());
+        };
+        let mut apart_reads = Vec::with_capacity(aparts.len());
+        for apart in aparts {
+            let mut reads = before.clone();
+            let keys = apart.archive_keys.take().unwrap_or_default();
+            if !reads.boundary(&keys) {
+                stop_archives(outputs, |at| apart.formats.contains(&at))?;
+            }
+            apart_reads.push(reads);
+        }
+        Ok(apart_reads)
+    }
+
+    /// A line apart starts with its reads (`RoundLine::archive_reads`).
+    fn start_apart(lines: Option<&mut Self>, reads: Option<super::archive_reads::ArchiveReads>) {
+        if let Some(lines) = lines {
+            lines.apart = reads;
+        }
+    }
+
+    /// The running line apart ends: its reads join the first line's (`ArchiveReads::join`).
+    fn end_apart(lines: Option<&mut Self>) {
+        if let Some(lines) = lines {
+            if let Some(apart) = lines.apart.take() {
+                lines.first.join(apart);
+            }
+        }
     }
 }
 
@@ -3706,7 +3800,7 @@ pub(super) fn round_outcome(
             .then(|| ancillary.expect("ancillary computed for deltablast")),
         last: None,
         apart: Vec::new(),
-        archive_may_differ: false,
+        archive_keys: None,
     });
     Ok((found_before, next))
 }
@@ -4045,7 +4139,8 @@ impl PssmMaking<'_> {
     /// call's error; `found_refusal` gives LOSAT's refusal of a query's PSSM whose reads take a
     /// found query's letters, line RG item X7; `passes` whether NCBI's run passes a query's
     /// report, `HitLoads::passes`), and the round's next PSSM into its outcome
-    /// (`RoundOutcome::next`, with its read warnings, `next_warnings`), of the round `io`, with the
+    /// (`RoundOutcome::next`, with its read warnings, `next_warnings`, and for a call whose archive
+    /// shares the search the reads that make it, `archive_keys`), of the round `io`, with the
     /// search's `contexts`, `gapped` Karlin-Altschul parameters and `database` (whose OIDs the
     /// listed subjects have).
     pub(super) fn make(
@@ -4079,21 +4174,12 @@ impl PssmMaking<'_> {
             )?);
         }
         if let Some(io) = io {
-            if let Some(made) = self.next_of(args, gapped, ranges, io, keys) {
+            if let Some(made) = self.next_of(args, (gapped, database), ranges, io, keys) {
                 if let Some(outcome) = io.outcome.lock().expect("the round's outcome").as_mut() {
                     outcome.next = Some(made.next);
                     outcome.next_warnings = made.next_warnings;
                     outcome.last = made.last;
-                    // A call whose archive shares the search: the boundary's verdict, made with the
-                    // PSSM and before any report is written (`ArchiveReads::boundary`).
-                    if let (Some(archive), Some(next)) =
-                        (io.archive_reads.as_ref(), self.next.as_ref())
-                    {
-                        outcome.archive_may_differ = !archive
-                            .lock()
-                            .expect("the call's reads")
-                            .boundary(&self.archive_reads(args, next, database, keys));
-                    }
+                    outcome.archive_keys = made.archive_keys;
                 }
             }
         }
@@ -4119,13 +4205,16 @@ impl PssmMaking<'_> {
         }
     }
 
-    /// The round's next PSSM (`next`) whose reads give what `keys` say, with its read messages
-    /// and deltablast's last PSSM (`NextPssm::last`): the one producer of the call's next PSSM
-    /// (`make`) and of an apart answer's (`make_apart`). `None` where the call makes none.
+    /// The round's next PSSM (`next`) whose reads give what `keys` say, with its read messages,
+    /// deltablast's last PSSM (`NextPssm::last`) and, where the call's archive shares the search
+    /// (`PsiRoundIo::archive_keys`), the reads that make it of the subjects of `database`
+    /// (`archive_reads`, made with the PSSM and before any report is written): the one producer
+    /// of the call's next PSSM (`make`) and of an apart answer's (`make_apart`). `None` where the
+    /// call makes none.
     fn next_of(
         &self,
         args: &ResolvedBlastpArgs,
-        gapped: &KarlinParams,
+        (gapped, database): (&KarlinParams, Option<&super::database::BlastpDatabase>),
         ranges: &BlastpRanges<'_>,
         io: &PsiRoundIo,
         keys: SubjectKeys<'_>,
@@ -4152,6 +4241,9 @@ impl PssmMaking<'_> {
             next: pssm,
             next_warnings,
             last: next.last.map(pssm_of),
+            archive_keys: io
+                .archive_keys
+                .then(|| self.archive_reads(args, next, database, keys)),
         })
     }
 
@@ -4168,7 +4260,7 @@ impl PssmMaking<'_> {
         formats: Vec<usize>,
     ) {
         let keys = self.keys(database, reads, Some(held));
-        if let Some(made) = self.next_of(args, gapped, ranges, io, keys) {
+        if let Some(made) = self.next_of(args, (gapped, database), ranges, io, keys) {
             if let Some(outcome) = io.outcome.lock().expect("the round's outcome").as_mut() {
                 outcome
                     .apart

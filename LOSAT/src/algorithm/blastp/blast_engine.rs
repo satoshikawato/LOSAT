@@ -6184,8 +6184,7 @@ fn alone_stop_errors(
 ) -> Result<()> {
     use crate::api::local_blast::{FormatOutput, FormatRefusal};
     let stops = |error: &anyhow::Error| error.downcast_ref::<report_prep::AloneStop>().is_some();
-    let refused_stop =
-        |refusal: &FormatRefusal| matches!(refusal, FormatRefusal::Refused(error) if stops(error));
+    let refused_stop = |refusal: &FormatRefusal| refusal.refused_error().is_some_and(stops);
     if !called.as_ref().is_err_and(stops)
         && !outputs
             .formats
@@ -6220,12 +6219,16 @@ fn alone_stop_errors(
         )
         .err()
     };
+    // The refusal's error, inside the place of the refusal in the order of the call's refusals
+    // (`FormatRefusal::refused_error_mut`).
     for format in &mut outputs.formats {
-        if let FormatRefusal::Refused(error) = &mut format.refusal {
-            if stops(error) {
-                if let Some(alone) = alone_error(format.outfmt) {
-                    *error = alone;
-                }
+        if let Some(error) = format
+            .refusal
+            .refused_error_mut()
+            .filter(|error| stops(error))
+        {
+            if let Some(alone) = alone_error(format.outfmt) {
+                *error = alone;
             }
         }
     }

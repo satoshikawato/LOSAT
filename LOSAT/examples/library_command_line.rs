@@ -22,6 +22,19 @@
 //! `-outfmt` (n from 1) goes to the file `<out>.<n>`, which keeps what the call wrote before a
 //! failure. A single `-outfmt` behaves as it always did (`-out` is the file itself, standard
 //! output without it).
+//!
+//! `-outfmt_alone` (same use, with `-out`) gives a format that fails alone: the call is one
+//! `run_local` call of LOSAT Web's form, through the entries that LOSAT Web's adapter calls
+//! (`losat::web_adapter`: the program's `run_local_database_<program>` for `-db`, its
+//! `run_local_<program>` for records), its formats in the order of their words, each
+//! `-outfmt_alone` failing alone (`FormatRefusal::FailsAlone`) and each `-outfmt` failing the call
+//! (`FormatRefusal::FailsCall`: the argv's own format). The argv is parsed with the first
+//! `-outfmt`, or with `-outfmt_own` where the call does not write the argv's own format (LOSAT
+//! Web's call of the other hit list size); `-outfmt_own` alone makes no format. A format that
+//! failed alone has its error in the file `<out>.<n>.refused`; what the call wrote of it stays in
+//! `<out>.<n>`, which the caller drops. The records are read as for `run` (`read_input_records`),
+//! and no check of the records for the formats (`run`'s) comes before the call, as LOSAT Web's
+//! adapter makes none of the library's.
 
 use std::io::Write;
 use std::path::Path;
@@ -30,7 +43,7 @@ use std::process::ExitCode;
 use losat::api::{
     read_input_file, read_input_records, run, run_blast_formatter, run_blastdbcmd,
     run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_segmasker,
-    run_to_file, run_windowmasker, validate, Error, Inputs, Program, Role,
+    run_to_file, run_windowmasker, validate, Error, InputRecords, Inputs, Program, Role,
 };
 
 fn main() -> ExitCode {
@@ -110,8 +123,14 @@ fn search() -> Result<(), Error> {
 /// A search of `program` with the command line's words.
 fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
     let program: Program = program.parse()?;
+    // The command line's words, which a call of LOSAT Web's form parses (`web_words`).
+    let argv_words = words;
     let (mut db, mut subject, mut query, mut out) = (None, None, None, None);
     let mut outfmts: Vec<&str> = Vec::new();
+    // By format: whether it fails alone (`-outfmt_alone`).
+    let mut alone: Vec<bool> = Vec::new();
+    // The argv's own format of a call of LOSAT Web's form that does not write it (`-outfmt_own`).
+    let mut own = None;
     let (mut pssm, mut msa, mut pattern) = (None, None, None);
     let mut options: Vec<&str> = Vec::new();
     let mut words = words.iter().map(String::as_str);
@@ -130,7 +149,11 @@ fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
                 )
             }
             "-out" => out = words.next(),
-            "-outfmt" => outfmts.push(words.next().unwrap_or("0")),
+            "-outfmt" | "-outfmt_alone" => {
+                outfmts.push(words.next().unwrap_or("0"));
+                alone.push(word == "-outfmt_alone");
+            }
+            "-outfmt_own" => own = words.next(),
             option => options.push(option),
         }
     }
@@ -175,6 +198,27 @@ fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
     // The query records before a reader's error, with the error, which the search meets in its
     // query batch as the command line does (`read_input_records`).
     let records = read_input_records(&search, &query_bytes, &subject_bytes)?;
+    if alone.contains(&true) || own.is_some() {
+        let path = out.ok_or_else(|| Error::Argv("-outfmt_alone needs -out".into()))?;
+        let own = own.or_else(|| {
+            outfmts
+                .iter()
+                .zip(&alone)
+                .find_map(|(outfmt, alone)| (!alone).then_some(*outfmt))
+        });
+        let call = WebCall {
+            formats: &outfmts,
+            alone: &alone,
+            path,
+        };
+        return web_call(
+            program,
+            &web_words(argv_words, own),
+            &records,
+            db.is_some(),
+            call,
+        );
+    }
     let inputs = match (db, subject, query_file) {
         (Some(db), _, Some((file, true))) => Inputs::pssm_database(Path::new(file), db),
         (Some(db), _, Some((file, false))) => Inputs::msa_database(Path::new(file), db),
@@ -223,22 +267,252 @@ fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
         }
         (None, _) => Err(Error::Argv("several -outfmt need -out".into())),
         (Some(path), formats) => {
-            // The files are made before the call, so that a refused call leaves what it wrote.
-            let mut files = Vec::new();
-            for number in 1..=formats.len() {
-                let name = format!("{path}.{number}");
-                let file = std::fs::File::create(&name).map_err(|error| {
-                    Error::Argv(format!("cannot create {name}: {error}").into())
-                })?;
-                files.push(file);
-            }
-            let mut reports: Vec<(&str, &mut (dyn Write + Send))> = formats
-                .iter()
-                .copied()
-                .zip(files.iter_mut())
-                .map(|(outfmt, file)| (outfmt, file as &mut (dyn Write + Send)))
-                .collect();
+            let mut files = report_files(path, formats.len())?;
+            let mut reports = reports(formats, &mut files);
             run(&search, inputs, &mut reports, &mut stderr)
         }
     }
+}
+
+/// The files `<path>.<n>` of `count` reports, made before the call, so that a refused call leaves
+/// what it wrote.
+fn report_files(path: &str, count: usize) -> Result<Vec<std::fs::File>, Error> {
+    (1..=count)
+        .map(|number| {
+            let name = format!("{path}.{number}");
+            std::fs::File::create(&name)
+                .map_err(|error| Error::Argv(format!("cannot create {name}: {error}").into()))
+        })
+        .collect()
+}
+
+/// The `(outfmt, writer)` pairs of a call: each format's file.
+fn reports<'a>(
+    formats: &[&'a str],
+    files: &'a mut [std::fs::File],
+) -> Vec<(&'a str, &'a mut (dyn Write + Send))> {
+    formats
+        .iter()
+        .copied()
+        .zip(files.iter_mut())
+        .map(|(outfmt, file)| (outfmt, file as &mut (dyn Write + Send)))
+        .collect()
+}
+
+/// The formats of a call of LOSAT Web's form (`-outfmt_alone`), in the order of their words: each
+/// `-outfmt` value, whether it fails alone, and the `-out` path of their files `<path>.<n>`.
+struct WebCall<'a> {
+    formats: &'a [&'a str],
+    alone: &'a [bool],
+    path: &'a str,
+}
+
+/// The words of the argv of a call of LOSAT Web's form, after the program's name: the command
+/// line's words without the call's formats (`-outfmt`, `-outfmt_alone`, `-outfmt_own`), and the
+/// argv's own `-outfmt` `own`, with which LOSAT Web's adapter parses the argv for each of its calls.
+fn web_words(words: &[String], own: Option<&str>) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "-outfmt" | "-outfmt_alone" | "-outfmt_own" => {
+                words.next();
+            }
+            _ => kept.push(word.clone()),
+        }
+    }
+    if let Some(own) = own {
+        kept.extend(["-outfmt".to_string(), own.to_string()]);
+    }
+    kept
+}
+
+/// The registry files of the process's file system, which the command line's start reads
+/// (`.ncbirc`, the file of `-conffile`).
+struct FileSystem;
+
+impl losat::web_adapter::RegistryFiles for FileSystem {
+    fn is_file(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+
+    fn read(&self, path: &Path) -> Option<std::io::Result<Vec<u8>>> {
+        let mut file = std::fs::File::open(path).ok()?;
+        let mut bytes = Vec::new();
+        Some(std::io::Read::read_to_end(&mut file, &mut bytes).map(|_| bytes))
+    }
+}
+
+/// An observer of the reports' rows that keeps nothing: LOSAT Web's adapter gives the call one
+/// (its records of the HSPs' rows), which this caller does not read.
+struct Unobserved;
+
+impl losat::web_adapter::FormatObserver for Unobserved {
+    fn hsp_begin(&mut self, _format: usize, _hsp: losat::web_adapter::HspIndex) {}
+
+    fn hsp_end(&mut self, _format: usize, _hsp: losat::web_adapter::HspIndex) {}
+}
+
+/// The bytes of an engine error as the library's `run` gives them (`Error::Search`): the error and
+/// its causes joined by `: `, each `NativeError` as the command line writes it.
+fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (at, cause) in error.chain().enumerate() {
+        if at > 0 {
+            bytes.extend_from_slice(b": ");
+        }
+        match cause.downcast_ref::<losat::web_adapter::NativeError>() {
+            Some(native) => bytes.extend_from_slice(&native.text()),
+            None => bytes.extend_from_slice(cause.to_string().as_bytes()),
+        }
+    }
+    bytes
+}
+
+/// A call of LOSAT Web's form (`-outfmt_alone`), made as LOSAT Web's adapter makes it: the
+/// application start in the process's environment and file system (`web_adapter::start_run`) and
+/// the argv `words` parsed after it (`try_parse_cli`); psiblast's search as BLASTP's arguments,
+/// BLASTN's repeat filter looked up with the start's settings, the ids of the records' reading
+/// (`set_id_scope`); then one call, in the run's pool, of the program's entry that the adapter
+/// calls (`run_local_database_<program>` for `-db`, else `run_local_<program>` with the records
+/// `records`), whose formats fail alone or fail the call as `call` gives them. The reports go to
+/// `<path>.<n>` (outfmt 13 and 14 as the command line's `-out`, with their side files next to
+/// it), and the error of each format that failed alone to `<path>.<n>.refused`. The call's error
+/// is the run's.
+fn web_call(
+    program: Program,
+    words: &[String],
+    records: &InputRecords,
+    database: bool,
+    call: WebCall<'_>,
+) -> Result<(), Error> {
+    use losat::web_adapter::{
+        run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
+        run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
+        run_local_database_tblastx, run_local_tblastn, run_local_tblastx, Commands, FormatOutput,
+        FormatRefusal, OutputSink, PairwiseHit, ReportOutputs, RunFiles,
+    };
+    let name = program.name();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let mut stderr = std::io::stderr();
+    let variables: Vec<(String, String)> = std::env::vars().collect();
+    let variables: Vec<(&str, &str)> = variables
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let mut start = losat::web_adapter::start_run(
+        name,
+        &words,
+        &variables,
+        &FileSystem,
+        &RunFiles::Disk,
+        &mut stderr,
+    )
+    .map_err(|message| Error::Argv(message.into()))?;
+    if let Some(message) = start.ended() {
+        return Err(Error::Argv(message.into()));
+    }
+    let argv = ["losat", name].into_iter().chain(words.iter().copied());
+    let cli = losat::web_adapter::try_parse_cli(argv, Some(&mut start))
+        .map_err(|error| Error::Argv(losat::web_adapter::argv_message(&error).into()))?;
+    let settings = start
+        .settings()
+        .map_err(|message| Error::Argv(message.into()))?
+        .clone();
+    let mut command = cli.command;
+    if let Commands::Psiblast(psi) = command {
+        let mut blastp = psi
+            .into_blastp_args()
+            .and_then(|args| {
+                losat::web_adapter::refuse_psiblast_phi_pattern(&args)?;
+                Ok(args)
+            })
+            .map_err(|error| Error::Search(error_bytes(&error)))?;
+        losat::web_adapter::give_pssm_run_files(&mut blastp, RunFiles::Disk);
+        command = Commands::Blastp(blastp);
+    }
+    if let Commands::Blastn(args) = &mut command {
+        losat::web_adapter::resolve_blastn_repeat_filter(args, &settings);
+    }
+    let scope = losat::web_adapter::input_id_scope(records);
+    losat::web_adapter::set_id_scope(&mut command, scope.as_ref());
+    let threads = match &command {
+        Commands::Blastp(args) => args.num_threads,
+        Commands::Tblastn(args) => args.num_threads,
+        Commands::Blastn(args) => args.num_threads,
+        Commands::Tblastx(args) => args.num_threads,
+        Commands::Blastx(args) => args.num_threads as usize,
+        _ => 1,
+    };
+    let mut files = report_files(call.path, call.formats.len())?;
+    let paths: Vec<std::path::PathBuf> = (1..=call.formats.len())
+        .map(|number| format!("{}.{number}", call.path).into())
+        .collect();
+    let mut later = vec![Vec::new(); call.formats.len()];
+    let mut on_hits = |_: std::sync::Arc<Vec<PairwiseHit>>| {};
+    let mut observer = Unobserved;
+    let mut outputs = ReportOutputs {
+        other_outfmts: &[],
+        html_posts: None,
+        formats: call
+            .formats
+            .iter()
+            .zip(call.alone)
+            .zip(files.iter_mut().zip(&paths))
+            .map(|((outfmt, alone), (file, path))| FormatOutput {
+                outfmt: outfmt.as_bytes(),
+                refusal: match *alone {
+                    true => FormatRefusal::FailsAlone,
+                    false => FormatRefusal::FailsCall,
+                },
+                sink: match outfmt.split_whitespace().next() {
+                    Some("13" | "14") => OutputSink::File(path),
+                    _ => OutputSink::Writer(file),
+                },
+            })
+            .collect(),
+        diagnostics: &mut stderr,
+        later_warnings: Some(&mut later),
+        hits: Some(&mut on_hits),
+        observer: Some(&mut observer),
+    };
+    let (query, end, subject) = (&records.query[..], &records.query_end, &records.subject[..]);
+    let result = losat::web_adapter::with_run_pool(threads, name, || match command {
+        Commands::Blastp(args) if database => {
+            run_local_database_blastp(args, query, end, settings, &mut outputs)
+        }
+        Commands::Tblastn(args) if database => {
+            run_local_database_tblastn(args, query, end, settings, &mut outputs)
+        }
+        Commands::Blastn(args) if database => {
+            run_local_database_blastn(args, query, end, settings, &mut outputs)
+        }
+        Commands::Tblastx(args) if database => {
+            run_local_database_tblastx(args, query, end, settings, &mut outputs)
+        }
+        Commands::Blastx(args) if database => {
+            run_local_database_blastx(args, query, end, settings, &mut outputs)
+        }
+        Commands::Blastp(args) => run_local_blastp(args, query, end, subject, "", "", &mut outputs),
+        Commands::Tblastn(args) => run_local_tblastn(args, query, end, subject, &mut outputs),
+        Commands::Blastn(args) => run_local_blastn(args, query, end, subject, &mut outputs),
+        Commands::Tblastx(args) => run_local_tblastx(args, query, end, subject, &mut outputs),
+        Commands::Blastx(args) => run_local_blastx(args, query, end, subject, &mut outputs),
+        _ => unreachable!("api::Program admits the search programs only, psiblast's as BLASTP's"),
+    });
+    // The refusals of the formats that failed alone, by format, also where the call failed.
+    let refused: Vec<Option<anyhow::Error>> = outputs
+        .formats
+        .iter_mut()
+        .map(|format| format.refusal.take_refused())
+        .collect();
+    drop(outputs);
+    for (number, error) in refused.iter().enumerate() {
+        if let Some(error) = error {
+            let name = format!("{}.{}.refused", call.path, number + 1);
+            std::fs::write(&name, error_bytes(error))
+                .map_err(|error| Error::Argv(format!("cannot write {name}: {error}").into()))?;
+        }
+    }
+    result.map_err(|error| Error::Search(error_bytes(&error)))
 }

@@ -2049,12 +2049,15 @@ fn call_answers(
         other_batches,
         ..
     } = *prep;
-    // The formats whose batches prefetch by the other answer make their own taxonomy loads in
-    // their run alone, which can write a text or fail where the first format's make none
-    // (`ListedTitles::prefetch_stop`; line RG item X7-2h PR 2 step S0b).
+    // The formats whose batches prefetch by the other answer make their own prefetches in their
+    // run alone, which can post or fail where the first format's make none
+    // (`BlastpDatabase::other_prefetch_can_post`, the one gate with `ListedTitles::prefetch_stop`;
+    // line RG item X7-2h PR 2 step S0b).
     let other_loads_post = || {
-        other_batches.is_some()
-            && searched.is_some_and(database::BlastpDatabase::subject_reads_can_post)
+        other_batches
+            .and_then(|other| other.batches.other())
+            .zip(searched)
+            .is_some_and(|(batches, database)| database.other_prefetch_can_post(batches))
     };
     let throws_none = listed_titles
         .as_ref()

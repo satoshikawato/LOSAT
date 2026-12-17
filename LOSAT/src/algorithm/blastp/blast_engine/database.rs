@@ -601,12 +601,18 @@ impl BlastpDatabase {
         self.taxdb.found(&self.db)
     }
 
-    /// Whether a taxonomy load of a run of this database can write a text or fail
-    /// (`shared::TaxdbRun::subject_reads_can_post`): the one gate of the taxonomy loads of the
-    /// run alone of the formats whose batches prefetch by the other answer than the call's first
-    /// format's (`ListedTitles::prefetch_stop`, `report_prep::call_answers`).
-    pub(super) fn subject_reads_can_post(&self) -> bool {
-        self.taxdb.subject_reads_can_post(&self.db)
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-788
+    // The prefetch of a batch catches the exception of a lookup that throws on its id and writes
+    // its warning whether or not `taxdb.bti` is on the search path.
+    /// Whether the prefetches of the run alone of the formats whose batches prefetch by the other
+    /// answer than the call's first format's, which prefetches nothing, can post or fail where
+    /// that format's run does not, so that the run alone makes them (`ListedTitles::prefetch_stop`,
+    /// `report_prep::call_answers`; line RG item X7-2h PR 2 step S0b): a taxonomy load of a run of
+    /// this database can write a text or fail (`shared::TaxdbRun::subject_reads_can_post`), or the
+    /// prefetch of a batch of that answer, `prefetch`, fails at a subject whose lookup throws on
+    /// its id (`shared::BatchPrefetch::fails_somewhere`). The one gate of that run's prefetches.
+    pub(super) fn other_prefetch_can_post(&self, prefetch: &shared::BatchPrefetch) -> bool {
+        prefetch.fails_somewhere() || self.taxdb.subject_reads_can_post(&self.db)
     }
 
     /// Takes `main`'s taxonomy database handle for this database's lookups
@@ -3882,8 +3888,9 @@ impl ListedTitles<'_> {
     /// their own prefetches (`Self::run_prefetch` on the database's record of that run,
     /// `other_taxdb`, line RG item X7-2h PR 2 step S0b, lead rulings Q4 of ad-RG-XT-83 and of
     /// ad-RG-XT-84), and stop also where one is refused, with its text; the texts of those before
-    /// the stop come with it. Those prefetches are made only where the run's loads can write a
-    /// text or fail (`shared::TaxdbRun::subject_reads_can_post`). `ranks` gives the ranks whose
+    /// the stop come with it. Those prefetches are made only where they can post or fail
+    /// (`BlastpDatabase::other_prefetch_can_post`: the run's loads can write a text or fail, or a
+    /// batch's prefetch fails at a lookup that throws on its id). `ranks` gives the ranks whose
     /// Seq-align ids a batch's prefetch gives NCBI's map (psiblast's whole traceback hit lists),
     /// by its searched queries; `base`, the ordinal of the call's first query, which numbers the
     /// batches (`shared::BatchPrefetch::report_read`).
@@ -3896,7 +3903,7 @@ impl ListedTitles<'_> {
         batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
     ) -> PrefetchStop {
         let run = other
-            .filter(|_| database.subject_reads_can_post())
+            .filter(|_| database.other_prefetch_can_post(prefetch))
             .map(|unchanged| {
                 let run = database
                     .other_taxdb
@@ -3919,8 +3926,9 @@ impl ListedTitles<'_> {
             )
             .where_reports_unchanged_by_load_throws(run.is_some_and(|(_, unchanged)| unchanged))
             .finding(self.seen(), span.clone());
-            let batch_ranks: Vec<usize> = ranks(span.clone()).into_iter().collect();
-            let subjects = batch_ranks.iter().map(|&rank| self.prefetch_subject(rank));
+            let subjects = ranks(span.clone())
+                .into_iter()
+                .map(|rank| self.prefetch_subject(rank));
             if shared::batch_stops(&database.db, subjects, &queries) {
                 return Some((span.clone(), None));
             }
@@ -3929,7 +3937,7 @@ impl ListedTitles<'_> {
                 database,
                 run,
                 std::iter::empty(),
-                (batch_ranks, None),
+                (ranks(span.clone()), None),
                 &queries,
             ) {
                 Ok(posts) => {

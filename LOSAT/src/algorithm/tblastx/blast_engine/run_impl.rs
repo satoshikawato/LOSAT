@@ -2976,11 +2976,11 @@ fn write_tblastx_outputs(
                     super::super::tabular::write_tblastx_tabular(
                         &super::super::tabular::TblastxTabular {
                             spec,
-                            hits: hits,
+                            hits,
                             run,
                             query_titles: &query_titles,
                             database: &database,
-                            subject_ids: subject_ids,
+                            subject_ids,
                             unsearched: &unsearched,
                         },
                         &mut writer,

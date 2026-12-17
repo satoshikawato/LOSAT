@@ -2191,9 +2191,9 @@ fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast_p
     let test =
         "the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast_pssm_file";
     if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
-        let pssm = std::env::temp_dir().join(format!(
+        let pssm = crate::utils::test_dir::temp_dir().join(format!(
             "reads_after_first_stop_{}.pssm",
-            std::process::id()
+            crate::utils::test_dir::process_id()
         ));
         let pssm = pssm.display().to_string();
         assert_reads_after_first_stop("psiblast", &["-num_iterations", "2", "-out_pssm", &pssm]);

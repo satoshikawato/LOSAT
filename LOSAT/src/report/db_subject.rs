@@ -9691,6 +9691,67 @@ impl FormatAnswers {
             self.of_format[format]
         }
     }
+
+    /// The throw answers of a run of `program` in `app`'s application, with `-html` where
+    /// `html`: the one producer of every program's (line RG item X7-2h, lead answer L14), at the
+    /// open of its database and in each call, which walk them by the same index. Each format's
+    /// own answer is the answer of its run alone ([`FormatThrow::of_outfmt`] of its `-outfmt`
+    /// value in `outfmts`, as its writer reads the subjects), so that each format walks, checks
+    /// and writes its subjects as its command line alone; `by_other(format)`: whether the
+    /// batches of the format at that position prefetch by the other answer than the first's
+    /// ([`FormatAnswer::by_other`]). A search of a call of several searches (`others`, the
+    /// `-outfmt` values of the call's other searches: `api::run::search_groups`,
+    /// `ReportOutputs::other_outfmts`) keeps the call's refusal over the formats of all of them
+    /// as its one answer: where the call's formats end apart after a throw
+    /// ([`FormatThrow::of_search`]), or where the held XML2 and JSON documents of an iterative
+    /// program (`holds_reports`: `blast_xml2::reports_held`) mix with other formats and a throw
+    /// ends the run (a held report that throws ends NCBI's run at the next query's arrival,
+    /// `CallReads::held`, and the other formats' runs that end there end at the throw, so the
+    /// runs stop apart, which [`FormatThrow::and`] does not see); that refusal is the throw of
+    /// every format then, and the formats still read by their own batches.
+    pub fn of_run<O: AsRef<[u8]>>(
+        outfmts: &[O],
+        (program, app, html): (
+            crate::blastinput::app::Program,
+            crate::report::archive::options::RequestKind,
+            bool,
+        ),
+        (others, holds_reports): (&[&str], bool),
+        by_other: impl Fn(usize) -> bool,
+    ) -> Self {
+        let own: Vec<FormatAnswer> = outfmts
+            .iter()
+            .enumerate()
+            .map(|(format, outfmt)| FormatAnswer {
+                throw: FormatThrow::of_outfmt(outfmt, program, app, html),
+                by_other: by_other(format),
+            })
+            .collect();
+        let refused = |refusal: FormatThrow| {
+            Self::of_formats(own.iter().map(|answer| FormatAnswer {
+                throw: refusal,
+                ..*answer
+            }))
+        };
+        if !others.is_empty() {
+            let (any_xml2, all_xml2) = outfmts
+                .iter()
+                .map(FormatThrow::is_xml2)
+                .chain(others.iter().map(FormatThrow::is_xml2))
+                .fold((false, true), |(any, all), is| (any || is, all && is));
+            let mixes_held = holds_reports && any_xml2 && !all_xml2;
+            let call = FormatThrow::of_formats(own.iter().map(|answer| answer.throw))
+                .of_search(others, program, app, html);
+            match call {
+                FormatThrow::Refused(_) => return refused(call),
+                FormatThrow::Writes(run) if mixes_held && run.after == AfterThrow::EndsRun => {
+                    return refused(FormatThrow::Refused(ThrowRefusal::Mixed));
+                }
+                FormatThrow::Writes(_) | FormatThrow::Unread => {}
+            }
+        }
+        Self::of_formats(own)
+    }
 }
 
 /// Places that a [`RecordSets`] fills: each place, by its index, holds a value that a set puts

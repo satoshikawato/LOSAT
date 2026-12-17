@@ -1720,9 +1720,12 @@ fn pairwise_reading_of(
 /// (`database::reported_subjects`; the answers of `database::call_answers`), whose formats walk
 /// and check the subjects as their run alone (line RG item X7-2h, lead answer L14), and the errors
 /// of the formats that fail alone by those checks, held until the walks end
-/// (`query_bioseq::HeldRefusals`) for the caller to give to the formats. A read of a reported
-/// sequence that failed is the run's error, as the check's error would be (`batch_failure`), for
-/// the call and for a format that fails alone by it.
+/// (`query_bioseq::HeldRefusals`) for the caller to give to the formats, and the throw answer of
+/// the run-wide reads (the first answer with subjects: the first format's, else the first whose
+/// formats did not all fail alone, as `db_subject::FormatAnswers::writer_reports` orders them),
+/// whose run alone the batches' streaming loads are (`FirstReads::ends_on_throw`). A read of a
+/// reported sequence that failed is the run's error, as the check's error would be
+/// (`batch_failure`), for the call and for a format that fails alone by it.
 fn answers_reported(
     database: &TblastnDatabase,
     (titles, results): (
@@ -1739,6 +1742,7 @@ fn answers_reported(
 ) -> Result<(
     Vec<Option<super::database::ReportedSubjects>>,
     Vec<Option<anyhow::Error>>,
+    crate::report::db_subject::FormatThrow,
 )> {
     let answers = super::database::call_answers(
         super::database::outputs_answers(&outputs.formats, reading.call),
@@ -1763,7 +1767,11 @@ fn answers_reported(
     let alone = (refusals.into_alone().into_iter())
         .map(|error| error.map(failure))
         .collect();
-    Ok((by_answer, alone))
+    let run_wide = by_answer.iter().position(Option::is_some);
+    let throw = answers.answers()
+        [run_wide.unwrap_or(crate::report::db_subject::FormatAnswers::FIRST)]
+    .throw;
+    Ok((by_answer, alone, throw))
 }
 
 /// The query records that NCBI's scope holds for the batch whose input records are `input`, the
@@ -2078,17 +2086,19 @@ struct FirstReads {
     pairwise: Option<crate::report::pairwise::PairwiseReading>,
     /// The taxonomy lookups of its rows (`shared::RowLookups`).
     row_lookups: crate::algorithm::common::database::RowLookups,
-    /// Whether a load that throws ends its report or the run (`database::after_throw`).
+    /// Whether a load that throws ends its report or the run: that of the run-wide reads' throw
+    /// answer (`answers_reported`), whose run alone the batches' prefetch and the queries' own
+    /// fetches are, as BLASTN's run loads (`db_subject::RunLoads` of its first format's answer).
     ends_on_throw: bool,
 }
 
 impl FirstReads {
-    /// Of the run's formats `formats` (with `call`, the call's other `-outfmt` values and whether
-    /// it has `-html`; `pairwise`, `pairwise_reading`), where `taxdb_found` says that `taxdb.bti`
-    /// is found.
+    /// Of the run's formats `formats` (with `throw`, the run-wide reads' throw answer,
+    /// `answers_reported`; `pairwise`, `pairwise_reading`), where `taxdb_found` says that
+    /// `taxdb.bti` is found.
     fn of(
         formats: &[crate::api::local_blast::FormatOutput<'_>],
-        call: (&[&str], bool),
+        throw: crate::report::db_subject::FormatThrow,
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
         taxdb_found: bool,
     ) -> Self {
@@ -2108,7 +2118,7 @@ impl FirstReads {
         } else {
             crate::algorithm::common::database::RowLookups::None
         };
-        let ends_on_throw = super::database::after_throw(formats, call).ends_on_throw();
+        let ends_on_throw = throw.ends_on_throw();
         FirstReads {
             report,
             places_reads: report
@@ -3348,9 +3358,9 @@ fn search(
         // subjects where a report reads their letters; the database's other sequences are dropped
         // before the reports.
         let has_nullb = pssm.is_some() && super::nullb_report::hitlists_have_nullb(&results);
-        let reported = match database {
+        let (reported, run_throw) = match database {
             Some(database) => {
-                let (by_answer, alone) = answers_reported(
+                let (by_answer, alone, run_throw) = answers_reported(
                     database,
                     (&titles, &mut results),
                     (&*outputs, &resolved),
@@ -3361,10 +3371,14 @@ fn search(
                 crate::report::query_bioseq::apply_alone(&mut outputs.formats, alone)?;
                 // STEP A (line RG item X7-2h kept case 3, L2K3): the writers read the first
                 // answer's subjects that a format keeps; step B picks each format's answer.
-                by_answer.into_iter().flatten().next()
+                (by_answer.into_iter().flatten().next(), run_throw)
             }
-            None => None,
+            None => (None, Default::default()),
         };
+        // Every format failed alone (no answer has subjects): the call writes none of them.
+        if database.is_some() && reported.is_none() {
+            return Ok(());
+        }
         // The library's records name a database's sequences through this event.
         if let (Some(reported), Some(database), true, Some(observer)) = (
             &reported,
@@ -3435,7 +3449,7 @@ fn search(
                     ends_on_throw,
                 } = FirstReads::of(
                     &outputs.formats,
-                    (outputs.other_outfmts, resolved.html.is_some()),
+                    run_throw,
                     pairwise_reading(&resolved, &outputs.formats),
                     taxdb_found,
                 );

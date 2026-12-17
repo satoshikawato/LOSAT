@@ -1913,8 +1913,6 @@ impl BlastpArgs {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3629-3640
 /// psiblast's PSSM query as the options' handler reads it (`-in_pssm`, or `-in_msa`'s PSSM): the
 /// search and the file as read, before what each output format makes of them
 /// (`BlastpArgs::check_options_with`).
@@ -1954,6 +1952,8 @@ impl OptionFiles<'_> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3629-3640
 /// psiblast `-phi_pattern` with rounds (item PS8b): NCBI calls `SetOptions` a second time for
 /// each query, before its round 1, with the pattern removed from the arguments, for the
 /// PSI-BLAST options handle of the rounds after round 1. Every argument handler runs again: their

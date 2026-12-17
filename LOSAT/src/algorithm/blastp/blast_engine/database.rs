@@ -113,6 +113,22 @@ pub(super) struct BlastpDatabase {
     /// rpsblast: what the RPS searches of this database keep from search to search (its
     /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
+    /// The taxonomy loads of the run alone of the formats whose batches prefetch by the other
+    /// answer than the call's first format's (`shared::TaxdbRun::of_other_answer`), made at the
+    /// first call that asks for them (`ListedTitles::prefetch_stop`) and kept for the calls after
+    /// it on this database (psiblast's rounds).
+    other_taxdb: std::sync::OnceLock<shared::TaxdbRun>,
+}
+
+/// What the run alone of the formats whose batches prefetch by the other answer than the call's
+/// first format's makes at its batches' prefetches (`ListedTitles::other_prefetch_stop`).
+pub(super) struct OtherStop {
+    /// The searched queries of its batch whose prefetch stops, with the text of the refusal of
+    /// its taxonomy load there (`None`: NCBI's `BLAST Database error` of a lookup).
+    pub(super) stop: Option<(std::ops::Range<usize>, Option<String>)>,
+    /// The texts of the taxonomy loads of each batch before the stop, by the batch's first
+    /// searched query.
+    pub(super) texts: Vec<(usize, Vec<u8>)>,
 }
 
 impl BlastpDatabase {
@@ -561,6 +577,7 @@ impl BlastpDatabase {
             program,
             rps_units: None,
             rps_state: Default::default(),
+            other_taxdb: Default::default(),
         })
     }
 
@@ -3874,6 +3891,66 @@ impl ListedTitles<'_> {
                 )
             })
             .cloned()
+    }
+
+    /// [`Self::prefetch_stop`] of the run alone of the formats whose batches prefetch by the
+    /// other answer than the call's first format's, where that format prefetches nothing
+    /// (`report_prep::other_call_reads`): its batches stop also where one of its own taxonomy
+    /// loads is refused (`shared::other_kind_stop`, line RG item X7-2h PR 2 step S0b, lead ruling
+    /// Q4 of ad-RG-XT-83), on the database's record of that run's loads (`other_taxdb`), which is
+    /// made only where the run's loads can write a text or fail
+    /// (`shared::TaxdbRun::subject_reads_can_post`); the texts of the loads of each batch before
+    /// its stop come with it, by the batch's first searched query. `reports_unchanged`: whether
+    /// the call's reports write the same where every load of a subject with a positive taxid
+    /// throws (`shared::PrefetchQueries::where_reports_unchanged_by_load_throws`).
+    pub(super) fn other_prefetch_stop<I: IntoIterator<Item = usize>>(
+        &self,
+        database: &BlastpDatabase,
+        batches: &[std::ops::Range<usize>],
+        (prefetch, base, reports_unchanged): (&shared::BatchPrefetch, usize, bool),
+        ranks: impl Fn(std::ops::Range<usize>) -> I,
+        batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
+    ) -> OtherStop {
+        let other = (database.taxdb.subject_reads_can_post(&database.db)).then(|| {
+            database
+                .other_taxdb
+                .get_or_init(|| database.taxdb.of_other_answer())
+        });
+        let mut texts = Vec::new();
+        if self.parsed.is_empty() && other.is_none() {
+            return OtherStop { stop: None, texts };
+        }
+        for span in batches {
+            if span.is_empty() || !prefetch.prefetches(span.start) {
+                continue;
+            }
+            let scope = || batch_scope(span);
+            let queries = shared::PrefetchQueries::new(
+                span.start,
+                prefetch.report_read(span.start, base).batch,
+                &scope,
+            )
+            .finding(self.seen(), span.clone())
+            .where_reports_unchanged_by_load_throws(reports_unchanged);
+            let subjects = ranks(span.clone())
+                .into_iter()
+                .map(|rank| self.prefetch_subject(rank));
+            match shared::other_kind_stop(&database.db, other, subjects, &queries, self.program) {
+                shared::OtherBatch::Goes(batch_texts) => {
+                    if !batch_texts.is_empty() {
+                        texts.push((span.start, batch_texts));
+                    }
+                }
+                shared::OtherBatch::Stops(refusal) => {
+                    let refusal = refusal.map(|error| error.to_string());
+                    return OtherStop {
+                        stop: Some((span.clone(), refusal)),
+                        texts,
+                    };
+                }
+            }
+        }
+        OtherStop { stop: None, texts }
     }
 
     /// The subject of rank `rank` as a batch's prefetch reads it (a protein has no strand).

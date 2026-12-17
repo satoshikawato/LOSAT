@@ -2444,6 +2444,7 @@ fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
             program: "BLASTP",
             rps_units: None,
             rps_state: Default::default(),
+            other_taxdb: Default::default(),
         };
         assert_eq!(database.taxdb_found(), taxdb.is_some());
         for threads in [1, 4, 8, 16] {

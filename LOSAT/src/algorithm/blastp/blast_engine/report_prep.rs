@@ -1287,7 +1287,7 @@ pub(super) fn prefetch_reported_subjects(
                 prep,
                 (reported_lists, &call_reads),
                 &|traceback, span| ranks_of(traceback, span),
-                &batch_scope,
+                (&batch_scope, reports_unchanged_by_load_throws),
             )
         });
     let reads_of = |by_other: bool| match other_reads.as_ref().filter(|_| by_other) {
@@ -1561,7 +1561,12 @@ pub(super) fn prefetch_reported_subjects(
             .filter(|_| answers.answers()[answer].by_other)?;
         let span = (other.stop.clone()).filter(|span| walks[answer].prefetches(span.start))?;
         let formats: Vec<usize> = answer_formats(&answers, format_plans.len(), answer).collect();
-        Some(other_stop_error(prep, span, formats, &ranks_of))
+        Some(other_stop_error(
+            prep,
+            (span, other.load_refusal.as_deref()),
+            formats,
+            &ranks_of,
+        ))
     };
     let (shown_records, answer_records) = check_call_reports(
         prep,
@@ -2243,24 +2248,29 @@ fn batch_scope_posts(
 /// table that reads nothing at the prefetches of the batches before), and no model of that run
 /// in the call answers for it. The format writes nothing, as every format that fails in a call
 /// (`FormatRefusal`). `ranks_of` is that of `prefetch_reported_subjects`: what the stopping
-/// batch's prefetch reads, for LOSAT's refusal of that stop (`AloneStop::refusal`). Only a
-/// refusal path reaches it.
+/// batch's prefetch reads, for LOSAT's refusal of that stop (`AloneStop::refusal`), unless the
+/// stop is the refusal `load_refusal` of one of that run's own taxonomy loads
+/// (`ListedTitles::other_prefetch_stop`), which is then LOSAT's refusal. Only a refusal path
+/// reaches it.
 #[cold]
 #[inline(never)]
 fn other_stop_error(
     prep: &ReportPrep<'_, '_>,
-    span: Range<usize>,
+    (span, load_refusal): (Range<usize>, Option<&str>),
     formats: Vec<usize>,
     ranks_of: &dyn Fn(Option<&[Vec<usize>]>, Range<usize>) -> Vec<usize>,
 ) -> anyhow::Error {
-    let ranks = ranks_of(prep.answer_batches(true).psiblast_prefetched, span);
-    let Some(titles) = prep.listed_titles.as_ref() else {
-        unreachable!("a prefetch's stop is a database's")
+    let refusal = match load_refusal {
+        Some(text) => anyhow::anyhow!("{text}"),
+        None => {
+            let ranks = ranks_of(prep.answer_batches(true).psiblast_prefetched, span);
+            let Some(titles) = prep.listed_titles.as_ref() else {
+                unreachable!("a prefetch's stop is a database's")
+            };
+            titles.stop_refusal(ranks)
+        }
     };
-    anyhow::Error::new(crate::api::local_blast::AloneStop {
-        formats,
-        refusal: titles.stop_refusal(ranks),
-    })
+    anyhow::Error::new(crate::api::local_blast::AloneStop { formats, refusal })
 }
 
 /// What the run alone of the formats whose batches prefetch by the other answer (`OtherBatches`)
@@ -2272,6 +2282,12 @@ struct OtherCallReads<'p> {
     reported_lists: &'p [Option<BlastpHitList>],
     /// The searched queries of its batch whose prefetch stops, where one does.
     stop: Option<Range<usize>>,
+    /// The text of the refusal of that run's own taxonomy load at that stop
+    /// (`ListedTitles::other_prefetch_stop`); `None` at NCBI's `BLAST Database error`.
+    load_refusal: Option<String>,
+    /// The texts of that run's own taxonomy loads at the prefetches of its batches before the
+    /// stop, by the batch's first searched query (`ListedTitles::other_prefetch_stop`).
+    load_texts: Vec<(usize, Vec<u8>)>,
 }
 
 /// The call's reads `call_reads` (of the lists `reported_lists`) as the run alone of the formats
@@ -2283,9 +2299,12 @@ struct OtherCallReads<'p> {
 /// Database error`, where the call's first format goes on, and those formats fail with the error
 /// of their runs alone (`other_stop_error`): alone under `FailsAlone`, the call under `FailsCall`
 /// by the format of lowest position (`check_call_reports`, `query_bioseq::per_answer`). The
-/// PSSM's reads after the reports are the same. `ranks_of`: what the prefetch of a batch's queries
-/// reads, by the traceback lists; `batch_scope`, the batch's scope, as for the call's own stop
-/// (`ListedTitles::prefetch_stop`).
+/// PSSM's reads after the reports are the same. Such a run's prefetch also stops where one of its
+/// own taxonomy loads is refused, and its loads' texts are its own
+/// (`ListedTitles::other_prefetch_stop`; line RG item X7-2h PR 2 step S0b). `ranks_of`: what the
+/// prefetch of a batch's queries reads, by the traceback lists; `batch_scope`, the batch's scope,
+/// as for the call's own stop (`ListedTitles::prefetch_stop`); `reports_unchanged`, whether the
+/// call's reports write the same where every load of a subject with a positive taxid throws.
 #[inline(never)]
 fn other_call_reads<'p>(
     prep: &ReportPrep<'_, '_>,
@@ -2294,21 +2313,31 @@ fn other_call_reads<'p>(
         &crate::report::db_subject::CallReads,
     ),
     ranks_of: &dyn Fn(Option<&[Vec<usize>]>, Range<usize>) -> Vec<usize>,
-    batch_scope: &dyn Fn(&Range<usize>) -> crate::seqid::relation::QueryIndex,
+    (batch_scope, reports_unchanged): (
+        &dyn Fn(&Range<usize>) -> crate::seqid::relation::QueryIndex,
+        bool,
+    ),
 ) -> OtherCallReads<'p> {
     let own = prep.answer_batches(true);
     let base = prep.ranges.batch_base();
     let listed = prep.listed_titles.as_ref().zip(prep.database);
     let prefetched_ranks = |span| ranks_of(own.psiblast_prefetched, span);
-    let stop = listed.and_then(|(titles, database)| {
-        titles.prefetch_stop(
+    let other_stop = listed.map(|(titles, database)| {
+        titles.other_prefetch_stop(
             database,
             prep.batch_ranges,
-            (own.batches, base),
+            (own.batches, base, reports_unchanged),
             prefetched_ranks,
             batch_scope,
         )
     });
+    let (stop, load_refusal, load_texts) = match other_stop {
+        Some(database::OtherStop { stop, texts }) => {
+            let (stop, refusal) = stop.unzip();
+            (stop, refusal.flatten(), texts)
+        }
+        None => (None, None, Vec::new()),
+    };
     let reports = (stop.as_ref()).map_or(reported_lists.len(), |span| span.start);
     let reported_lists = &reported_lists[..reports.min(reported_lists.len())];
     let mut reads = crate::report::db_subject::CallReads {
@@ -2332,6 +2361,8 @@ fn other_call_reads<'p>(
         reads,
         reported_lists,
         stop,
+        load_refusal,
+        load_texts,
     }
 }
 

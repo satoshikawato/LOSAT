@@ -1009,3 +1009,32 @@ fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_blas
         super::support::assert_database_formats_as_alone(&argv, &outfmts);
     }
 }
+
+// Formats of two throw answers where one of them refuses alone (gb|DDD00004| and gb|DDD00004.1|
+// of pfound_v5 follow each other in the hits, `refuse_joined_hits`: outfmt 5 refuses, the rows of
+// outfmt 6 do not join them), and formats of one answer where one of them refuses alone (the same
+// columns with and without qcovs, which counts them as one sequence): each format writes or
+// refuses as its command line alone through the checks of each answer of the batch's reported
+// sequences (`native::subjects_by_answer`, `query_bioseq::per_answer`; line RG item X7-2h, lead
+// answer L14; kept case 3 of X7-2h PR 2 refused the call in every format, the joined refusal of
+// the union of the formats' asks).
+#[test]
+fn formats_write_or_refuse_joined_hits_as_alone_in_blastx() {
+    let argv = [
+        "losat",
+        "blastx",
+        "-db",
+        "tests/db_search/ids/pfound_v5",
+        "-query",
+        "tests/db_search/ids/pfound_q4.fna",
+        "-evalue",
+        "1e-20",
+    ];
+    for outfmts in [
+        ["6", "5"],
+        ["5", "6"],
+        ["6 qseqid evalue", "6 qseqid evalue qcovs"],
+    ] {
+        super::support::assert_database_formats_as_alone(&argv, &outfmts);
+    }
+}

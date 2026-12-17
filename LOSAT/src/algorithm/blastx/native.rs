@@ -1557,12 +1557,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
         }
         Ok(())
     };
-    // Where every format has now failed alone, the call ends here
-    // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
-    // did: before the batch's reports (line RG item X7-2h PR 1, audit of the `-subject` finds
-    // checks). A call of one format that fails it (`FailsCall`) never ends so.
-    let judged = per_format(records.writers(), &mut *refusals, walk);
-    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
+    per_format(records.writers(), refusals, walk)?;
     Ok(seen)
 }
 

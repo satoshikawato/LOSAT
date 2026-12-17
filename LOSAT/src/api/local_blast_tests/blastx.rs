@@ -1129,8 +1129,9 @@ fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
 // BLASTX: a call whose formats all failed alone at the check of its first query batch's reported
 // pairs with a `-subject` record found as a query (`native::check_subject_finds`, after the search:
 // the tabular report, outfmt 6, of a record found weakly as the query, row
-// `db.x76.blastx.weak_pir.p1.f6.reject`) ends there, before the batch's reports, as the format's
-// run alone
+// `db.x76.blastx.weak_pir.p1.f6.reject`) ends as the format's run alone, with no end of its own
+// there: the batch's reports skip the formats that failed alone, then the call ends after them
+// (`local.rs`, `FormatRefusal::end_if_all_failed`), before the next batch
 // (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
 // `-subject` finds checks).
 #[test]

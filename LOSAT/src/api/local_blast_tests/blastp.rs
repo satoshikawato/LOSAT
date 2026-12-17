@@ -2006,8 +2006,10 @@ fn a_later_format_whose_own_prefetch_fails_gets_its_warning_as_its_run_alone_wit
 // alone is refused (mix2_q.faa on `lda`, `-evalue 1e-10`, `BLASTDB` = a copy of
 // `tests/seqdb/taxdb/good` whose `taxdb.btd` does not open, mode 000). The call modelled one run
 // alone for both, by the rule of all the call's formats, and refused the table (review RV-PORTS0
-// B1; line RG item X7-2h PR 2 fix round 1). A user that reads every file (root) opens the copy:
-// the test then checks nothing.
+// B1; line RG item X7-2h PR 2 fix round 1). The same two formats without outfmt 8 or 11 first, in
+// either order, prefetch in the call's own run, whose first format's run alone decides apart from
+// the call's other format's (fix round 1, lead ruling of ad-RG-XT-87 at step F1a). A user that
+// reads every file (root) opens the copy: the test then checks nothing.
 #[cfg(unix)]
 #[test]
 fn later_formats_whose_runs_alone_decide_apart_at_a_load_that_throws_write_or_fail_as_alone() {
@@ -2044,10 +2046,11 @@ fn later_formats_whose_runs_alone_decide_apart_at_a_load_that_throws_write_or_fa
     let table = "6 qseqid evalue";
     assert!(!refuses_alone(table), "the table alone writes");
     assert!(refuses_alone("0"), "outfmt 0 alone is refused");
-    for first in ["8", "11"] {
-        let first = (first, refuses_alone(first));
+    for first in [None, Some("8"), Some("11")] {
+        let first = first.map(|first| (first, refuses_alone(first)));
         for later in [[(table, false), ("0", true)], [("0", true), (table, false)]] {
-            assert_formats_as_alone(&argv, &[first, later[0], later[1]]);
+            let formats: Vec<(&str, bool)> = first.into_iter().chain(later).collect();
+            assert_formats_as_alone(&argv, &formats);
         }
     }
 }
@@ -2121,7 +2124,8 @@ fn a_later_formats_own_prefetches_keep_or_reset_their_scope_as_its_run_alone() {
 /// Each format of `formats` of the command line `argv`, in one library call where each fails
 /// alone (`FailsAlone`) and the later formats take their query warnings
 /// (`ReportOutputs::later_warnings`), writes, fails and posts as its command line alone: the
-/// call's posts are the first format's alone, each later format's receiver holds its posts alone.
+/// call's posts are the first format's alone, each later format's receiver holds its posts alone
+/// (one that has a receiver: not outfmt 5).
 fn assert_formats_post_as_alone(argv: &[&str], formats: &[&str]) {
     let alone: Vec<Refusing> = formats
         .iter()
@@ -2144,7 +2148,8 @@ fn assert_formats_post_as_alone(argv: &[&str], formats: &[&str]) {
                 "{formats:?}: outfmt {outfmt} writes as alone"
             );
         }
-        if at > 0 {
+        // A structured later format (outfmt 5) has no receiver (`FormatOutput::later_warnings`).
+        if at > 0 && *outfmt != "5" {
             assert_eq!(
                 text(&received[at]),
                 text(&alone.3),

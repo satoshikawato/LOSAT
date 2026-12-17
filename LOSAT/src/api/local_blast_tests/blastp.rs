@@ -1302,12 +1302,16 @@ fn a_pssm_searchs_archive_of_subjects_is_the_engine_error_unchecked() {
 // psiblast's options handler reads `-in_pssm` once in a run, and the BLAST archive saves each post
 // of its reader as one message: a PSSM whose query title has a byte outside VisibleString (803.7)
 // or the UTF8String tag (803.10) gives the archive of its run alone those messages once. Each
-// format of a library call writes as its run alone (line RG-XT item X7-2h, LIST cause V2: LOSAT
-// Web's calls [7, 6, 11, 0] of the rows db.ber.ps.title_c3a9 and title_utf8tag, [6, 7, 11, 0] of
-// db.ps.inpssm.bin.ctrl); the call read the file again for each later format, and its archive held
-// them once per format. `-in_msa`'s PSSM, made where `-in_pssm`'s is read, is the same read.
+// format of a library call writes as its run alone, where its formats fail the call (the library's
+// `FormatRefusal::FailsCall`) and where each fails alone (LOSAT Web's `FailsAlone`) (line RG-XT
+// item X7-2h, LIST cause V2: LOSAT Web's calls [7, 6, 11, 0] of the rows db.ber.ps.title_c3a9 and
+// title_utf8tag, [6, 7, 11, 0] of db.ps.inpssm.bin.ctrl); the call read the file again for each
+// later format, and its archive held them once per format. `-in_msa`'s PSSM, made where
+// `-in_pssm`'s is read, takes the same one read (its reader's warnings go to the diagnostics
+// alone). Every case and mode is checked before the test fails, so that a failure names each.
 #[test]
 fn a_pssm_querys_reader_posts_once_in_a_call_of_several_formats() {
+    let mut differ = Vec::new();
     for (query, extra, formats, posts) in [
         (
             ["-in_pssm", "tests/fixtures/pssm/ps9_ber_title_c3a9.asnb"],
@@ -1345,19 +1349,44 @@ fn a_pssm_querys_reader_posts_once_in_a_call_of_several_formats() {
             "0",
         ];
         argv.extend_from_slice(extra);
-        let (result, archive, ..) = search_refusing(&argv, &[("11", false)]);
-        assert_eq!(result, Ok(()), "{}: outfmt 11 alone", query[1]);
+        let alone: Vec<Vec<u8>> = formats
+            .iter()
+            .map(|&outfmt| {
+                let (result, mut sinks, _) = search_refusing(&argv, &[(outfmt, false)]);
+                assert_eq!(result, Ok(()), "{}: outfmt {outfmt} alone", query[1]);
+                sinks.remove(0)
+            })
+            .collect();
+        let archive = &alone[formats.iter().position(|&outfmt| outfmt == "11").unwrap()];
         let message = b"message \"";
         assert!(
-            !posts
-                || archive[0]
-                    .windows(message.len())
-                    .any(|bytes| bytes == message),
+            !posts || archive.windows(message.len()).any(|bytes| bytes == message),
             "{}: the reader's post in the archive alone",
             query[1]
         );
-        assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+        for fails_alone in [false, true] {
+            let (result, sinks, refused) =
+                search_refusing(&argv, &formats.map(|outfmt| (outfmt, fails_alone)));
+            assert_eq!(result, Ok(()), "{} {formats:?}: the call", query[1]);
+            assert!(
+                refused.iter().all(Option::is_none),
+                "{} {formats:?}: no format fails alone",
+                query[1]
+            );
+            for ((outfmt, sink), alone) in formats.iter().zip(&sinks).zip(&alone) {
+                if sink != alone {
+                    differ.push(format!(
+                        "{} {formats:?} fails_alone {fails_alone}: outfmt {outfmt}",
+                        query[1]
+                    ));
+                }
+            }
+        }
     }
+    assert!(
+        differ.is_empty(),
+        "formats of the call unlike their runs alone: {differ:#?}"
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362

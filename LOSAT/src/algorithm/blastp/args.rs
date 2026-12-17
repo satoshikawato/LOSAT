@@ -1228,13 +1228,13 @@ impl BlastpArgs {
     }
 
     /// `resolve` of a later output format of a `run_local` call, with the PSSM query that its
-    /// first format read (`first`, `check_options_for_formats`): NCBI's run alone reads
-    /// `-in_pssm` once, and its archive saves each post of the reader once (line RG-XT item
-    /// X7-2h, LIST cause V2: the call read the file again for each later format, whose posts the
-    /// archive saved again).
+    /// first format read (`first`, `check_options_for_formats`; the call's last format takes it,
+    /// the others a copy): NCBI's run alone reads `-in_pssm` once, and its archive saves each post
+    /// of the reader once (line RG-XT item X7-2h, LIST cause V2: the call read the file again for
+    /// each later format, whose posts the archive saved again).
     pub(crate) fn resolve_later_format(
         &self,
-        first: Option<&PssmQueryRead>,
+        first: Option<std::borrow::Cow<'_, PssmQueryRead>>,
     ) -> Result<ResolvedBlastpArgs> {
         self.check_options_with(
             None,
@@ -1838,7 +1838,7 @@ impl BlastpArgs {
     ) -> Result<Option<PssmQueryRead>> {
         let keep = match files {
             OptionFiles::Unread => return Ok(None),
-            OptionFiles::Later { first } => return Ok(first.cloned()),
+            OptionFiles::Later { first } => return Ok(first.map(std::borrow::Cow::into_owned)),
             OptionFiles::Read { keep } => keep,
         };
         let Some(pssm) = self.psiblast_pssm.as_ref() else {
@@ -1933,7 +1933,9 @@ enum OptionFiles<'a> {
     },
     /// The PSSM query that the first format of a call read (`first`), not read or posted again;
     /// the pattern from its file (`BlastpArgs::resolve_later_format`).
-    Later { first: Option<&'a PssmQueryRead> },
+    Later {
+        first: Option<std::borrow::Cow<'a, PssmQueryRead>>,
+    },
 }
 
 impl OptionFiles<'_> {

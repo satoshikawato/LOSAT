@@ -1716,9 +1716,10 @@ fn pairwise_reading_of(
     ))
 }
 
-/// The reported sequences of `-db` of each of the call's throw answers
-/// (`database::reported_subjects`; the answers of `database::call_answers`), whose formats walk
-/// and check the subjects as their run alone (line RG item X7-2h, lead answer L14), and the errors
+/// The reported sequences of `-db` of each of the call's throw answers with subjects, the run-wide
+/// reads' first (`database::reported_subjects`; the answers of `database::call_answers`, ordered by
+/// `db_subject::FormatAnswers::writer_reports`), whose formats walk and check the subjects as
+/// their run alone (line RG item X7-2h, lead answer L14), and the errors
 /// of the formats that fail alone by those checks, held until the walks end
 /// (`query_bioseq::HeldRefusals`) for the caller to give to the formats, and the throw answer of
 /// the run-wide reads (the first answer with subjects: the first format's, else the first whose
@@ -1740,7 +1741,7 @@ fn answers_reported(
     reading: super::database::ReportReading<'_, '_>,
     (batches, has_nullb): (&[std::ops::Range<usize>], bool),
 ) -> Result<(
-    Vec<Option<super::database::ReportedSubjects>>,
+    Vec<super::database::ReportedSubjects>,
     Vec<Option<anyhow::Error>>,
     crate::report::db_subject::FormatThrow,
 )> {
@@ -1771,7 +1772,11 @@ fn answers_reported(
     let throw = answers.answers()
         [run_wide.unwrap_or(crate::report::db_subject::FormatAnswers::FIRST)]
     .throw;
-    Ok((by_answer, alone, throw))
+    // STEP A (line RG item X7-2h kept case 3, L2K3): the writers read the run-wide reads' report;
+    // step B part 2 gives each format its answer's (the index of each format's report, dropped
+    // here until then).
+    let (reports, _) = answers.writer_reports(by_answer, outputs.formats.len());
+    Ok((reports, alone, throw))
 }
 
 /// The query records that NCBI's scope holds for the batch whose input records are `input`, the
@@ -3360,7 +3365,7 @@ fn search(
         let has_nullb = pssm.is_some() && super::nullb_report::hitlists_have_nullb(&results);
         let (reported, run_throw) = match database {
             Some(database) => {
-                let (by_answer, alone, run_throw) = answers_reported(
+                let (reports, alone, run_throw) = answers_reported(
                     database,
                     (&titles, &mut results),
                     (&*outputs, &resolved),
@@ -3369,9 +3374,7 @@ fn search(
                     (&batch_spans, has_nullb),
                 )?;
                 crate::report::query_bioseq::apply_alone(&mut outputs.formats, alone)?;
-                // STEP A (line RG item X7-2h kept case 3, L2K3): the writers read the first
-                // answer's subjects that a format keeps; step B picks each format's answer.
-                (by_answer.into_iter().flatten().next(), run_throw)
+                (reports.into_iter().next(), run_throw)
             }
             None => (None, Default::default()),
         };

@@ -1455,7 +1455,7 @@ fn parsed_shown(
                 6 | 7 | 10 | 20
             )
         })
-        .map(|format| super::tabular::tabular_spec(format))
+        .map(super::tabular::tabular_spec)
         .collect();
     crate::algorithm::common::database::ParsedShown {
         holder_tables: shared::HolderTables::of(
@@ -1473,9 +1473,7 @@ fn parsed_shown(
                 )
         }),
         pairwise,
-        structured: formats
-            .iter()
-            .any(|format| super::stage_e_report::is_structured_xml(format)),
+        structured: formats.iter().any(super::stage_e_report::is_structured_xml),
         joined: pairwise
             || formats.iter().any(|format| {
                 super::stage_e_report::is_structured_xml(format)
@@ -1509,9 +1507,7 @@ fn parsed_shown(
             && !shared::prefetch_always_off_at(format, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Tblastn,
-            formats
-                .iter()
-                .map(|format| super::stage_e_report::format_number(format)),
+            formats.iter().map(super::stage_e_report::format_number),
             limit,
         ),
     }

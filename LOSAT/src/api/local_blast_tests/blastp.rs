@@ -1330,15 +1330,26 @@ fn deltablasts_round_1_archive_of_subjects_is_checked() {
 /// own writer: the call's result, each format's bytes, the error of each format that failed
 /// alone and the call's posts (`ReportOutputs::diagnostics`). The records are read as the library's call reads them (`api::input::read_search_inputs`,
 /// whose ids under `-parse_deflines` the search keeps: `api::input::set_id_scope`).
-fn search_refusing(
-    argv: &[&str],
-    formats: &[(&str, bool)],
-) -> (
+fn search_refusing(argv: &[&str], formats: &[(&str, bool)]) -> Refusing {
+    search_receiving(argv, formats, false).0
+}
+
+/// What [`search_refusing`] gives: the call's result, each format's bytes, the error of each
+/// format that failed alone and the call's posts.
+type Refusing = (
     Result<(), String>,
     Vec<Vec<u8>>,
     Vec<Option<String>>,
     Vec<u8>,
-) {
+);
+
+/// [`search_refusing`], whose caller takes the later formats' query warnings where `receives`
+/// (`ReportOutputs::later_warnings`, as LOSAT Web does): also each format's receiver.
+fn search_receiving(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    receives: bool,
+) -> (Refusing, Vec<Vec<u8>>) {
     use crate::api::local_blast::{run_local_database_blastp, FormatRefusal};
     use crate::blastinput::ncbi_environment::ApplicationSettings;
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1380,6 +1391,7 @@ fn search_refusing(
     };
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut diagnostics: Vec<u8> = Vec::new();
+    let mut later: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut outputs = ReportOutputs {
         other_outfmts: &[],
         html_posts: None,
@@ -1397,7 +1409,7 @@ fn search_refusing(
             })
             .collect(),
         diagnostics: &mut diagnostics,
-        later_warnings: None,
+        later_warnings: receives.then_some(&mut later[..]),
         hits: None,
         observer: None,
     };
@@ -1418,10 +1430,13 @@ fn search_refusing(
         .collect();
     drop(outputs);
     (
-        result.map_err(|error| error.to_string()),
-        sinks,
-        refused,
-        diagnostics,
+        (
+            result.map_err(|error| error.to_string()),
+            sinks,
+            refused,
+            diagnostics,
+        ),
+        later,
     )
 }
 
@@ -1753,6 +1768,106 @@ fn assert_archive_beside_later_stop(argv: &[&str], what: &str) {
         "{what}: the error archive of the call's error: {}",
         String::from_utf8_lossy(&sinks[0])
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-790
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:259-277
+// A format whose batches prefetch by the other answer than the call's first format's
+// (`db_subject::FormatAnswer::by_other`) and whose run alone ends at its first batch's prefetch,
+// at a load whose taxonomy lookup reads a record of an empty `taxdb.btd`
+// (`database::TaxonomyRefusal`, where NCBI crashes: `database::batch_loads_error`), fails as that
+// run: mix2_q.faa on `lda`, `-evalue 1e-10`, `BLASTDB=tests/seqdb/taxdb/btd_empty`; outfmt 8 and
+// 11 never prefetch and write as alone, outfmt 6, 7, 0 and 5 alone fail at that load. Under
+// `FailsAlone` the later format fails alone with that error, under `FailsCall` the call fails
+// with it (line RG item X7-2h PR 2 step S0b, lead ruling Q4 of ad-RG-XT-83: the stop of the
+// other answer's batches is also its own taxonomy loads' refusal). The call wrote the later
+// format's report (ws probe pq of PORT restart 1, 2026-12-17). A table whose rows read the
+// taxonomy database (`sscinames`) failed as alone already: its rows' lookups refuse.
+#[test]
+fn a_format_whose_own_taxonomy_loads_refuse_fails_as_its_run_alone() {
+    let test = "a_format_whose_own_taxonomy_loads_refuse_fails_as_its_run_alone";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/btd_empty");
+    let taxdb = taxdb.display().to_string();
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
+        return;
+    }
+    let database = multidb_volumes(&["lda"]);
+    let argv = [
+        "losat",
+        "blastp",
+        "-db",
+        database.as_str(),
+        "-query",
+        "tests/db_search/multidb/mix2_q.faa",
+        "-evalue",
+        "1e-10",
+    ];
+    for first in ["8", "11"] {
+        for later in ["6", "7", "0", "5", "6 qseqid sseqid evalue sscinames"] {
+            assert_formats_as_alone(&argv, &[(first, false), (later, true)]);
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
+// A later format whose batches prefetch by the other answer than the call's first format's gets
+// the taxonomy database's texts of its own prefetch's loads, which its run alone posts and the
+// first format's run does not (`ReportOutputs::later_warnings`): mix2_q.faa on `lda`, `-evalue
+// 1e-10`, `BLASTDB=tests/seqdb/taxdb/bad_magic`; outfmt 6, 7 and 0 alone post `Error: [blastp]
+// Error: Tax database file has wrong magic number.` and write their reports, outfmt 8 and 11
+// post nothing (line RG item X7-2h PR 2 step S0b, lead ruling Q6 of ad-RG-XT-83). The call gave
+// none of them (ws probe pq of PORT restart 1, 2026-12-17).
+#[test]
+fn a_later_format_whose_own_prefetch_writes_texts_gets_them_as_its_run_alone() {
+    let test = "a_later_format_whose_own_prefetch_writes_texts_gets_them_as_its_run_alone";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let taxdb = taxdb.display().to_string();
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
+        return;
+    }
+    let database = multidb_volumes(&["lda"]);
+    let argv = [
+        "losat",
+        "blastp",
+        "-db",
+        database.as_str(),
+        "-query",
+        "tests/db_search/multidb/mix2_q.faa",
+        "-evalue",
+        "1e-10",
+    ];
+    for first in ["8", "11"] {
+        let (first_alone, ..) = search_receiving(&argv, &[(first, false)], true);
+        assert_eq!(first_alone.0, Ok(()), "outfmt {first} alone");
+        for later in ["6", "7", "0"] {
+            let (later_alone, _) = search_receiving(&argv, &[(later, false)], true);
+            assert_eq!(later_alone.0, Ok(()), "outfmt {later} alone");
+            let text = String::from_utf8_lossy(&later_alone.3);
+            assert!(
+                text.contains("Tax database file has wrong magic number."),
+                "outfmt {later} alone posts the text: {text}"
+            );
+            let ((result, sinks, refused, diagnostics), received) =
+                search_receiving(&argv, &[(first, true), (later, true)], true);
+            assert_eq!(result, Ok(()), "[{first}, {later}]: the call");
+            assert_eq!(refused, [None, None], "[{first}, {later}]: no refusal");
+            assert!(
+                sinks[0] == first_alone.1[0] && sinks[1] == later_alone.1[0],
+                "[{first}, {later}]: each format as alone"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&diagnostics),
+                String::from_utf8_lossy(&first_alone.3),
+                "[{first}, {later}]: the first format's posts"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&received[1]),
+                text,
+                "[{first}, {later}]: the later format's own posts"
+            );
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753

@@ -2159,7 +2159,8 @@ fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp() {
     }
 }
 
-// `the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp` with psiblast.
+// `the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp` with psiblast, whose
+// second query hits lda's unparsed record (LOSAT's PSIBLAST refuses tc_v5_p's title).
 #[test]
 fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast() {
     let test = "the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast";
@@ -2182,21 +2183,31 @@ fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast_r
 /// `program` with the words `more`.
 fn assert_reads_after_first_stop(program: &str, more: &[&str]) {
     let tchar = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar");
-    let qv5 = std::fs::read_to_string(tchar.join("tc_qv5.faa")).expect("tc_qv5.faa");
-    let qv5: Vec<u8> = qv5.lines().skip(1).flat_map(str::bytes).collect();
+    // LOSAT's PSIBLAST refuses a stored title with a byte outside ' '..'~': its second query is
+    // lda's own letters (its unparsed record at OID 0) on `lda ldp`.
+    let (second, database) = match program {
+        "blastp" => {
+            let qv5 = std::fs::read_to_string(tchar.join("tc_qv5.faa")).expect("tc_qv5.faa");
+            let qv5: Vec<u8> = qv5.lines().skip(1).flat_map(str::bytes).collect();
+            let volumes = multidb_volumes(&["lda", "ldp"]);
+            (
+                qv5,
+                format!("{volumes} {}", tchar.join("tc_v5_p").display()),
+            )
+        }
+        _ => (
+            multidb_letters("lda.fa", "loadord "),
+            multidb_volumes(&["lda", "ldp"]),
+        ),
+    };
     let query = TempFasta::new(
         "reads_after_first_stop.faa",
         &[
             ("ldo_c", &multidb_letters("ldo_qc.faa", "ldo_c ")),
-            ("qv5", &qv5),
+            ("second", &second),
         ],
     );
     let query = query.0.display().to_string();
-    let database = format!(
-        "{} {}",
-        multidb_volumes(&["lda", "ldp"]),
-        tchar.join("tc_v5_p").display()
-    );
     let mut argv = vec![
         "losat",
         program,

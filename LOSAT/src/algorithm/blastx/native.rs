@@ -1953,10 +1953,10 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             )
         };
         // A refusal of the call is held as the union's was; a format that fails alone
-        // (`FailsAlone`) is dropped at once.
-        queries.held(crate::report::query_bioseq::per_format(
-            &writers, refusals, walk,
-        ))?
+        // (`FailsAlone`) is dropped at once. A call whose formats have then all failed alone at a
+        // `-parse_deflines` check ends here, before the batch's prefetch (`BatchQueries::held`).
+        let checked = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+        queries.held(checked, &*refusals)?
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:286-291
     // Before the reports of a batch NCBI fetches every subject that the batch
@@ -2506,8 +2506,16 @@ impl<'a> SubjectRecords<'a> {
             )
             .map_err(|refused| refused.error)
         };
-        let finds =
-            crate::report::query_bioseq::per_format_or_run_wide(self.writers(), refusals, walk)?;
+        // Where every format has now failed alone, the call ends here
+        // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run
+        // alone did: before the batch's search (line RG item X7-2h PR 1, audit of the `-subject`
+        // finds checks).
+        let judged = crate::report::query_bioseq::per_format_or_run_wide(
+            self.writers(),
+            &mut *refusals,
+            walk,
+        );
+        let finds = crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
         if !finds.archived().is_empty() && self.archived.get().is_none() {
             let records = archived_records(
                 finds.archived(),

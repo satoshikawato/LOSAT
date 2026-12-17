@@ -903,3 +903,61 @@ fn a_rows_throw_of_a_found_query_refuses_only_the_formats_that_translate_the_row
 fn a_call_whose_formats_all_failed_alone_ends_the_run() {
     assert_all_failed_call_ends_run("tblastx", (b'N', 10_002));
 }
+
+// TBLASTX: a call whose formats all failed alone at the `-db` list's sums check ends there, before
+// the search (`assert_all_failed_at_the_sums_check_ends_there`; line RG item X7-2h PR 1, docs check
+// FC2H-7 3).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
+    super::support::assert_all_failed_at_the_sums_check_ends_there("tblastx");
+}
+
+// TBLASTX: a call whose formats all failed alone at a query batch's `-parse_deflines` check of its
+// found queries ends there, before the batch's prefetch
+// (`assert_all_failed_at_the_found_check_ends_there`; line RG item X7-2h PR 1, review RV2H-2 N1).
+#[test]
+fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
+    super::support::assert_all_failed_at_the_found_check_ends_there("tblastx");
+}
+
+// TBLASTX: a call whose formats all failed alone at the `-subject` records' finds of its first
+// query batch (`resolve_subject_finds`: outfmt 0 of a record found by its display id, row
+// `db.x76.tblastx.disp.p1.f0.reject`) ends there, before the batch's search strategy request and
+// search, after the batch's reader messages, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "tblastx",
+        "tests/db_search/x76/qnn_disp_1.fna",
+        (b'N', 10_002),
+        ("0", &[]),
+    );
+}
+
+// TBLASTX: a call whose formats all failed alone at the check of its first query batch's reported
+// pairs with a `-subject` record found as a query (`check_found_records`, after the search: BLAST
+// XML, outfmt 5, of an HSP past the end of the shorter found query, row
+// `db.x76.tblastx.short.f5.reject`) ends as the format's run alone, with no end of its own there:
+// the batch's reports write nothing of the formats, then the call ends after them where the loop
+// writes each batch's reports, else at the next batch's finds (`resolve_subject_finds`, before
+// its request and search) (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item
+// X7-2h PR 1, audit of the `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "tblastx",
+        "tests/db_search/x76/qnn_short.fna",
+        (b'N', 10_002),
+        ("5", &[]),
+    );
+}
+
+// TBLASTX: `a_call_whose_formats_all_failed_alone_ends_the_run` on LOSAT Web's path (the call takes
+// the hits, so each batch is reported after its search, not streamed), posts included
+// (`assert_all_failed_web_call_ends_run`; line RG item X7-2h PR 1, docs check FC2H-7 note 1).
+#[test]
+fn a_web_call_whose_formats_all_failed_alone_ends_the_run() {
+    super::support::assert_all_failed_web_call_ends_run("tblastx", (b'N', 10_002));
+}

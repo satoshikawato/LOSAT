@@ -854,6 +854,10 @@ fn open_search_database(
                     .map(|format| (format.outfmt, &mut format.refusal)),
                 "TBLASTN",
             )?;
+            // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above)
+            // end the call here, before the search, as each one's run alone ended with its refusal
+            // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
+            outputs.end_if_all_failed()?;
             Some(database)
         }
         None => None,
@@ -1856,7 +1860,12 @@ impl SubjectFound {
             }
             Ok(())
         };
-        per_format(&writers, &mut outputs.formats[..], walk)
+        // Where every format has now failed alone, the call ends here
+        // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run
+        // alone did: the run stops at this batch (line RG item X7-2h PR 1, audit of the
+        // `-subject` finds checks).
+        let judged = per_format(&writers, &mut outputs.formats[..], walk);
+        crate::report::query_bioseq::ended_if_all_failed(judged, &outputs.formats[..])
     }
 }
 
@@ -2020,11 +2029,11 @@ impl FoundCheck<'_> {
                 "TBLASTN",
             )
         };
-        // A refusal of the call (`FailsCall`) is held as the union's was; a format that fails
-        // alone (`FailsAlone`) is dropped at once.
-        batch_queries.held(crate::report::query_bioseq::per_format(
-            &writers, formats, walk,
-        ))
+        // A refusal of the call (`FailsCall`) is held as the union's was; a format that fails alone
+        // (`FailsAlone`) is dropped at once. A call whose formats have then all failed alone at a
+        // `-parse_deflines` check ends here, before the batch's prefetch (`BatchQueries::held`).
+        let checked = crate::report::query_bioseq::per_format(&writers, &mut *formats, walk);
+        batch_queries.held(checked, &*formats)
     }
 }
 
@@ -3830,8 +3839,11 @@ fn search(
         // Formats that have all failed alone in these reports end the call here, without a
         // failed or stopping batch's request, messages and error, as each one's run alone ended
         // with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review
-        // RV2H-1 A3).
-        outputs.end_if_all_failed()?;
+        // RV2H-1 A3); those that did at that batch's own check (its error is `FormatsAllFailed`)
+        // go on to its messages, as each one's run alone (`end_if_all_failed_before`).
+        let ends = (failed.as_ref().map(|(_, error)| error))
+            .or(batches.stop.as_ref().map(|(_, error)| error));
+        outputs.end_if_all_failed_before(ends)?;
         // The failed batch's reading messages, NCBI's posts of the bytes replaced in its search
         // strategy request (written before its search), then its error.
         if let Some((range, error)) = failed {
@@ -3875,7 +3887,9 @@ fn search(
 /// already written is not made again (`RunRequests::write`). None after formats that have all
 /// failed alone (`ReportOutputs::end_if_all_failed`): the call ends there, without the batch's
 /// request, messages and error, as each format's run alone ended with its refusal (line RG item
-/// X7-2h, review RV2H-1 A3).
+/// X7-2h, review RV2H-1 A3); but where they did at the stop's own check (its error is
+/// `FormatsAllFailed`), whose messages each one's run alone wrote
+/// (`ReportOutputs::end_if_all_failed_before`).
 fn write_stop_request(
     outputs: &ReportOutputs<'_>,
     args: &TblastnArgs,
@@ -3884,7 +3898,7 @@ fn write_stop_request(
     searched_queries: &[FastaRecord],
     placements: &crate::blastinput::seq_range::Placements,
 ) -> Result<()> {
-    outputs.end_if_all_failed()?;
+    outputs.end_if_all_failed_before(batches.stop.as_ref().map(|(_, error)| error))?;
     if let (Some(strategy), Some(requests), Some(span)) =
         (args.strategy.as_ref(), requests, batches.stop_batch.clone())
     {

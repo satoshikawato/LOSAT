@@ -622,6 +622,14 @@ impl FormatRefusal {
         matches!(self, FormatRefusal::Refused(_))
     }
 
+    /// The error of a format that failed alone (`Refused`), before the caller takes it.
+    pub(crate) fn refused_error(&self) -> Option<&anyhow::Error> {
+        match self {
+            FormatRefusal::Refused(error) => Some(error),
+            _ => None,
+        }
+    }
+
     /// The refusal of a format that failed alone, taken by the caller after the call.
     pub fn take_refused(&mut self) -> Option<anyhow::Error> {
         match std::mem::take(self) {
@@ -640,8 +648,14 @@ impl FormatRefusal {
     /// line's, whose one format fails the call (`FailsCall`, never `Refused`). One pass, which
     /// stops at the first format that is still written.
     pub(crate) fn all_failed<'r>(refusals: impl IntoIterator<Item = &'r FormatRefusal>) -> bool {
-        let mut refusals = refusals.into_iter().peekable();
-        refusals.peek().is_some() && refusals.all(FormatRefusal::refused)
+        FormatRefusal::all_refused(refusals.into_iter().map(FormatRefusal::refused))
+    }
+
+    /// [`Self::all_failed`] of the formats' answers to `refused`, in their order
+    /// ([`Self::end_if_all_refused`]).
+    pub(crate) fn all_refused(refused: impl IntoIterator<Item = bool>) -> bool {
+        let mut refused = refused.into_iter().peekable();
+        refused.peek().is_some() && refused.all(std::convert::identity)
     }
 
     /// The end of a call whose formats have all failed alone (`all_failed`): `FormatsAllFailed`,
@@ -650,7 +664,15 @@ impl FormatRefusal {
     pub(crate) fn end_if_all_failed<'r>(
         refusals: impl IntoIterator<Item = &'r FormatRefusal>,
     ) -> anyhow::Result<()> {
-        if FormatRefusal::all_failed(refusals) {
+        FormatRefusal::end_if_all_refused(refusals.into_iter().map(FormatRefusal::refused))
+    }
+
+    /// [`Self::end_if_all_failed`] of the formats' answers to `refused`, in their order (a walk's
+    /// refusals, `report::query_bioseq::FormatRefusals::end_if_all_failed`).
+    pub(crate) fn end_if_all_refused(
+        refused: impl IntoIterator<Item = bool>,
+    ) -> anyhow::Result<()> {
+        if FormatRefusal::all_refused(refused) {
             return Err(FormatsAllFailed.into());
         }
         Ok(())
@@ -1074,6 +1096,22 @@ impl<'a> ReportOutputs<'a> {
         FormatRefusal::end_if_all_failed(self.formats.iter().map(|format| &format.refusal))
     }
 
+    /// [`Self::end_if_all_failed`] on the way to the messages and the error `ends` of the batch
+    /// that ends the run (`None`: the run's end without one): `Ok` where `ends` is itself the end
+    /// of a call whose formats have all failed alone (`FormatsAllFailed`), raised where the last
+    /// of them failed alone at that batch's own check, after which each format's run alone wrote
+    /// the batch's messages before its refusal (line RG item X7-2h PR 1, audit of the `-subject`
+    /// finds checks).
+    pub(crate) fn end_if_all_failed_before(
+        &self,
+        ends: Option<&anyhow::Error>,
+    ) -> anyhow::Result<()> {
+        match ends {
+            Some(error) if error.is::<FormatsAllFailed>() => Ok(()),
+            _ => self.end_if_all_failed(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452 (cited at
     // `FormatOutput::writes_query_warnings`): a structured report returns before the warnings.
     /// Whether the first format writes the queries' result warnings with its reports (a call
@@ -1221,13 +1259,23 @@ impl<'a> ReportOutputs<'a> {
     ) -> anyhow::Result<()> {
         let mut result = self.finish_out(result);
         let _ = self.diagnostics.flush();
-        let lines = match &result {
+        // The error that failed the archive alone ended the archive's own run there: the error
+        // archive is that run's, whatever `result` is (another format's, or the end of a call
+        // whose formats have all failed alone, `FormatsAllFailed`), none after LOSAT's refusal
+        // (line RG item X7-2h PR 1, K3 of the audit of the `-subject` finds checks).
+        let refused = (self.formats.iter())
+            .find(|format| format.is_archive())
+            .and_then(|format| format.refusal.refused_error());
+        let failed_alone = refused.is_some();
+        let lines = match (refused, &result) {
             // The errors of `Run`, the files' among them (`run_local_database` opens no file
             // that the argument handling opens).
-            Err(error) => crate::report::archive::error_lines(error, true)
-                .or_else(|| crate::report::archive::silent_end_lines(handle, error)),
-            Ok(()) if no_query => None,
-            Ok(()) => handle.has_messages().then(Vec::new),
+            (Some(error), _) | (None, Err(error)) => {
+                crate::report::archive::error_lines(error, true)
+                    .or_else(|| crate::report::archive::silent_end_lines(handle, error))
+            }
+            (None, Ok(())) if no_query => None,
+            (None, Ok(())) => handle.has_messages().then(Vec::new),
         };
         if let (Some(lines), Some(format)) = (
             lines,
@@ -1251,7 +1299,9 @@ impl<'a> ReportOutputs<'a> {
                     native.message.extend_from_slice(&after);
                 }
             }
-            if result.is_ok() {
+            // The archive that failed alone ends with its own error (the caller takes it from the
+            // refusal), not with a failed write after it.
+            if result.is_ok() && !failed_alone {
                 written?;
             }
         }

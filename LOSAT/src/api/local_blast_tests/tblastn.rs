@@ -760,3 +760,52 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
 fn a_call_whose_formats_all_failed_alone_ends_the_run() {
     assert_all_failed_call_ends_run("tblastn", (b'X', 20_000));
 }
+
+// TBLASTN: a call whose formats all failed alone at the `-db` list's sums check ends there, before
+// the search (`assert_all_failed_at_the_sums_check_ends_there`; line RG item X7-2h PR 1, docs check
+// FC2H-7 3).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
+    super::support::assert_all_failed_at_the_sums_check_ends_there("tblastn");
+}
+
+// TBLASTN: a call whose formats all failed alone at a query batch's `-parse_deflines` check of its
+// found queries ends there, before the batch's prefetch
+// (`assert_all_failed_at_the_found_check_ends_there`; line RG item X7-2h PR 1, review RV2H-2 N1).
+#[test]
+fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
+    super::support::assert_all_failed_at_the_found_check_ends_there("tblastn");
+}
+
+// TBLASTN: a call whose formats all failed alone at the `-subject` records' finds of its first
+// query batch (`QueryBatches::resolve_run_finds`: outfmt 0 of a record found by its display id,
+// row `db.x76.tblastn.disp.p1.f0.reject`) ends there, before the batch's search strategy request
+// and search, after the batch's reader messages, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "tblastn",
+        "tests/db_search/x76/qnp_disp_1.faa",
+        (b'X', 20_000),
+        ("0", &[]),
+    );
+}
+
+// TBLASTN: a call whose formats all failed alone at the check of its first query batch's reported
+// pairs with a `-subject` record found as a query (`SubjectFound::check`, after the search: the
+// tabular report with comment lines, outfmt 7, of a record found weakly as the query, row
+// `db.x76.tblastn.weak_pir.p1.f7.reject`) ends there: the run stops at the batch and searches no
+// later batch, as the format's run alone, with the batch's reader messages
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "tblastn",
+        "tests/db_search/x76/qnp_weak_pir_1.faa",
+        (b'X', 20_000),
+        ("7", &[]),
+    );
+}

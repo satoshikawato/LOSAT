@@ -6972,6 +6972,10 @@ fn open_search_database(
                     .map(|format| (format.outfmt, &mut format.refusal)),
                 args.app().name(),
             )?;
+            // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above)
+            // end the call here, before the search, as each one's run alone ended with its refusal
+            // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
+            outputs.end_if_all_failed()?;
             Some(database)
         }
         None => None,
@@ -9264,10 +9268,10 @@ fn check_batch_found_queries(
         )
     };
     // A refusal of the call (`FailsCall`) is held as the union's was; a format that fails alone
-    // (`FailsAlone`) is dropped at once.
-    batch_queries.held(crate::report::query_bioseq::per_format(
-        &writers, refusals, walk,
-    ))
+    // (`FailsAlone`) is dropped at once. A call whose formats have then all failed alone at a
+    // `-parse_deflines` check ends here, before the batch's prefetch (`BatchQueries::held`).
+    let checked = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    batch_queries.held(checked, &*refusals)
 }
 
 /// The `-subject` records of a run under `-parse_deflines` as the reports show them
@@ -9324,7 +9328,10 @@ fn resolve_subject_finds<'r>(
     });
     // Each format of the call resolves the finds as its command line alone (line RG item X7-2h,
     // `query_bioseq::per_format`): the finds of the formats that pass, a format that fails alone
-    // dropped (`FailsAlone`) or the call's refusal (`FailsCall`).
+    // dropped (`FailsAlone`) or the call's refusal (`FailsCall`). Where every format has now
+    // failed alone, the call ends here (`query_bioseq::ended_if_all_failed`), by the refusal's
+    // exit, as each format's run alone did: before the batch's request and search (line RG item
+    // X7-2h PR 1, audit of the `-subject` finds checks).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk| {
         crate::blastinput::query_batch::SubjectFinds::resolve(
@@ -9340,7 +9347,9 @@ fn resolve_subject_finds<'r>(
         )
         .map_err(|refused| refused.error)
     };
-    crate::report::query_bioseq::per_format(&found_writers(output_formats, true), refusals, walk)
+    let writers = found_writers(output_formats, true);
+    let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)
 }
 
 /// Checks the reported pairs of one query batch (its queries from `start`) and the `-subject`
@@ -9476,7 +9485,12 @@ fn check_batch_subject_finds(
             program,
         )
     };
-    crate::report::query_bioseq::per_format(&writers, refusals, walk)
+    // Where every format has now failed alone, the call ends here
+    // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
+    // did: before the batch's reports (line RG item X7-2h PR 1, audit of the `-subject` finds
+    // checks).
+    let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)
 }
 
 /// The walk of `check_batch_subject_finds` over the batch's reported pairs with a `-subject`
@@ -10198,12 +10212,12 @@ fn run_in_pool(
                 .collect(),
         );
         // The reports of the batches before a batch at which the run stops (for the first batch,
-        // the prologs that come with them), before the batch's messages and its error.
+        // the prologs that come with them), before the batch's messages and its error (`$ends`).
         macro_rules! write_reports_before {
             () => {
-                write_reports_before!(SamAtStop::Written)
+                write_reports_before!(SamAtStop::Written, None)
             };
-            ($sam:expr) => {{
+            ($sam:expr, $ends:expr) => {{
                 // EXPERIMENT (LOSAT_X_CSRQSKEEP): the loop builds no table after this, so its keep
                 // frees the `qs` it holds before the reports are written (`Keep::close_qs`;
                 // nothing with the switch off). No NCBI counterpart (memory only).
@@ -10237,7 +10251,8 @@ fn run_in_pool(
                         },
                     )
                 };
-                write_reports_before_stop(&mut stream, start, outputs, &output_formats, before)?;
+                let stop = (start, $ends);
+                write_reports_before_stop(&mut stream, stop, outputs, &output_formats, before)?;
             }};
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:145-152
@@ -10287,7 +10302,7 @@ fn run_in_pool(
             (&output_formats, &mut outputs.formats[..]),
         ) {
             stream.drop_sam();
-            write_reports_before!(SamAtStop::Unwritten);
+            write_reports_before!(SamAtStop::Unwritten, Some(&refusal));
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
             return Err(refusal);
         }
@@ -11528,10 +11543,13 @@ struct BatchResults<'a> {
 /// (`blast_xml::StartFirst`), as the off path's call writes it. Formats that have all failed alone
 /// in those reports (or their prologs) end the call there, without the batch's messages and error,
 /// as each one's run alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG
-/// item X7-2h, review RV2H-1 A3).
+/// item X7-2h, review RV2H-1 A3); but where they did at the batch's own check (its error `ends`
+/// is `FormatsAllFailed`), whose messages each one's run alone wrote
+/// (`ReportOutputs::end_if_all_failed_before`; line RG item X7-2h PR 1, audit of the `-subject`
+/// finds checks).
 fn write_reports_before_stop<'o>(
     stream: &mut x_rpt_stream::Stream,
-    start: usize,
+    (start, ends): (usize, Option<&anyhow::Error>),
     outputs: &mut ReportOutputs<'o>,
     output_formats: &[BlastnOutputFormat],
     before: impl FnOnce(&mut ReportOutputs<'o>) -> Result<()>,
@@ -11542,7 +11560,7 @@ fn write_reports_before_stop<'o>(
     } else {
         before(outputs)?;
     }
-    outputs.end_if_all_failed()
+    outputs.end_if_all_failed_before(ends)
 }
 
 /// Writes what NCBI has written when a query batch fails, before its error: the reports of

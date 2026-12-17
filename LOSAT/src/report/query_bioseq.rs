@@ -1452,6 +1452,13 @@ pub(crate) trait FormatRefusals {
     fn refused(&self, format: usize) -> bool;
     /// `FormatRefusal::check` of format `format`.
     fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool>;
+    /// `FormatRefusal::end_if_all_failed` of these refusals: `FormatsAllFailed` where every format
+    /// has failed alone (`refused`), else `Ok` (`BatchQueries::held`).
+    fn end_if_all_failed(&self) -> anyhow::Result<()> {
+        crate::api::local_blast::FormatRefusal::end_if_all_refused(
+            (0..self.len()).map(|format| self.refused(format)),
+        )
+    }
 }
 
 /// The refusals behind a reference: the call's refusals where a program's walks reach them
@@ -1821,6 +1828,23 @@ pub(crate) fn per_format_or_run_wide<T: Default, R: FormatRefusals + ?Sized>(
         .and(Err(error)),
         _ => Err(error),
     }
+}
+
+/// The verdict `judged` of a walk of a batch's `-subject` finds ([`per_format`],
+/// [`per_format_or_run_wide`]) whose refusal ends each format's run alone where it is made (the
+/// finds' resolution before the batch's search, or the check of its reported pairs after it):
+/// where every format of the call (`refusals`) has now failed alone, there or before, the call
+/// ends there too (`FormatsAllFailed`, [`FormatRefusals::end_if_all_failed`]), by the exit that
+/// its caller gives the refusal, as each format's run alone ended with its refusal (line RG item
+/// X7-2h PR 1, audit of the `-subject` finds checks). One pass over the formats where one is
+/// still written.
+pub(crate) fn ended_if_all_failed<T, R: FormatRefusals + ?Sized>(
+    judged: anyhow::Result<T>,
+    refusals: &R,
+) -> anyhow::Result<T> {
+    let judged = judged?;
+    refusals.end_if_all_failed()?;
+    Ok(judged)
 }
 
 /// What a record read in a reported database sequence's place shows apart from the sequence's own

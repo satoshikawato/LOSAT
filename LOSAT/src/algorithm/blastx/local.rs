@@ -1514,6 +1514,10 @@ fn search_database(
             .map(|format| (format.outfmt, &mut format.refusal)),
         args.app().name(),
     )?;
+    // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above) end the
+    // call here, before the search, as each one's run alone ended with its refusal
+    // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
+    outputs.end_if_all_failed()?;
     for options in &mut resolved {
         options.query_range = query_range;
         options.filtered_empty = database.filtered_empty();

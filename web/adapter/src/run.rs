@@ -9,9 +9,9 @@ use losat::web_adapter::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope,
-    ApplicationSettings, CallerSink, CallerStart, Cli, Commands, CountsSource, ErrorSource,
-    FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink, PairwiseHit,
-    ReportOutputs, RunFiles, StrategyFile,
+    ApplicationSettings, ArchiveEnd, CallerSink, CallerStart, Cli, Commands, CountsSource,
+    ErrorSource, FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink,
+    PairwiseHit, ReportOutputs, RunFiles, SkippingWriter, StrategyFile,
 };
 
 use crate::emit::{
@@ -1920,6 +1920,23 @@ fn search(
         && formats
             .iter()
             .all(|format| !format.requested && format.number == ARCHIVE);
+    // The archive that the argv does not ask for, where it shares a psiblast search of rounds with
+    // the formats before it (`BlastpArgs::archive_share`, the engine's one owner of that fact, which
+    // `api::run` reads for its joined archives): the engine stops it where its own run may differ
+    // from the shared search (`ArchiveDiverged`, or before round 1 where the rule refuses), and its
+    // run alone writes it whole after the search (`archive_rerun`). Its position in `formats` and
+    // the command of that run.
+    let joined = match &command {
+        Commands::Blastp(args) => formats
+            .iter()
+            .position(|format| !format.requested && format.number == ARCHIVE)
+            .filter(|_| {
+                let numbers: Vec<i32> = formats.iter().map(|format| format.number as i32).collect();
+                args.archive_share(&numbers).is_some()
+            })
+            .map(|position| (position, losat::web_adapter::rerun_command(command.clone()))),
+        _ => None,
+    };
     let mut writers: Vec<StreamWriter> = formats
         .iter()
         .map(|format| StreamWriter::new(format.stream))
@@ -1946,6 +1963,90 @@ fn search(
             })
         })
         .collect();
+    // The `run_local` call of a command (a search of `-db`, line WQA D12a: the program's database
+    // entry with the run's application settings) into outputs: its result and the ordinals of the
+    // queries that it searched (`searched_queries`). The search of the formats and the archive's
+    // run alone (below) are its calls.
+    let run_search = |command: Commands, outputs: &mut ReportOutputs<'_>| match command {
+        Commands::Blastp(args) if database => {
+            let ordinals = searched_queries(args.query_loc.as_deref(), query);
+            (
+                run_local_database_blastp(args, query, query_end, settings.clone(), outputs),
+                ordinals,
+            )
+        }
+        Commands::Tblastn(args) if database => {
+            let ordinals = searched_queries(args.query_loc.as_deref(), query);
+            (
+                run_local_database_tblastn(args, query, query_end, settings.clone(), outputs),
+                ordinals,
+            )
+        }
+        Commands::Blastn(args) if database => {
+            let ordinals = searched_queries(args.query_loc.as_deref(), query);
+            (
+                run_local_database_blastn(args, query, query_end, settings.clone(), outputs),
+                ordinals,
+            )
+        }
+        Commands::Tblastx(args) if database => {
+            let ordinals = searched_queries(args.query_loc.as_deref(), query);
+            (
+                run_local_database_tblastx(args, query, query_end, settings.clone(), outputs),
+                ordinals,
+            )
+        }
+        Commands::Blastx(args) if database => {
+            let ordinals = searched_queries(args.query_loc.as_deref(), query);
+            (
+                run_local_database_blastx(args, query, query_end, settings.clone(), outputs),
+                ordinals,
+            )
+        }
+        Commands::Blastp(args) => {
+            let ordinals = searched_queries(args.query_loc.as_deref(), query);
+            (
+                run_local_blastp(args, query, query_end, subject, "", "", outputs),
+                ordinals,
+            )
+        }
+        Commands::Tblastn(args) => {
+            let ordinals = searched_queries(args.query_loc.as_deref(), query);
+            (
+                run_local_tblastn(args, query, query_end, subject, outputs),
+                ordinals,
+            )
+        }
+        Commands::Blastn(args) => {
+            let ordinals = searched_queries(args.query_loc.as_deref(), query);
+            (
+                run_local_blastn(args, query, query_end, subject, outputs),
+                ordinals,
+            )
+        }
+        Commands::Tblastx(args) => {
+            let ordinals = searched_queries(args.query_loc.as_deref(), query);
+            (
+                run_local_tblastx(args, query, query_end, subject, outputs),
+                ordinals,
+            )
+        }
+        Commands::Blastx(args) => {
+            let ordinals = searched_queries(args.query_loc.as_deref(), query);
+            (
+                run_local_blastx(args, query, query_end, subject, outputs),
+                ordinals,
+            )
+        }
+        Commands::Psiblast(_)
+        | Commands::Rpsblast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => {
+            unreachable!("converted before search or rejected by Program::parse")
+        }
+    };
     let ordinals;
     let outcome = {
         let mut on_hits = |hits| collected.push(hits);
@@ -1993,53 +2094,10 @@ fn search(
                 ordinals = None;
                 Ok(())
             }
-            Commands::Blastp(args) if database => {
-                ordinals = searched_queries(args.query_loc.as_deref(), query);
-                run_local_database_blastp(args, query, query_end, settings.clone(), &mut outputs)
-            }
-            Commands::Tblastn(args) if database => {
-                ordinals = searched_queries(args.query_loc.as_deref(), query);
-                run_local_database_tblastn(args, query, query_end, settings.clone(), &mut outputs)
-            }
-            Commands::Blastn(args) if database => {
-                ordinals = searched_queries(args.query_loc.as_deref(), query);
-                run_local_database_blastn(args, query, query_end, settings.clone(), &mut outputs)
-            }
-            Commands::Tblastx(args) if database => {
-                ordinals = searched_queries(args.query_loc.as_deref(), query);
-                run_local_database_tblastx(args, query, query_end, settings.clone(), &mut outputs)
-            }
-            Commands::Blastx(args) if database => {
-                ordinals = searched_queries(args.query_loc.as_deref(), query);
-                run_local_database_blastx(args, query, query_end, settings.clone(), &mut outputs)
-            }
-            Commands::Blastp(args) => {
-                ordinals = searched_queries(args.query_loc.as_deref(), query);
-                run_local_blastp(args, query, query_end, subject, "", "", &mut outputs)
-            }
-            Commands::Tblastn(args) => {
-                ordinals = searched_queries(args.query_loc.as_deref(), query);
-                run_local_tblastn(args, query, query_end, subject, &mut outputs)
-            }
-            Commands::Blastn(args) => {
-                ordinals = searched_queries(args.query_loc.as_deref(), query);
-                run_local_blastn(args, query, query_end, subject, &mut outputs)
-            }
-            Commands::Tblastx(args) => {
-                ordinals = searched_queries(args.query_loc.as_deref(), query);
-                run_local_tblastx(args, query, query_end, subject, &mut outputs)
-            }
-            Commands::Blastx(args) => {
-                ordinals = searched_queries(args.query_loc.as_deref(), query);
-                run_local_blastx(args, query, query_end, subject, &mut outputs)
-            }
-            Commands::Psiblast(_)
-            | Commands::Rpsblast(_)
-            | Commands::Rpstblastn(_)
-            | Commands::Deltablast(_)
-            | Commands::Makedb(_)
-            | Commands::Rpsbproc(_) => {
-                unreachable!("converted before search or rejected by Program::parse")
+            command => {
+                let (result, searched) = run_search(command, &mut outputs);
+                ordinals = searched;
+                result
             }
         };
         // The refusals of the formats that failed alone, by format.
@@ -2050,7 +2108,44 @@ fn search(
             .collect();
         (result, refusals)
     };
-    let (outcome, refusals) = outcome;
+    let (outcome, mut refusals) = outcome;
+    // The joined archive's end, as `api::run` ends it (`archive_end`): whole; failed on its own (the
+    // `-subject` search's second round: it fails alone, D-42-1); or stopped where its own run may
+    // differ, after the bytes that the shared search wrote of it (its stream's count), so that its
+    // run alone, of no other format and with the command of `rerun_command`, writes the rest of it
+    // to the same stream (`SkippingWriter`). The standard error of that run is the archive's run
+    // alone, from its start: it replaces what the shared search posted of the archive, for stream 3
+    // (`Searched::later`). An error of that run fails the archive alone.
+    if let (Ok(()), Some((position, rerun))) = (&outcome, joined) {
+        let written = writers[position]
+            .position()
+            .load(std::sync::atomic::Ordering::SeqCst);
+        match losat::web_adapter::archive_end(refusals[position].take(), written) {
+            ArchiveEnd::Whole => {}
+            ArchiveEnd::Failed(error) => refusals[position] = Some(error),
+            ArchiveEnd::Diverged { written } => {
+                let mut own = Vec::new();
+                let mut writer = SkippingWriter::new(&mut writers[position], written);
+                let mut outputs = ReportOutputs {
+                    other_outfmts: &[],
+                    html_posts: None,
+                    formats: vec![FormatOutput {
+                        outfmt: formats[position].outfmt.as_bytes(),
+                        refusal: FormatRefusal::FailsCall,
+                        sink: OutputSink::Writer(&mut writer),
+                    }],
+                    diagnostics: &mut own,
+                    later_warnings: None,
+                    hits: None,
+                    observer: None,
+                };
+                let (result, _) = run_search(rerun, &mut outputs);
+                drop(outputs);
+                later[position] = own;
+                refusals[position] = result.err();
+            }
+        }
+    }
     // The archives: the master file after the side files and the central directory, on the
     // format's stream again (`close_archive`). A run that failed keeps the side files written
     // before the error and the master file as the run holds it (the CLI leaves its `-out` file

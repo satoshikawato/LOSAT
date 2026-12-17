@@ -240,6 +240,10 @@ fn search_records(
     } else {
         RecordsParsed::default()
     };
+    // Formats that have all failed alone at these checks end the call here: no prolog is written
+    // and no batch is read or searched, as each one's run alone ended with its refusal here
+    // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review RV2H-1 A3).
+    outputs.end_if_all_failed()?;
     let shown = ShownSubjects::Fasta {
         path: subject_path,
         parsed: &records_parsed,

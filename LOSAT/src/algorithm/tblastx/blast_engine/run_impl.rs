@@ -4172,12 +4172,7 @@ fn check_found_records(
             None => Ok(()),
         }
     };
-    // Where every format has now failed alone, the call ends here
-    // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
-    // did: before the batch's prefetch and reports (line RG item X7-2h PR 1, audit of the
-    // `-subject` finds checks).
-    let judged = crate::report::query_bioseq::per_format(&writers, &mut *outputs, walk);
-    crate::report::query_bioseq::ended_if_all_failed(judged, &*outputs)
+    crate::report::query_bioseq::per_format(&writers, outputs, walk)
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:288-310

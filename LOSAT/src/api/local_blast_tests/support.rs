@@ -888,10 +888,9 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
 /// and LOSAT Web's (which takes the hits), of `program` with `options` against
 /// `tests/db_search/x76/kcp.fa` (`kcn.fa` where the subjects are nucleotide) for the records of
 /// `query`, a find of which `outfmt` refuses (rows `db.x76.*.reject`), a record of `pad` letters
-/// `letter` with a hyphen and an invalid residue, which fills the batch and which the reader
-/// posts, and a second batch's record that the reader posts too, under
-/// `-export_search_strategy`: until then the call went on to the batch's request, search or
-/// reports, or to the later batch, or left out the batch's messages, which no such run does.
+/// `letter` that fills the batch, and a second batch's record with a hyphen and an invalid
+/// residue, which the reader posts, under `-export_search_strategy`: until then the call went on
+/// to the batch's request, search or reports, or to the later batch, which no such run does.
 pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
     program: &str,
     query: &str,
@@ -912,9 +911,7 @@ pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
     let mut second = records[0].1[..60].to_vec();
     second.extend_from_slice(b"-1");
     second.extend_from_slice(&records[0].1[60..120]);
-    let mut filler = vec![letter; pad];
-    filler.splice(60..60, *b"-1");
-    records.push(("filler a hyphen and an invalid residue".to_owned(), filler));
+    records.push(("filler".to_owned(), vec![letter; pad]));
     records.push(("second a hyphen and an invalid residue".to_owned(), second));
     let named: Vec<(&str, &[u8])> = records
         .iter()

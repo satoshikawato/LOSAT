@@ -10212,17 +10212,12 @@ fn run_in_pool(
                 .collect(),
         );
         // The reports of the batches before a batch at which the run stops (for the first batch,
-        // the prologs that come with them), before the batch's messages and its error (`$ends`,
-        // where it may end a call whose formats have all failed alone at the batch's own check,
-        // `write_reports_before_stop`).
+        // the prologs that come with them), before the batch's messages and its error.
         macro_rules! write_reports_before {
             () => {
                 write_reports_before!(SamAtStop::Written)
             };
-            ($sam:expr) => {
-                write_reports_before!($sam, None)
-            };
-            ($sam:expr, $ends:expr) => {{
+            ($sam:expr) => {{
                 // EXPERIMENT (LOSAT_X_CSRQSKEEP): the loop builds no table after this, so its keep
                 // frees the `qs` it holds before the reports are written (`Keep::close_qs`;
                 // nothing with the switch off). No NCBI counterpart (memory only).
@@ -10256,14 +10251,7 @@ fn run_in_pool(
                         },
                     )
                 };
-                let ends: Option<&anyhow::Error> = $ends;
-                write_reports_before_stop(
-                    &mut stream,
-                    start,
-                    outputs,
-                    (&output_formats, ends),
-                    before,
-                )?;
+                write_reports_before_stop(&mut stream, start, outputs, &output_formats, before)?;
             }};
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:145-152
@@ -10313,7 +10301,7 @@ fn run_in_pool(
             (&output_formats, &mut outputs.formats[..]),
         ) {
             stream.drop_sam();
-            write_reports_before!(SamAtStop::Unwritten, Some(&refusal));
+            write_reports_before!(SamAtStop::Unwritten);
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
             return Err(refusal);
         }
@@ -11554,15 +11542,12 @@ struct BatchResults<'a> {
 /// (`blast_xml::StartFirst`), as the off path's call writes it. Formats that have all failed alone
 /// in those reports (or their prologs) end the call there, without the batch's messages and error,
 /// as each one's run alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG
-/// item X7-2h, review RV2H-1 A3); but where they did at the batch's own check (its error `ends`
-/// is `FormatsAllFailed`), whose messages each one's run alone wrote
-/// (`ReportOutputs::end_if_all_failed_before`; line RG item X7-2h PR 1, audit of the `-subject`
-/// finds checks).
+/// item X7-2h, review RV2H-1 A3).
 fn write_reports_before_stop<'o>(
     stream: &mut x_rpt_stream::Stream,
     start: usize,
     outputs: &mut ReportOutputs<'o>,
-    (output_formats, ends): (&[BlastnOutputFormat], Option<&anyhow::Error>),
+    output_formats: &[BlastnOutputFormat],
     before: impl FnOnce(&mut ReportOutputs<'o>) -> Result<()>,
 ) -> Result<()> {
     if stream.acting() && start > 0 {
@@ -11571,7 +11556,7 @@ fn write_reports_before_stop<'o>(
     } else {
         before(outputs)?;
     }
-    outputs.end_if_all_failed_before(ends)
+    outputs.end_if_all_failed()
 }
 
 /// Writes what NCBI has written when a query batch fails, before its error: the reports of

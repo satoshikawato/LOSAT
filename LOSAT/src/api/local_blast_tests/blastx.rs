@@ -1113,7 +1113,7 @@ fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
 // BLASTX: a call whose formats all failed alone at the `-subject` records' finds of its first query
 // batch (`native::SubjectRecords::resolve`: outfmt 0 of a record found weakly as the query, row
 // `db.x76.blastx.weak_pir.p1.f0.reject`) ends there, before the batch's search strategy request
-// and search, after the batch's reader messages, as the format's run alone
+// and search, as the format's run alone
 // (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
 // `-subject` finds checks).
 #[test]
@@ -1128,8 +1128,9 @@ fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
 
 // BLASTX: a call whose formats all failed alone at the check of its first query batch's reported
 // pairs with a `-subject` record found as a query (`native::check_subject_finds`, after the search:
-// the archive, outfmt 11, with `-query_loc`, row `db.x76.blastx.qloc.f11.reject`) ends there,
-// before the batch's reports, as the format's run alone
+// the tabular report, outfmt 6, of a record found weakly as the query, row
+// `db.x76.blastx.weak_pir.p1.f6.reject`) ends there, before the batch's reports, as the format's
+// run alone
 // (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
 // `-subject` finds checks).
 #[test]
@@ -1138,7 +1139,7 @@ fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
         "blastx",
         "tests/db_search/x76/qpn_weak_pir_1.fna",
         (b'N', 10_002),
-        ("11", &["-query_loc", "2-180"]),
+        ("6", &[]),
     );
 }
 

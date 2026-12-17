@@ -800,6 +800,33 @@ fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_tbla
     }
 }
 
+// The same subject after a first format whose batches do not prefetch (outfmt 8, 9, 11, 12): the
+// second format is another throw answer, and writes with its own answer's reported subjects, as
+// its command line alone (line RG item X7-2h kept case 3, step B: each format writes the report of
+// its answer, `FormatAnswers::writer_reports`; every format wrote the first format's before,
+// whose subjects' letters are not the second format's).
+#[test]
+fn a_format_after_one_that_does_not_prefetch_writes_its_own_answers_subjects_in_tblastx() {
+    let db = "tests/db_search/hr2dl/dlnA tests/db_search/hr2dl/dlnB tests/db_search/hr2dl/dlnC";
+    let argv = [
+        "losat",
+        "tblastx",
+        "-query",
+        "tests/db_search/hr2dl/qxh.fna",
+        "-db",
+        db,
+    ];
+    for outfmts in [
+        ["8", "0"],
+        ["8", "15"],
+        ["9", "5"],
+        ["11", "16"],
+        ["12", "1"],
+    ] {
+        super::support::assert_database_formats_as_alone(&argv, &outfmts);
+    }
+}
+
 // Two formats of two throw answers whose batches prefetch alike (outfmt 5 and a field list that
 // reads no subject), where outfmt 5 refuses alone the joined hits of database sequences 1 and 0
 // of njoined (`refuse_joined_hits`) and the field list writes: each format writes or refuses as
@@ -821,5 +848,54 @@ fn formats_of_two_answers_write_or_refuse_as_alone() {
     ];
     for outfmts in [["6 qseqid evalue", "5"], ["5", "6 qseqid evalue"]] {
         super::support::assert_database_formats_as_alone(&argv, &outfmts);
+    }
+}
+
+// A call whose formats all fail alone in the checks of their answers (database sequences 1 and 0
+// of njoined, whose Seq-align ids outfmt 5 and outfmt 0 show as one hit, `refuse_joined_hits`):
+// no answer has subjects, so the call writes no report (`BatchReports::write` returns before its
+// writers), and each format holds its refusal and the bytes of its run alone, which writes
+// nothing after the refusal (line RG item X7-2h kept case 3, step B).
+#[test]
+fn formats_that_all_fail_alone_write_nothing_more_than_alone() {
+    let argv = [
+        "losat",
+        "tblastx",
+        "-db",
+        "tests/db_search/ids/njoined",
+        "-query",
+        "tests/seqid/fasta/qnucl.fa",
+        "-max_hsps",
+        "1",
+    ];
+    for outfmts in [["5", "0"], ["0", "5"]] {
+        let alone: Vec<(Result<(), String>, Vec<u8>)> = outfmts
+            .iter()
+            .map(|&outfmt| {
+                let (result, mut sinks, _) =
+                    super::support::database_refusing(&argv, &[(outfmt, false)]);
+                (result, sinks.remove(0))
+            })
+            .collect();
+        assert!(
+            alone.iter().all(|(result, _)| result.is_err()),
+            "{outfmts:?}: every format refuses alone"
+        );
+        let formats: Vec<(&str, bool)> = outfmts.iter().map(|&outfmt| (outfmt, true)).collect();
+        let (result, sinks, refused) = super::support::database_refusing(&argv, &formats);
+        assert_eq!(result, Ok(()), "{outfmts:?}: the call");
+        for (((outfmt, sink), refused), (alone_result, alone_bytes)) in
+            outfmts.iter().zip(&sinks).zip(&refused).zip(&alone)
+        {
+            assert_eq!(
+                refused.as_ref(),
+                alone_result.as_ref().err(),
+                "outfmt {outfmt}: its refusal"
+            );
+            assert!(
+                sink == alone_bytes,
+                "outfmt {outfmt}: the bytes of its run alone"
+            );
+        }
     }
 }

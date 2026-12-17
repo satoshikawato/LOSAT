@@ -643,8 +643,8 @@ fn cuts_of(
 /// share belong to the first search's diagnostics, and the command line writes the tabular
 /// formats' (`ReportCounts::warnings`).
 ///
-/// LOSAT Web ABI v2 groups its searches by hit list size the same way (`web/adapter/src/run.rs`;
-/// it runs neither psiblast nor rpsblast).
+/// LOSAT Web ABI v2 groups its searches by hit list size too, and psiblast's by these cuts
+/// (`web/adapter/src/run.rs`, `search_groups`); it does not run rpsblast.
 pub(crate) fn search_groups(command: &Commands, numbers: &[i32]) -> Vec<Vec<usize>> {
     grouped(command, numbers, true)
 }

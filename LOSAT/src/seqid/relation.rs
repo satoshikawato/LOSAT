@@ -1869,6 +1869,28 @@ impl QueryFinds<'_> {
         }
     }
 
+    /// [`QueryFinds::found`] without the queries that have the Seq-align id itself: what the scope
+    /// finds weakly, which the query of that id hides there.
+    pub(crate) fn found_weakly(self, keys: &ReportedKeys) -> Option<Found> {
+        match self {
+            QueryFinds::Keys(set) => set.finds_keys(&[], &keys.weak),
+            QueryFinds::Index(index) => {
+                QueryIndex::of_items(index.shown.finds_keys(&[], &keys.weak))
+            }
+        }
+    }
+
+    /// [`QueryFinds::display_found`] without the queries that have the display id itself: what
+    /// the scope finds weakly, which the query of that id hides there.
+    pub(crate) fn display_found_weakly(self, keys: &ReportedKeys) -> Option<Found> {
+        match self {
+            QueryFinds::Keys(set) => set.finds_keys(&[], &keys.display_weak),
+            QueryFinds::Index(index) => {
+                QueryIndex::of_items(index.shown.finds_keys(&[], &keys.display_weak))
+            }
+        }
+    }
+
     /// What the scope finds for a reported sequence with the keys `keys` by its Seq-align id
     /// ([`QueryFinds::found`]), else by its display id ([`QueryFinds::display_found`]): the find
     /// of a `-subject` record that `query_batch::SubjectFinds::resolve` judges.

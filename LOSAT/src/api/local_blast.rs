@@ -691,7 +691,68 @@ impl FormatRefusal {
             }
         }
     }
+
+    /// Whether every one of `refusals`, those of a call's formats, has failed alone (`refused`),
+    /// at this point of the call or before: each format's run alone ended with its refusal there,
+    /// so the call writes, reads and searches nothing more (line RG item X7-2h, review RV2H-1 A3).
+    /// A call without formats (a library call of hits only) is not one; neither is the command
+    /// line's, whose one format fails the call (`FailsCall`, never `Refused`). One pass, which
+    /// stops at the first format that is still written.
+    pub(crate) fn all_failed<'r>(refusals: impl IntoIterator<Item = &'r FormatRefusal>) -> bool {
+        FormatRefusal::all_refused(refusals.into_iter().map(FormatRefusal::refused))
+    }
+
+    /// [`Self::all_failed`] of the formats' answers to `refused`, in their order
+    /// ([`Self::end_if_all_refused`]).
+    pub(crate) fn all_refused(refused: impl IntoIterator<Item = bool>) -> bool {
+        let mut refused = refused.into_iter().peekable();
+        refused.peek().is_some() && refused.all(std::convert::identity)
+    }
+
+    /// The end of a call whose formats have all failed alone (`all_failed`): `FormatsAllFailed`,
+    /// which each program returns as the error that its format's run alone stopped with there,
+    /// and which the run of the call ends well with (`ReportOutputs::run_records`); `Ok` otherwise.
+    pub(crate) fn end_if_all_failed<'r>(
+        refusals: impl IntoIterator<Item = &'r FormatRefusal>,
+    ) -> anyhow::Result<()> {
+        FormatRefusal::end_if_all_refused(refusals.into_iter().map(FormatRefusal::refused))
+    }
+
+    /// [`Self::end_if_all_failed`] of the formats' answers to `refused`, in their order (a walk's
+    /// refusals, `report::query_bioseq::FormatRefusals::end_if_all_failed`).
+    pub(crate) fn end_if_all_refused(
+        refused: impl IntoIterator<Item = bool>,
+    ) -> anyhow::Result<()> {
+        if FormatRefusal::all_refused(refused) {
+            return Err(FormatsAllFailed.into());
+        }
+        Ok(())
+    }
 }
+
+/// Whether every format of a call (`outputs`) has failed alone (`FormatRefusal::all_failed`):
+/// the call writes no report and does not prefetch (BLASTP's `prefetch_call`).
+pub(crate) fn formats_all_failed(outputs: &[FormatOutput<'_>]) -> bool {
+    FormatRefusal::all_failed(outputs.iter().map(|output| &output.refusal))
+}
+
+/// The end of a call whose formats have all failed alone (`FormatRefusal::end_if_all_failed`),
+/// at the point where the last of them failed or after it, before anything that the run of each
+/// format alone, ended there by its refusal, does not write or post (the reader messages of a
+/// batch, its error, the search of a later batch): each program returns it where its format's run
+/// alone returns the refusal, so it takes the refusal's way out of the program, and the call's run
+/// ends well with it (`ReportOutputs::run_records`), each format holding its refusal. Never the
+/// error of a run: the command line's one format fails the call (`FormatRefusal::FailsCall`).
+#[derive(Debug)]
+pub(crate) struct FormatsAllFailed;
+
+impl std::fmt::Display for FormatsAllFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("every format of the call failed alone")
+    }
+}
+
+impl std::error::Error for FormatsAllFailed {}
 
 impl FormatOutput<'_> {
     /// The `-out` of this format: the one that the caller's receiver of side files names them by
@@ -1079,6 +1140,30 @@ impl<'a> ReportOutputs<'a> {
         self.formats.iter().any(FormatOutput::is_archive)
     }
 
+    /// `FormatsAllFailed` where every format of the outputs has failed alone
+    /// (`FormatRefusal::end_if_all_failed`), else `Ok`: called by each program after a report of
+    /// its formats and before what follows it, so a call whose formats all failed alone ends
+    /// where each one's run alone ended.
+    pub(crate) fn end_if_all_failed(&self) -> anyhow::Result<()> {
+        FormatRefusal::end_if_all_failed(self.formats.iter().map(|format| &format.refusal))
+    }
+
+    /// [`Self::end_if_all_failed`] on the way to the messages and the error `ends` of the batch
+    /// that ends the run (`None`: the run's end without one): `Ok` where `ends` is itself the end
+    /// of a call whose formats have all failed alone (`FormatsAllFailed`), raised where the last
+    /// of them failed alone at that batch's own check, after which each format's run alone wrote
+    /// the batch's messages before its refusal (line RG item X7-2h PR 1, audit of the `-subject`
+    /// finds checks).
+    pub(crate) fn end_if_all_failed_before(
+        &self,
+        ends: Option<&anyhow::Error>,
+    ) -> anyhow::Result<()> {
+        match ends {
+            Some(error) if error.is::<FormatsAllFailed>() => Ok(()),
+            _ => self.end_if_all_failed(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452 (cited at
     // `FormatOutput::writes_query_warnings`): a structured report returns before the warnings.
     /// Whether the first format writes the queries' result warnings with its reports (a call
@@ -1396,6 +1481,12 @@ impl<'a> ReportOutputs<'a> {
             let result = match archive {
                 Some(handle) => outputs.with_archive_diagnostics(handle.clone(), run),
                 None => run(outputs),
+            };
+            // A call whose formats have all failed alone has ended (`FormatsAllFailed`): its run
+            // ends as one that searched every batch to the end, each format holding its refusal.
+            let result = match result {
+                Err(error) if error.is::<FormatsAllFailed>() => Ok(()),
+                result => result,
             };
             let result = crate::report::archive::strategy::end_run(
                 strategy,

@@ -15,6 +15,13 @@
 //! their functions, with the standard streams of this process
 //! (`tests/masker_fixtures.rs`). A failure ends with status 1, whatever the command line's
 //! status for it.
+//!
+//! A test-only use of the example (`tests/multi_format_diff.py`): `-outfmt` may be given several
+//! times, each value one `(outfmt, writer)` of one `run` call, so that the formats of a call can be
+//! compared with each format alone. The several formats need `-out`: the report of the n-th
+//! `-outfmt` (n from 1) goes to the file `<out>.<n>`, which keeps what the call wrote before a
+//! failure. A single `-outfmt` behaves as it always did (`-out` is the file itself, standard
+//! output without it).
 
 use std::io::Write;
 use std::path::Path;
@@ -103,7 +110,8 @@ fn search() -> Result<(), Error> {
 /// A search of `program` with the command line's words.
 fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
     let program: Program = program.parse()?;
-    let (mut db, mut subject, mut query, mut out, mut outfmt) = (None, None, None, None, "0");
+    let (mut db, mut subject, mut query, mut out) = (None, None, None, None);
+    let mut outfmts: Vec<&str> = Vec::new();
     let (mut pssm, mut msa, mut pattern) = (None, None, None);
     let mut options: Vec<&str> = Vec::new();
     let mut words = words.iter().map(String::as_str);
@@ -122,7 +130,7 @@ fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
                 )
             }
             "-out" => out = words.next(),
-            "-outfmt" => outfmt = words.next().unwrap_or(outfmt),
+            "-outfmt" => outfmts.push(words.next().unwrap_or("0")),
             option => options.push(option),
         }
     }
@@ -200,11 +208,37 @@ fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
         None => inputs,
     };
     let mut stderr = std::io::stderr();
-    match out {
-        Some(path) => run_to_file(&search, inputs, outfmt, Path::new(path), &mut stderr),
-        None => {
+    match (out, outfmts.as_slice()) {
+        (Some(path), [] | [_]) => run_to_file(
+            &search,
+            inputs,
+            outfmts.first().copied().unwrap_or("0"),
+            Path::new(path),
+            &mut stderr,
+        ),
+        (None, [] | [_]) => {
             let mut stdout = std::io::stdout();
+            let outfmt = outfmts.first().copied().unwrap_or("0");
             run(&search, inputs, &mut [(outfmt, &mut stdout)], &mut stderr)
+        }
+        (None, _) => Err(Error::Argv("several -outfmt need -out".into())),
+        (Some(path), formats) => {
+            // The files are made before the call, so that a refused call leaves what it wrote.
+            let mut files = Vec::new();
+            for number in 1..=formats.len() {
+                let name = format!("{path}.{number}");
+                let file = std::fs::File::create(&name).map_err(|error| {
+                    Error::Argv(format!("cannot create {name}: {error}").into())
+                })?;
+                files.push(file);
+            }
+            let mut reports: Vec<(&str, &mut (dyn Write + Send))> = formats
+                .iter()
+                .copied()
+                .zip(files.iter_mut())
+                .map(|(outfmt, file)| (outfmt, file as &mut (dyn Write + Send)))
+                .collect();
+            run(&search, inputs, &mut reports, &mut stderr)
         }
     }
 }

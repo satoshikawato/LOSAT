@@ -3,6 +3,7 @@
 //! through `losat::api` (`LOSAT/tests/run_local_tblastx.rs`).
 
 use super::support::{
+    assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
     assert_observer_ranges, assert_tabular_ranges, fixture_sequence, reader_records, run_formats,
     Run, TempFasta,
 };
@@ -712,6 +713,45 @@ fn hit_records_keep_the_query_masks_in_lower_case() {
     }
 }
 
+// A query of a later query batch that finds a database sequence by the Seq-id of an earlier
+// batch's query under `-parse_deflines`: lcl|kco1, padded past TBLASTX's query batch of 10002
+// nucleotides, fills the first batch alone and has no hit (its letters are lcl|qa's reversed),
+// and lcl|qa of the second batch finds the database sequence lcl|kco1. NCBI BLAST+ 2.17.0 writes
+// the database sequence in outfmt 0 and 6 alone, whose scope holds one batch ("kc12c own_lcl
+// subject", `Length=360`), and lcl|kco1's record in outfmt 5 (`Hit_def` "q first", `Hit_len`
+// 10362). Beside outfmt 5 the other formats refuse the find, until each format writes with its
+// own scope (`QueryScopes::with_batch_starts` in `run_impl::run_batch_loop`; line RG item X7-2h
+// step 6a, lead answer L17; review RV2H-1 B2-2).
+#[test]
+fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_format() {
+    let fasta = super::support::with_padded_first_record(
+        "tests/db_search/x76/qnn_batch_rev.fna",
+        b'N',
+        10_002,
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "tblastx",
+        "-query",
+        &query,
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-parse_deflines",
+        "-evalue",
+        "1e-10",
+    ];
+    for formats in [["5", "6"], ["0", "5"]] {
+        super::support::assert_refused_beside_outfmt_5(
+            &argv,
+            &formats,
+            "the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
+             keeps the run's scope, which holds that query, only for outfmt 5, and shows the \
+             sequence itself in the formats whose scope holds one batch",
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1951-1957, 1975-1991
 // (`-strand` of a nucleotide query: `both`, `plus` or `minus`)
 // The command line checks `-strand` at parsing; `run_local` takes the arguments as a struct, so it
@@ -777,4 +817,147 @@ fn run_local_reads_the_query_strand() {
             "{strand}: {rows}"
         );
     }
+}
+
+// BLASTX's test of this name (review RV2H-1 F1 of line RG item X7-2h), for TBLASTX: the
+// first record padded past its first query batch, as `BATCH_SIZE=1` splits row
+// `db.x7.tx.q2x.b1.f5.reject`; `-evalue 0.01` keeps the padded query's HSPs those of the fixture
+// (the pad raises their E-values: two of 0.98 and 9.1 would go, NCBI 2.17.0).
+#[test]
+fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_format_as_alone() {
+    assert_later_batch_find_as_alone(
+        "tblastx",
+        ("tests/db_search/x7r/n2.fa", b'N', 10_002),
+        &["-db", "tests/db_search/x7r/nq2", "-evalue", "0.01"],
+        "6",
+    );
+}
+
+// The refusals of outfmt 0 to 4 that TBLASTX's writers make before any format of a `-db` call is
+// written (`anchored::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review
+// RV2H-1 A-F5): the query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as
+// the record lcl|kcd8 that `-query_loc` skips (rows db.x73.tx.disp.skip.ql.*;
+// `common::database::refuse_display_ids_in_run_scopes`): outfmt 0 refuses it alone and outfmt 6
+// and 7 write it, also in one call (LOSAT Web's outfmt 0 beside the argv's 6).
+#[test]
+fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
+    let argv = [
+        "losat",
+        "tblastx",
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-query",
+        "tests/db_search/kb12c/qnn_skip_1.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+        "-query_loc",
+        "41-400",
+    ];
+    assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
+}
+
+// A plus-strand HSP of a sequence that NCBI's scope finds as a query, which straddles the found
+// query's end with a clipped length not divisible by 3: NCBI stops where a format translates the
+// found query's Bioseq for the subject row (a table that reads the rows, BLAST XML, XML2 and
+// JSON) and writes the others, so only such a format refuses, as its command line alone, beside
+// one that reads no row (line RG item X7-2h, review RV2H-1 F2; until then the call failed in
+// every format): a database sequence found by a generated id (rows db.x7.tx.q2t.f6.reject and
+// db.x7.tx.q2t.f6pos) or by the query's own id under `-parse_deflines` (db.x76.tblastx.db_short.f5.reject),
+// and a `-subject` record found so (db.x76.tblastx.short.f5.reject).
+#[test]
+fn a_rows_throw_of_a_found_query_refuses_only_the_formats_that_translate_the_rows() {
+    let no_rows = "6 qseqid sseqid qstart qend sstart send sframe slen evalue";
+    let generated = [
+        "losat",
+        "tblastx",
+        "-db",
+        "tests/db_search/x7r/nq2t",
+        "-query",
+        "tests/db_search/x7r/n2.fa",
+    ];
+    assert_formats_as_alone(&generated, &[(no_rows, false), ("6", true)]);
+    assert_formats_as_alone(&generated, &[("6", true), ("11", false), (no_rows, false)]);
+    let own = [
+        "losat",
+        "tblastx",
+        "-query",
+        "tests/db_search/x76/qnn_short.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    let database = [&own[..], &["-db", "tests/db_search/kb12c/kcn"]].concat();
+    assert_formats_as_alone(
+        &database,
+        &[("11", false), ("6", true), ("5", true), (no_rows, false)],
+    );
+    let subject = [&own[..], &["-subject", "tests/db_search/x76/kcn.fa"]].concat();
+    assert_formats_as_alone(&subject, &[("11", false), ("16", true), (no_rows, false)]);
+}
+
+// TBLASTX: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
+// line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
+// first query batch instead of the second batch's prefetch error.
+#[test]
+fn a_call_whose_formats_all_failed_alone_ends_the_run() {
+    assert_all_failed_call_ends_run("tblastx", (b'N', 10_002));
+}
+
+// TBLASTX: a call whose formats all failed alone at the `-db` list's sums check ends there, before
+// the search (`assert_all_failed_at_the_sums_check_ends_there`; line RG item X7-2h PR 1, docs check
+// FC2H-7 3).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
+    super::support::assert_all_failed_at_the_sums_check_ends_there("tblastx");
+}
+
+// TBLASTX: a call whose formats all failed alone at a query batch's `-parse_deflines` check of its
+// found queries ends there, before the batch's prefetch
+// (`assert_all_failed_at_the_found_check_ends_there`; line RG item X7-2h PR 1, review RV2H-2 N1).
+#[test]
+fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
+    super::support::assert_all_failed_at_the_found_check_ends_there("tblastx");
+}
+
+// TBLASTX: a call whose formats all failed alone at the `-subject` records' finds of its first
+// query batch (`resolve_subject_finds`: outfmt 0 of a record found by its display id, row
+// `db.x76.tblastx.disp.p1.f0.reject`) ends there, before the batch's search strategy request and
+// search, after the batch's reader messages, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "tblastx",
+        "tests/db_search/x76/qnn_disp_1.fna",
+        (b'N', 10_002),
+        ("0", &[]),
+    );
+}
+
+// TBLASTX: a call whose formats all failed alone at the check of its first query batch's reported
+// pairs with a `-subject` record found as a query (`check_found_records`, after the search: BLAST
+// XML, outfmt 5, of an HSP past the end of the shorter found query, row
+// `db.x76.tblastx.short.f5.reject`) ends as the format's run alone, with no end of its own there:
+// the batch's reports write nothing of the formats, then the call ends after them where the loop
+// writes each batch's reports, else at the next batch's finds (`resolve_subject_finds`, before
+// its request and search) (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item
+// X7-2h PR 1, audit of the `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "tblastx",
+        "tests/db_search/x76/qnn_short.fna",
+        (b'N', 10_002),
+        ("5", &[]),
+    );
+}
+
+// TBLASTX: `a_call_whose_formats_all_failed_alone_ends_the_run` on LOSAT Web's path (the call takes
+// the hits, so each batch is reported after its search, not streamed), posts included
+// (`assert_all_failed_web_call_ends_run`; line RG item X7-2h PR 1, docs check FC2H-7 note 1).
+#[test]
+fn a_web_call_whose_formats_all_failed_alone_ends_the_run() {
+    super::support::assert_all_failed_web_call_ends_run("tblastx", (b'N', 10_002));
 }

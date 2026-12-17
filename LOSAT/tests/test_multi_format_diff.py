@@ -268,15 +268,18 @@ class NotRunTests(unittest.TestCase):
 class FileFormatTests(unittest.TestCase):
     """outfmt 13 and 14 compare as LOSAT Web writes them: the master and side files, under any name."""
 
-    def test_reports_under_two_names_compare(self):
+    def test_the_master_and_side_files_named_by_out(self):
         with tempfile.TemporaryDirectory() as work:
-            for name in ("alone", "web.1"):
-                (Path(work) / name).write_bytes(f'<xi:include href="{name}_1.xml"/>'.encode())
-                (Path(work) / f"{name}_1.xml").write_bytes(b"<report/>")
-            self.assertEqual(diff.files_stream(Path(work) / "alone"), diff.files_stream(Path(work) / "web.1"))
-            self.assertIn(b"@OUT@_1.xml", diff.files_stream(Path(work) / "alone"))
-            (Path(work) / "web.1_2.xml").write_bytes(b"<more/>")
-            self.assertNotEqual(diff.files_stream(Path(work) / "alone"), diff.files_stream(Path(work) / "web.1"))
+            alone, call = Path(work) / "a", Path(work) / "c"
+            for folder, master in ((alone, alone / diff.OUT_NAME), (call, call / f"{diff.OUT_NAME}.1")):
+                folder.mkdir()
+                master.write_bytes(f'<xi:include href="{diff.OUT_NAME}_1.xml"/>'.encode())
+                (folder / f"{diff.OUT_NAME}_1.xml").write_bytes(b"<report/>")
+            stream = diff.files_stream(alone / diff.OUT_NAME, alone / diff.OUT_NAME)
+            self.assertEqual(stream, diff.files_stream(call / f"{diff.OUT_NAME}.1", call / diff.OUT_NAME))
+            self.assertIn(b"_1.xml\0<report/>", stream)
+            (call / f"{diff.OUT_NAME}_2.xml").write_bytes(b"<more/>")
+            self.assertNotEqual(stream, diff.files_stream(call / f"{diff.OUT_NAME}.1", call / diff.OUT_NAME))
 
     def test_families(self):
         self.assertIsNone(diff.families_of("all"))
@@ -350,9 +353,12 @@ class MatrixTests(unittest.TestCase):
 
     def test_rows_carry_src_and_where_bytes_differ(self):
         row = ["s", "[0,6]", "6", "BYTES-DIFFER", "blastp", "0", "0", "3", "3", "-", ""]
-        done = matrix.finished(row, "lib", result(0, b"abc"), b"abd")
+        done = matrix.finished(row, "lib", result(0, b"abc"), b"abd", None)
         self.assertEqual(done[11:], ["lib", "", "at 2: b'abc' | b'abd'"])
         self.assertEqual(len(done), len(matrix.COLUMNS))
+        row = ["s", "[5,0]", "5", "ERROR-TEXT", "blastp", "1", "1", "0", "0", "n", "w"]
+        done = matrix.finished(row, "lib", result(1, b"", stderr=b"warning\nerror of 5\n"), b"", b"w\nerror of 0\n")
+        self.assertEqual(done[11:], ["lib", "warning", "call: error of 0 | alone: error of 5"])
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ manifest by default), its scope cases and `finding_cells` (inputs of review find
 written into the data directory). A cell is a program, its records (`-db` or `-subject`, `-query`), its options and
 its environment. The axes cells (`--axes FILE`, one cell stem per line; by default the cells of the item's families
 `multi_format_diff.FAMILIES`) with the scope and finding cells run every axis; every other cell runs LOSAT Web's
-calls of its base variant only (`plain`).
+calls of its base variant only (`plain`). A line `family:NAME` of the axes file names every cell of that family.
 
 Axes (a variant of a cell is its key `<cell>@<place>@<form>`):
   src    `web`: every call that LOSAT Web makes for the variant's argv with each own format of `web_owns` (0 to 18,
@@ -29,7 +29,8 @@ Axes (a variant of a cell is its key `<cell>@<place>@<form>`):
          `pre`, `post`, `pre.b1`, `post.b1` (a copy of the one query, `lcl|mfdcopy`, before or after it) where it
          has one.
   form   the records' input form: `fix` (as the cell has them) and, for one axes cell of each data set (program,
-         records): `sub` (a `-db` cell's records as `-subject`), `v4`, `v5` (`-db` made with makeblastdb
+         records) of `FORM_FAMILIES`, the scope and finding cells, and of each other family's first: `sub` (a `-db`
+         cell's records as `-subject`), `v4`, `v5` (`-db` made with makeblastdb
          -parse_seqids, database version 4 or 5), `np` (version 5 without -parse_seqids: no table of Seq-ids and
          accessions), `dup` (two volumes of the same records: every id in both), `utf8db`, `latin1db`, `utf8sub`,
          `latin1sub` (every title with a non-ASCII byte, UTF-8 or Latin-1), `decoydb`, `decoysub` (an exact copy of
@@ -77,6 +78,9 @@ import db_search_fixtures as fixtures
 import multi_format_diff as diff
 
 ENGINE = fixtures.ENGINE
+# The families each of whose data sets runs the forms (with the scope and finding cells); of an axes cell's other
+# family, its first data set (bounded time).
+FORM_FAMILIES = diff.FAMILIES
 # The molecules of each program's query and records: p protein, n nucleotide.
 SIDES = {"blastp": ("p", "p"), "psiblast": ("p", "p"), "blastn": ("n", "n"), "tblastx": ("n", "n"),
          "tblastn": ("p", "n"), "blastx": ("n", "p")}
@@ -472,7 +476,8 @@ def finding_cells(env: dict[str, str], tools: Tools, programs: set[str], skipped
     pst, pstn = root / "tchar/tc_qpst.faa", root / "tchar/tc_qpstn.faa"
     if pst.is_file() and pstn.is_file() and (root / "tchar/tc_pst_n.nin").is_file():
         first = next(record for record in fasta_records(pst.read_bytes()) if record[0].startswith(b"qp pst1"))
-        query = tools.file("query", fasta_bytes([first, (b"qpst3 last 80", fasta_records(pstn.read_bytes())[-1][1][-80:])]))
+        last = fasta_records(pstn.read_bytes())[-1][1][-80:]
+        query = tools.file("query", fasta_bytes([first, (b"qpst3 last 80", last)]))
         for name, extra in (("b1", {"BATCH_SIZE": "1"}), ("one", {})):
             add(f"find.ttw.pst.{name}", "tblastn", ["-db", "tests/db_search/tchar/tc_pst_n", "-query", str(query)],
                 {"BLASTDB": str(ENGINE / TAXDB["tax-empty"]), **extra})
@@ -527,14 +532,24 @@ def prepare(example: Path, data: Path, env: dict[str, str], programs: set[str], 
     def is_axes(case: diff.Case) -> bool:
         if case.group != "manifest":
             return True
-        return case.stem in axes if axes is not None else fixtures.row_family(case.stem) in diff.FAMILIES
+        family = fixtures.row_family(case.stem)
+        return (case.stem in axes or f"family:{family}" in axes) if axes is not None else family in diff.FAMILIES
 
     forms_of: dict[tuple, diff.Case] = {}
+    other_families: set[str] = set()
     for case in cells:
         owns = web_owns(case.program)
         if is_axes(case):
             add_places(matrix, tools, case, env, owns)
-            forms_of.setdefault(data_set(case), case)
+            family = fixtures.row_family(case.stem) if case.group == "manifest" else case.group
+            if family in FORM_FAMILIES or case.group != "manifest":
+                forms_of.setdefault(data_set(case), case)
+            elif family not in other_families:
+                other_families.add(family)
+                forms_of.setdefault(data_set(case), case)
+            else:
+                matrix.skip("form", "an axes cell of a family outside FORM_FAMILIES after its first (one data set of "
+                            "such a family runs the forms: bounded time)")
         else:
             plain = case.owns if plain_owns == "cell" else owns
             matrix.add(Variant(f"{case.stem}@base@fix", case.stem, "base", "fix", case.program, case.argv,
@@ -571,10 +586,18 @@ def detail(alone: bytes, multi: bytes) -> str:
     return f"at {at}: {alone[start:at + 40]!r} | {multi[start:at + 40]!r}"[:400].replace("\t", " ")
 
 
-def finished(row: list[str], src: str, alone: diff.Result, multi: bytes) -> list[str]:
-    """`row` with the matrix's columns: src, the alone error's first line, where the bytes differ."""
-    return [*row, src, diff.first_line(alone.stderr) if alone.rc else "",
-            detail(alone.streams[0], multi) if row[3] == "BYTES-DIFFER" else ""]
+def last_line(data: bytes) -> str:
+    text = data.decode(errors="replace").strip().splitlines()
+    return text[-1][:200].replace("\t", " ") if text else ""
+
+
+def finished(row: list[str], src: str, alone: diff.Result, multi: bytes, error: bytes | None) -> list[str]:
+    """`row` with the matrix's columns: src, the alone error's first line, and the detail: where the bytes differ
+    (BYTES-DIFFER), or the last lines of the call's error and of the format's error alone (ERROR-TEXT)."""
+    detail_text = (detail(alone.streams[0], multi) if row[3] == "BYTES-DIFFER"
+                   else f"call: {last_line(error or b'')} | alone: {last_line(alone.stderr)}" if row[3] == "ERROR-TEXT"
+                   else "")
+    return [*row, src, diff.first_line(alone.stderr) if alone.rc else "", detail_text]
 
 
 @dataclass
@@ -611,7 +634,9 @@ def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | Non
             for position, row in enumerate(diff.web_rows(case, text, call, results, multi)):
                 if head_has_2072 and row[10].startswith(diff.AFTER_2072):
                     row[10] = row[10].removeprefix(f"{diff.AFTER_2072}; ")
-                rows.append(finished(row, "web", results[call[position][0]], multi.streams[position]))
+                error = multi.refused[position] if multi.refused[position] is not None else (
+                    multi.error if multi.rc else None)
+                rows.append(finished(row, "web", results[call[position][0]], multi.streams[position], error))
         for formats in case.lists:
             results = {outfmt: one(outfmt) for outfmt in formats}
             multi = diff.run_call(example, case, formats, work)
@@ -625,7 +650,7 @@ def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | Non
                 row = [case.stem, diff.list_text(formats), outfmt, cls, case.program, str(result.rc), str(multi.rc),
                        str(len(result.streams[0])), str(len(multi.streams[position])),
                        "y" if result.stderr == multi.stderr else "n", note]
-                rows.append(finished(row, "lib", result, multi.streams[position]))
+                rows.append(finished(row, "lib", result, multi.streams[position], multi.stderr if multi.rc else None))
         return rows, counts
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -654,7 +679,8 @@ def summary(failing: list[list[str]], counted: collections.Counter, variants: li
     lines.append(f"not applied (axis: reason): {sum(count for name, count in skipped.items() if name[0] != '(')}")
     lines += [f"  {count}\t{name}" for name, count in sorted(skipped.items())]
     if counts.skipped:
-        lines.append("calls not run: " + "; ".join(f"{name}: {count}" for name, count in sorted(counts.skipped.items())))
+        lines.append("calls not run: "
+                     + "; ".join(f"{name}: {count}" for name, count in sorted(counts.skipped.items())))
     return "\n".join(lines) + "\n"
 
 

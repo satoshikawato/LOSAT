@@ -319,17 +319,17 @@ def run_call(example: Path, case: Case, formats: tuple[str, ...], work: Path) ->
 # The formats written to files (`-out` and side files next to it): LOSAT Web writes them so (the example's
 # `OutputSink::File`), and a run alone of them to standard output is refused ("Please provide a file name").
 FILE_FORMATS = ("13", "14")
+# The `-out` name of a call of LOSAT Web's form and of a run alone of outfmt 13 or 14: the side files of both are
+# `<OUT_NAME>_<n>.json` or `.xml` (named by `-out`), which their master files list.
+OUT_NAME = "mfdout"
 
 
-def files_stream(path: Path) -> bytes:
-    """The report of outfmt 13 or 14 written to `path`: the master file and the side files next to it (`<name>_<n>.
-    json` or `.xml`), each with its name after `path`'s, and `path`'s file name in them (the master lists the side
-    files by it) as `@OUT@`, so that reports written under two names compare."""
-    parts = []
-    for one in sorted([path, *path.parent.glob(path.name + "_*")]):
-        if one.is_file():
-            parts.append(one.name[len(path.name):].encode() + b"\0"
-                         + one.read_bytes().replace(path.name.encode(), b"@OUT@"))
+def files_stream(master: Path, out: Path) -> bytes:
+    """The report of outfmt 13 or 14: its master file `master` and the side files named by `-out` `out`
+    (`<out>_<n>.json`, `.xml`), each after its name's end."""
+    parts = [master.read_bytes() if master.is_file() else b""]
+    for one in sorted(out.parent.glob(out.name + "_*")):
+        parts.append(one.name[len(out.name):].encode() + b"\0" + one.read_bytes())
     return b"\0\0".join(parts)
 
 
@@ -341,13 +341,13 @@ def run_alone(example: Path, case: Case, outfmt: str, work: Path) -> Result:
     target = work / f"alone{outfmt.split()[0]}"
     shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True)
-    out = target / "alone"
+    out = target / OUT_NAME
     command = [str(example), case.program, *case.argv, "-num_threads", "1", "-outfmt", outfmt, "-out", str(out)]
     try:
         done = subprocess.run(command, capture_output=True, cwd=ENGINE, env=case.env, timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
         return Result(-1, [b""], b"timeout", True)
-    return Result(done.returncode, [files_stream(out)], done.stderr)
+    return Result(done.returncode, [files_stream(out, out)], done.stderr)
 
 
 def same_stream(format: str, alone: bytes, multi: bytes) -> bool:
@@ -518,8 +518,8 @@ def run_web_call(example: Path, case: Case, own: str, call: Call, work: Path) ->
         command += ["-outfmt" if fails else "-outfmt_alone", outfmt]
     if not any(fails for _, fails in call):
         command += ["-outfmt_own", own]
-    out = work / "web"
-    for stale in work.glob("web.*"):
+    out = work / OUT_NAME
+    for stale in work.glob(OUT_NAME + "*"):
         stale.unlink()
     command += ["-out", str(out)]
     try:
@@ -533,7 +533,7 @@ def run_web_call(example: Path, case: Case, own: str, call: Call, work: Path) ->
 
     numbers = range(1, len(call) + 1)
     error = read(".error")
-    streams = [files_stream(Path(f"{out}.{number}")) if outfmt.split()[0] in FILE_FORMATS
+    streams = [files_stream(Path(f"{out}.{number}"), out) if outfmt.split()[0] in FILE_FORMATS
                else read(f".{number}") or b"" for number, (outfmt, _) in zip(numbers, call)]
     return WebResult(done.returncode, streams, [read(f".{number}.refused") for number in numbers],
                      done.stderr if error is None else error, read(".silent") is not None)

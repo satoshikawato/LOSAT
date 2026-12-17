@@ -697,6 +697,10 @@ pub(super) struct CallReads<'a> {
     /// first query (`shared::TitleLoads`, `titles`), asked as the batch's prefetch begins
     /// (`ask_title_loads`).
     title_loads: std::sync::Mutex<Vec<(usize, shared::TitleLoads)>>,
+    /// The aligned ordinal ids of each `Ok` query span where `database.db.replaced_titles()`
+    /// holds (`titles`), for `update_title_prefetch` when the first staying format's prefetch
+    /// differs from the call's initial first format's.
+    aligned_reads: std::sync::Mutex<Vec<(usize, bool, Vec<u32>)>>,
 }
 
 impl<'a> CallReads<'a> {
@@ -725,6 +729,7 @@ impl<'a> CallReads<'a> {
             failed_titled: Default::default(),
             title_prefetch: prefetch.shown.titles.posts == shared::TitleReads::Prefetched,
             title_loads: Default::default(),
+            aligned_reads: Default::default(),
         }
     }
 
@@ -817,6 +822,12 @@ impl<'a> CallReads<'a> {
             .filter_map(|list| u32::try_from(list.oid).ok());
         match read {
             Ok(_) => {
+                if database.db.replaced_titles() {
+                    self.aligned_reads
+                        .lock()
+                        .expect("the aligned title reads are not poisoned")
+                        .push((range.start, utf8, aligned.clone().collect()));
+                }
                 // The search reads the titles of every batch before any prefetch (TBLASTN's
                 // reports follow the call's searches), so the check of the batch's prefetch loads
                 // waits for the batch's prefetch (`ask_title_loads`).
@@ -887,6 +898,57 @@ impl<'a> CallReads<'a> {
             shared::PrefetchLookups::now(&database.taxdb),
             PROGRAM,
         )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-303
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+    /// Recomputes `titled` and `title_loads` for `title_prefetch` when an earlier format failed
+    /// alone and the first format that stays has another `TitleReads::Prefetched` reading.
+    #[cold]
+    pub(super) fn update_title_prefetch(&self, title_prefetch: bool) -> Result<()> {
+        if title_prefetch == self.title_prefetch {
+            return Ok(());
+        }
+        let Some(database) = self.database else {
+            return Ok(());
+        };
+        database.db.restart_header_reads();
+        if !database.db.replaced_titles() {
+            if title_prefetch {
+                database.db.note_unmodelled_prefetch();
+            }
+            return Ok(());
+        }
+        let recorded = self
+            .aligned_reads
+            .lock()
+            .expect("the aligned title reads are not poisoned");
+        let mut new_titled = Vec::new();
+        let mut new_loads = Vec::new();
+        for (first, utf8, aligned) in recorded.iter() {
+            let (posts, loads) = shared::batch_title_posts_before_loads(
+                &database.db,
+                aligned.iter().copied(),
+                *utf8,
+                title_prefetch,
+                PROGRAM,
+            )?;
+            if !posts.is_empty() {
+                new_titled.push((*first, posts));
+            }
+            if let Some(loads) = loads {
+                new_loads.push((*first, loads));
+            }
+        }
+        *self
+            .titled
+            .lock()
+            .expect("the title posts are not poisoned") = new_titled;
+        *self
+            .title_loads
+            .lock()
+            .expect("the title loads are not poisoned") = new_loads;
+        Ok(())
     }
 
     /// `shared::CallUtf8::reach` before the model of the loads of the batch of the queries `span`.
@@ -1233,9 +1295,165 @@ pub(super) fn prefetch_stop(
 /// the batches after it. Only the batches before the query `before` are asked (a batch that ends
 /// the run earlier, `tblastn_app::search`'s `failed`); `pssm` for a PSSM search (`has_nullb` of
 /// `report_loads`). `Err`: an error that does not fail the batch.
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-303
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
 pub(super) fn title_stop(
-    (database, titles, reading, pssm): (
+    (database, titles, stores, prefetch, context, pssm): (
         Option<&TblastnDatabase>,
+        &DatabaseTitles,
+        super::x_subject_store::SubjectLetters<'_>,
+        RunPrefetch,
+        ReportContext<'_>,
+        bool,
+    ),
+    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+    hitlists: &[KappaResultHitList],
+    spans: &[std::ops::Range<usize>],
+    before: Option<usize>,
+) -> Result<Option<(std::ops::Range<usize>, anyhow::Error)>> {
+    let shown = prefetch.shown;
+    let Some(database) = database.filter(|_| shown.pairwise || shown.tabular) else {
+        return Ok(None);
+    };
+    let null_mapped = |ordinal: &u32, pairwise: bool| match titles.get(ordinal) {
+        Some(ReportedHeader::Stored(stored)) => stored.source.null_mapped(),
+        // Only outfmt 0 to 4 make a parsed sequence's title from its source.
+        Some(ReportedHeader::Parsed(subject)) if pairwise => subject.source().null_mapped(),
+        _ => None,
+    };
+    let asked = |span: &&std::ops::Range<usize>| before.is_none_or(|at| span.start < at);
+    let any_null = spans.iter().take_while(asked).any(|span| {
+        hitlists[span.clone()]
+            .iter()
+            .flat_map(KappaResultHitList::aligned_subjects)
+            .filter_map(|oid| u32::try_from(oid).ok())
+            .any(|ordinal| null_mapped(&ordinal, shown.pairwise).is_some())
+    });
+    if !any_null {
+        return Ok(None);
+    }
+    title_stop_formats(
+        (database, titles, stores, prefetch, context, pssm),
+        formats,
+        hitlists,
+        spans,
+        before,
+    )
+}
+
+/// Per-format resolution of [`title_stop`] once a query batch reports a sequence whose source is
+/// `SourceTaxname::NullMapped`: a format that fails alone (`FailsAlone`) records its own stop
+/// without cutting the run for the other formats, and a format that fails the call (`FailsCall`)
+/// cuts and fails the call unless an earlier live `FailsCall` format fails `reported_subjects`
+/// before any byte is written (Q1).
+#[cold]
+fn title_stop_formats(
+    (database, titles, stores, prefetch, context, pssm): (
+        &TblastnDatabase,
+        &DatabaseTitles,
+        super::x_subject_store::SubjectLetters<'_>,
+        RunPrefetch,
+        ReportContext<'_>,
+        bool,
+    ),
+    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+    hitlists: &[KappaResultHitList],
+    spans: &[std::ops::Range<usize>],
+    before: Option<usize>,
+) -> Result<Option<(std::ops::Range<usize>, anyhow::Error)>> {
+    use crate::api::local_blast::FormatRefusal;
+    if formats.is_empty() {
+        let reading = context.reading(formats, prefetch);
+        return title_stop_one((database, titles, reading, pssm), hitlists, spans, before);
+    }
+    let uncut_end = before.unwrap_or(hitlists.len());
+    for index in 0..formats.len() {
+        if formats[index].refusal.refused() {
+            continue;
+        }
+        let stop = {
+            let one = context.single(&formats[index..=index]);
+            let stop = title_stop_one((database, titles, one, pssm), hitlists, spans, before)?;
+            stop.filter(|(span, _)| {
+                span.start == 0
+                    || reported_cut_ok(
+                        (database, titles, stores, one, pssm),
+                        hitlists,
+                        spans,
+                        span.start,
+                    )
+            })
+        };
+        let Some((span, refusal)) = stop else {
+            continue;
+        };
+        if matches!(formats[index].refusal, FormatRefusal::FailsAlone) {
+            let _ = formats[index].refusal.check(Err(refusal));
+            continue;
+        }
+        let earlier_fails = (0..index).any(|earlier| {
+            matches!(formats[earlier].refusal, FormatRefusal::FailsCall) && {
+                let one = context.single(&formats[earlier..=earlier]);
+                !reported_cut_ok(
+                    (database, titles, stores, one, pssm),
+                    hitlists,
+                    spans,
+                    uncut_end,
+                )
+            }
+        });
+        if earlier_fails {
+            return Ok(None);
+        }
+        return Ok(Some((span, refusal)));
+    }
+    Ok(None)
+}
+
+/// Whether `reported_subjects` succeeds for the single-format reading `reading` on the queries up
+/// to `end` (`title_stop_formats`).
+#[cold]
+fn reported_cut_ok(
+    (database, titles, stores, reading, pssm): (
+        &TblastnDatabase,
+        &DatabaseTitles,
+        super::x_subject_store::SubjectLetters<'_>,
+        ReportReading<'_, '_>,
+        bool,
+    ),
+    hitlists: &[KappaResultHitList],
+    spans: &[std::ops::Range<usize>],
+    end: usize,
+) -> bool {
+    let Some(slice) = hitlists.get(..end) else {
+        return false;
+    };
+    let mut cut = slice.to_vec();
+    let kept: Vec<std::ops::Range<usize>> = spans
+        .iter()
+        .filter(|span| span.end <= cut.len())
+        .cloned()
+        .collect();
+    let nullb = pssm && super::nullb_report::hitlists_have_nullb(&cut);
+    let whole = shared::TitleNotes::whole();
+    reported_subjects(
+        database,
+        titles,
+        &mut cut,
+        (stores, false),
+        reading,
+        &kept,
+        nullb,
+        &whole,
+    )
+    .is_ok()
+}
+
+/// [`title_stop`] of one format's reading `reading`.
+#[cold]
+fn title_stop_one(
+    (database, titles, reading, pssm): (
+        &TblastnDatabase,
         &DatabaseTitles,
         ReportReading<'_, '_>,
         bool,
@@ -1245,9 +1463,9 @@ pub(super) fn title_stop(
     before: Option<usize>,
 ) -> Result<Option<(std::ops::Range<usize>, anyhow::Error)>> {
     let shown = reading.formats.prefetch.shown;
-    let Some(database) = database.filter(|_| shown.pairwise || shown.tabular) else {
+    if !(shown.pairwise || shown.tabular) {
         return Ok(None);
-    };
+    }
     let null_mapped = |ordinal: &u32| match titles.get(ordinal) {
         Some(ReportedHeader::Stored(stored)) => stored.source.null_mapped(),
         // Only outfmt 0 to 4 make a parsed sequence's title from its source.
@@ -1349,6 +1567,8 @@ pub(super) struct HeldBatch {
 /// fails to read one: the batch's prefetch writes no text then, and the held refusal follows the
 /// reports of the batches before, which the model of the run cut before the batch reports. `None`
 /// too without a held batch (`span` `None`).
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-303
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
 pub(super) fn held_batch(
     database: &TblastnDatabase,
     titles: &DatabaseTitles,
@@ -1364,6 +1584,9 @@ pub(super) fn held_batch(
     ),
 ) -> Option<HeldBatch> {
     let span = span?;
+    // Only the first staying format's prefetch runs on the held batch: check that format's
+    // reading alone rather than the union of the call's formats.
+    let reading = reading.first_live()?;
     let mut cut = hitlists.get(..span.end)?.to_vec();
     let batches: Vec<std::ops::Range<usize>> = batches
         .iter()
@@ -1438,6 +1661,13 @@ pub(super) fn seq_aligns_of(hitlists: &[KappaResultHitList], gapped: bool) -> us
         .sum()
 }
 
+/// The formats of `formats` that have not failed alone (`!FormatRefusal::refused`).
+pub(super) fn live_formats<'a, 'f>(
+    formats: &'a [crate::api::local_blast::FormatOutput<'f>],
+) -> impl Iterator<Item = &'a crate::api::local_blast::FormatOutput<'f>> + Clone {
+    formats.iter().filter(|format| !format.refusal.refused())
+}
+
 /// What the reports `formats` show of the reported database sequences, for LOSAT's refusals of
 /// those with parsed Seq-ids (`common::database::ParsedShown`): the tabular formats (6, 7, 10,
 /// 20) whose fields read the subject (`report::tabular::reads_subject`), outfmt 0, the
@@ -1451,11 +1681,22 @@ fn parsed_shown(
     format: shared::PrefetchFormat,
     limit: Option<i32>,
 ) -> crate::algorithm::common::database::ParsedShown {
-    let pairwise = formats
-        .iter()
+    let live = live_formats(formats);
+    if !formats.is_empty() && live.clone().next().is_none() {
+        return crate::algorithm::common::database::ParsedShown {
+            titles: shared::CallTitleReads {
+                any: shared::TitleReads::SeqAligns,
+                every: shared::TitleReads::SeqAligns,
+                posts: shared::TitleReads::SeqAligns,
+            },
+            ..Default::default()
+        };
+    }
+    let pairwise = live
+        .clone()
         .any(|format| (0..=4).contains(&super::stage_e_report::format_number(format.outfmt)));
-    let tables: Vec<_> = formats
-        .iter()
+    let tables: Vec<_> = live
+        .clone()
         .filter(|format| {
             matches!(
                 super::stage_e_report::format_number(format.outfmt),
@@ -1468,8 +1709,7 @@ fn parsed_shown(
     // alone) and what the call's own posts read (its first format's): `TitleReads::of_call`.
     let titles = shared::TitleReads::of_call(
         crate::report::archive::options::RequestKind::Tblastn,
-        formats
-            .iter()
+        live.clone()
             .map(|format| super::stage_e_report::format_number(format.outfmt)),
         limit,
     );
@@ -1478,7 +1718,7 @@ fn parsed_shown(
             crate::blastinput::app::Program::Tblastn,
             tables.iter().map(Option::as_ref),
         ),
-        tabular: formats.iter().any(|format| {
+        tabular: live.clone().any(|format| {
             matches!(
                 super::stage_e_report::format_number(format.outfmt),
                 6 | 7 | 10 | 18 | 20
@@ -1490,23 +1730,22 @@ fn parsed_shown(
             )
         }),
         pairwise,
-        structured: formats
-            .iter()
+        structured: live
+            .clone()
             .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
         joined: pairwise
-            || formats.iter().any(|format| {
+            || live.clone().any(|format| {
                 super::stage_e_report::is_structured_xml(format.outfmt)
                     || super::tabular::tabular_spec(format.outfmt)
                         .is_some_and(|spec| spec.needs().joins_subjects())
             }),
         sam: false,
-        taxonomy: formats.iter().any(|format| {
+        taxonomy: live.clone().any(|format| {
             super::stage_e_report::xml2_kind(format.outfmt).is_some()
                 || super::tabular::tabular_spec(format.outfmt)
                     .is_some_and(|spec| spec.needs().taxonomy)
         }),
-        words: formats
-            .iter()
+        words: live
             .filter(|format| {
                 matches!(
                     super::stage_e_report::format_number(format.outfmt),
@@ -1536,8 +1775,11 @@ fn parsed_shown(
 pub(super) fn prefetch_format(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) -> shared::PrefetchFormat {
-    formats.first().map_or(
-        shared::PrefetchFormat::of(crate::blastinput::app::output_format::PAIRWISE, false),
+    if formats.is_empty() {
+        return shared::PrefetchFormat::of(crate::blastinput::app::output_format::PAIRWISE, false);
+    }
+    live_formats(formats).next().map_or(
+        shared::PrefetchFormat::of(crate::blastinput::app::output_format::ASN_TEXT, false),
         format_prefetch,
     )
 }
@@ -1650,8 +1892,11 @@ pub(super) fn after_throw(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     (others, html): (&[&str], bool),
 ) -> crate::report::db_subject::FormatThrow {
+    if !formats.is_empty() && live_formats(formats).next().is_none() {
+        return crate::report::db_subject::FormatThrow::Unread;
+    }
     crate::report::db_subject::FormatThrow::of_outfmts(
-        formats.iter().map(|format| format.outfmt),
+        live_formats(formats).map(|format| format.outfmt),
         crate::blastinput::app::Program::Tblastn,
         crate::report::archive::options::RequestKind::Tblastn,
         html,
@@ -1748,7 +1993,7 @@ pub(super) fn reported_subjects(
     // The reports as line RG item X7 sorts them, and whether one reads the aligned strings, which
     // read the subjects' bases through NCBI's data loader (`shared::LoadedParts`).
     let found_formats = super::stage_e_report::found_formats(
-        reading.formats.all.iter().map(|format| format.outfmt),
+        live_formats(reading.formats.all).map(|format| format.outfmt),
     );
     let writers = super::stage_e_report::found_writers(&found_formats);
     let strings = writers.reads_aligned_rows();
@@ -2187,6 +2432,53 @@ fn x_list_parts(
     Ok(parts)
 }
 
+/// The call-wide options of a TBLASTN `-db` run's [`ReportReading`], without borrowing the slice
+/// of formats, so [`title_stop`] can check and update each format's refusal in place.
+#[derive(Clone, Copy)]
+pub(super) struct ReportContext<'a> {
+    pub(super) limit: Option<i32>,
+    pub(super) call: (&'a [&'a str], bool),
+    pub(super) pairwise: Option<crate::report::pairwise::PairwiseReading>,
+    pub(super) gapped: bool,
+    pub(super) seen: crate::report::query_bioseq::FoundFrom<'a>,
+}
+
+impl<'a> ReportContext<'a> {
+    /// [`ReportReading`] over `formats` with their precomputed `prefetch`.
+    pub(super) fn reading<'f>(
+        self,
+        formats: &'a [crate::api::local_blast::FormatOutput<'f>],
+        prefetch: RunPrefetch,
+    ) -> ReportReading<'a, 'f> {
+        ReportReading {
+            formats: prefetch.with(formats),
+            call: self.call,
+            pairwise: self.pairwise,
+            gapped: self.gapped,
+            seen: self.seen,
+        }
+    }
+
+    /// [`ReportReading`] of one format slice `one` as its run alone reads it.
+    pub(super) fn single<'f>(
+        self,
+        one: &'a [crate::api::local_blast::FormatOutput<'f>],
+    ) -> ReportReading<'a, 'f> {
+        let pairwise = one
+            .first()
+            .and_then(crate::api::local_blast::FormatOutput::report_format)
+            .and_then(crate::report::pairwise::PairwiseView::of)
+            .and_then(|view| self.pairwise.map(|p| view.reading(p.sort, p.shown)));
+        ReportReading {
+            formats: RunPrefetch::at(one, self.limit).with(one),
+            call: (&[], self.call.1),
+            pairwise,
+            gapped: self.gapped,
+            seen: self.seen,
+        }
+    }
+}
+
 /// What the reports of a TBLASTN `-db` run read of their subjects, for the model of their loads
 /// (`report_loads`) and LOSAT's checks of the reported sequences (`reported_subjects`,
 /// `title_stop`).
@@ -2203,6 +2495,34 @@ pub(super) struct ReportReading<'a, 'f> {
     pub(super) gapped: bool,
     /// The queries' scopes that find a query for a subject (`scope_finds`).
     pub(super) seen: crate::report::query_bioseq::FoundFrom<'a>,
+}
+
+impl<'a, 'f> ReportReading<'a, 'f> {
+    /// The call-wide context of `self`.
+    pub(super) fn context(&self) -> ReportContext<'a> {
+        ReportContext {
+            limit: self.formats.prefetch.limit,
+            call: self.call,
+            pairwise: self.pairwise,
+            gapped: self.gapped,
+            seen: self.seen,
+        }
+    }
+
+    /// [`ReportReading`] of the first staying format of `self.formats.all` as its run alone reads
+    /// it (`Some(*self)` for an empty format slice in unit tests; `None` where every format of a
+    /// non-empty call has failed alone).
+    pub(super) fn first_live(&self) -> Option<Self> {
+        if self.formats.all.is_empty() {
+            return Some(*self);
+        }
+        let index = self
+            .formats
+            .all
+            .iter()
+            .position(|format| !format.refusal.refused())?;
+        Some(self.context().single(&self.formats.all[index..=index]))
+    }
 }
 
 /// What the query batches `batches` of the final hit lists `hitlists` (subjects named by ordinal

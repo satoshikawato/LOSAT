@@ -5810,6 +5810,13 @@ pub(crate) fn check_reported_parsed(
         notes,
         program,
     )?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+    // In a database with parsed Seq-ids, every format that loads a Bioseq or reads pairwise or
+    // tabular subject fields reads at least at the prefetch stage and already refused a title
+    // with replaced bytes in `check_call_title`; the formats that stay (`SeqAligns`) load none.
+    if subject.replaced_title_bytes() && title_refused_from(db, ordinal) <= TitleReads::Prefetched {
+        return Ok(());
+    }
     if shown.reads_bioseq() {
         subject
             .fetched_with_scope(shown.bioseq_reads(), load, seen_by_scope)
@@ -6838,9 +6845,9 @@ impl Default for TitleNotes {
 }
 
 impl TitleNotes {
-    /// The check of a model of the call's run that a title which some of its formats refuse
-    /// alone refuses whole (TBLASTN's `title_stop` and `held_batch`, which model the run of the
-    /// union of the call's formats).
+    /// The check of a single-format model of a cut run where a title that the format refuses
+    /// alone stops the check at once (TBLASTN's per-format `title_stop` and first-live
+    /// `held_batch`).
     pub(crate) fn whole() -> Self {
         Self(None)
     }

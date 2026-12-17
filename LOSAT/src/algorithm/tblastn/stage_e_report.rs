@@ -331,7 +331,11 @@ pub(super) fn reads_subject_letters(
     formats_read_subject_letters(
         outputs.hits.is_some(),
         recounts_shown_counts(pssm, hard_masked) || has_nullb,
-        outputs.formats.iter().map(|format| format.outfmt),
+        outputs
+            .formats
+            .iter()
+            .filter(|format| !format.refusal.refused())
+            .map(|format| format.outfmt),
     )
 }
 

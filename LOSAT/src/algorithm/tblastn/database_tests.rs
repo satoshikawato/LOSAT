@@ -658,3 +658,252 @@ fn the_run_prefetch_answers_at_its_own_limit() {
     };
     assert_eq!((walked(unset), walked(two)), (1, 0));
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-303
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+// Line RG-XT item X7-2h PR 2, TTW: `title_stop` checks each format on its own reading rather than
+// the union's, so a `FailsAlone` outfmt 0 records its null-mapped stop without cutting the run for
+// outfmt 11, and an all-`FailsCall` call defers to an earlier format's `reported_subjects` refusal
+// (Q1) while cutting at outfmt 0 when outfmt 0 comes first.
+#[test]
+fn title_stop_judges_each_format_as_its_run_alone() {
+    use super::super::x_subject_store::SubjectLetters;
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    let cwd = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-tblastn-db-title-stop-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let database = open_with_taxdb("tchar/tc_pst_n", Some("btd_empty"), &cwd);
+    let stream = database.x_stream(1, None).unwrap();
+    let hitlists = vec![hitlist(&[]), hitlist(&[(0, 50), (2, 40)])];
+    let mut titles = DatabaseTitles::new();
+    read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+    let spans = [0..1, 1..2];
+    let context = ReportContext {
+        limit: None,
+        call: (&[], false),
+        pairwise: Some(crate::report::pairwise::PairwiseReading {
+            sort: Default::default(),
+            shown: crate::report::db_subject::Shown {
+                descriptions: 500,
+                alignments: 250,
+            },
+        }),
+        gapped: true,
+        seen: Default::default(),
+    };
+    let make_formats = |specs: &[(&'static [u8], bool)]| -> Vec<FormatOutput<'static>> {
+        specs
+            .iter()
+            .map(|&(outfmt, fails_alone)| FormatOutput {
+                outfmt,
+                refusal: if fails_alone {
+                    FormatRefusal::FailsAlone
+                } else {
+                    FormatRefusal::FailsCall
+                },
+                sink: OutputSink::Discard,
+            })
+            .collect()
+    };
+    let mut web = make_formats(&[(b"6", true), (b"7", true), (b"11", false), (b"0", true)]);
+    let prefetch = RunPrefetch::at(&web, None);
+    let stop = title_stop(
+        (
+            Some(&database),
+            &titles,
+            SubjectLetters::Stream(&stream),
+            prefetch,
+            context,
+            false,
+        ),
+        &mut web,
+        &hitlists,
+        &spans,
+        None,
+    )
+    .unwrap();
+    assert!(stop.is_none(), "FailsAlone outfmt 0 does not cut the call");
+    assert!(!web[0].refusal.refused() && !web[1].refusal.refused() && !web[2].refusal.refused());
+    let err0 = web[3]
+        .refusal
+        .take_refused()
+        .expect("outfmt 0 failed alone");
+    assert!(
+        err0.to_string()
+            .contains("reaches past the mapped end of the file (0 bytes)"),
+        "{err0:#}"
+    );
+    for specs in [
+        [
+            (b"6".as_slice(), false),
+            (b"7", false),
+            (b"11", false),
+            (b"0", false),
+        ],
+        [
+            (b"11".as_slice(), false),
+            (b"6", false),
+            (b"7", false),
+            (b"0", false),
+        ],
+    ] {
+        let mut formats = make_formats(&specs);
+        let prefetch = RunPrefetch::at(&formats, None);
+        let stop = title_stop(
+            (
+                Some(&database),
+                &titles,
+                SubjectLetters::Stream(&stream),
+                prefetch,
+                context,
+                false,
+            ),
+            &mut formats,
+            &hitlists,
+            &spans,
+            None,
+        )
+        .unwrap();
+        assert!(
+            stop.is_none(),
+            "earlier FailsCall outfmt 6 fails reported_subjects first (Q1)"
+        );
+    }
+    let mut zero_first =
+        make_formats(&[(b"0", false), (b"6", false), (b"7", false), (b"11", false)]);
+    let prefetch = RunPrefetch::at(&zero_first, None);
+    let (stopped_span, err) = title_stop(
+        (
+            Some(&database),
+            &titles,
+            SubjectLetters::Stream(&stream),
+            prefetch,
+            context,
+            false,
+        ),
+        &mut zero_first,
+        &hitlists,
+        &spans,
+        None,
+    )
+    .unwrap()
+    .expect("outfmt 0 first cuts and fails the batch");
+    assert_eq!(stopped_span, 1..2);
+    assert!(
+        err.to_string()
+            .contains("reaches past the mapped end of the file (0 bytes)"),
+        "{err:#}"
+    );
+    drop(stream);
+    drop(database);
+    std::fs::remove_dir_all(&cwd).unwrap();
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-303
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+// Line RG-XT item X7-2h PR 2, TTW: `held_batch` models the first staying format's prefetch alone
+// (`ReportReading::first_live`), so a trailing pairwise format that refuses OID 2's truncated
+// source in `btd_truncated` does not suppress format 0 outfmt 6's held-batch prefetch model, and
+// a leading pairwise format that already failed alone yields to the staying outfmt 6.
+#[test]
+fn held_batch_reads_the_first_staying_format_alone() {
+    use super::super::x_subject_store::SubjectLetters;
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    let cwd = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-tblastn-db-held-live-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let database = open_with_taxdb("tchar/tc_pst_n", Some("btd_truncated"), &cwd);
+    let stream = database.x_stream(1, None).unwrap();
+    let hitlists = vec![hitlist(&[]), hitlist(&[(1, 50), (2, 40)])];
+    let mut titles = DatabaseTitles::new();
+    read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+    let spans = [0..1, 1..2];
+    let make_reading = |formats: &'_ [FormatOutput<'static>]| ReportReading {
+        formats: RunPrefetch::at(formats, None).with(formats),
+        call: (&[], false),
+        pairwise: Some(crate::report::pairwise::PairwiseReading {
+            sort: Default::default(),
+            shown: crate::report::db_subject::Shown {
+                descriptions: 500,
+                alignments: 250,
+            },
+        }),
+        gapped: true,
+        seen: Default::default(),
+    };
+    let cut = (&hitlists[..], &spans[..], Some(1..2), false);
+    let only_zero = [FormatOutput {
+        outfmt: b"0",
+        refusal: FormatRefusal::FailsCall,
+        sink: OutputSink::Discard,
+    }];
+    assert!(
+        held_batch(
+            &database,
+            &titles,
+            cut.clone(),
+            (SubjectLetters::Stream(&stream), make_reading(&only_zero)),
+        )
+        .is_none(),
+        "outfmt 0 alone refuses OID 2's truncated taxdb source"
+    );
+    let six_then_zero = [
+        FormatOutput {
+            outfmt: b"6",
+            refusal: FormatRefusal::FailsCall,
+            sink: OutputSink::Discard,
+        },
+        FormatOutput {
+            outfmt: b"0",
+            refusal: FormatRefusal::FailsAlone,
+            sink: OutputSink::Discard,
+        },
+    ];
+    let held = held_batch(
+        &database,
+        &titles,
+        cut.clone(),
+        (
+            SubjectLetters::Stream(&stream),
+            make_reading(&six_then_zero),
+        ),
+    );
+    assert!(
+        held.is_some(),
+        "first live outfmt 6 keeps its held-batch prefetch model despite trailing outfmt 0"
+    );
+    let refused_zero_then_six = [
+        FormatOutput {
+            outfmt: b"0",
+            refusal: FormatRefusal::Refused(anyhow::anyhow!("earlier failure")),
+            sink: OutputSink::Discard,
+        },
+        FormatOutput {
+            outfmt: b"6",
+            refusal: FormatRefusal::FailsCall,
+            sink: OutputSink::Discard,
+        },
+    ];
+    let held_after = held_batch(
+        &database,
+        &titles,
+        cut,
+        (
+            SubjectLetters::Stream(&stream),
+            make_reading(&refused_zero_then_six),
+        ),
+    );
+    assert!(
+        held_after.is_some(),
+        "staying outfmt 6 after refused outfmt 0 keeps its held-batch prefetch model"
+    );
+    drop(stream);
+    drop(database);
+    std::fs::remove_dir_all(&cwd).unwrap();
+}

@@ -888,14 +888,18 @@ fn tblastn_held_batch_with_replaced_parsed_title_matches_each_format_alone() {
         "outfmt 11 alone matches NCBI 2.17.0"
     );
     assert_eq!(posts11.as_slice(), expected_posts, "outfmt 11 alone posts");
+    let expected_posts6 = [expected_posts.as_slice(), expected_posts.as_slice()].concat();
     let (res6, _, _, posts6) = call(&[("6", false)]);
     let err6 = res6.expect_err("outfmt 6 alone refuses lcl|Query_2");
     assert!(
         err6.contains("has the Seq-id lcl|Query_2"),
         "outfmt 6: {err6}"
     );
-    assert_eq!(posts6.as_slice(), expected_posts, "outfmt 6 alone posts");
-    for formats in [[("8", false), ("6", true)], [("6", true), ("8", false)]] {
+    assert_eq!(posts6, expected_posts6, "outfmt 6 alone posts");
+    for (formats, expected_fail_posts) in [
+        ([("8", false), ("6", true)], expected_posts.as_slice()),
+        ([("6", true), ("8", false)], expected_posts6.as_slice()),
+    ] {
         super::blastp::assert_call_formats_as_alone(call, &formats);
         let (_, _, _, posts) = call(&formats);
         assert_eq!(
@@ -908,8 +912,8 @@ fn tblastn_held_batch_with_replaced_parsed_title_matches_each_format_alone() {
         assert_eq!(res, Err(err6.clone()), "{fails_call:?}");
         assert_eq!(
             fail_posts.as_slice(),
-            expected_posts,
-            "{fails_call:?}: posts match outfmt 6 alone"
+            expected_fail_posts,
+            "{fails_call:?}: posts match the first format's reads before the held refusal"
         );
     }
     for formats in [

@@ -180,10 +180,12 @@ def not_run(row: dict[str, str]) -> str | None:
     return None
 
 
-def manifest_cases(env: dict[str, str], programs: set[str]) -> tuple[list[Case], collections.Counter]:
-    """The cells of the manifest rows and the count of rows not run, by reason."""
+def manifest_cases(env: dict[str, str], programs: set[str],
+                   families: tuple[str, ...] | None = FAMILIES) -> tuple[list[Case], collections.Counter]:
+    """The cells of the manifest rows of `families` (None: every family) and the count of rows not run, by
+    reason."""
     rows = [row for row in fixtures.read_manifest()[1]
-            if fixtures.row_family(row["row_id"]) in FAMILIES and row["kind"] == "ncbi"]
+            if (families is None or fixtures.row_family(row["row_id"]) in families) and row["kind"] == "ncbi"]
     cells: dict[tuple[str, str, str, str], dict] = {}
     skipped: collections.Counter = collections.Counter()
     for row in rows:
@@ -246,8 +248,11 @@ def formats_of(lists: list[tuple[str, ...]]) -> list[str]:
     return list(dict.fromkeys(format for one in lists for format in one))
 
 
-def scope_cases(env: dict[str, str], work: Path, programs: set[str]) -> list[Case]:
-    """The probe of x72c/r32/probe_before_bs60.log and the repeated-id queries."""
+def scope_cases(env: dict[str, str], work: Path, programs: set[str], mkdir: bool = False) -> list[Case]:
+    """The probe of x72c/r32/probe_before_bs60.log and the repeated-id queries (their files in `work`, made where
+    `mkdir`)."""
+    if mkdir:
+        work.mkdir(parents=True, exist_ok=True)
     cases: list[Case] = []
     scope_lists = [("5", "6 qseqid sseqid slen sseq"), ("5", "0"), ("5", "15")]
     if "blastp" in programs:
@@ -309,6 +314,40 @@ def run_call(example: Path, case: Case, formats: tuple[str, ...], work: Path) ->
         path = Path(f"{out}.{number}")
         streams.append(path.read_bytes() if path.exists() else b"")
     return Result(done.returncode, streams, done.stderr)
+
+
+# The formats written to files (`-out` and side files next to it): LOSAT Web writes them so (the example's
+# `OutputSink::File`), and a run alone of them to standard output is refused ("Please provide a file name").
+FILE_FORMATS = ("13", "14")
+
+
+def files_stream(path: Path) -> bytes:
+    """The report of outfmt 13 or 14 written to `path`: the master file and the side files next to it (`<name>_<n>.
+    json` or `.xml`), each with its name after `path`'s, and `path`'s file name in them (the master lists the side
+    files by it) as `@OUT@`, so that reports written under two names compare."""
+    parts = []
+    for one in sorted([path, *path.parent.glob(path.name + "_*")]):
+        if one.is_file():
+            parts.append(one.name[len(path.name):].encode() + b"\0"
+                         + one.read_bytes().replace(path.name.encode(), b"@OUT@"))
+    return b"\0\0".join(parts)
+
+
+def run_alone(example: Path, case: Case, outfmt: str, work: Path) -> Result:
+    """`outfmt` alone: outfmt 13 and 14 with `-out` (as LOSAT Web writes them, `files_stream`), any other to standard
+    output (`run_call`)."""
+    if outfmt.split()[0] not in FILE_FORMATS:
+        return run_call(example, case, (outfmt,), work)
+    target = work / f"alone{outfmt.split()[0]}"
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True)
+    out = target / "alone"
+    command = [str(example), case.program, *case.argv, "-num_threads", "1", "-outfmt", outfmt, "-out", str(out)]
+    try:
+        done = subprocess.run(command, capture_output=True, cwd=ENGINE, env=case.env, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return Result(-1, [b""], b"timeout", True)
+    return Result(done.returncode, [files_stream(out)], done.stderr)
 
 
 def same_stream(format: str, alone: bytes, multi: bytes) -> bool:
@@ -494,8 +533,9 @@ def run_web_call(example: Path, case: Case, own: str, call: Call, work: Path) ->
 
     numbers = range(1, len(call) + 1)
     error = read(".error")
-    return WebResult(done.returncode, [read(f".{number}") or b"" for number in numbers],
-                     [read(f".{number}.refused") for number in numbers],
+    streams = [files_stream(Path(f"{out}.{number}")) if outfmt.split()[0] in FILE_FORMATS
+               else read(f".{number}") or b"" for number, (outfmt, _) in zip(numbers, call)]
+    return WebResult(done.returncode, streams, [read(f".{number}.refused") for number in numbers],
                      done.stderr if error is None else error, read(".silent") is not None)
 
 
@@ -551,7 +591,7 @@ def run_web_case(example: Path, case: Case, work: Path) -> tuple[list[list[str]]
     skipped: collections.Counter = collections.Counter()
     try:
         formats = sorted({outfmt for _, call, _ in case.calls or [] for outfmt, _ in call})
-        alone = {outfmt: run_call(example, case, (outfmt,), work) for outfmt in formats}
+        alone = {outfmt: run_alone(example, case, outfmt, work) for outfmt in formats}
         rows: list[list[str]] = []
         for own, call, text in case.calls or []:
             multi = run_web_call(example, case, own, call, work)
@@ -640,6 +680,14 @@ def exit_status(rows: list[list[str]], web: bool = False) -> int:
     return 1 if stop_rows(rows, web) or kept_gone(rows) else 0
 
 
+def families_of(text: str) -> tuple[str, ...] | None:
+    """`--families`: `all` (None: every family of the manifest), `x7` (`FAMILIES`, the item's) or names joined by
+    commas."""
+    if text == "all":
+        return None
+    return FAMILIES if text == "x7" else tuple(name for name in text.split(",") if name)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--library-example", type=Path, help="examples/library_command_line (needed but to dump)")
@@ -651,6 +699,17 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0, help="only the first N cells (a smoke run)")
     parser.add_argument("--dump-web-argvs", type=Path, help="write the argv lines of web_calls and end")
     parser.add_argument("--calls", type=Path, help="LOSAT Web's calls (web_calls' JSON lines): run them")
+    parser.add_argument("--families", default="all",
+                        help="the manifest's families: all (the default), x7 (FAMILIES) or names joined by commas")
+    parser.add_argument("--matrix-prepare", type=Path, metavar="DIR",
+                        help="the completion matrix (multi_format_matrix.py): write its data, variants and argv lines")
+    parser.add_argument("--matrix", type=Path, metavar="DIR", help="run the completion matrix prepared in DIR")
+    parser.add_argument("--axes", type=Path, help="--matrix-prepare: the cells that run every axis (one stem a line)")
+    parser.add_argument("--plain-owns", choices=("cell", "all"), default="cell",
+                        help="--matrix-prepare: the own formats of a plain cell's Web calls")
+    parser.add_argument("--fail", type=Path, help="--matrix: the rows outside EQUAL and BOTH-REFUSE (TSV)")
+    parser.add_argument("--head-has-2072", action="store_true",
+                        help="--matrix: the head has PR #2072 (no after-2072 notes, lead ruling G1)")
     args = parser.parse_args()
     if args.library_example is None and args.dump_web_argvs is None:
         parser.error("--library-example is required (but with --dump-web-argvs)")
@@ -665,7 +724,20 @@ def main() -> int:
         home = work / "home"
         home.mkdir()
         env = fixtures.ncbi_env(fixtures.clean_env(dict(os.environ), str(home)))
-        manifest, skipped = manifest_cases(env, programs)
+        if args.matrix_prepare or args.matrix:
+            import multi_format_matrix as matrix  # noqa: PLC0415 (the matrix imports this module)
+            if args.matrix_prepare:
+                axes = None if args.axes is None else {line.strip() for line in args.axes.read_text().splitlines()
+                                                       if line.strip()}
+                made = matrix.prepare(example, args.matrix_prepare.resolve(), env, programs,
+                                      families_of(args.families), axes, args.plain_owns, args.only, args.limit)
+                print(f"variants {len(made.variants)}; not applied {sum(made.skipped.values())}")
+                return 0
+            if args.calls is None:
+                parser.error("--matrix needs --calls (web_calls' answer to DIR/argvs.tsv)")
+            return matrix.run(example, args.matrix.resolve(), args.calls, args.table, args.fail, args.summary,
+                              args.jobs, env, work, args.head_has_2072, args.only, args.limit)
+        manifest, skipped = manifest_cases(env, programs, families_of(args.families))
         cases = [*manifest, *scope_cases(env, work, programs)]
         cases = [case for case in cases if args.only in case.stem]
         if args.limit:

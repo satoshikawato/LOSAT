@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import losat_wording  # noqa: E402
 import multi_format_diff as diff  # noqa: E402
+import multi_format_matrix as matrix  # noqa: E402
 
 
 def result(rc: int, *streams: bytes, stderr: bytes = b"") -> diff.Result:
@@ -262,6 +263,96 @@ class NotRunTests(unittest.TestCase):
         self.assertTrue(rows)
         for row in rows:
             self.assertIn(diff.not_run(row), (diff.NOT_RUN_PROGRAM, diff.NOT_RUN_PROCESS), row["row_id"])
+
+
+class FileFormatTests(unittest.TestCase):
+    """outfmt 13 and 14 compare as LOSAT Web writes them: the master and side files, under any name."""
+
+    def test_reports_under_two_names_compare(self):
+        with tempfile.TemporaryDirectory() as work:
+            for name in ("alone", "web.1"):
+                (Path(work) / name).write_bytes(f'<xi:include href="{name}_1.xml"/>'.encode())
+                (Path(work) / f"{name}_1.xml").write_bytes(b"<report/>")
+            self.assertEqual(diff.files_stream(Path(work) / "alone"), diff.files_stream(Path(work) / "web.1"))
+            self.assertIn(b"@OUT@_1.xml", diff.files_stream(Path(work) / "alone"))
+            (Path(work) / "web.1_2.xml").write_bytes(b"<more/>")
+            self.assertNotEqual(diff.files_stream(Path(work) / "alone"), diff.files_stream(Path(work) / "web.1"))
+
+    def test_families(self):
+        self.assertIsNone(diff.families_of("all"))
+        self.assertEqual(diff.families_of("x7"), diff.FAMILIES)
+        self.assertEqual(diff.families_of("tchar,id"), ("tchar", "id"))
+
+
+class MatrixTests(unittest.TestCase):
+    """The completion matrix (multi_format_matrix.py): its axes, skips and rows."""
+
+    def test_formats_of_the_sources(self):
+        owns = matrix.web_owns("blastp")
+        self.assertEqual(len(owns), 18 + 8)
+        self.assertNotIn("17", owns)
+        self.assertIn("17", matrix.web_owns("blastn"))
+        self.assertIn("6 qseqid sseqid stitle salltitles", owns)
+        formats = matrix.lib_formats("blastp")
+        self.assertNotIn("13", formats)
+        self.assertIn(matrix.TABLE_NO_ID, formats)
+        full = matrix.lib_lists("blastp", "full")
+        self.assertIn(("0", "8"), full)
+        self.assertIn(("8", "0"), full)
+        self.assertNotIn(("0", "17"), full)
+        self.assertEqual(len([one for one in full if len(one) == 2]), 18 * 17)  # [5,6] and [0,5] are pairs too
+        self.assertIn(("8", matrix.TABLE_NO_ID, "0"), matrix.lib_lists("blastp", "core"))
+        self.assertEqual(matrix.lib_lists("blastp", "none"), [])
+
+    def test_records(self):
+        records = matrix.fasta_records(b">a one\nAC\nGT\n>b\nTT\n")
+        self.assertEqual(records, [(b"a one", b"ACGT"), (b"b", b"TT")])
+        self.assertEqual(matrix.fasta_records(matrix.fasta_bytes(records)), records)
+        self.assertEqual(matrix.translated(b"ATGTAAGGG"), b"MXG")
+        self.assertEqual(matrix.translated(matrix.back_translated(b"MKW")), b"MKW")
+        self.assertEqual(matrix.with_value(["-query", "q", "-x"], "-query", "r"), ["-query", "r", "-x"])
+        self.assertEqual(matrix.without(["-db", "d", "-query", "q"], "-db"), ["-query", "q"])
+        self.assertEqual(matrix.toggled(["-a"], "-parse_deflines"), ["-a", "-parse_deflines"])
+
+    def places(self, letters):
+        with tempfile.TemporaryDirectory() as work:
+            query = Path(work) / "q.fa"
+            query.write_bytes(letters)
+            tools = matrix.Tools(Path("none"), Path(work) / "data", {})
+            made = matrix.Matrix()
+            case = diff.Case("db.x7.c", "blastp", ["-db", "d", "-query", str(query)], {"A": "1"}, [])
+            matrix.add_places(made, tools, case, {"A": "1"}, ["6"])
+            files = {variant.place: matrix.fasta_records(Path(matrix.option(variant.argv, "-query")).read_bytes())
+                     for variant in made.variants}
+        return made, files
+
+    def test_places_of_one_query(self):
+        made, files = self.places(b">q1\nMKV\n")
+        self.assertEqual([variant.place for variant in made.variants], ["base", "pre", "post", "pre.b1", "post.b1"])
+        self.assertEqual([variant.lib for variant in made.variants], ["full"] + ["core"] * 4)
+        self.assertEqual(files["pre"], [(matrix.COPY_DEFLINE, b"MKV"), (b"q1", b"MKV")])
+        self.assertEqual(made.variants[3].env, {"BATCH_SIZE": "1"})
+        self.assertEqual(made.skipped, {"b1: the cell has one query": 1, "rev: the cell has one query": 1,
+                                        "rev.b1: the cell has one query": 1})
+
+    def test_places_of_two_queries(self):
+        made, files = self.places(b">q1\nMKV\n>q2\nWWW\n")
+        self.assertEqual([variant.place for variant in made.variants], ["base", "b1", "rev", "rev.b1"])
+        self.assertEqual(files["rev"], [(b"q2", b"WWW"), (b"q1", b"MKV")])
+
+    def test_one_argv_runs_once_with_the_most_library_calls(self):
+        made = matrix.Matrix()
+        made.add(matrix.Variant("a@base@fix", "a", "base", "fix", "blastp", ["x"], {}, "core", ["6"]))
+        made.add(matrix.Variant("b@base@fix", "b", "base", "fix", "blastp", ["x"], {}, "full", ["0"]))
+        self.assertEqual(len(made.variants), 1)
+        self.assertEqual((made.variants[0].lib, made.variants[0].owns), ("full", ["6", "0"]))
+        self.assertEqual(sum(made.skipped.values()), 1)
+
+    def test_rows_carry_src_and_where_bytes_differ(self):
+        row = ["s", "[0,6]", "6", "BYTES-DIFFER", "blastp", "0", "0", "3", "3", "-", ""]
+        done = matrix.finished(row, "lib", result(0, b"abc"), b"abd")
+        self.assertEqual(done[11:], ["lib", "", "at 2: b'abc' | b'abd'"])
+        self.assertEqual(len(done), len(matrix.COLUMNS))
 
 
 if __name__ == "__main__":

@@ -2610,23 +2610,44 @@ fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
 }
 
 // BLASTP: a call whose formats all failed alone at a query batch's `-parse_deflines` check of its
-// found queries ends there, before the batch's prefetch
-// (`assert_all_failed_at_the_found_check_ends_there`; line RG item X7-2h PR 1, review RV2H-2 N1).
+// found queries (`resolve_seen_queries`) ends there, before the batch's prefetch, without the
+// call's search strategy requests (`assert_all_failed_at_the_found_check_ends_there`; line RG
+// item X7-2h PR 1, review RV2H-2 N1 and K2 of the audit of the `-subject` finds checks).
 #[test]
 fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
     super::support::assert_all_failed_at_the_found_check_ends_there("blastp");
 }
 
 // BLASTP: a call whose formats all failed alone at the `-subject` records' finds of its first query
-// batch (`QueryBatches::resolve_run_finds`) ends there, before the batch's search strategy request
-// and search, as the format's run alone (`assert_all_failed_at_the_subject_finds_ends_there`; line
-// RG item X7-2h PR 1, audit of the `-subject` finds checks).
+// batch (`QueryBatches::resolve_run_finds`: the archive, outfmt 11, of a record found weakly as two
+// queries, row `db.x76.blastp.several.f11.reject`) ends there, before the batch's search strategy
+// request and search, after the batch's reader messages, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
 #[test]
 fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
     super::support::assert_all_failed_at_the_subject_finds_ends_there(
         "blastp",
+        "tests/db_search/x76/qpp_several.faa",
+        (b'X', 10_000),
+        ("11", &[]),
+    );
+}
+
+// BLASTP: a call whose formats all failed alone at the check of its query batches' reported pairs
+// with a `-subject` record found as a query (`check_subject_finds`, after the search: outfmt 0 of a
+// record whose display id two queries hold, row `db.x76.blastp.disp_several.f0.reject`) ends
+// there, before the call's prefetch and reports and without the search strategy requests that a
+// call that ends well writes, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "blastp",
         "tests/db_search/x76/qpp_disp_several.faa",
         (b'X', 10_000),
+        ("0", &[]),
     );
 }
 

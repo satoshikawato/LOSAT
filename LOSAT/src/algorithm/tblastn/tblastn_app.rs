@@ -55,7 +55,9 @@ fn fails_one_batch(error: &anyhow::Error) -> bool {
 /// after those reports (the failed or endless Smith-Waterman redo of `-use_sw_tback`,
 /// `match_redo`): that error, as the batch's failure. Any other refusal of LOSAT's (and any other
 /// error) is returned as `Err` to stop the run before its first byte.
-fn batch_failure(error: anyhow::Error) -> std::result::Result<anyhow::Error, anyhow::Error> {
+pub(super) fn batch_failure(
+    error: anyhow::Error,
+) -> std::result::Result<anyhow::Error, anyhow::Error> {
     if let Some(SetupEngineError(text)) = error.downcast_ref::<SetupEngineError>() {
         return Ok(crate::blastinput::app::engine_error(text.as_bytes()));
     }
@@ -824,8 +826,9 @@ fn open_search_database(
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,
-                crate::report::db_subject::FormatThrow::record_keeps_scope(
-                    outputs.formats.iter().map(|format| format.outfmt),
+                super::database::run_record_keeps(
+                    &outputs.formats,
+                    (outputs.other_outfmts, resolved.html.is_some()),
                 ),
             );
             let splits_db = splits_db(args, resolved, database.db.total_length());
@@ -1689,11 +1692,23 @@ fn pairwise_reading(
     resolved: &ResolvedTblastnArgs,
     formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) -> Option<crate::report::pairwise::PairwiseReading> {
-    let view = formats.iter().find_map(|format| {
-        format
-            .report_format()
-            .and_then(crate::report::pairwise::PairwiseView::of)
-    })?;
+    pairwise_reading_of(resolved, formats, &|_| true)
+}
+
+/// [`pairwise_reading`] of the formats of `formats` that `kept` keeps (by position): those of one
+/// throw answer, whose run alone reads as they do (`database::reported_subjects`).
+fn pairwise_reading_of(
+    resolved: &ResolvedTblastnArgs,
+    formats: &[crate::api::local_blast::FormatOutput<'_>],
+    kept: &dyn Fn(usize) -> bool,
+) -> Option<crate::report::pairwise::PairwiseReading> {
+    let view = (formats.iter().enumerate())
+        .filter(|&(format, _)| kept(format))
+        .find_map(|(_, format)| {
+            format
+                .report_format()
+                .and_then(crate::report::pairwise::PairwiseView::of)
+        })?;
     Some(view.reading(
         resolved.formatting.report_sort(),
         crate::report::db_subject::Shown {
@@ -3286,28 +3301,41 @@ fn search(
         // before the reports.
         let has_nullb = pssm.is_some() && super::nullb_report::hitlists_have_nullb(&results);
         let reported = match database {
-            Some(database) => Some(
-                super::database::reported_subjects(
+            Some(database) => {
+                // The call's throw answers (`database::call_answers`): each format walks and
+                // checks the subjects as its run alone (line RG item X7-2h, lead answer L14); the
+                // formats that fail alone are held until the walks end.
+                let answers = super::database::call_answers(
+                    super::database::outputs_answers(&outputs.formats, reading.call),
+                    &titles,
+                );
+                let letters = super::stage_e_report::reads_subject_letters(
+                    outputs,
+                    pssm.as_deref(),
+                    hard_masked,
+                    has_nullb,
+                );
+                let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
+                let by_answer = super::database::reported_subjects(
                     database,
                     &titles,
                     &mut results,
-                    (
-                        search_letters,
-                        super::stage_e_report::reads_subject_letters(
-                            outputs,
-                            pssm.as_deref(),
-                            hard_masked,
-                            has_nullb,
-                        ),
-                    ),
+                    (search_letters, letters),
                     reading,
-                    &batch_spans,
-                    has_nullb,
+                    (&batch_spans, has_nullb),
+                    (&answers, &mut refusals, &|kept| {
+                        pairwise_reading_of(&resolved, &outputs.formats, kept)
+                    }),
                 )
                 // A read of a reported sequence that
                 // failed: the run's error, as the check's error would be.
-                .map_err(|error| batch_failure(error).unwrap_or_else(|error| error))?,
-            ),
+                .map_err(|error| batch_failure(error).unwrap_or_else(|error| error))?;
+                let alone = refusals.into_alone();
+                crate::report::query_bioseq::apply_alone(&mut outputs.formats, alone)?;
+                // STEP A (line RG item X7-2h kept case 3, L2K3): the writers read the first
+                // answer's subjects that a format keeps; step B picks each format's answer.
+                by_answer.into_iter().flatten().next()
+            }
             None => None,
         };
         // The library's records name a database's sequences through this event.

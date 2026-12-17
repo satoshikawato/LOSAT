@@ -2,6 +2,37 @@ use super::*;
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
 // Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI.
+
+/// `reported_subjects` of a call whose formats (those of `reading`) fail the call, with the
+/// call's throw answers (`call_answers` of `outputs_answers`) and its pairwise reading: the
+/// first answer's subjects.
+fn reported_alone(
+    database: &TblastnDatabase,
+    titles: &DatabaseTitles,
+    hitlists: &mut [KappaResultHitList],
+    letters: (super::super::x_subject_store::SubjectLetters<'_>, bool),
+    reading: ReportReading<'_, '_>,
+) -> anyhow::Result<ReportedSubjects> {
+    let mut refusals: Vec<crate::api::local_blast::FormatRefusal> = (reading.formats.all.iter())
+        .map(|_| crate::api::local_blast::FormatRefusal::FailsCall)
+        .collect();
+    let answers = call_answers(outputs_answers(reading.formats.all, reading.call), titles);
+    let reported = reported_subjects(
+        database,
+        titles,
+        hitlists,
+        letters,
+        reading,
+        (&[], false),
+        (&answers, &mut refusals[..], &|_| reading.pairwise),
+    )?;
+    Ok(reported
+        .into_iter()
+        .flatten()
+        .next()
+        .expect("the first answer's subjects"))
+}
+
 #[test]
 fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
     let path = |name: &str| {
@@ -184,14 +215,12 @@ fn the_reported_sequences_are_read_only_for_reports_of_letters() {
         let mut hitlists = vec![hitlist(&[(1, 50), (0, 40)])];
         let mut titles = DatabaseTitles::new();
         read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
-        reported_subjects(
+        reported_alone(
             &database,
             &titles,
             &mut hitlists,
             (SubjectLetters::Stream(&stream), letters),
             reading(),
-            &[],
-            false,
         )
         .unwrap()
     };
@@ -243,14 +272,12 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             queries.iter().map(|&lists| hitlist(lists)).collect();
         let mut titles = DatabaseTitles::new();
         read_titles(database, &hitlists, 0, Default::default(), &mut titles).unwrap();
-        let reported = reported_subjects(
+        let reported = reported_alone(
             database,
             &titles,
             &mut hitlists,
             (SubjectLetters::Stream(&stream), true),
             reading(),
-            &[],
-            false,
         )
         .unwrap();
         let messages = database.prefetch_messages(&reported, &hitlists, SubjectFetch::Every);
@@ -485,7 +512,7 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
             }],
             None => Vec::new(),
         };
-        reported_subjects(
+        reported_alone(
             &database,
             &titles,
             &mut hitlists,
@@ -494,8 +521,6 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
                 formats: RunPrefetch::of(&formats).with(&formats),
                 ..reading()
             },
-            &[],
-            false,
         )
         .map(|reported| reported.lengths)
     };

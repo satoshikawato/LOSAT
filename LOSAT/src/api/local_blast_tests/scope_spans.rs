@@ -246,39 +246,33 @@ fn the_later_search_gives_its_formats_query_warnings_to_their_receivers() {
     }
 }
 
-// NCBI's archive writer posts each byte of a subject's title that its stream replaces (`Bad char`,
-// the databases `tests/db_search/tchar/tc_p` and `tc_n`, rows `db.tchar.*.11`). In a call of
+// NCBI's archive writer posts each byte of a title that its stream replaces (`Bad char [0x81] in
+// string at line N`): here the first query's, which the archive's request holds. In a call of
 // outfmt 5 (its own), 11 and 6 whose second batch repeats an earlier batch's query
-// (`BATCH_SIZE=1`), the archive is the first format of the later search: what its run alone posts
-// beside outfmt 5's run alone reaches the call, in the archive's receiver or, without receivers or
-// before line WUX's receivers of the archive's posts, in the call's diagnostics, as in the call's
-// one search before line RG-XT item X7-2h V1 (review RV-V1 finding 1); the later search's
-// diagnostics were dropped.
+// (`BATCH_SIZE=1`, each program's `dup2` rows), the archive is the first format of the later search:
+// what its run alone posts beside outfmt 5's run alone reaches the call, in the archive's receiver
+// or, without receivers or before line WUX's receivers of the archive's posts, in the call's
+// diagnostics, as in the call's one search before line RG-XT item X7-2h V1 (review RV-V1 finding
+// 1); the later search's diagnostics were dropped.
 #[test]
 fn the_archive_of_the_later_search_posts_as_alone() {
     let test = "the_archive_of_the_later_search_posts_as_alone";
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
-    let cases = [
-        ("blastp", "tc_p", "tc_q2.faa"),
-        ("blastn", "tc_n", "tc_q2.fna"),
-        ("blastx", "tc_p", "tc_q2.fna"),
-        ("tblastn", "tc_n", "tc_q2.faa"),
-        ("tblastx", "tc_n", "tc_q2.fna"),
-    ];
-    for (program, db, query) in cases {
-        let records = records_of(&format!("tests/db_search/tchar/{query}"));
-        let fasta = TempFasta::new(
-            &format!("scope_spans_archive_{program}.fa"),
-            &[
-                ("lcl|tq first", records[0].1.as_slice()),
-                ("lcl|tq second", records[1].1.as_slice()),
-            ],
-        );
+    for (program, db, query) in DUP2 {
+        let records = records_of(&format!("tests/db_search/q1c/{query}"));
+        let mut text = b">lcl|dup2 first x\x81y title\n".to_vec();
+        text.extend_from_slice(&records[0].1);
+        text.extend_from_slice(b"\n>lcl|dup2 second\n");
+        text.extend_from_slice(&records[1].1);
+        text.push(b'\n');
+        let fasta = TempFasta(super::support::temp_path(&format!(
+            "scope_spans_archive_{program}.fa"
+        )));
+        std::fs::write(&fasta.0, text).expect("the query file");
         let query = fasta.0.display().to_string();
-        let db = format!("tests/db_search/tchar/{db}");
-        let argv = argv_of(program, &db, &query);
+        let argv = argv_of(program, db, &query);
         let (xml, _, _, xml_posts) = search_refusing_posts(&argv, &[("5", false)]);
         assert_eq!(xml, Ok(()), "{program}: outfmt 5 alone");
         let (archive, _, _, archive_posts) = search_refusing_posts(&argv, &[("11", false)]);
@@ -286,8 +280,9 @@ fn the_archive_of_the_later_search_posts_as_alone() {
         let beside = lines_beside(&archive_posts, &xml_posts);
         assert!(
             holds(&beside, b"Bad char"),
-            "{program}: the archive alone posts its bytes: {}",
-            String::from_utf8_lossy(&archive_posts)
+            "{program}: the archive alone posts its bytes: {}\noutfmt 5 alone: {}",
+            String::from_utf8_lossy(&archive_posts),
+            String::from_utf8_lossy(&xml_posts)
         );
         let formats = [("5", false), ("11", true), ("6", true)];
         for receives in [true, false] {

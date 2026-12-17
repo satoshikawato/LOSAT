@@ -1110,3 +1110,23 @@ fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_blas
         super::support::assert_database_formats_as_alone(&argv, &outfmts);
     }
 }
+
+// Formats of one throw answer (the same columns with and without qcovs; outfmt 8, which does not
+// prefetch, then outfmt 5) where one of them refuses alone (database sequences 1 and 0 of
+// njoined, whose Seq-align ids the columns with qcovs and outfmt 5 count as one sequence,
+// `refuse_joined_hits`): each format writes or refuses as its command line alone (line RG item
+// X7-2h, L2-ONEANSWER, lead decision PORT Q1 of ad-RG-XT-82; until then the call failed whole).
+#[test]
+fn formats_of_one_answer_write_or_refuse_as_alone() {
+    let argv = [
+        "losat",
+        "blastn",
+        "-db",
+        "tests/db_search/ids/njoined",
+        "-query",
+        "tests/seqid/fasta/qnucl.fa",
+    ];
+    for outfmts in [["6 qseqid evalue", "6 qseqid evalue qcovs"], ["8", "5"]] {
+        super::support::assert_database_formats_as_alone(&argv, &outfmts);
+    }
+}

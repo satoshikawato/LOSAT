@@ -6933,8 +6933,14 @@ fn open_search_database(
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,
-                crate::report::db_subject::FormatThrow::record_keeps_scope(
-                    outputs.formats.iter().map(|format| format.outfmt),
+                database::run_record_keeps(
+                    &outputs
+                        .formats
+                        .iter()
+                        .map(|format| format.outfmt)
+                        .collect::<Vec<_>>(),
+                    outputs.other_outfmts,
+                    args.html_links.is_some(),
                 ),
             );
             // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:96-173
@@ -10077,6 +10083,21 @@ fn run_in_pool(
         outputs.other_outfmts,
         args.html_links.is_some(),
     ));
+    // By throw answer of the run (`database::run_answers`, the index of its run record): the rows
+    // of its first format that read the subjects where a batch's prefetch is off, and whether that
+    // format is outfmt 5 (`BlastnDatabase::before_batch`).
+    let answer_rows = database::answer_rows(
+        &database::run_answers(
+            &outputs
+                .formats
+                .iter()
+                .map(|format| format.outfmt)
+                .collect::<Vec<_>>(),
+            outputs.other_outfmts,
+            args.html_links.is_some(),
+        ),
+        &output_formats,
+    );
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
     // item X7-6): resolved at each batch once a read met one (`SubjectFindRun`), none else.
     let mut subject_finds = SubjectFindRun::default();
@@ -11053,15 +11074,7 @@ fn run_in_pool(
                         )
                     })
                 };
-                database.before_batch(
-                    start,
-                    first_rows,
-                    (
-                        matches!(output_formats.first(), Some(BlastnOutputFormat::Xml)),
-                        batch_hit_lists.len(),
-                        &batch_cut,
-                    ),
-                );
+                database.before_batch(start, &answer_rows, (batch_hit_lists.len(), &batch_cut));
             }
             // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
@@ -11698,9 +11711,24 @@ fn write_reports_untimed(
                     .iter()
                     .filter_map(|format| format.tabular_spec())
                     .any(|spec| spec.needs().rows);
+            // The call's throw answers (`database::call_answers`): each format walks, checks and
+            // writes the subjects as its run alone (line RG item X7-2h, lead answer L14).
+            let answers = database::call_answers(
+                database::run_answers(
+                    &outputs
+                        .formats
+                        .iter()
+                        .map(|format| format.outfmt)
+                        .collect::<Vec<_>>(),
+                    outputs.other_outfmts,
+                    args.html_links.is_some(),
+                ),
+                subjects.titles,
+            );
+            let (sort, counts) = (args.formatting.report_sort(), args.report_counts);
             // `results.batches`: the batches of this call, or one, whose prefetch decides the
             // subjects that only the prefetch reads.
-            Some(database::reported_subjects(
+            let by_answer = database::reported_subjects(
                 database,
                 subjects.titles,
                 &mut hit_lists,
@@ -11710,25 +11738,18 @@ fn write_reports_untimed(
                     database::prefetch_format(output_formats),
                     &found_writers(output_formats, false),
                 ),
-                (
-                    database::after_throw(
-                        output_formats,
-                        outputs.other_outfmts,
-                        args.html_links.is_some(),
-                    ),
-                    database::pairwise_reading(
-                        output_formats,
-                        args.formatting.report_sort(),
-                        args.report_counts,
-                    ),
-                ),
+                (&answers, output_formats, &mut outputs.formats[..]),
+                &|kept| database::pairwise_reading_of(output_formats, kept, sort, counts),
                 &ranges.queries.placements,
                 results.batches,
                 written.queries,
                 !args.ungapped,
                 subjects.seen.numbered_from(written.queries),
                 x_pool,
-            )?)
+            )?;
+            // STEP A (line RG item X7-2h kept case 3, L2K3): the writers read the first answer's
+            // subjects that a format keeps; step B picks each format's answer.
+            by_answer.into_iter().flatten().next()
         }
     };
     // The library's records name a database's sequences through this event.

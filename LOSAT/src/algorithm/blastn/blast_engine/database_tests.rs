@@ -1047,7 +1047,14 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
         &mut hit_lists,
         true,
         (ParsedShown::default(), prefetch_format(&[]), &no_writers()),
-        (crate::report::db_subject::FormatThrow::Unread, None),
+        (
+            &crate::report::db_subject::FormatAnswers::one(
+                crate::report::db_subject::FormatThrow::Unread,
+            ),
+            &[],
+            &mut [],
+        ),
+        &|_| None,
         &placements,
         &[],
         0,
@@ -1055,7 +1062,9 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
         Default::default(),
         None,
     )
-    .unwrap();
+    .unwrap()
+    .remove(0)
+    .expect("the one answer's subjects");
     assert_eq!(reported.ordinals, [5, 9]);
     let ranks = |hit_list: &Option<BlastnHitList>| -> Vec<(u32, Vec<u32>)> {
         hit_list
@@ -1106,7 +1115,14 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
         &mut hit_lists,
         false,
         (ParsedShown::default(), prefetch_format(&[]), &no_writers()),
-        (crate::report::db_subject::FormatThrow::Unread, None),
+        (
+            &crate::report::db_subject::FormatAnswers::one(
+                crate::report::db_subject::FormatThrow::Unread,
+            ),
+            &[],
+            &mut [],
+        ),
+        &|_| None,
         &placements,
         &[],
         0,
@@ -1114,7 +1130,9 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
         Default::default(),
         None,
     )
-    .unwrap();
+    .unwrap()
+    .remove(0)
+    .expect("the one answer's subjects");
     assert!(reported.records[0].seq().is_empty());
     assert!(reported.stores.is_none());
 }
@@ -1148,7 +1166,14 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         &mut clean,
         false,
         (ParsedShown::default(), prefetch_format(&[]), &no_writers()),
-        (crate::report::db_subject::FormatThrow::Unread, None),
+        (
+            &crate::report::db_subject::FormatAnswers::one(
+                crate::report::db_subject::FormatThrow::Unread,
+            ),
+            &[],
+            &mut [],
+        ),
+        &|_| None,
         &placements,
         &[],
         0,
@@ -1166,7 +1191,14 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         &mut bad,
         false,
         (ParsedShown::default(), prefetch_format(&[]), &no_writers()),
-        (crate::report::db_subject::FormatThrow::Unread, None),
+        (
+            &crate::report::db_subject::FormatAnswers::one(
+                crate::report::db_subject::FormatThrow::Unread,
+            ),
+            &[],
+            &mut [],
+        ),
+        &|_| None,
         &placements,
         &[],
         0,
@@ -1382,4 +1414,49 @@ fn database_rows_show_the_masks_of_their_seq_id() {
             Some("ACGTaCGTTG")
         ]
     );
+}
+
+// Line RG item X7-2h, lead answer L14 (hand-over 3 of L2K3, P7): the run's throw answers
+// (`run_answers`, `db_subject::FormatAnswers::of_run`) make each format's own answer from its
+// `-outfmt` value (`FormatThrow::of_outfmt`), which is the answer of the format that BLASTN's
+// writers write (`BlastnOutputFormat::format_throw`), with and without `-html`.
+#[test]
+fn a_formats_answer_of_its_outfmt_is_its_writers() {
+    use crate::blastinput::app::{parse_formatting_string, ReportFormat};
+    for outfmt in [
+        "0",
+        "5",
+        "6",
+        "7",
+        "6 std",
+        "6 qseqid sacc",
+        "6 qseqid evalue qcovs",
+        "10",
+        "15",
+        "17",
+    ] {
+        let choice = parse_formatting_string(outfmt).unwrap();
+        let format = crate::algorithm::blastn::hsp::BlastnOutputFormat::of(
+            ReportFormat::from_number(choice.number).unwrap(),
+            &choice,
+        )
+        .unwrap();
+        for html in [false, true] {
+            assert_eq!(
+                crate::report::db_subject::FormatThrow::of_outfmt(
+                    outfmt,
+                    crate::blastinput::app::Program::Blastn,
+                    crate::report::archive::options::RequestKind::Blastn,
+                    html,
+                ),
+                format.format_throw(html),
+                "outfmt {outfmt:?}, html {html}"
+            );
+            assert_eq!(
+                run_answers(&[outfmt], &[], html).first(),
+                format.format_throw(html),
+                "outfmt {outfmt:?}, html {html}: the run's one answer"
+            );
+        }
+    }
 }

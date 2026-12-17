@@ -458,6 +458,22 @@ pub(super) fn search_refusing_posts_with(
     Vec<Option<String>>,
     Vec<u8>,
 ) {
+    search_refusing_later(argv, formats, hits, None)
+}
+
+/// [`search_refusing_posts_with`], whose call gives the later formats' warnings to `later`
+/// (`ReportOutputs::later_warnings`, as LOSAT Web's calls do) where it is given.
+pub(super) fn search_refusing_later(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+    later: Option<&mut [Vec<u8>]>,
+) -> (
+    Result<(), String>,
+    Vec<Vec<u8>>,
+    Vec<Option<String>>,
+    Vec<u8>,
+) {
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
         run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -528,7 +544,7 @@ pub(super) fn search_refusing_posts_with(
             })
             .collect(),
         diagnostics: &mut diagnostics,
-        later_warnings: None,
+        later_warnings: later,
         hits: match hits {
             true => Some(&mut on_hits),
             false => None,

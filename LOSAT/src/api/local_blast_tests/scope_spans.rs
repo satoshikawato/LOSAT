@@ -1,10 +1,11 @@
 //! A `-db` call of outfmt 5, whose scope NCBI's formatter keeps for the run, beside formats whose
 //! scope holds one query batch, under `-parse_deflines` with two queries of one id in two batches
-//! (line RG-XT item X7-2h V1, `h/drv/LIST.md` "V1 NEW"): each format of the call writes as its
-//! command line alone, LOSAT Web's call (outfmt 5 its own, failing the call, the others failing
-//! alone) and the library's (every format failing the call), in either order.
+//! (line RG-XT item X7-2h V1): each format of the call writes as its command line alone, LOSAT
+//! Web's call (outfmt 5 its own, failing the call, the others failing alone) and the library's
+//! (every format failing the call), in either order, and the later search of the formats of one
+//! batch's scope gives their queries' warnings to their receivers.
 
-use super::support::search_refusing;
+use super::support::{search_refusing, search_refusing_later, search_refusing_posts, TempFasta};
 
 #[path = "../../../tests/lib_child_support/mod.rs"]
 mod lib_child_support;
@@ -129,4 +130,87 @@ fn tblastx_formats_beside_outfmt_5_read_a_later_batchs_repeat_as_alone() {
         "tests/db_search/xslice",
         &["dup2_tx.fna"],
     );
+}
+
+/// LOSAT Web's call of the argv `argv`'s `-outfmt 5` with outfmt 6 and 0, which takes the later
+/// formats' warnings (`ReportOutputs::later_warnings`): its posts are outfmt 5's run alone's, and
+/// each later format's receiver holds what its run alone posts beside those, the queries' warnings
+/// of its reports (`ReportOutputs::later_formats_only`: the later search of the formats of one
+/// batch's scope writes them to their receivers, its first format's too).
+fn assert_later_warnings_as_alone(argv: &[&str]) {
+    let (_, _, _, xml_posts) = search_refusing_posts(argv, &[("5", false)]);
+    let xml_lines: Vec<&[u8]> = xml_posts.split_inclusive(|&byte| byte == b'\n').collect();
+    let formats = [("5", false), ("6", true), ("0", true)];
+    let mut later = vec![Vec::new(); formats.len()];
+    let (result, _, refused, posts) =
+        search_refusing_later(argv, &formats, false, Some(&mut later));
+    assert_eq!(result, Ok(()), "{argv:?}: the call");
+    assert_eq!(
+        refused,
+        [None, None, None],
+        "{argv:?}: the call refuses nothing"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&posts),
+        String::from_utf8_lossy(&xml_posts),
+        "{argv:?}: the call's posts as outfmt 5's alone"
+    );
+    assert_eq!(later[0], b"", "{argv:?}: outfmt 5 gives none");
+    for (at, outfmt) in [(1, "6"), (2, "0")] {
+        let (_, _, _, alone) = search_refusing_posts(argv, &[(outfmt, false)]);
+        let added: Vec<u8> = alone
+            .split_inclusive(|&byte| byte == b'\n')
+            .filter(|line| !xml_lines.contains(line))
+            .flatten()
+            .copied()
+            .collect();
+        assert!(!added.is_empty(), "{argv:?}: outfmt {outfmt} alone warns");
+        assert_eq!(
+            String::from_utf8_lossy(&later[at]),
+            String::from_utf8_lossy(&added),
+            "{argv:?}: outfmt {outfmt}'s receiver as its run alone's posts"
+        );
+    }
+}
+
+// The queries' warnings of the later search of outfmt 5's call (blastp, `BATCH_SIZE=1`): a query
+// without letters before the repeat of `lcl|dup2` in the second batch, whose warning
+// (`Sequence contains no data`) outfmt 6 and 0 alone post and outfmt 5 alone does not; until
+// then the receivers of the call's later search were never asked for, so they stayed empty.
+#[test]
+fn the_later_search_gives_its_formats_query_warnings_to_their_receivers() {
+    let test = "the_later_search_gives_its_formats_query_warnings_to_their_receivers";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/q1c/dup2_bp.faa");
+    let text = std::fs::read_to_string(&path).expect("dup2_bp.faa");
+    let records: Vec<(&str, String)> = text
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .map(|record| {
+            let (title, letters) = record.split_once('\n').unwrap_or((record, ""));
+            (title, letters.lines().collect::<String>())
+        })
+        .collect();
+    let fasta = TempFasta::new(
+        "scope_spans_later_warnings.faa",
+        &[
+            (records[0].0, records[0].1.as_bytes()),
+            ("lcl|qempty no letters", b""),
+            (records[1].0, records[1].1.as_bytes()),
+        ],
+    );
+    let query = fasta.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastp",
+        "-db",
+        "tests/db_search/bslice",
+        "-query",
+        &query,
+        "-parse_deflines",
+    ];
+    assert_later_warnings_as_alone(&argv);
 }

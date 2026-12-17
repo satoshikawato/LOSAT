@@ -1111,6 +1111,33 @@ fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_in_blas
     }
 }
 
+// The same subject after a first format whose batches do not prefetch (outfmt 8, 9, 11, 12): the
+// second format is another throw answer, and writes with its own answer's reported subjects, as
+// its command line alone (line RG item X7-2h kept case 3, step B: each writer reads its answer's
+// subjects, `database::writer_subjects`; every writer read the first format's before). Outfmt 17
+// after these waits for the batches by format (PORT_DESIGN P-bn).
+#[test]
+fn a_format_after_one_that_does_not_prefetch_writes_its_own_answers_subjects_in_blastn() {
+    let db = "tests/db_search/hr2dl/dlnA tests/db_search/hr2dl/dlnB tests/db_search/hr2dl/dlnC";
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        "tests/db_search/hr2dl/qxh.fna",
+        "-db",
+        db,
+    ];
+    for outfmts in [
+        ["8", "0"],
+        ["8", "15"],
+        ["9", "5"],
+        ["11", "16"],
+        ["12", "1"],
+    ] {
+        super::support::assert_database_formats_as_alone(&argv, &outfmts);
+    }
+}
+
 // Formats of one throw answer (the same columns with and without qcovs) where one of them refuses
 // alone (database sequences 1 and 0 of njoined, whose Seq-align ids the columns with qcovs count
 // as one sequence, `refuse_joined_hits`): each format writes or refuses as its command line alone

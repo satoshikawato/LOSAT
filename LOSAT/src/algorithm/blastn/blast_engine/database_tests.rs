@@ -1419,7 +1419,8 @@ fn database_rows_show_the_masks_of_their_seq_id() {
 // Line RG item X7-2h, lead answer L14 (hand-over 3 of L2K3, P7): the run's throw answers
 // (`run_answers`, `db_subject::FormatAnswers::of_run`) make each format's own answer from its
 // `-outfmt` value (`FormatThrow::of_outfmt`), which is the answer of the format that BLASTN's
-// writers write (`BlastnOutputFormat::format_throw`), with and without `-html`.
+// writers write (`FormatThrow::of` of its `BlastnOutputFormat`'s format and field list), with and
+// without `-html`.
 #[test]
 fn a_formats_answer_of_its_outfmt_is_its_writers() {
     use crate::blastinput::app::{parse_formatting_string, ReportFormat};
@@ -1442,6 +1443,12 @@ fn a_formats_answer_of_its_outfmt_is_its_writers() {
         )
         .unwrap();
         for html in [false, true] {
+            let writers = crate::report::db_subject::FormatThrow::of(
+                format.report_format(),
+                format.tabular_spec(),
+                crate::blastinput::app::Program::Blastn,
+                html,
+            );
             assert_eq!(
                 crate::report::db_subject::FormatThrow::of_outfmt(
                     outfmt,
@@ -1449,12 +1456,12 @@ fn a_formats_answer_of_its_outfmt_is_its_writers() {
                     crate::report::archive::options::RequestKind::Blastn,
                     html,
                 ),
-                format.format_throw(html),
+                writers,
                 "outfmt {outfmt:?}, html {html}"
             );
             assert_eq!(
                 run_answers(&[outfmt], &[], html).first(),
-                format.format_throw(html),
+                writers,
                 "outfmt {outfmt:?}, html {html}: the run's one answer"
             );
         }

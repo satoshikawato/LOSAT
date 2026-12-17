@@ -9692,24 +9692,27 @@ impl FormatAnswers {
         }
     }
 
-    /// The reports that the writers of a call of `formats` formats read, of a program's subjects
-    /// by answer `by_answer` (`None` for an answer whose formats all failed alone, as a program's
-    /// `reported_subjects` makes them): those of each answer with subjects, the run-wide reads'
-    /// first (the hit records, the observer, the batches' streaming loads and the query reads read
-    /// the first format's answer, else the first answer with subjects, as BLASTP's
-    /// `report_prep::ReportedPrefetch::walks`), with the index in them of each format's report
-    /// (that of the first for a format of an answer without subjects, which failed alone and
-    /// writes nothing). One answer: its subjects, every format's. Empty where every format failed
-    /// alone.
+    /// The reports that the writers of a call of `formats` formats read, of the reported
+    /// subjects of each answer `by_answer` (`None` for an answer whose formats all failed alone):
+    /// those of each answer that a format writes, the run-wide reads' first (the caller's hit
+    /// records, the observer and the query reads read the first format's answer, else the first
+    /// answer with subjects, as BLASTP's `report_prep::ReportedPrefetch::walks`), with the index
+    /// in them of each format's report (that of the first for a format of an answer without
+    /// subjects, which failed alone and writes nothing). One answer: its subjects, every
+    /// format's. Empty where no answer has subjects.
     pub fn writer_reports<T>(
         &self,
         mut by_answer: Vec<Option<T>>,
         formats: usize,
     ) -> (Vec<T>, Vec<usize>) {
-        // The answers in the order of their first format (`FIRST` the call's first format's): the
-        // first with subjects is the run-wide reads'.
-        let order: Vec<usize> = (0..by_answer.len())
-            .filter(|&answer| by_answer[answer].is_some())
+        let live = |answer: usize| by_answer.get(answer).is_some_and(Option::is_some);
+        let first = (formats > 0)
+            .then(|| self.answer_of(0))
+            .filter(|&answer| live(answer))
+            .or_else(|| (0..by_answer.len()).find(|&answer| live(answer)));
+        let order: Vec<usize> = first
+            .into_iter()
+            .chain((0..by_answer.len()).filter(|&answer| live(answer) && Some(answer) != first))
             .collect();
         let report_of = (0..formats)
             .map(|format| {

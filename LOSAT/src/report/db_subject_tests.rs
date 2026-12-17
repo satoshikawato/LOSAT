@@ -11627,53 +11627,6 @@ fn batch_end_gives_what_the_rescan_of_the_reports_between_gave() {
 }
 
 // Line RG item X7-2h, lead answer L14: each format's own throw answer, equal answers kept once
-// The writers' reports of a call (line RG item X7-2h kept case 3, step B): each answer with
-// subjects once, the run-wide reads' (the first format's, else the first with subjects) first;
-// each format reads its answer's, a format of an answer whose formats all failed alone the first.
-#[test]
-fn each_format_reads_the_report_of_its_answer_the_run_wide_reads_the_first_with_subjects() {
-    use crate::blastinput::app::Program;
-    let answer = |outfmt: &str| {
-        FormatAnswer::from(FormatThrow::of_outfmt(
-            outfmt,
-            Program::Blastp,
-            RequestKind::Blastp,
-            false,
-        ))
-    };
-    let (table, pairwise, json) = (answer("6"), answer("0"), answer("15"));
-    // [6, 0, 7, 15, 0]: answers [6, 0, 15], formats' answers [0, 1, 0, 2, 1].
-    let answers = FormatAnswers::of_formats([table, pairwise, answer("7"), json, answer("0")]);
-    assert_eq!(answers.answers().len(), 3);
-    let all = vec![Some("six"), Some("zero"), Some("json")];
-    assert_eq!(
-        answers.writer_reports(all, 5),
-        (vec!["six", "zero", "json"], vec![0, 1, 0, 2, 1])
-    );
-    // The first format's answer failed alone: the run-wide reads take the next with subjects.
-    let first_gone = vec![None, Some("zero"), Some("json")];
-    assert_eq!(
-        answers.writer_reports(first_gone, 5),
-        (vec!["zero", "json"], vec![0, 0, 0, 1, 0])
-    );
-    // A middle answer failed alone: its formats point at the first, which they do not write.
-    let middle_gone = vec![Some("six"), None, Some("json")];
-    assert_eq!(
-        answers.writer_reports(middle_gone, 5),
-        (vec!["six", "json"], vec![0, 0, 0, 1, 0])
-    );
-    // Every format failed alone: no report.
-    assert_eq!(
-        answers.writer_reports(vec![None::<&str>, None, None], 5),
-        (vec![], vec![0; 5])
-    );
-    // One answer: its subjects, every format's.
-    assert_eq!(
-        FormatAnswers::one(table.throw).writer_reports(vec![Some(1)], 3),
-        (vec![1], vec![0, 0, 0])
-    );
-}
-
 // at their first format; one answer (a call of one format, or of formats that answer alike, or
 // with no format) is every format's.
 #[test]
@@ -11722,6 +11675,47 @@ fn a_calls_answers_are_its_formats_own_in_the_order_of_their_first_format() {
     assert_eq!(answers.answers(), [table, other]);
     let of_format: Vec<usize> = (0..4).map(|format| answers.answer_of(format)).collect();
     assert_eq!(of_format, [0, 1, 0, 1]);
+}
+
+// Line RG item X7-2h kept case 3: each format writes the report of its own answer; the run-wide
+// reads' report comes first (the first format's answer, else the first with subjects); an answer
+// whose formats all failed alone has none, its formats point at the first; one answer is every
+// format's.
+#[test]
+fn each_format_writes_the_report_of_its_answer_the_first_formats_first() {
+    use crate::blastinput::app::Program;
+    let answer = |outfmt: &str| {
+        FormatAnswer::from(FormatThrow::of_outfmt(
+            outfmt,
+            Program::Blastp,
+            RequestKind::Blastp,
+            false,
+        ))
+    };
+    let (table, pairwise, json) = (answer("6"), answer("0"), answer("15"));
+    // [6, 0, 15, 0]: answers [6, 0, 15].
+    let answers = FormatAnswers::of_formats([table, pairwise, json, pairwise]);
+    assert_eq!(answers.answers().len(), 3);
+    let reports = answers.writer_reports(vec![Some('a'), Some('b'), Some('c')], 4);
+    assert_eq!(reports, (vec!['a', 'b', 'c'], vec![0, 1, 2, 1]));
+    // The first format's answer failed alone: the first answer with subjects comes first.
+    let reports = answers.writer_reports(vec![None, Some('b'), Some('c')], 4);
+    assert_eq!(reports, (vec!['b', 'c'], vec![0, 0, 1, 0]));
+    let reports = answers.writer_reports(vec![Some('a'), None, Some('c')], 4);
+    assert_eq!(reports, (vec!['a', 'c'], vec![0, 0, 1, 0]));
+    // Every format failed alone: no report.
+    let none: Vec<Option<char>> = vec![None, None, None];
+    assert_eq!(answers.writer_reports(none, 4), (Vec::new(), vec![0; 4]));
+    // One answer, or no format: its report is every format's.
+    let one = FormatAnswers::of_formats([table, answer("7")]);
+    assert_eq!(
+        one.writer_reports(vec![Some('a')], 2),
+        (vec!['a'], vec![0, 0])
+    );
+    assert_eq!(
+        one.writer_reports(vec![Some('a')], 0),
+        (vec!['a'], Vec::new())
+    );
 }
 
 // Line RG item X7-2h, lead answer L14: an answer's record set is put in the places before its

@@ -10212,15 +10212,10 @@ fn run_in_pool(
                 .collect(),
         );
         // The reports of the batches before a batch at which the run stops (for the first batch,
-        // the prologs that come with them), before the batch's messages and its error (`$ends`,
-        // where it may end a call whose formats have all failed alone at the batch's own check,
-        // `write_reports_before_stop`).
+        // the prologs that come with them), before the batch's messages and its error (`$ends`).
         macro_rules! write_reports_before {
             () => {
-                write_reports_before!(SamAtStop::Written)
-            };
-            ($sam:expr) => {
-                write_reports_before!($sam, None)
+                write_reports_before!(SamAtStop::Written, None)
             };
             ($sam:expr, $ends:expr) => {{
                 // EXPERIMENT (LOSAT_X_CSRQSKEEP): the loop builds no table after this, so its keep
@@ -10256,14 +10251,8 @@ fn run_in_pool(
                         },
                     )
                 };
-                let ends: Option<&anyhow::Error> = $ends;
-                write_reports_before_stop(
-                    &mut stream,
-                    start,
-                    outputs,
-                    (&output_formats, ends),
-                    before,
-                )?;
+                let stop = (start, $ends);
+                write_reports_before_stop(&mut stream, stop, outputs, &output_formats, before)?;
             }};
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:145-152
@@ -11560,9 +11549,9 @@ struct BatchResults<'a> {
 /// finds checks).
 fn write_reports_before_stop<'o>(
     stream: &mut x_rpt_stream::Stream,
-    start: usize,
+    (start, ends): (usize, Option<&anyhow::Error>),
     outputs: &mut ReportOutputs<'o>,
-    (output_formats, ends): (&[BlastnOutputFormat], Option<&anyhow::Error>),
+    output_formats: &[BlastnOutputFormat],
     before: impl FnOnce(&mut ReportOutputs<'o>) -> Result<()>,
 ) -> Result<()> {
     if stream.acting() && start > 0 {

@@ -805,9 +805,10 @@ fn title_stop_judges_each_format_as_its_run_alone() {
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-303
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
 // Line RG-XT item X7-2h PR 2, TTW: `held_batch` models the first staying format's prefetch alone
-// (`ReportReading::first_live`), so a trailing pairwise format that refuses OID 2's truncated
-// source in `btd_truncated` does not suppress format 0 outfmt 6's held-batch prefetch model, and
-// a leading pairwise format that already failed alone yields to the staying outfmt 6.
+// (`ReportReading::first_live`), so `[8, 6]` keeps outfmt 8's `SeqAligns` title reading on OID 0's
+// replaced title instead of refusing at outfmt 6's `Prefetched`, `[6, 0]` keeps outfmt 6's
+// non-pairwise reading on OID 2's null-mapped source in `btd_empty`, and a leading format that
+// already failed alone yields to the first staying format.
 #[test]
 fn held_batch_reads_the_first_staying_format_alone() {
     use super::super::x_subject_store::SubjectLetters;
@@ -818,11 +819,27 @@ fn held_batch_reads_the_first_staying_format_alone() {
         std::thread::current().id()
     ));
     std::fs::create_dir_all(&cwd).unwrap();
-    let database = open_with_taxdb("tchar/tc_pst_n", Some("btd_truncated"), &cwd);
+    let database = open_with_taxdb("tchar/tc_pst_n", Some("btd_empty"), &cwd);
     let stream = database.x_stream(1, None).unwrap();
-    let hitlists = vec![hitlist(&[]), hitlist(&[(1, 50), (2, 40)])];
+    let hitlists_replaced = vec![hitlist(&[]), hitlist(&[(0, 50), (1, 40)])];
+    let hitlists_null = vec![hitlist(&[]), hitlist(&[(1, 50), (2, 40)])];
     let mut titles = DatabaseTitles::new();
-    read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+    read_titles(
+        &database,
+        &hitlists_replaced,
+        0,
+        Default::default(),
+        &mut titles,
+    )
+    .unwrap();
+    read_titles(
+        &database,
+        &hitlists_null,
+        0,
+        Default::default(),
+        &mut titles,
+    )
+    .unwrap();
     let spans = [0..1, 1..2];
     fn make_reading<'a>(formats: &'a [FormatOutput<'static>]) -> ReportReading<'a, 'static> {
         ReportReading {
@@ -839,7 +856,77 @@ fn held_batch_reads_the_first_staying_format_alone() {
             seen: Default::default(),
         }
     }
-    let cut = (&hitlists[..], &spans[..], Some(1..2), false);
+    // 1. `[8, 6]` on OID 0 (replaced parsed title): outfmt 6 alone refuses at `Prefetched`, while
+    // `[8, 6]` and `[6(Refused), 8]` read outfmt 8's `SeqAligns` alone and keep `Some(HeldBatch)`.
+    let cut_replaced = (&hitlists_replaced[..], &spans[..], Some(1..2), false);
+    let only_six = [FormatOutput {
+        outfmt: b"6",
+        refusal: FormatRefusal::FailsCall,
+        sink: OutputSink::Stdout,
+    }];
+    assert!(
+        held_batch(
+            &database,
+            &titles,
+            cut_replaced.clone(),
+            (SubjectLetters::Stream(&stream), make_reading(&only_six)),
+        )
+        .is_none(),
+        "outfmt 6 alone refuses OID 0's replaced parsed title"
+    );
+    let eight_then_six = [
+        FormatOutput {
+            outfmt: b"8",
+            refusal: FormatRefusal::FailsCall,
+            sink: OutputSink::Stdout,
+        },
+        FormatOutput {
+            outfmt: b"6",
+            refusal: FormatRefusal::FailsAlone,
+            sink: OutputSink::Stdout,
+        },
+    ];
+    assert!(
+        held_batch(
+            &database,
+            &titles,
+            cut_replaced.clone(),
+            (
+                SubjectLetters::Stream(&stream),
+                make_reading(&eight_then_six),
+            ),
+        )
+        .is_some(),
+        "[8, 6] reads first live outfmt 8 alone instead of union TitleNotes::whole"
+    );
+    let refused_six_then_eight = [
+        FormatOutput {
+            outfmt: b"6",
+            refusal: FormatRefusal::Refused(anyhow::anyhow!("earlier failure")),
+            sink: OutputSink::Stdout,
+        },
+        FormatOutput {
+            outfmt: b"8",
+            refusal: FormatRefusal::FailsCall,
+            sink: OutputSink::Stdout,
+        },
+    ];
+    assert!(
+        held_batch(
+            &database,
+            &titles,
+            cut_replaced,
+            (
+                SubjectLetters::Stream(&stream),
+                make_reading(&refused_six_then_eight),
+            ),
+        )
+        .is_some(),
+        "staying outfmt 8 after refused outfmt 6 reads outfmt 8 alone"
+    );
+    // 2. `[6, 0]` on OID 2 (null-mapped source in `btd_empty`): outfmt 0 alone refuses pairwise
+    // source, while `[6, 0]` and `[0(Refused), 6]` keep outfmt 6's held-batch prefetch model.
+    let cut_null = (&hitlists_null[..], &spans[..], Some(1..2), false);
     let only_zero = [FormatOutput {
         outfmt: b"0",
         refusal: FormatRefusal::FailsCall,
@@ -849,11 +936,11 @@ fn held_batch_reads_the_first_staying_format_alone() {
         held_batch(
             &database,
             &titles,
-            cut.clone(),
+            cut_null.clone(),
             (SubjectLetters::Stream(&stream), make_reading(&only_zero)),
         )
         .is_none(),
-        "outfmt 0 alone refuses OID 2's truncated taxdb source"
+        "outfmt 0 alone refuses OID 2's null-mapped taxdb source"
     );
     let six_then_zero = [
         FormatOutput {
@@ -867,17 +954,17 @@ fn held_batch_reads_the_first_staying_format_alone() {
             sink: OutputSink::Stdout,
         },
     ];
-    let held = held_batch(
-        &database,
-        &titles,
-        cut.clone(),
-        (
-            SubjectLetters::Stream(&stream),
-            make_reading(&six_then_zero),
-        ),
-    );
     assert!(
-        held.is_some(),
+        held_batch(
+            &database,
+            &titles,
+            cut_null.clone(),
+            (
+                SubjectLetters::Stream(&stream),
+                make_reading(&six_then_zero),
+            ),
+        )
+        .is_some(),
         "first live outfmt 6 keeps its held-batch prefetch model despite trailing outfmt 0"
     );
     let refused_zero_then_six = [
@@ -892,17 +979,17 @@ fn held_batch_reads_the_first_staying_format_alone() {
             sink: OutputSink::Stdout,
         },
     ];
-    let held_after = held_batch(
-        &database,
-        &titles,
-        cut,
-        (
-            SubjectLetters::Stream(&stream),
-            make_reading(&refused_zero_then_six),
-        ),
-    );
     assert!(
-        held_after.is_some(),
+        held_batch(
+            &database,
+            &titles,
+            cut_null,
+            (
+                SubjectLetters::Stream(&stream),
+                make_reading(&refused_zero_then_six),
+            ),
+        )
+        .is_some(),
         "staying outfmt 6 after refused outfmt 0 keeps its held-batch prefetch model"
     );
     drop(stream);

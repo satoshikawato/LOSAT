@@ -3335,15 +3335,16 @@ fn query_record_masks(
         .collect()
 }
 
-/// Moves a hit's reported coordinates from the searched letters to the records, by the
-/// start of the query's and the subject's interval, and sets its query length to the
-/// `-query_loc` range as given (the tabular `qlen`). Without ranges nothing changes.
+/// Moves a row's reported coordinates from the letters that it read to the records, by the
+/// start of the query's interval and `s_shift` (the start of the subject's interval, 0 where the
+/// row read a found query's or a holder's Bioseq: `RowBuildInputs::subject_placement`), and sets
+/// its query length to the `-query_loc` range as given (the tabular `qlen`). Without ranges
+/// nothing changes.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:884-885
-fn shift_to_records(hit: &mut Hit, ranges: &BlastpRanges<'_>) {
+fn shift_to_records(hit: &mut Hit, ranges: &BlastpRanges<'_>, s_shift: usize) {
     let q_shift = ranges.query_input.placements.offset(hit.q_idx as usize);
-    let s_shift = ranges.subject_placements.offset(hit.s_idx as usize);
     hit.q_start += q_shift;
     hit.q_end += q_shift;
     hit.s_start += s_shift;
@@ -14971,9 +14972,23 @@ impl<'a> RowBuildInputs<'a> {
         self.build(&hit_lists[first..end], first, engine_counts)
     }
 
+    /// Where the letters that the row of `hit` reads for its subject lie in the subject's record
+    /// (`report_prep::HeldLetters::placement`): none for a found query's or a holder's Bioseq,
+    /// read whole at the record coordinates.
+    fn subject_placement(&self, hit: &Hit) -> Option<seq_range::RecordPlacement> {
+        self.held.placement(
+            hit.q_idx as usize,
+            hit.s_idx as usize,
+            self.ranges.subject_placements,
+        )
+    }
+
     /// Renders pairwise alignment rows (`PairwiseHit`) for `lists` starting at query `first`,
-    /// shifting coordinates back to searched letters for alignment rendering and back to record
-    /// coordinates afterwards (`engine_counts`: the Seq-aligns' counts that the recounts replaced).
+    /// shifting coordinates back to the letters that the rows read (the searched letters; a found
+    /// query's or a holder's Bioseq at the record coordinates, `subject_placement`) for alignment
+    /// rendering and back to record coordinates afterwards, with the length of the subject's
+    /// record or of the Bioseq read (`engine_counts`: the Seq-aligns' counts that the recounts
+    /// replaced).
     fn build(
         &self,
         lists: &[Option<BlastpHitList>],
@@ -14987,7 +15002,9 @@ impl<'a> RowBuildInputs<'a> {
                 .query_input
                 .placements
                 .offset(hit.q_idx as usize);
-            let s_shift = self.ranges.subject_placements.offset(hit.s_idx as usize);
+            let s_shift = self
+                .subject_placement(hit)
+                .map_or(0, |placement| placement.offset);
             hit.q_start -= q_shift;
             hit.q_end -= q_shift;
             hit.s_start -= s_shift;
@@ -15005,11 +15022,17 @@ impl<'a> RowBuildInputs<'a> {
             self.x_rows_pool,
         )?;
         for row in rows.iter_mut() {
-            let s_idx = row.hit.s_idx as usize;
-            shift_to_records(&mut row.hit, self.ranges);
-            row.subject_length = row
-                .subject_length
-                .map(|searched| self.ranges.subject_placements.length(s_idx, searched));
+            let placement = self.subject_placement(&row.hit);
+            shift_to_records(
+                &mut row.hit,
+                self.ranges,
+                placement.map_or(0, |placement| placement.offset),
+            );
+            // The length of the subject's record, also where `-subject_loc` searches part of
+            // it; a found query's or a holder's own (the row's).
+            if let Some(placement) = placement {
+                row.subject_length = row.subject_length.map(|_| placement.length);
+            }
         }
         Ok(rows)
     }

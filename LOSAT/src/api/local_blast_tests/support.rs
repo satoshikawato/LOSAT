@@ -1112,3 +1112,60 @@ pub(super) fn assert_later_batch_find_as_alone(
         assert_formats_as_alone(&padded, &formats);
     }
 }
+
+/// The reports of the `-subject` search `argv` (`-parse_deflines`) whose one subject record NCBI's
+/// scope finds as its one query, a record whose letters begin with the subject's (fixtures
+/// `tests/db_search/x76/sp_loc.fa` for `qpp_own_lcl_1.faa`, `sn_loc.fa` for `qnn_own_lcl_1.fna`),
+/// under `-subject_loc` at each of `locs`: outfmt 0's subject heading writes the found query's
+/// length `length` (`Length=`), and the subject's rows read the found query's whole Bioseq at the
+/// Seq-align's record coordinates, as NCBI BLAST+ 2.17.0 writes them: every row of the subject shows
+/// the letters of its query's row (outfmt 0's rows, outfmt 6's `sseq` and its identities), the
+/// interval's start shifting only the subject's own searched letters (line WUX item D-59-1,
+/// 2026-12-18; rows `db.x76.*.sloc*`; the row `slen` already was the found query's).
+pub(super) fn assert_found_subject_rows_at_records(argv: &[&str], locs: &[&str], length: usize) {
+    const FIELDS: &str = "6 slen length nident qseq sseq";
+    for loc in locs {
+        let argv: Vec<&str> = argv
+            .iter()
+            .copied()
+            .chain(["-subject_loc", loc, "-evalue", "1e-10"])
+            .collect();
+        let (result, sinks, _) = search_refusing(&argv, &[("0", false), (FIELDS, false)]);
+        assert_eq!(result, Ok(()), "{argv:?}");
+        let report = String::from_utf8_lossy(&sinks[0]);
+        let lines: Vec<&str> = report.lines().collect();
+        let heading = lines
+            .iter()
+            .position(|line| line.starts_with('>'))
+            .unwrap_or_else(|| panic!("{loc}: no subject heading: {report}"));
+        assert_eq!(
+            lines[heading + 1],
+            format!("Length={length}"),
+            "{loc}: the subject heading's length"
+        );
+        let letters = |line: &str| {
+            line.split_whitespace()
+                .nth(2)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let mut rows = 0;
+        for (at, line) in lines.iter().enumerate().skip(heading) {
+            if line.starts_with("Query ") {
+                let subject = lines[at + 2];
+                assert!(subject.starts_with("Sbjct "), "{loc}: {report}");
+                assert_eq!(letters(subject), letters(line), "{loc}: row at line {at}");
+                rows += 1;
+            }
+        }
+        assert!(rows > 0, "{loc}: no rows: {report}");
+        let table = String::from_utf8_lossy(&sinks[1]);
+        assert!(!table.is_empty(), "{loc}: no tabular rows");
+        for row in table.lines() {
+            let fields: Vec<&str> = row.split('\t').collect();
+            assert_eq!(fields[0], length.to_string(), "{loc}: slen of {row}");
+            assert_eq!(fields[1], fields[2], "{loc}: nident of {row}");
+            assert_eq!(fields[3], fields[4], "{loc}: sseq of {row}");
+        }
+    }
+}

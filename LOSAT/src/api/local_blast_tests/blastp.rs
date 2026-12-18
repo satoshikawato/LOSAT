@@ -1893,3 +1893,28 @@ fn an_all_failed_call_of_two_batches_posts_as_alone() {
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     assert_failed_alone_as_alone(&argv, "0", &[]);
 }
+
+// BLASTP and PSIBLAST under `-subject_loc`: a `-subject` record that NCBI's scope finds as the query
+// (`lcl|kco1`, 120 letters, found as the query of 160) shows the found query's length in outfmt 0's
+// heading and its letters at the Seq-align's record coordinates in every row, also where the
+// interval starts past the first letter (`assert_found_subject_rows_at_records`; line WUX item
+// D-59-1, 2026-12-18; rows `db.x76.blastp.sloc*`). The rows wrote the record's length (120) and
+// read the found query's letters at the searched (interval) coordinates.
+#[test]
+fn a_subject_found_as_the_query_under_subject_loc_shows_the_query_at_record_coordinates() {
+    for program in ["blastp", "psiblast"] {
+        super::support::assert_found_subject_rows_at_records(
+            &[
+                "losat",
+                program,
+                "-query",
+                "tests/db_search/x76/qpp_own_lcl_1.faa",
+                "-subject",
+                "tests/db_search/x76/sp_loc.fa",
+                "-parse_deflines",
+            ],
+            &["1-30", "5-100", "1-120"],
+            160,
+        );
+    }
+}

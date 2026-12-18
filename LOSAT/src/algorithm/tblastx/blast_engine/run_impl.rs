@@ -3965,6 +3965,20 @@ fn check_found_queries(
     };
     let queries = crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, batch)
         .with_records(&found_record, false);
+    // A query of another batch that outfmt 5's scope of the whole run finds (its numbers are the
+    // run's input records, `with_whole_run_of`), with the reported sequence's letters
+    // (`SeenRun::other_batches`).
+    let other_record = |item: usize| {
+        Some(crate::report::query_bioseq::QueryRecordRef::of(
+            input_records.get(item)?,
+        ))
+    };
+    let other_letters =
+        |ordinal: u32| crate::report::query_bioseq::found_letters(&database.db, ordinal);
+    let other_batches = crate::report::query_bioseq::OtherBatches {
+        record: &other_record,
+        letters: &other_letters,
+    };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`): the ids,
     // then the rows of these formats.
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -3982,6 +3996,7 @@ fn check_found_queries(
             loads_found: false,
             load_texts: database.loads_write_texts(),
             found: &found,
+            other_batches: Some(other_batches),
         };
         crate::algorithm::common::database::refuse_reported_ids_of_queries(
             &reports.titles.borrow(),
@@ -4164,6 +4179,7 @@ fn check_found_records(
             loads_found: false,
             load_texts: false,
             found: crate::report::query_bioseq::NOT_COMPARED,
+            other_batches: None,
         };
         let mut seen = reports.seen.borrow_mut();
         for (hsp, named) in found_hsps() {
@@ -4566,13 +4582,9 @@ fn run_batch_loop(
         reports.xml_matrix_failure(outputs),
     )
     .map(|scopes| {
-        // Beside outfmt 5, the other formats of a database search keep one batch's scope.
-        scopes.with_batch_starts(
-            !subject_records
-                && crate::blastinput::query_batch::outfmts_have_both_spans(
-                    outputs.formats.iter().map(|format| format.outfmt),
-                ),
-        )
+        // Beside outfmt 5, the other formats of a database search keep one batch's scope; outfmt
+        // 5 finds a later batch's query (`QueryScopes::with_batch_starts`).
+        scopes.with_batch_starts(!subject_records)
     });
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
     // A structured format (outfmt 5, 8, 9, 12) writes none of a query's own warnings

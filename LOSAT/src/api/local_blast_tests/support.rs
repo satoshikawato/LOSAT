@@ -625,6 +625,17 @@ pub(super) fn search_called(
 /// others' alone bytes; the call where every format fails the call (`FailsCall`, the library's)
 /// fails with the first marked format's alone error.
 pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
+    assert_formats_as_alone_with(argv, formats, false);
+}
+
+/// [`assert_formats_as_alone`], whose calls of several formats take the hits where `hits` (LOSAT
+/// Web's calls, [`search_refusing_posts_with`]); each format's run alone is its command line's (no
+/// hits).
+pub(super) fn assert_formats_as_alone_with(argv: &[&str], formats: &[(&str, bool)], hits: bool) {
+    let call = |formats: &[(&str, bool)]| {
+        let (result, sinks, refused, _) = search_refusing_posts_with(argv, formats, hits);
+        (result, sinks, refused)
+    };
     let alone: Vec<Result<Vec<u8>, String>> = formats
         .iter()
         .map(|&(outfmt, _)| {
@@ -644,7 +655,7 @@ pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
         .iter()
         .map(|alone| alone.as_ref().err().cloned())
         .collect();
-    let (result, sinks, refused) = search_refusing(argv, formats);
+    let (result, sinks, refused) = call(formats);
     assert_eq!(result, Ok(()), "the call");
     assert_eq!(refused, alone_errors, "the formats that failed alone");
     for ((&(outfmt, _), sink), alone) in formats.iter().zip(&sinks).zip(&alone) {
@@ -658,7 +669,7 @@ pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
     let fails_call: Vec<(&str, bool)> =
         formats.iter().map(|&(outfmt, _)| (outfmt, false)).collect();
     assert_eq!(
-        search_refusing(argv, &fails_call).0.err(),
+        call(&fails_call).0.err(),
         alone_errors.into_iter().flatten().next(),
         "the call that fails with the first refused format's alone error"
     );

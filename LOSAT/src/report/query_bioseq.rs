@@ -2384,6 +2384,23 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub loads_found: bool,
     pub load_texts: bool,
     pub found: &'s FoundCompare<'s>,
+    /// The queries of the batches other than the reporting one, which outfmt 5's scope of the run
+    /// finds beside the batch's ([`OtherBatches`]); `None` where the caller has none (BLASTX's
+    /// and TBLASTN's queries, of the other molecule, are never a database sequence's own record)
+    /// or the check keeps LOSAT's refusal of such a find.
+    pub other_batches: Option<OtherBatches<'s, 'r>>,
+}
+
+/// `SeenRun::other_batches`: what `check` reads of a query of another batch than the one that
+/// reports a database sequence, found by the run's scope of outfmt 5 (NCBI keeps that scope for
+/// the run, `query_batch::BatchOfFind::Earlier` and `Later`): the record that the run's scope
+/// numbers `item` (`record(item)`, whole under `-query_loc`) and the letters of the database
+/// sequence `ordinal` as [`compare_found`] reads them (`letters(ordinal)`, [`found_letters`]), to
+/// tell whether that query is the sequence's own record (`own_record`).
+#[derive(Clone, Copy)]
+pub(crate) struct OtherBatches<'s, 'r> {
+    pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
+    pub letters: &'s dyn Fn(u32) -> Option<Vec<u8>>,
 }
 
 /// `SeenRun::found`: how the query record found by the generated id of a reported sequence
@@ -2431,6 +2448,7 @@ impl SeenRun<'static, 'static> {
         loads_found: true,
         load_texts: true,
         found: NOT_COMPARED,
+        other_batches: None,
     };
 }
 
@@ -2735,6 +2753,12 @@ pub(crate) fn check(
         ) {
             return Ok(());
         }
+        // An earlier batch's query that is the sequence's own record: those reports show the same
+        // bytes for the sequence itself (`own_record_of_another_batch`).
+        if own_record_of_another_batch(named, (subject, ordinal), (found, batch), run.other_batches)
+        {
+            return Ok(());
+        }
         let find = EarlierFind::SeqAlign { weak: found.weak() };
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
@@ -2746,7 +2770,12 @@ pub(crate) fn check(
     // (`Found::Several`), whose batches the scope does not tell, beside outfmt 5 (the run's scope
     // with the batches' starts, `BatchOfFind::Untold`): the words of both outcomes of
     // such a report (`EarlierFind::Several`, lead decision ad-RG-XT-78). Every other find keeps
-    // the refusal of the batch's scope (`refuse_id_of_a_query`), as outfmt 5 alone does.
+    // the refusal of the batch's scope (`refuse_id_of_a_query`), as outfmt 5 alone does, but that
+    // of one query of another batch that is the sequence's own record, which every report shows
+    // as the sequence itself (`own_record_of_another_batch`).
+    if own_record_of_another_batch(named, (subject, ordinal), (found, batch), run.other_batches) {
+        return Ok(());
+    }
     let beside = || matches!(batch, BatchOfFind::Earlier | BatchOfFind::Untold);
     if earlier_batch(named, run, beside, |_| true) {
         let weak = found.weak();
@@ -2768,6 +2797,77 @@ pub(crate) fn check(
         ),
         Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-740, 2295-2314
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
+/// Whether `check` lets through a database sequence (`named`; `subject`, ordinal id `ordinal`)
+/// that the run's scope of outfmt 5 finds by its own Seq-align id as one query of another batch
+/// than the reporting one (`found`, of the batch `batch`, `QueryScopes::batch_of_find`), where
+/// that query is the sequence's own record ([`own_record`] of `other`'s record and letters; Owner
+/// decision 15: the same id, title and letters), so every report writes the same bytes for the
+/// query's Bioseq and for the sequence itself. Of a later batch: NCBI's formatter writes the
+/// reporting query's XML before its reader reads that batch, so the report shows the sequence
+/// itself (its prefetch loads it from the database), and its scope, kept for the run, then takes
+/// that Bioseq for the later query, which it searches and shows as the database sequence
+/// (decision XT-X7-2c-6); nothing is noted. Of an earlier batch: outfmt 5 shows the query's
+/// Bioseq, the reports whose scope holds one batch the sequence itself (line RG item X7-2h,
+/// lead answer L17). Probe `self3` of line RG-XT item X7-2h (h/lead90/SELF.md, NCBI BLAST+
+/// 2.17.0): a self-search of more than one batch against a database made of the query file
+/// writes every format (blastp, blastn, tblastx, psiblast). A record that differs (another title,
+/// ids, letters, a taxid), a weak find and a find of several queries keep LOSAT's refusal
+/// (`refuse_id_of_a_query`, `earlier_batch_refusal`). Asked only where `check` refuses
+/// otherwise: it reads the sequence's letters.
+fn own_record_of_another_batch(
+    named: Named<'_>,
+    (subject, ordinal): (&ParsedSubject, u32),
+    (found, batch): (crate::seqid::relation::Found, BatchOfFind),
+    other: Option<OtherBatches<'_, '_>>,
+) -> bool {
+    let (Named::Database(_), BatchOfFind::Earlier | BatchOfFind::Later, Some(other)) =
+        (named, batch, other)
+    else {
+        return false;
+    };
+    let crate::seqid::relation::Found::Query { item, weak: false } = found else {
+        return false;
+    };
+    (other.record)(item)
+        .is_some_and(|record| own_record(subject, record, || (other.letters)(ordinal)))
+}
+
+/// Whether the query record `record` (read under `-parse_deflines`) is the database sequence
+/// `subject`'s own record, as NCBI's formatters read a Bioseq of either: the sequence has one
+/// definition line, without a taxid and without a UTF8String read, whose Seq-ids are the
+/// record's ids in their order and whose title is the record's title, and `letters()` (the
+/// sequence's letters, [`found_letters`]) are the record's whole letters as [`compare_found`]
+/// compares them (a record whose letters the caller dropped is not the sequence's).
+fn own_record(
+    subject: &ParsedSubject,
+    record: QueryRecordRef<'_>,
+    letters: impl FnOnce() -> Option<Vec<u8>>,
+) -> bool {
+    let Some(believed) = record.believed else {
+        return false;
+    };
+    let set = subject.defline_set();
+    let [line] = set.deflines.as_slice() else {
+        return false;
+    };
+    if set.utf8
+        || line.taxid.is_some_and(|taxid| taxid != 0)
+        || line.ids != believed.ids
+        || line.title.as_deref().unwrap_or_default() != record.title
+    {
+        return false;
+    }
+    let whole = compare_found_letters(
+        record.letters,
+        record.length,
+        letters().as_deref(),
+        &[0..record.length],
+    );
+    whole.length && whole.aligned
 }
 
 /// What the Seq-align id of a reported sequence (its scope keys `keys`, reported by the searched

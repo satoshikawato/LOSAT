@@ -4,10 +4,15 @@
 //!   `run_local_database`. No NCBI counterpart: the caller contract of LOSAT's entries.
 //! - the description tables' refusal of a database sequence whose display id finds a query, beside
 //!   outfmt 5, whose scope holds the queries of every batch (line RG item X7-2h).
+//! - outfmt 5's find of a later query batch's query by a database sequence's own Seq-align id,
+//!   refused only where that query is not the sequence's own record (a self-search, line RG-XT
+//!   item X7-2h-V3).
 
 use super::blastp::drawn_protein;
+use super::lib_child_support;
 use super::support::{
-    assert_formats_as_alone, assert_refused_beside_outfmt_5, search_refusing, temp_path, TempFasta,
+    assert_formats_as_alone, assert_formats_as_alone_with, assert_refused_beside_outfmt_5,
+    search_refusing, temp_path, TempFasta,
 };
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
@@ -543,4 +548,85 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
             });
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-740, 2295-2314
+// A self-search (line RG-XT item X7-2h-V3, probe `self3` of h/lead90/SELF.md): the queries of
+// `tests/db_search/x72h/` against the database made of the same file (`makeblastdb -parse_seqids`
+// of NCBI BLAST+ 2.17.0), `-parse_deflines`, `BATCH_SIZE=1` (each query a batch). The first
+// query `v3p1` (`v3n1`) finds the third, `v3p3` (`v3n3`), a later batch's query that outfmt 5's
+// scope of the run finds by the database sequence's own Seq-align id: NCBI writes the reporting
+// batch's XML with the sequence itself and searches that query as the sequence; the third query
+// finds the first, an earlier batch's query, which outfmt 5 shows as that query's Bioseq and the
+// formats whose scope holds one batch as the sequence itself. Where the query is the sequence's own
+// record (the same ids, title and letters, Owner decision 15) both are the same bytes, and every
+// format of LOSAT Web's call (outfmt 5 its own, then 6, 7, 11 and 0) writes as its command line
+// alone, in BLASTP, BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5; PSIBLAST's outfmt 5,
+// which cuts the hit lists before each round's PSSM, is searched apart from its other formats by
+// LOSAT Web and the library, `BlastpApp::search_cuts`: its row `db.x72h.ps.self.f5` checks it
+// alone). Where the later query's title is another (`self_p_title.faa`), outfmt 5 keeps LOSAT's
+// refusal with its words and the other formats write.
+#[test]
+fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_own_record() {
+    let test =
+        "a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_own_record";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    const FIXTURES: &str = "tests/db_search/x72h";
+    // The formats of the call, each with whether its command line alone refuses.
+    let web = |xml: bool, pairwise: bool| {
+        [
+            ("5", xml),
+            ("6", false),
+            ("7", false),
+            ("11", false),
+            ("0", pairwise),
+        ]
+    };
+    // TBLASTX's pairwise report alone refuses the self-hit of each query in its own batch, which
+    // NCBI writes (Owner decision 19, a known difference that this item leaves).
+    for (program, query, database, pairwise) in [
+        ("blastp", "self_p.faa", "self_p", false),
+        ("blastn", "self_n.fna", "self_n", false),
+        ("tblastx", "self_n.fna", "self_n", true),
+    ] {
+        eprintln!("{program}");
+        let (query, database) = (
+            format!("{FIXTURES}/{query}"),
+            format!("{FIXTURES}/{database}"),
+        );
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            &query,
+            "-db",
+            &database,
+            "-parse_deflines",
+        ];
+        assert_formats_as_alone_with(&argv, &web(false, pairwise), true);
+    }
+    let query = format!("{FIXTURES}/self_p_title.faa");
+    let database = format!("{FIXTURES}/self_p");
+    let argv = [
+        "losat",
+        "blastp",
+        "-query",
+        &query,
+        "-db",
+        &database,
+        "-parse_deflines",
+    ];
+    let refusal = search_refusing(&argv, &[("5", false)])
+        .0
+        .expect_err("outfmt 5 alone of another title");
+    assert!(
+        refusal.contains(
+            "database sequence 2 has the Seq-id of a query read with -parse_deflines (or of the \
+             PSSM query of -in_pssm) in the query batch that reports it"
+        ),
+        "{refusal}"
+    );
+    assert_formats_as_alone_with(&argv, &web(true, false), true);
 }

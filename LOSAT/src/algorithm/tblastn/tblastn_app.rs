@@ -1866,6 +1866,7 @@ impl SubjectFound {
                 load_texts: false,
                 // A protein query is never compared with the nucleotide sequence.
                 found: crate::report::query_bioseq::NOT_COMPARED,
+                other_batches: None,
             };
             for (index, hitlist) in batch_results.iter().enumerate() {
                 for list in hitlist.lists() {
@@ -2043,6 +2044,7 @@ impl FoundCheck<'_> {
                 load_texts: database.loads_write_texts(),
                 // A protein query is never compared with the nucleotide sequence.
                 found: crate::report::query_bioseq::NOT_COMPARED,
+                other_batches: None,
             };
             crate::algorithm::common::database::refuse_reported_ids_of_queries(
                 self.titles,

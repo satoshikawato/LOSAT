@@ -8963,13 +8963,6 @@ fn blastn_query_scopes(
     formats: &[BlastnOutputFormat],
 ) -> Option<crate::blastinput::query_batch::QueryScopes> {
     let xml = formats.contains(&BlastnOutputFormat::Xml);
-    // Beside outfmt 5, the other formats of a database search keep one batch's scope
-    // (`QueryScopes::with_batch_starts`).
-    let both_spans = !subject_records
-        && xml
-        && formats
-            .iter()
-            .any(|format| *format != BlastnOutputFormat::Xml);
     let query_range = parse_optional_range(args.query_loc.as_deref(), RangeRole::Query)
         .ok()
         .flatten();
@@ -8993,7 +8986,9 @@ fn blastn_query_scopes(
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
-            .with_batch_starts(both_spans)
+            // Beside outfmt 5, the other formats of a database search keep one batch's scope;
+            // outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`).
+            .with_batch_starts(!subject_records)
     })
 }
 
@@ -9323,6 +9318,14 @@ fn check_batch_found_queries(
         input.clone(),
     )
     .with_records(&found_record, false);
+    // A query of another batch that outfmt 5's scope finds (the same numbers: the run's input
+    // records), with the reported sequence's letters (`SeenRun::other_batches`).
+    let other_letters =
+        |ordinal: u32| crate::report::query_bioseq::found_letters(&database.db, ordinal);
+    let other_batches = crate::report::query_bioseq::OtherBatches {
+        record: &found_record,
+        letters: &other_letters,
+    };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
@@ -9339,6 +9342,7 @@ fn check_batch_found_queries(
             loads_found: false,
             load_texts: database.loads_write_texts(),
             found: &found,
+            other_batches: Some(other_batches),
         };
         crate::algorithm::common::database::refuse_reported_ids_of_queries(
             titles,
@@ -9559,6 +9563,7 @@ fn check_batch_subject_finds(
             loads_found: false,
             load_texts: false,
             found: crate::report::query_bioseq::NOT_COMPARED,
+            other_batches: None,
         };
         check_subject_find_pairs(
             (finds, parsed),

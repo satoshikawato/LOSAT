@@ -600,12 +600,11 @@ pub enum FormatRefusal {
     /// refusal in the order of the process's refusals inside it (`OrderedRefusal`), which the
     /// methods below take off.
     Refused(anyhow::Error),
-    /// `FailsCall` of a format of a call whose formats are searched apart
-    /// (`ReportOutputs::search_apart`, only where a format that fails the call in the later search
-    /// comes before one in the first): the error fails the call as `FailsCall`'s, and `check`
-    /// notes it with the format's place in the call (`CallPlace`), by which the call takes, of its
-    /// searches' errors, that of the formats' lowest place. The call gives the format `FailsCall`
-    /// back after the search; a caller never sees it.
+    /// `FailsCall` of a format of a call whose formats are searched apart, where both searches have
+    /// a format that fails the call (`ReportOutputs::search_apart`, `SpanCalls`): the error fails
+    /// the call as `FailsCall`'s, and `check` notes it with the format's place in the call
+    /// (`CallPlace`), by which the call takes, of its searches' errors, that of the formats' lowest
+    /// place. The call gives the format `FailsCall` back after the search; a caller never sees it.
     #[doc(hidden)]
     FailsCallAt(CallPlace),
 }

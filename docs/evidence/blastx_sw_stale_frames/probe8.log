@@ -1,0 +1,11 @@
+wsq: untimed request 15275 rl4sites-c45: 2 CPUs on node 0
+wsq: lease 15275 rl4sites-c45: node 0 CPUs 64-65 (waited 1 s)
+12
+x23_w12.fna n1 rc 3 out 0  err BLAST engine error: Traceback failed
+x23_w12.fna n2 rc 3 out 0  err BLAST engine error: Traceback failed
+x23_w12.fna losat rc 3 out 0  err LOSAT engine error: Traceback failed
+x23.sh: line 12: 3494856 Segmentation fault      (core dumped) env -i PATH=/usr/bin:/bin HOME=$D TMPDIR=$D LC_ALL=C "$N/blastx" "${A[@]}" > o.$t 2> e.$t
+_one_qok1_rc.fa n1 rc 139 out 0  err 
+x23.sh: line 12: 3494901 Segmentation fault      (core dumped) env -i PATH=/usr/bin:/bin HOME=$D TMPDIR=$D LC_ALL=C "$N/blastx" "${A[@]}" > o.$t 2> e.$t
+_one_qok1_rc.fa n2 rc 139 out 0  err 
+_one_qok1_rc.fa losat rc 3 out 0  err LOSAT engine error: Traceback failed

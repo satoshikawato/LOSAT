@@ -535,6 +535,119 @@ fn test_merge_blastp_subject_results_replays_subject_index_order() {
     assert_eq!(oids, vec![0, 1, 2]);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// Line RG item X7-2h, lead decision L19 (1): an answer's key is what its formats do at a throw and
+// whether their batches prefetch as the first format's. For each call (formats, the limit, the
+// formats of the call's other searches): the answer of each format, and whether the answer's
+// batches are the other's.
+#[test]
+fn the_answers_of_a_run_are_keyed_by_the_throw_and_the_batches() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    use crate::report::db_subject::{FormatAnswers, FormatThrow};
+    let resolved = make_blastp_args().resolve().expect("resolved");
+    let answers_of = |formats: &[&str], limit: Option<i32>, others: &[&str]| -> FormatAnswers {
+        let mut diagnostics: Vec<u8> = Vec::new();
+        let mut sinks = vec![Vec::new(); formats.len()];
+        let outputs = ReportOutputs {
+            other_outfmts: others,
+            html_posts: None,
+            formats: formats
+                .iter()
+                .zip(&mut sinks)
+                .map(|(outfmt, sink)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    refusal: FormatRefusal::FailsCall,
+                    sink: OutputSink::Writer(sink),
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            hits: None,
+            observer: None,
+            later_warnings: None,
+        };
+        answers_at_open(&resolved, &outputs, || limit).expect("the formats parse")
+    };
+    let of = |formats: &[&str], limit, others: &[&str]| -> (Vec<usize>, Vec<bool>) {
+        let answers = answers_of(formats, limit, others);
+        (
+            (0..formats.len())
+                .map(|format| answers.answer_of(format))
+                .collect(),
+            answers
+                .answers()
+                .iter()
+                .map(|answer| answer.by_other)
+                .collect(),
+        )
+    };
+    // A table that reads nothing of the subject does nothing at a throw, as outfmt 8, but its
+    // batches prefetch.
+    const NO_READ: &str = "6 qseqid evalue";
+    for (formats, limit, (of_format, by_other)) in [
+        // One format: one answer, whatever its batches.
+        (&["6"][..], None, (&[0][..], &[false][..])),
+        (&["8"], None, (&[0], &[false])),
+        (&["8", NO_READ], None, (&[0, 1], &[false, true])),
+        (&[NO_READ, "8"], None, (&[0, 1], &[false, true])),
+        // At the limit INT_MAX every format prefetches but an archive that blastp writes first.
+        (&["8", NO_READ], Some(i32::MAX), (&[0, 0], &[false])),
+        (&["8", "11"], Some(i32::MAX), (&[0, 1], &[false, true])),
+        (&["8", "11"], None, (&[0, 0], &[false])),
+        (&["6", "7"], None, (&[0, 0], &[false])),
+    ] {
+        assert_eq!(
+            of(formats, limit, &[]),
+            (of_format.to_vec(), by_other.to_vec()),
+            "{formats:?} {limit:?}"
+        );
+    }
+    // LOSAT Web's call: the batches add no answer (the archive's throw is its own).
+    let web = answers_of(&["0", "6", "7", "11"], None, &[]);
+    let throws: Vec<FormatThrow> = web.answers().iter().map(|answer| answer.throw).collect();
+    assert_eq!(
+        web.answers().iter().map(|a| a.by_other).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+    assert!(throws[0] != throws[1] && throws[1] != throws[2] && throws[0] != throws[2]);
+    // A call whose searches' formats refuse the throw together: the refusal is every format's
+    // throw, each kind of batches still an answer of its own, but an answer none of whose formats
+    // reads the subjects (outfmt 8 by its own batches) keeps its own; one that shares the batches
+    // of formats that read (outfmt 8 at the limit INT_MAX, `NO_READ`) takes the refusal with
+    // them. The call's answer to a throw is the refusal (`FormatAnswers::run_throw`).
+    for (formats, limit, of_format, refused) in [
+        (&["6", "0"][..], None, &[0, 0][..], &[true][..]),
+        (&["6", "0", "8"], None, &[0, 0, 1], &[true, false]),
+        (&["8", "6", "0"], None, &[0, 1, 1], &[false, true]),
+        (&["6", NO_READ, "0"], None, &[0, 0, 0], &[true]),
+        (&["6", "0", "8"], Some(i32::MAX), &[0, 0, 0], &[true]),
+    ] {
+        let answers = answers_of(formats, limit, &["13"]);
+        let (positions, refusals) = (
+            (0..formats.len())
+                .map(|format| answers.answer_of(format))
+                .collect::<Vec<_>>(),
+            (answers.answers().iter())
+                .map(|a| matches!(a.throw, FormatThrow::Refused(_)))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            (&positions[..], &refusals[..]),
+            (of_format, refused),
+            "{formats:?} {limit:?}"
+        );
+        assert!(
+            (answers.answers().iter())
+                .filter(|a| !matches!(a.throw, FormatThrow::Refused(_)))
+                .all(|a| a.throw == FormatThrow::Unread),
+            "{formats:?} {limit:?}"
+        );
+        assert!(
+            matches!(answers.run_throw(), FormatThrow::Refused(_)),
+            "{formats:?} {limit:?}"
+        );
+    }
+}
+
 fn make_blastp_args() -> BlastpArgs {
     BlastpArgs {
         query: PathBuf::from("query.faa"),

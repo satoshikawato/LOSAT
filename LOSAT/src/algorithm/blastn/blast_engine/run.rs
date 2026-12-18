@@ -6915,13 +6915,15 @@ fn read_cli_subjects(
 
 /// What `search_cli` and `run_local_database` do after the processing of the options and before
 /// the query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
-/// search without `-db`), and the two questions that its reports ask of it.
+/// search without `-db`; `opened`: its opening made before, `QueryBatchSizes::of_opened_database`,
+/// which the search takes, its error here too), and the two questions that its reports ask of it.
 fn open_search_database(
     args: &mut BlastnArgs,
     list: Option<&crate::seqdb::DbList>,
     output_formats: &[BlastnOutputFormat],
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
+    opened: Option<database::OpenedDatabase>,
 ) -> Result<Option<database::BlastnDatabase>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
@@ -6942,6 +6944,7 @@ fn open_search_database(
                     args.archive.as_ref(),
                 ),
                 args.app(),
+                opened,
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
@@ -7075,6 +7078,7 @@ fn search_cli(
         &output_formats,
         &settings,
         outputs,
+        None,
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:201-214
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-860
@@ -7570,11 +7574,58 @@ fn run_local_formats(
 /// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
 /// ends as the command line's does: an error archive follows a failure and messages that no
 /// archive carried.
+/// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
+/// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
+    args: BlastnArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
+    // meets an earlier batch's query (line RG-XT item X7-2h V1). The database opened for the
+    // mixer's first size is the first search's: the call opens it once more only for a later
+    // search.
+    let opened = std::cell::Cell::new(None);
+    outputs.search_spans_apart(
+        (args, settings),
+        |(args, settings)| {
+            crate::blastinput::query_batch::BatchCount::later_batch_meets_earlier(
+                "BLASTN",
+                args.parse_deflines,
+                query_records,
+                crate::report::archive::read::import::ImportRun::query_range_of(
+                    args.import.as_ref(),
+                    args.query_loc.as_deref(),
+                ),
+                || {
+                    let name = args.database_name().unwrap_or_default();
+                    let (sizes, database) =
+                        QueryBatchSizes::of_opened_database(args, &name, settings)?;
+                    opened.set(database);
+                    Ok(sizes)
+                },
+            )
+        },
+        |(args, _)| {
+            crate::report::archive::strategy::StrategyExport::later_search(&mut args.strategy)
+        },
+        |(args, settings), outputs| {
+            let database = opened.take();
+            search_formats_database(args, query_records, query_end, settings, database, outputs)
+        },
+    )
+}
+
+/// `run_local_database` of the formats of one search, which takes the database's opening made
+/// before (`opened`, `open_search_database`).
+fn search_formats_database(
     mut args: BlastnArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    opened: Option<database::OpenedDatabase>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
@@ -7612,6 +7663,7 @@ pub fn run_local_database(
             settings,
             outputs,
             None,
+            opened,
         )
     })
 }
@@ -7684,6 +7736,7 @@ pub(crate) fn repeat_search_hits(
                 filter.settings().clone(),
                 &mut outputs,
                 Some(pool),
+                None,
             )
         })
     };
@@ -7716,7 +7769,9 @@ pub(crate) fn repeat_search_hits(
 }
 
 /// `run_local_database` from the taxid or seqid list on, in the pool `within` when one is given
-/// (`repeat_search_hits`).
+/// (`repeat_search_hits`), with the database's opening made before (`opened`,
+/// `open_search_database`).
+#[allow(clippy::too_many_arguments)]
 fn search_database(
     mut args: BlastnArgs,
     query_records: &[FastaRecord],
@@ -7725,6 +7780,7 @@ fn search_database(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
     within: Option<&crate::utils::threading::SearchPool<'_>>,
+    opened: Option<database::OpenedDatabase>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
     let list = args.db_filter.resolve(
@@ -7749,6 +7805,7 @@ fn search_database(
         &output_formats,
         &settings,
         outputs,
+        opened,
     )?
     .ok_or_else(app::missing_subject_error)?;
     let no_placements = Placements::default();
@@ -8054,30 +8111,58 @@ impl QueryBatchSizes {
     ) -> Result<LoopBatchSizes> {
         let total_length =
             crate::blastinput::seq_range::subject_letters(args.subject_loc.as_deref(), subjects)?;
-        Self::of_total_length(args, total_length)
+        Self::of_total_length(args, || total_length)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:338-345
     /// The sizes of a search of the database `name`. A database's total is the `Int8` of its index
     /// files (`GetDbTotalLength` sums `m_DbInfo`, `GetBlastDbInfo`: the whole database's, also with
-    /// a list, as `run_in_pool` reads it). A database that does not open has no total here: the
-    /// search of the first batch fails with NCBI's error.
+    /// a list, as `run_in_pool` reads it: `shared::names_total_length`). A database that does not
+    /// open has no total here: the search fails there with NCBI's error.
     pub(crate) fn of_database(
         args: &BlastnArgs,
         name: &[u8],
         settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     ) -> Result<LoopBatchSizes> {
-        let total_length = database::BlastnDatabase::open(name, settings)
-            .map_or(0, |database| database.pairwise_database().total_letters);
-        Self::of_total_length(args, total_length)
+        Self::of_opened_database(args, name, settings).map(|(sizes, _)| sizes)
     }
 
-    fn of_total_length(args: &BlastnArgs, total_length: i64) -> Result<LoopBatchSizes> {
+    /// `of_database` and the opening of the database whose total its mixer read
+    /// (`common::database::open_for_total`; `None` for fixed sizes, which read none), which the
+    /// search takes (`open_search_database`): a call opens its database once, and each name of
+    /// its `-db` list once (the records of the names, read as the search reads them, with their
+    /// masks where it has a database mask). The total is the one its search's reports read
+    /// (`shared::names_total_length`).
+    pub(crate) fn of_opened_database(
+        args: &BlastnArgs,
+        name: &[u8],
+        settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    ) -> Result<(LoopBatchSizes, Option<database::OpenedDatabase>)> {
+        let mut opened = None;
+        let sizes = Self::of_total_length(args, || {
+            let (total_length, database) = crate::algorithm::common::database::open_for_total(
+                name,
+                crate::seqdb::SeqType::Nucleotide,
+                settings,
+                args.db_mask.option().is_some(),
+            );
+            opened = Some(database);
+            total_length
+        })?;
+        Ok((sizes, opened))
+    }
+
+    /// The sizes over a database or subjects of `total_length()` letters (read only for the
+    /// mixer, `QueryBatching::sizes`).
+    fn of_total_length(
+        args: &BlastnArgs,
+        total_length: impl FnOnce() -> i64,
+    ) -> Result<LoopBatchSizes> {
         let (batching, _) = query_batching_from_environment(
             super::super::coordination::task_uses_megablast_chunks(&args.task),
             app_query_batch_size(args)?,
         )?;
-        Ok(batching.sizes(|| total_length))
+        Ok(batching.sizes(total_length))
     }
 }
 
@@ -8896,13 +8981,6 @@ fn blastn_query_scopes(
     formats: &[BlastnOutputFormat],
 ) -> Option<crate::blastinput::query_batch::QueryScopes> {
     let xml = formats.contains(&BlastnOutputFormat::Xml);
-    // Beside outfmt 5, the other formats of a database search keep one batch's scope
-    // (`QueryScopes::with_batch_starts`).
-    let both_spans = !subject_records
-        && xml
-        && formats
-            .iter()
-            .any(|format| *format != BlastnOutputFormat::Xml);
     let query_range = parse_optional_range(args.query_loc.as_deref(), RangeRole::Query)
         .ok()
         .flatten();
@@ -8926,7 +9004,9 @@ fn blastn_query_scopes(
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
-            .with_batch_starts(both_spans)
+            // Beside outfmt 5, the other formats of a database search keep one batch's scope;
+            // outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`).
+            .with_batch_starts(!subject_records)
     })
 }
 
@@ -9256,6 +9336,14 @@ fn check_batch_found_queries(
         input.clone(),
     )
     .with_records(&found_record, false);
+    // A query of another batch that outfmt 5's scope finds (the same numbers: the run's input
+    // records), with the reported sequence's letters (`SeenRun::other_batches`).
+    let other_letters =
+        |ordinal: u32| crate::report::query_bioseq::found_letters(&database.db, ordinal);
+    let other_batches = crate::report::query_bioseq::OtherBatches {
+        record: &found_record,
+        letters: &other_letters,
+    };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
@@ -9272,6 +9360,7 @@ fn check_batch_found_queries(
             loads_found: false,
             load_texts: database.loads_write_texts(),
             found: &found,
+            other_batches: Some(other_batches),
         };
         crate::algorithm::common::database::refuse_reported_ids_of_queries(
             titles,
@@ -9492,6 +9581,7 @@ fn check_batch_subject_finds(
             loads_found: false,
             load_texts: false,
             found: crate::report::query_bioseq::NOT_COMPARED,
+            other_batches: None,
         };
         check_subject_find_pairs(
             (finds, parsed),
@@ -10688,6 +10778,9 @@ fn run_in_pool(
         // The taxonomy database's messages of each query's own fetches, where the batch's
         // prefetch is off (below), by query of the batch.
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
+        // The posts of the batch's prefetch loads or LOSAT's refusal of them (`batch_titles`),
+        // which follow its Seq-aligns' posts where the prefetch does not stop (`prefetch_posts`).
+        let mut title_loads = Ok(crate::report::diag_log::Posts::default());
         if let SubjectSource::Database(database) = source {
             let hitlist_size = args.report_counts.hitlist_size;
             for (q_idx, hit_list) in batch_hit_lists.iter_mut().enumerate() {
@@ -10711,6 +10804,7 @@ fn run_in_pool(
                 batch.fetched_utf8,
                 &mut batch_hit_lists,
                 read,
+                &mut title_loads,
                 title_prefetch,
                 args.hits_only,
             ) {
@@ -11061,13 +11155,8 @@ fn run_in_pool(
                 None
             };
             let prefetch_error = match prefetch {
-                None => None,
-                Some(Ok(posts)) => {
-                    // The prefetch follows the first format: its posts are the first format's
-                    // own (`Posts::first_format`).
-                    batch_warnings_slice!()[0].first_format(&posts);
-                    None
-                }
+                // A stop of the prefetch comes before every load that posts
+                // (`common::database::TitlePosts`): the batch's posts are its Seq-aligns'.
                 Some(Err(error))
                     if error.is::<crate::blastinput::app::ErrorAfterBatchReports>() =>
                 {
@@ -11076,7 +11165,7 @@ fn run_in_pool(
                         .expect("the error was checked to be an ErrorAfterBatchReports");
                     fail_batch!(failure.error);
                 }
-                Some(Err(error)) => Some(error),
+                prefetch => prefetch_posts(&mut batch_warnings_slice!()[0], title_loads, prefetch),
             };
             if let Some(error) = prefetch_error {
                 write_refusal_warnings!();
@@ -11372,6 +11461,32 @@ fn run_in_pool(
         )
     })?;
     Ok(())
+}
+
+/// The batch's posts (`warnings`, after those of its Seq-aligns' titles) where its prefetch
+/// (`prefetch`, `None` where it is off) does not stop: the posts of its loads (`loads`,
+/// `BlastnDatabase::batch_titles`), then the prefetch's own, which follows the first format: they
+/// are the first format's (`Posts::first_format`). Returned: LOSAT's refusal of those loads
+/// (asked before the prefetch, which came first there), else the prefetch's error. A part of
+/// `run_in_pool`, whose length the function size limit caps.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:755-772
+fn prefetch_posts(
+    warnings: &mut crate::report::diag_log::Posts,
+    loads: Result<crate::report::diag_log::Posts>,
+    prefetch: Option<Result<crate::report::diag_log::Posts>>,
+) -> Option<anyhow::Error> {
+    match loads {
+        Ok(loads) => warnings.append(&loads),
+        Err(refusal) => return Some(refusal),
+    }
+    match prefetch? {
+        Ok(posts) => {
+            warnings.first_format(&posts);
+            None
+        }
+        Err(error) => Some(error),
+    }
 }
 
 // No NCBI counterpart (when LOSAT reads the records only): it changes no value NCBI computes.

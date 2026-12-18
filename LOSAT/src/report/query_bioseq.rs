@@ -1550,9 +1550,11 @@ impl FormatRefusals for HeldRefusals<'_, '_> {
         if self.refused(format) {
             return Ok(false);
         }
-        // The format's own contract (`FormatRefusal::check`), whose `Refused` is held here.
-        let mut refusal = match self.formats[format].refusal {
+        // The format's own contract (`FormatRefusal::check`), whose `Refused` is held here; the
+        // place of a format of a call searched apart (`FailsCallAt`) notes the call's error.
+        let mut refusal = match &self.formats[format].refusal {
             FormatRefusal::FailsAlone => FormatRefusal::FailsAlone,
+            FormatRefusal::FailsCallAt(place) => FormatRefusal::FailsCallAt(place.clone()),
             _ => FormatRefusal::FailsCall,
         };
         let written = refusal.check(checked)?;
@@ -1722,15 +1724,27 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
     refusals: &mut R,
     mut walk: impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
+    per_format_of(writers, refusals, |writers, at, _| walk(writers, at))
+}
+
+/// [`per_format`] whose `walk` is also given which of the call's formats (by position) the
+/// writers it walks stand for: a check that reads more of a format than its [`FoundWriter`]
+/// (`blastp::report_prep`'s checks of each throw answer's reports, [`per_answer`]).
+pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
+    writers: &FoundWriters<'_>,
+    refusals: &mut R,
+    mut walk: impl FnMut(&FoundWriters<'_>, FormatWalk, &dyn Fn(usize) -> bool) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     let formats = writers.writers.len();
     debug_assert_eq!(formats, refusals.len());
     let union = if (0..formats).any(|format| refusals.refused(format)) {
         walk(
             &writers.view(|format| !refusals.refused(format)),
             FormatWalk::Live,
+            &|format| !refusals.refused(format),
         )
     } else {
-        walk(writers, FormatWalk::Live)
+        walk(writers, FormatWalk::Live, &|_| true)
     };
     let union = match union {
         Err(error) if !error.is::<AfterRoundReport>() => error,
@@ -1751,6 +1765,7 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
             walk(
                 &writers.view(|other| other == format),
                 FormatWalk::Alone(format),
+                &|other| other == format,
             )
             .map(|_| ())
         };
@@ -1767,7 +1782,11 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
                     }
                     // Not the format's alone refusal: its walk goes on as its command line alone.
                     Err(error) if is_interim(&error) => {
-                        match walk(&writers.alone_view(format), FormatWalk::Alone(format)) {
+                        match walk(
+                            &writers.alone_view(format),
+                            FormatWalk::Alone(format),
+                            &|other| other == format,
+                        ) {
                             Err(alone) if alone.is::<AfterRoundReport>() => {
                                 after_round.get_or_insert(alone);
                             }
@@ -1789,7 +1808,118 @@ pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
         // format failed alone before (no live format), the walk of no writer is none.
         Some(error) if !any_failed && !live.is_empty() => Err(error),
         _ if !stays.contains(&true) => Ok(T::default()),
-        _ => walk(&writers.view(|format| stays[format]), FormatWalk::Passing),
+        _ => walk(
+            &writers.view(|format| stays[format]),
+            FormatWalk::Passing,
+            &|format| stays[format],
+        ),
+    }
+}
+
+/// The refusals of the formats of one throw answer of a call (`db_subject::FormatAnswers`) for
+/// [`per_format`]: a format of another answer counts as failed, so the walks stand for this
+/// answer's formats only; a format's check is the call's. Notes which format's check failed the
+/// call (`failed`): the one whose error [`per_format`] returns.
+struct AnswerRefusals<'r, 'a, R: FormatRefusals + ?Sized> {
+    inner: &'r mut R,
+    answers: &'a crate::report::db_subject::FormatAnswers,
+    answer: usize,
+    failed: Option<usize>,
+}
+
+impl<R: FormatRefusals + ?Sized> FormatRefusals for AnswerRefusals<'_, '_, R> {
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+    fn refused(&self, format: usize) -> bool {
+        self.inner.refused(format) || self.answers.answer_of(format) != self.answer
+    }
+    fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
+        let checked = self.inner.check(format, checked);
+        if let Err(error) = &checked {
+            // The error that `per_format` returns: the first refusal after the round's reports,
+            // unless one before them comes.
+            if self.failed.is_none() || !error.is::<AfterRoundReport>() {
+                self.failed = Some(format);
+            }
+        }
+        checked
+    }
+}
+
+/// [`per_format`] of each throw answer of the call (`answers`, line RG item X7-2h, lead answer
+/// L14): the checks of an answer's formats read that answer's walk and records, which `walk`
+/// takes by [`FormatWalk`] and the formats of the writers it is given. With one answer (a call
+/// of one format, or of formats that answer alike), or where no format of the call is live, it is
+/// [`per_format`] of the call itself, the one walk of the ordinary path. Else each answer that
+/// has a live format is walked in the order of its first format, through [`AnswerRefusals`]: a
+/// format that fails alone is dropped for the later answers too, and where formats fail the call
+/// the error is that of the format of lowest position in the call's format list (a refusal before
+/// the round's reports before one after them, as [`per_format`] orders them), each format's error
+/// being its command line's alone; an answer whose first live format comes after the format of
+/// that error is not walked. The answers' results are joined in their order. `walk` is given the
+/// answer it walks and which of the call's formats the writers stand for ([`per_format_of`]).
+pub(crate) fn per_answer<T, R>(
+    writers: &FoundWriters<'_>,
+    answers: &crate::report::db_subject::FormatAnswers,
+    refusals: &mut R,
+    mut walk: impl FnMut(
+        &FoundWriters<'_>,
+        FormatWalk,
+        (usize, &dyn Fn(usize) -> bool),
+    ) -> anyhow::Result<T>,
+) -> anyhow::Result<T>
+where
+    T: Default + IntoIterator + Extend<<T as IntoIterator>::Item>,
+    R: FormatRefusals + ?Sized,
+{
+    if answers.answers().len() == 1 || (0..refusals.len()).all(|format| refusals.refused(format)) {
+        return per_format_of(writers, refusals, |writers, at, kept| {
+            walk(
+                writers,
+                at,
+                (crate::report::db_subject::FormatAnswers::FIRST, kept),
+            )
+        });
+    }
+    let mut joined = T::default();
+    // The call's error so far: whether it comes after the round's reports, the position of its
+    // format, and the error.
+    let mut call_error: Option<((bool, usize), anyhow::Error)> = None;
+    for answer in 0..answers.answers().len() {
+        let mut refused = AnswerRefusals {
+            inner: &mut *refusals,
+            answers,
+            answer,
+            failed: None,
+        };
+        let Some(first) = (0..refused.len()).find(|&format| !refused.refused(format)) else {
+            continue;
+        };
+        if call_error
+            .as_ref()
+            .is_some_and(|((after_round, at), _)| !after_round && *at < first)
+        {
+            continue;
+        }
+        match per_format_of(writers, &mut refused, |writers, at, kept| {
+            walk(writers, at, (answer, kept))
+        }) {
+            Ok(done) => joined.extend(done),
+            Err(error) => {
+                let key = (
+                    error.is::<AfterRoundReport>(),
+                    refused.failed.unwrap_or(first),
+                );
+                if call_error.as_ref().is_none_or(|(known, _)| key < *known) {
+                    call_error = Some((key, error));
+                }
+            }
+        }
+    }
+    match call_error {
+        Some((_, error)) => Err(error),
+        None => Ok(joined),
     }
 }
 
@@ -2256,6 +2386,23 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub loads_found: bool,
     pub load_texts: bool,
     pub found: &'s FoundCompare<'s>,
+    /// The queries of the batches other than the reporting one, which outfmt 5's scope of the run
+    /// finds beside the batch's ([`OtherBatches`]); `None` where the caller has none (BLASTX's
+    /// and TBLASTN's queries, of the other molecule, are never a database sequence's own record)
+    /// or the check keeps LOSAT's refusal of such a find.
+    pub other_batches: Option<OtherBatches<'s, 'r>>,
+}
+
+/// `SeenRun::other_batches`: what `check` reads of a query of another batch than the one that
+/// reports a database sequence, found by the run's scope of outfmt 5 (NCBI keeps that scope for
+/// the run, `query_batch::BatchOfFind::Earlier` and `Later`): the record that the run's scope
+/// numbers `item` (`record(item)`, whole under `-query_loc`) and the letters of the database
+/// sequence `ordinal` as [`compare_found`] reads them (`letters(ordinal)`, [`found_letters`]), to
+/// tell whether that query is the sequence's own record (`own_record`).
+#[derive(Clone, Copy)]
+pub(crate) struct OtherBatches<'s, 'r> {
+    pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
+    pub letters: &'s dyn Fn(u32) -> Option<Vec<u8>>,
 }
 
 /// `SeenRun::found`: how the query record found by the generated id of a reported sequence
@@ -2303,6 +2450,7 @@ impl SeenRun<'static, 'static> {
         loads_found: true,
         load_texts: true,
         found: NOT_COMPARED,
+        other_batches: None,
     };
 }
 
@@ -2607,6 +2755,12 @@ pub(crate) fn check(
         ) {
             return Ok(());
         }
+        // An earlier batch's query that is the sequence's own record: those reports show the same
+        // bytes for the sequence itself (`own_record_of_another_batch`).
+        if own_record_of_another_batch(named, (subject, ordinal), (found, batch), run.other_batches)
+        {
+            return Ok(());
+        }
         let find = EarlierFind::SeqAlign { weak: found.weak() };
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
@@ -2618,7 +2772,12 @@ pub(crate) fn check(
     // (`Found::Several`), whose batches the scope does not tell, beside outfmt 5 (the run's scope
     // with the batches' starts, `BatchOfFind::Untold`): the words of both outcomes of
     // such a report (`EarlierFind::Several`, lead decision ad-RG-XT-78). Every other find keeps
-    // the refusal of the batch's scope (`refuse_id_of_a_query`), as outfmt 5 alone does.
+    // the refusal of the batch's scope (`refuse_id_of_a_query`), as outfmt 5 alone does, but that
+    // of one query of another batch that is the sequence's own record, which every report shows
+    // as the sequence itself (`own_record_of_another_batch`).
+    if own_record_of_another_batch(named, (subject, ordinal), (found, batch), run.other_batches) {
+        return Ok(());
+    }
     let beside = || matches!(batch, BatchOfFind::Earlier | BatchOfFind::Untold);
     if earlier_batch(named, run, beside, |_| true) {
         let weak = found.weak();
@@ -2640,6 +2799,79 @@ pub(crate) fn check(
         ),
         Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-740, 2295-2314
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
+/// Whether `check` lets through a database sequence (`named`; `subject`, ordinal id `ordinal`)
+/// that the run's scope of outfmt 5 finds by its own Seq-align id as one query of another batch
+/// than the reporting one (`found`, of the batch `batch`, `QueryScopes::batch_of_find`), where
+/// that query is the sequence's own record ([`own_record`] of `other`'s record and letters: the
+/// same ids, title and letters, LOSAT's own rule for `-db`, Owner-delegated, in
+/// docs/decisions/OWNER_DECISIONS.d/2105.md; the criterion of Owner decision 15, which X7-6
+/// superseded for `-subject`, Q-X76-15=A), so every report writes the same bytes for the
+/// query's Bioseq and for the sequence itself. Of a later batch: NCBI's formatter writes the
+/// reporting query's XML before its reader reads that batch, so the report shows the sequence
+/// itself (its prefetch loads it from the database), and its scope, kept for the run, then takes
+/// that Bioseq for the later query, which it searches and shows as the database sequence
+/// (decision XT-X7-2c-6); nothing is noted. Of an earlier batch: outfmt 5 shows the query's
+/// Bioseq, the reports whose scope holds one batch the sequence itself (line RG item X7-2h,
+/// lead answer L17). Probe `self3` of line RG-XT item X7-2h (h/lead90/SELF.md, NCBI BLAST+
+/// 2.17.0): a self-search of more than one batch against a database made of the query file
+/// writes every format (blastp, blastn, tblastx, psiblast). A record that differs (another title,
+/// ids, letters, a taxid), a weak find and a find of several queries keep LOSAT's refusal
+/// (`refuse_id_of_a_query`, `earlier_batch_refusal`). Asked only where `check` refuses
+/// otherwise: it reads the sequence's letters.
+fn own_record_of_another_batch(
+    named: Named<'_>,
+    (subject, ordinal): (&ParsedSubject, u32),
+    (found, batch): (crate::seqid::relation::Found, BatchOfFind),
+    other: Option<OtherBatches<'_, '_>>,
+) -> bool {
+    let (Named::Database(_), BatchOfFind::Earlier | BatchOfFind::Later, Some(other)) =
+        (named, batch, other)
+    else {
+        return false;
+    };
+    let crate::seqid::relation::Found::Query { item, weak: false } = found else {
+        return false;
+    };
+    (other.record)(item)
+        .is_some_and(|record| own_record(subject, record, || (other.letters)(ordinal)))
+}
+
+/// Whether the query record `record` (read under `-parse_deflines`) is the database sequence
+/// `subject`'s own record, as NCBI's formatters read a Bioseq of either: the sequence has one
+/// definition line, without a taxid and without a UTF8String read, whose Seq-ids are the
+/// record's ids in their order and whose title is the record's title, and `letters()` (the
+/// sequence's letters, [`found_letters`]) are the record's whole letters as [`compare_found`]
+/// compares them (a record whose letters the caller dropped is not the sequence's).
+fn own_record(
+    subject: &ParsedSubject,
+    record: QueryRecordRef<'_>,
+    letters: impl FnOnce() -> Option<Vec<u8>>,
+) -> bool {
+    let Some(believed) = record.believed else {
+        return false;
+    };
+    let set = subject.defline_set();
+    let [line] = set.deflines.as_slice() else {
+        return false;
+    };
+    if set.utf8
+        || line.taxid.is_some_and(|taxid| taxid != 0)
+        || line.ids != believed.ids
+        || line.title.as_deref().unwrap_or_default() != record.title
+    {
+        return false;
+    }
+    let whole = compare_found_letters(
+        record.letters,
+        record.length,
+        letters().as_deref(),
+        &[0..record.length],
+    );
+    whole.length && whole.aligned
 }
 
 /// What the Seq-align id of a reported sequence (its scope keys `keys`, reported by the searched

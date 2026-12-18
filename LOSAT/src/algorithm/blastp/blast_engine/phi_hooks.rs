@@ -17,7 +17,7 @@
 use anyhow::Result;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use super::{
@@ -127,6 +127,13 @@ pub(super) struct PhiCall {
     /// Per-query, per-occurrence final hit lists (`PHIBlast_HSPResultsSplit`), populated by
     /// `split_occurrences` after `shift_hsp_to_records`.
     occurrence_lists: Vec<Vec<Option<BlastpHitList>>>,
+    /// The occurrence lists of the call's record sets after its first (line RG item X7-2h, lead
+    /// answer L14: `blast_engine::SetWrites`), each recounted on its own set's holders' letters
+    /// (`report_prep::HeldLetters::recounted`): empty with one set.
+    set_lists: Vec<Vec<Vec<Option<BlastpHitList>>>>,
+    /// The record set whose occurrence lists the reports read now (`enter_set`; 0: the call's
+    /// first, `occurrence_lists`), as each format of the call reads its own throw answer's set.
+    entered_set: AtomicUsize,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
@@ -328,9 +335,37 @@ impl PhiCall {
             .map_or(0, |search| search.occurrences.len())
     }
 
-    /// The per-occurrence final hit lists of query `q_idx` (`split_occurrences`).
+    /// The per-occurrence final hit lists of query `q_idx` (`split_occurrences`), of the record
+    /// set that the reports read now (`enter_set`).
     pub(super) fn occurrence_lists(&self, q_idx: usize) -> &[Option<BlastpHitList>] {
-        self.occurrence_lists.get(q_idx).map_or(&[], Vec::as_slice)
+        let lists = match self.entered_set.load(Ordering::Relaxed) {
+            0 => &self.occurrence_lists,
+            set => &self.set_lists[set - 1],
+        };
+        lists.get(q_idx).map_or(&[], Vec::as_slice)
+    }
+
+    /// A copy of the occurrence lists before the recount of the call's first record set, which
+    /// a later set's recount starts from (`blast_engine::SetWrites`).
+    pub(super) fn occurrences_before(&self) -> Vec<Vec<Option<BlastpHitList>>> {
+        self.occurrence_lists.clone()
+    }
+
+    /// Puts `lists` in the place of the call's occurrence lists and those in `lists`: a later
+    /// record set's recount and rows read its own there (`blast_engine::SetWrites`).
+    pub(super) fn swap_occurrences(&mut self, lists: &mut Vec<Vec<Option<BlastpHitList>>>) {
+        std::mem::swap(&mut self.occurrence_lists, lists);
+    }
+
+    /// Keeps `lists`, the occurrence lists of the call's next record set (sets 1, 2, ... in turn).
+    pub(super) fn push_set(&mut self, lists: Vec<Vec<Option<BlastpHitList>>>) {
+        self.set_lists.push(lists);
+    }
+
+    /// The reports read the occurrence lists of record set `set` (0: the call's first) from here
+    /// on: each format's writers read its own throw answer's set (`report_call`).
+    pub(super) fn enter_set(&self, set: usize) {
+        self.entered_set.store(set, Ordering::Relaxed);
     }
 
     /// The index in the call's hit list that the library reads (`library_rows`) of the first HSP
@@ -600,6 +635,8 @@ pub(super) fn phi_start(
         refusal: Mutex::new(None),
         no_statistics: karlin.err(),
         occurrence_lists: Vec::new(),
+        set_lists: Vec::new(),
+        entered_set: AtomicUsize::new(0),
     }))
 }
 

@@ -2288,8 +2288,8 @@ impl SeqDb {
                 vec![record]
             }
             _ => {
-                if let Some(read) = earlier.filter(|read| read.name == name && read.masks == masks)
-                {
+                // m1 (scratch): the earlier read is never kept.
+                if let Some(read) = earlier.filter(|_| false) {
                     // `name_records` are that read's.
                     self.name_cerr.clone_from(&read.cerr);
                     self.names_read = Some(read);

@@ -17,7 +17,8 @@
   show that query as NCBI BLAST+ 2.17.0 does. The pairwise report's `Length=` is the query's length, not the
   record's, and when the interval starts past the first letter, the subject's letters and the identities,
   positives and mismatches counted from them are read at the right place in every report. Such a pair now has
-  NCBI BLAST+'s coordinates: it stays at coordinates counted from the interval's start where the record's ID is one of the less specific forms that NCBI derives from the ID of the query the
+  NCBI BLAST+'s coordinates: it stays at coordinates counted from the interval's start where the record's ID is
+  one of the less specific forms that NCBI derives from the ID of the query the
   pair aligns with, and that query's ID is neither the record's ID nor one of its forms (`gb|X|` aligned with
   `gb|X.1|`, `gb||NAME` aligned with `gb|X.1|NAME`; not `sp|P|` aligned with `sp|P.1|NAME`), and it moves to the
   record's own coordinates otherwise. LOSAT moved every such pair, also in `tblastx` and in `-outfmt 8` and `11`.

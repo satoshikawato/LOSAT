@@ -1361,7 +1361,7 @@ fn block_from(report: &str, first: &str) -> String {
 /// 5-100) are kept by the HSP's searched coordinates, which the remap does not move: before the
 /// fix they were moved back by the interval's start (a debug build panicked with an overflow, a
 /// release build dropped the run at the HSP's end). Outfmt 0 shows NCBI's bytes for BLASTP,
-/// PSI-BLAST and DELTA-BLAST (probe wux59/sloc/r7/lc7c, 2026-12-18). Outfmt 1 is NCBI's but for
+/// PSI-BLAST and DELTA-BLAST (probe wux59/sloc/lc7c-probe.txt, 2026-12-18). Outfmt 1 is NCBI's but for
 /// letter case: NCBI shows no lower case on the found query's subject row of a weak find in its
 /// query-anchored reports (also without `-subject_loc`), which LOSAT does; that is the known
 /// v0.2.0 difference X7-LCWEAK of line RG-XT (remaining-gaps-20261112/X/xt/x7/INBOX.md, fixed in

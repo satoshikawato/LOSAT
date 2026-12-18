@@ -624,7 +624,7 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
     assert!(
         refusal.contains(
             "database sequence 2 has the Seq-id of a query read with -parse_deflines (or of the \
-             PSSM query of -in_pssm or -in_msa) in the query batch that reports it"
+             PSSM query of -in_pssm) in the query batch that reports it"
         ),
         "{refusal}"
     );

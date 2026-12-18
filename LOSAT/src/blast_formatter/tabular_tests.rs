@@ -458,10 +458,14 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
 /// `LxU_pg`, NCBI BLAST+ 2.17.0 rc 0, each twice): of the `-subject` Bioseqs `gb||AB12` and
 /// `prf||AB12`, `pir|AB12|` finds the last added, also after a location `gb||AB12`. Review 2 H-1:
 /// `-outfmt 11` looks each location and then each subject up among the Bioseqs found before
-/// first (`archive_scope`; cells `Lx_gp`, `LxU_pg` and `LxU_gp` at `-outfmt 11`, NCBI BLAST+
+/// first (`archive_located`; cells `Lx_gp`, `LxU_pg` and `LxU_gp` at `-outfmt 11`, NCBI BLAST+
 /// 2.17.0 rc 0, each twice): after a location `gb||AB12`, `pir|AB12|` and both subjects take
 /// `gb||AB12`; a location `pir|AB12|` alone takes the last added, `prf||AB12`, and so do both
-/// subjects.
+/// subjects. Review 2b M-1 (cell `M1c`): a handle looked up before keeps its Bioseq, so after
+/// the locations `gb||AB12`, `prf||AB12` and `ref|XP_000009.1|` the subject {`prf||AB12`,
+/// `ref|XP_000009.1|`} takes `gb||AB12`. Review 2b L-a (cell `La2`): of two holders of
+/// `gb|AB000001.1|`, the one a location found before is taken, where the data source alone
+/// refuses the pair.
 #[test]
 fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     use crate::report::serial::asn_input::Names;
@@ -497,22 +501,42 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             letters.len()
         )
     };
-    for order in [[gb, prf], [prf, gb]] {
+    let read_set = |a: &str, b: &str| {
         let text = format!(
             "Bioseq-set ::= {{ seq-set {{ {}, {} }} }}",
-            seq(order[0], "MKVL"),
-            seq(order[1], "MKVW")
+            seq(a, "MKVL"),
+            seq(b, "MKVW")
         );
         let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
         assert!(posts.is_empty(), "{posts:?}");
-        let value = value.unwrap();
-        let set = V::new(named::BIOSEQ_SET, &value);
-        let subjects: Vec<Bioseq<'_>> = (0..2)
-            .map(|n| {
-                let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
-                Bioseq::of(item.choice().1)
-            })
-            .collect();
+        value.unwrap()
+    };
+    fn two(set: V<'_>) -> Vec<Bioseq<'_>> {
+        let item = |n| set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+        (0..2).map(|n| Bioseq::of(item(n).choice().1)).collect()
+    }
+    fn archive<'r>(
+        inputs: &ScopeInputs<'_>,
+        subjects: &[Bioseq<'r>],
+        queries: &'r Queries,
+    ) -> (Vec<usize>, Vec<usize>) {
+        let (Located::Found(entries), Some(written)) =
+            archive_located(inputs, subjects, queries).unwrap()
+        else {
+            panic!("every location names a -subject Bioseq");
+        };
+        let at = |entry: &QueryEntry<'_>| {
+            let place = entry.bioseq().map(Bioseq::place);
+            subjects
+                .iter()
+                .position(|s| place == Some(s.place()))
+                .unwrap()
+        };
+        (entries.iter().map(at).collect(), written)
+    }
+    for order in [[gb, prf], [prf, gb]] {
+        let value = read_set(order[0], order[1]);
+        let subjects = two(V::new(named::BIOSEQ_SET, &value));
         let Located::Found(entries) = located_queries(&inputs, &subjects, &queries).unwrap() else {
             panic!("both locations name a -subject Bioseq ({order:?})");
         };
@@ -539,21 +563,38 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             "{order:?}"
         );
         assert_eq!(
-            archive_scope(&inputs, &subjects, &entries).unwrap(),
+            archive(&inputs, &subjects, &queries),
             (vec![gb_at; 2], vec![gb_at; 2]),
             "{order:?}"
         );
         if order == [gb, prf] {
-            let Located::Found(entries) = located_queries(&inputs, &subjects, &lone_pir).unwrap()
-            else {
-                panic!("the location names a -subject Bioseq");
-            };
             assert_eq!(
-                archive_scope(&inputs, &subjects, &entries).unwrap(),
+                archive(&inputs, &subjects, &lone_pir),
                 (vec![1], vec![1, 1])
             );
         }
     }
+    let refseq = |n: u32| format!("other {{ accession \"XP_00000{n}\", version 1 }}");
+    let gb1 = "genbank { accession \"AB000001\", version 1 }";
+    let m1 = (
+        format!("{prf}, {}", refseq(9)),
+        [gb.to_owned(), prf.to_owned(), refseq(9)],
+    );
+    let value = read_set(gb, &m1.0);
+    let subjects = two(V::new(named::BIOSEQ_SET, &value));
+    let m1_locations = located(&m1.1.each_ref().map(String::as_str));
+    assert_eq!(
+        archive(&inputs, &subjects, &m1_locations),
+        (vec![0, 0, 1], vec![0, 0])
+    );
+    let value = read_set(
+        &format!("{gb1}, {}", refseq(1)),
+        &format!("{gb1}, {}", refseq(2)),
+    );
+    let subjects = two(V::new(named::BIOSEQ_SET, &value));
+    let la2 = located(&[refseq(1).as_str(), gb1]);
+    assert_eq!(archive(&inputs, &subjects, &la2), (vec![0, 0], vec![0, 0]));
+    assert!(located_queries(&inputs, &subjects, &la2).is_err());
 }
 
 #[test]
@@ -1104,7 +1145,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         )
     };
     let finds = |at: &[usize], text: &str| finds_with(at, text, NameBlockers::Unknown);
-    let unsure = Err(subject_unsure());
+    let unsure = Err(SubjectMiss::Unsure);
     assert_eq!(finds(&[0], "pir|AB12|"), unsure);
     assert_eq!(finds(&[0, 1], "pir|AB12|"), unsure);
     assert_eq!(finds(&[0, 2], "pir|AB12|"), Ok(None));
@@ -1125,7 +1166,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     );
     assert_eq!(
         finds_with(&[0, 1], "pir|AB12|", known(&open)),
-        Err(subject_held_twice())
+        Err(SubjectMiss::HeldTwice)
     );
     assert_eq!(finds_with(&[0], "pir|AB12|", known(&blocked)), Ok(None));
     assert_eq!(finds_with(&[0, 1], "pir|AB12|", known(&blocked)), Ok(None));

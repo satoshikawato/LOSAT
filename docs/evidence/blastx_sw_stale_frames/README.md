@@ -91,8 +91,9 @@ LOSAT drops the failed match (one query, one subject) and keeps that query's oth
 query has none of that query's hits. The two outputs are therefore equal only when the failed query has no other hit,
 as in cases (a) and (b) above. `review1_stks/` shows the general case: case (b), `prc_w12.fna`, with a third subject
 `stks`, tks_W's own protein, so that the failed query tks_W has another hit (`run.sh`; it needs `prc_w12.fna` and
-`prc_ref_w12.fna` from this directory; same options as above). NCBI is the local official NCBI BLAST+ 2.17.0; LOSAT is
-the release binary of 2026-12-08 (d5d3d00c15), not the C6 cut.
+`prc_ref_w12.fna` from this directory; same options as above). NCBI is the official NCBI BLAST+ 2.17.0 release
+binary (build of 2025-07-01, not the ws vendor build); LOSAT is a release binary built on 2026-12-08 at 09:19 JST from
+the work branch `feature/rg-ff3-6i` (its head was then dedbb90028), not dev and not the C6 cut.
 
 | run | rc | stdout |
 |---|---|---|

@@ -388,6 +388,10 @@ impl Drop for Lookup {
             Self::Standard(table, kept) => {
                 if kept.pooled && !std::thread::panicking() {
                     crate::algorithm::tblastx::lookup::x_give_back_pooled(table);
+                } else {
+                    crate::algorithm::tblastx::lookup::x_pair_lut::x_pair_lut_wide::c3x_give_back(
+                        table,
+                    );
                 }
             }
             Self::Compressed(table) => x_give_back_compressed(table),

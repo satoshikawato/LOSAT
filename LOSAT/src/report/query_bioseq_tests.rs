@@ -582,6 +582,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        other_batches: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -649,6 +650,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         &SeenRun {
             record: &later_record,
             skipped: &no_skipped,
+            other_batches: None,
             ..run
         },
         "BLASTP",
@@ -2565,6 +2567,7 @@ fn the_check_of_a_generated_find() {
             loads_found: false,
             load_texts: false,
             found: &compare,
+            other_batches: None,
         };
         let mut seen = FoundShown::default();
         check(
@@ -2892,6 +2895,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         loads_found,
         load_texts: true,
         found: NOT_COMPARED,
+        other_batches: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -3006,6 +3010,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        other_batches: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -3245,6 +3250,7 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        other_batches: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -3486,6 +3492,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             loads_found: false,
             load_texts: false,
             found: NOT_COMPARED,
+            other_batches: None,
         };
         check(
             seen,
@@ -3543,6 +3550,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
                 loads_found: false,
                 load_texts: false,
                 found: NOT_COMPARED,
+                other_batches: None,
             };
             check(
                 &mut FoundShown::default(),
@@ -3592,6 +3600,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             loads_found: false,
             load_texts: false,
             found: NOT_COMPARED,
+            other_batches: None,
         };
         let refusal = check(
             &mut FoundShown::default(),
@@ -5413,6 +5422,7 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        other_batches: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -5505,6 +5515,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        other_batches: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -5968,6 +5979,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        other_batches: None,
     };
     let mut seen = FoundShown::default();
     let refusal = check(
@@ -6566,6 +6578,7 @@ mod each_format_alone {
                     loads_found: false,
                     load_texts: false,
                     found: NOT_COMPARED,
+                    other_batches: None,
                 };
                 if is_generated {
                     check(
@@ -6640,6 +6653,7 @@ mod each_format_alone {
                 loads_found: false,
                 load_texts: false,
                 found: NOT_COMPARED,
+                other_batches: None,
             };
             check(
                 &mut FoundShown::default(),
@@ -6713,6 +6727,257 @@ mod each_format_alone {
                 "{id}"
             );
         }
+    }
+
+    // Line RG item X7-2h, lead answer L14 (`per_answer`): the formats' distinct throw answers,
+    // `db_subject::FormatAnswers` of these stand-ins.
+    fn answers(of_format: &[u8]) -> crate::report::db_subject::FormatAnswers {
+        use crate::report::db_subject::{AfterThrow, FormatThrow, RunThrow, ThrowRefusal};
+        let stand_in = |answer: u8| match answer {
+            0 => FormatThrow::Unread,
+            1 => FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow)),
+            2 => FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesHit)),
+            _ => FormatThrow::Refused(ThrowRefusal::Format),
+        };
+        crate::report::db_subject::FormatAnswers::of_formats(
+            of_format.iter().map(|&a| stand_in(a).into()),
+        )
+    }
+
+    /// `walk` whose result is a list, which `per_answer` joins.
+    fn listed<'c>(
+        fails: impl Fn(&FoundWriters<'_>) -> bool + 'c,
+        calls: &'c std::cell::RefCell<Vec<FormatWalk>>,
+    ) -> impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<Vec<usize>> + 'c {
+        let mut walk = walk(fails, calls);
+        move |writers, which| walk(writers, which).map(|walked| vec![walked])
+    }
+
+    /// A walk of [`per_format`] as one of [`per_answer`] (which also gives the answer and the
+    /// formats walked).
+    fn answered<R>(
+        mut walk: impl FnMut(&FoundWriters<'_>, FormatWalk) -> R,
+    ) -> impl FnMut(&FoundWriters<'_>, FormatWalk, (usize, &dyn Fn(usize) -> bool)) -> R {
+        move |writers, which, _| walk(writers, which)
+    }
+
+    // One answer (a call of one format, or of formats that answer alike): `per_format` of the
+    // call, the same walks in the same order, with the same result.
+    #[test]
+    fn one_answer_walks_as_the_call_does() {
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Pairwise,
+            FoundWriter::Structured,
+        ]);
+        let none = |_: &FoundWriters<'_>| false;
+        let all = |_: &FoundWriters<'_>| true;
+        for one in [answers(&[1, 1, 1]), answers(&[])] {
+            for alone in [false, true] {
+                let refusal = || match alone {
+                    false => FormatRefusal::FailsCall,
+                    true => FormatRefusal::FailsAlone,
+                };
+                for fails in [
+                    &none as &dyn Fn(&FoundWriters<'_>) -> bool,
+                    &has_pairwise,
+                    &all,
+                ] {
+                    let run = |by_answer: bool| {
+                        let mut refusals: Vec<_> = (0..3).map(|_| refusal()).collect();
+                        let calls = std::cell::RefCell::new(Vec::new());
+                        let walked = if by_answer {
+                            per_answer(
+                                &writers,
+                                &one,
+                                &mut refusals[..],
+                                answered(listed(fails, &calls)),
+                            )
+                        } else {
+                            per_format(&writers, &mut refusals[..], listed(fails, &calls))
+                        };
+                        let refused: Vec<bool> = (0..3).map(|f| refusals[f].refused()).collect();
+                        (
+                            walked.map_err(|error| error.to_string()),
+                            calls.take(),
+                            refused,
+                        )
+                    };
+                    assert_eq!(run(true), run(false), "alone: {alone}");
+                }
+            }
+        }
+        // The ordinary path walks once.
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsCall).collect();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let walked = per_answer(
+            &writers,
+            &answers(&[2, 2, 2]),
+            &mut refusals[..],
+            answered(listed(none, &calls)),
+        );
+        assert_eq!(walked.unwrap(), [3]);
+        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
+    }
+
+    // FailsCall: the error of the call is the format of lowest position among those that fail,
+    // whichever answer it has; an answer whose first live format comes after it is not walked.
+    #[test]
+    fn the_call_fails_with_its_first_failing_formats_error() {
+        let fails = |writers: &FoundWriters<'_>| {
+            writers
+                .writers
+                .iter()
+                .any(|writer| matches!(writer, FoundWriter::Pairwise | FoundWriter::Structured))
+        };
+        // Formats [6, 0, 15], each its own answer, 0 and 15 failing: 0's error; 15 is not walked.
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Pairwise,
+            FoundWriter::Structured,
+        ]);
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsCall).collect();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let error = per_answer(
+            &writers,
+            &answers(&[0, 1, 2]),
+            &mut refusals[..],
+            answered(listed(fails, &calls)),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "refuses [Pairwise]");
+        assert_eq!(*calls.borrow(), [FormatWalk::Live, FormatWalk::Live]);
+        // Formats [6, 15, 0], 6 and 0 sharing the first answer: the first answer fails at 0
+        // (position 2), the second at 15 (position 1), whose error is the call's.
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Structured,
+            FoundWriter::Pairwise,
+        ]);
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsCall).collect();
+        let error = per_answer(
+            &writers,
+            &answers(&[1, 2, 1]),
+            &mut refusals[..],
+            answered(listed(fails, &calls)),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "refuses [Structured]");
+        // A refusal before the round's reports comes before one after them, whatever the
+        // positions.
+        let writers = call(vec![FoundWriter::Annots, FoundWriter::Pairwise]);
+        let mut refusals: Vec<_> = (0..2).map(|_| FormatRefusal::FailsCall).collect();
+        let error = per_answer(
+            &writers,
+            &answers(&[1, 2]),
+            &mut refusals[..],
+            |writers, _, _| -> anyhow::Result<Vec<()>> {
+                match writers.writers.first() {
+                    Some(FoundWriter::Annots) => {
+                        Err(AfterRoundReport(anyhow::anyhow!("after")).into())
+                    }
+                    Some(_) => Err(anyhow::anyhow!("before")),
+                    None => Ok(Vec::new()),
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "before");
+    }
+
+    // FailsAlone: a format that fails alone in its answer's walks is dropped, for the later
+    // answers too; the other answers' results are joined in their order.
+    #[test]
+    fn a_format_fails_alone_in_its_own_answer() {
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Pairwise,
+            FoundWriter::Structured,
+        ]);
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsAlone).collect();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let walked = per_answer(
+            &writers,
+            &answers(&[0, 1, 2]),
+            &mut refusals[..],
+            answered(listed(has_pairwise, &calls)),
+        );
+        assert_eq!(walked.unwrap(), [1, 1]);
+        let refused: Vec<bool> = refusals.iter().map(FormatRefusal::refused).collect();
+        assert_eq!(refused, [false, true, false]);
+        // Every format of the call refused before: `per_format` of the call.
+        let calls = std::cell::RefCell::new(Vec::new());
+        let walked = per_answer(
+            &writers,
+            &answers(&[0, 1, 2]),
+            &mut [
+                FormatRefusal::Refused(anyhow::anyhow!("0")),
+                FormatRefusal::Refused(anyhow::anyhow!("1")),
+                FormatRefusal::Refused(anyhow::anyhow!("2")),
+            ][..],
+            answered(listed(|_| false, &calls)),
+        );
+        assert_eq!(walked.unwrap(), [0]);
+        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
+    }
+
+    // Each walk of `per_answer` is given its answer and the call's formats that it stands for
+    // (`per_format_of`): the answer's live formats, one alone, those that stay; a check that
+    // reads more of a format than its writer (blastp's checks of each answer's reports) reads
+    // those formats.
+    #[test]
+    fn each_walk_is_given_its_answer_and_its_formats() {
+        let writers = call(vec![
+            FoundWriter::Annots,
+            FoundWriter::Pairwise,
+            FoundWriter::Structured,
+        ]);
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsAlone).collect();
+        let mut seen: Vec<(usize, FormatWalk, Vec<usize>)> = Vec::new();
+        let walked = per_answer(
+            &writers,
+            &answers(&[1, 2, 1]),
+            &mut refusals[..],
+            |writers, which, (answer, kept)| -> anyhow::Result<Vec<usize>> {
+                seen.push((
+                    answer,
+                    which,
+                    (0..3).filter(|&format| kept(format)).collect(),
+                ));
+                if (writers.writers.iter()).any(|writer| matches!(writer, FoundWriter::Structured))
+                {
+                    return Err(anyhow::anyhow!("structured"));
+                }
+                Ok(vec![answer])
+            },
+        );
+        assert_eq!(walked.unwrap(), [0, 1]);
+        assert_eq!(
+            seen,
+            [
+                (0, FormatWalk::Live, vec![0, 2]),
+                (0, FormatWalk::Alone(0), vec![0]),
+                (0, FormatWalk::Alone(2), vec![2]),
+                (0, FormatWalk::Passing, vec![0]),
+                (1, FormatWalk::Live, vec![1]),
+            ]
+        );
+        let refused: Vec<bool> = (0..3).map(|format| refusals[format].refused()).collect();
+        assert_eq!(refused, [false, false, true]);
+        // One answer: the walks of the call, as answer `FormatAnswers::FIRST`.
+        let mut seen: Vec<(usize, Vec<usize>)> = Vec::new();
+        let mut refusals: Vec<_> = (0..3).map(|_| FormatRefusal::FailsCall).collect();
+        let walked = per_answer(
+            &writers,
+            &answers(&[1, 1, 1]),
+            &mut refusals[..],
+            |_, _, (answer, kept)| -> anyhow::Result<Vec<usize>> {
+                seen.push((answer, (0..3).filter(|&format| kept(format)).collect()));
+                Ok(vec![answer])
+            },
+        );
+        assert_eq!(walked.unwrap(), [0]);
+        assert_eq!(seen, [(0, vec![0, 1, 2])]);
     }
 }
 
@@ -7093,6 +7358,7 @@ fn check_finds_no_later_batchs_query_in_a_walk_of_one_batchs_formats() {
                 loads_found: false,
                 load_texts: false,
                 found: NOT_COMPARED,
+                other_batches: None,
             },
             "BLASTP",
         )
@@ -7147,11 +7413,11 @@ fn a_refusal_of_the_xml2_formats_leaves_the_others() {
             .map(|((outfmt, refusal), sink)| FormatOutput {
                 outfmt: outfmt.as_bytes(),
                 refusal: match refusal {
-                    FormatRefusal::FailsCall => FormatRefusal::FailsCall,
                     FormatRefusal::FailsAlone => FormatRefusal::FailsAlone,
                     FormatRefusal::Refused(error) => {
                         FormatRefusal::Refused(anyhow::anyhow!("{error}"))
                     }
+                    _ => FormatRefusal::FailsCall,
                 },
                 sink: OutputSink::Writer(sink),
             })
@@ -7233,6 +7499,7 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
         loads_found: false,
         load_texts: false,
         found: NOT_COMPARED,
+        other_batches: None,
     };
     let hsps = ReportedHsps {
         num_ident: 1,
@@ -7277,4 +7544,365 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
     }
     // None in the reporting batch: nothing found, the sequence itself.
     assert_eq!(checked("gb|AAQ00002|", 3), (Ok(()), None));
+}
+
+// Line RG-XT item X7-2h-V3 (probe `self3` of h/lead90/SELF.md, NCBI BLAST+ 2.17.0): outfmt 5's
+// scope of the run finds a reported database sequence as a query of a later batch (`lcl|v3c`,
+// batch 2) by its own Seq-align id. NCBI writes the reporting batch's XML with the sequence itself
+// and searches the later query as the sequence: where the query is the sequence's own record
+// (`own_record`: one definition line, its ids, title and letters, no taxid) the check lets it
+// through (`own_record_of_another_batch`) and notes nothing, in outfmt 5 alone and beside other
+// formats; another title, ids, letters or a taxid, letters that the caller dropped, no
+// `SeenRun::other_batches` and a weak find keep LOSAT's refusal with its words.
+#[test]
+fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    // The first batch: query 0 (record 0); the second: queries 1 and 2 (records 1 and 2).
+    let first = read(b">lcl|v3a reporting\nMKVLA\n");
+    let second = read(b">lcl|v3b other\nWWWW\n>lcl|v3c later homolog\nMKVLAG\n");
+    let records: Vec<&crate::record::FastaRecord> = first.iter().chain(&second).collect();
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    scopes.add_batch(&first, &[false], 0).unwrap();
+    scopes.add_batch(&second, &[false, false], 1).unwrap();
+    let xml = blastp_writers(vec![FoundWriter::Xml]);
+    let call = blastp_writers(vec![
+        FoundWriter::Xml,
+        FoundWriter::Table(None),
+        FoundWriter::Annots,
+        FoundWriter::Pairwise,
+    ]);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(2);
+    // The callers give the reporting batch's queries alone (`query < end`).
+    let held = |query: usize| {
+        records
+            .get(query)
+            .filter(|_| query < 1)
+            .map(|record| QueryRecordRef::of(record))
+    };
+    let whole = |item: usize| records.get(item).map(|record| QueryRecordRef::of(record));
+    let dropped = |item: usize| {
+        records.get(item).map(|record| QueryRecordRef {
+            letters: &[],
+            ..QueryRecordRef::of(record)
+        })
+    };
+    let checked = |subject: &ParsedSubject,
+                   writers,
+                   record: &dyn Fn(usize) -> _,
+                   stored: &[u8],
+                   later: bool| {
+        let letters = |_: u32| Some(stored.to_vec());
+        let mut seen = FoundShown::default();
+        let result = check(
+            &mut seen,
+            subject,
+            Named::Database(&oid),
+            (0, 2),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &SeenRun {
+                shows: true,
+                known: 0..usize::MAX,
+                record: &held,
+                skipped: &no_skipped,
+                protein: true,
+                writers: Some(writers),
+                taxdb: false,
+                loads_found: false,
+                load_texts: false,
+                found: NOT_COMPARED,
+                other_batches: later.then_some(OtherBatches {
+                    record,
+                    letters: &letters,
+                }),
+            },
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string());
+        (result, seen.of(0, 2).is_some())
+    };
+    let own = db_record(&[("lcl|v3c", "later homolog", None)]);
+    for writers in [&xml, &call] {
+        assert_eq!(
+            checked(&own, writers, &whole, b"MKVLAG", true),
+            (Ok(()), false)
+        );
+    }
+    let refused = |result: (Result<(), String>, bool)| {
+        let (Err(refusal), false) = &result else {
+            panic!("{result:?}");
+        };
+        assert!(
+            refusal.starts_with("database sequence 2 has the Seq-id of a query read with")
+                && refusal.contains("in the query batch that reports it"),
+            "{refusal}"
+        );
+    };
+    for subject in [
+        db_record(&[("lcl|v3c", "later homolog", Some(9606))]),
+        db_record(&[("lcl|v3c", "another title", None)]),
+        db_record(&[
+            ("lcl|v3c", "later homolog", None),
+            ("lcl|v3x", "later homolog", None),
+        ]),
+    ] {
+        refused(checked(&subject, &xml, &whole, b"MKVLAG", true));
+    }
+    for letters in [&b"MKVLAA"[..], b"MKVLA", b"MKVLAGG", b""] {
+        refused(checked(&own, &xml, &whole, letters, true));
+    }
+    refused(checked(&own, &xml, &dropped, b"MKVLAG", true));
+    refused(checked(&own, &xml, &whole, b"MKVLAG", false));
+    // `own_record` itself: the record's letters compare in upper case, and an empty title is the
+    // sequence's absent one.
+    let lower = read(b">lcl|v3c later homolog\nmkvlag\n");
+    assert!(own_record(&own, QueryRecordRef::of(&lower[0]), || Some(
+        b"MKVLAG".to_vec()
+    )));
+    let untitled = read(b">lcl|v3c\nMKVLAG\n");
+    let no_title = ParsedSubject::new(crate::seqid::DeflineSet {
+        deflines: vec![crate::seqid::BlastDefline {
+            title: None,
+            ids: believed("lcl|v3c").ids,
+            ..Default::default()
+        }],
+        utf8: false,
+    })
+    .unwrap();
+    assert!(own_record(
+        &no_title,
+        QueryRecordRef::of(&untitled[0]),
+        || { Some(b"MKVLAG".to_vec()) }
+    ));
+    assert!(!own_record(
+        &own,
+        QueryRecordRef::of(&untitled[0]),
+        || Some(b"MKVLAG".to_vec())
+    ));
+    // A sequence with another id beside the record's is not its own record.
+    let more_ids = db_record(&[("gi|779|lcl|v3c", "later homolog", None)]);
+    assert!(!own_record(
+        &more_ids,
+        QueryRecordRef::of(&second[1]),
+        || Some(b"MKVLAG".to_vec())
+    ));
+}
+
+// The same find where the run's scope matches the sequence's id weakly: truly (`gb|AB000002.1|` of
+// the later query for the stored `gb|AB000002|`) and only by LOSAT's superset of NCBI's weak keys
+// (`pir||AB12` for `pir|AB12|`, which packs), or finds several later queries (`gb|AAQ00002.1|` and
+// `gb|AAQ00002.2|` for `gb|AAQ00002|`): NCBI's weak rule is not pinned (checklist item 3), so the
+// check keeps its refusal whatever the records hold. A find of a generated id
+// (`Found::Later`) is never let through either.
+#[test]
+fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
+    use crate::blastinput::query_batch::{BatchOfFind, BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::seqid::relation::Found;
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let first = read(b">lcl|v3a reporting\nMKVLA\n");
+    let xml = blastp_writers(vec![FoundWriter::Xml]);
+    let letters = |_: u32| Some(b"MKVLAG".to_vec());
+    let refusal = |later: &[u8], stored: &str| {
+        let held = |query: usize| first.get(query).map(QueryRecordRef::of);
+        let second = read(later);
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+        scopes.add_batch(&first, &[false], 0).unwrap();
+        scopes
+            .add_batch(&second, &vec![false; second.len()], 1)
+            .unwrap();
+        let other = |item: usize| {
+            item.checked_sub(1)
+                .and_then(|at| second.get(at))
+                .map(QueryRecordRef::of)
+        };
+        let oid = || crate::seqdb::Oid::of_unrestricted(1);
+        check(
+            &mut FoundShown::default(),
+            &db_record(&[(stored, "later", None)]),
+            Named::Database(&oid),
+            (0, 1),
+            &ReportedHsps {
+                num_ident: 1,
+                ranges: &Vec::new,
+                minus: false,
+            },
+            &BatchQueries::Shown(&scopes),
+            &SeenRun {
+                shows: true,
+                known: 0..usize::MAX,
+                record: &held,
+                skipped: &no_skipped,
+                protein: true,
+                writers: Some(&xml),
+                taxdb: false,
+                loads_found: false,
+                load_texts: false,
+                found: NOT_COMPARED,
+                other_batches: Some(OtherBatches {
+                    record: &other,
+                    letters: &letters,
+                }),
+            },
+            "BLASTP",
+        )
+        .unwrap_err()
+        .to_string()
+    };
+    for (later, stored) in [
+        (&b">gb|AB000002.1| later\nMKVLAG\n"[..], "gb|AB000002|"),
+        (b">pir||AB12 later\nMKVLAG\n", "pir|AB12|"),
+        (
+            b">gb|AAQ00002.1| later\nMKVLAG\n>gb|AAQ00002.2| later\nMKVLAG\n",
+            "gb|AAQ00002|",
+        ),
+    ] {
+        let refusal = refusal(later, stored);
+        assert!(
+            refusal.contains("NCBI BLAST+'s scope can match weakly"),
+            "{stored}: {refusal}"
+        );
+    }
+    // The predicate itself: only one query found by the id itself, of another batch.
+    let own = db_record(&[("lcl|v3a", "reporting", None)]);
+    let oid = || crate::seqdb::Oid::of_unrestricted(1);
+    let whole = |item: usize| first.get(item).map(QueryRecordRef::of);
+    let stored = |_: u32| Some(b"MKVLA".to_vec());
+    let other = Some(OtherBatches {
+        record: &whole,
+        letters: &stored,
+    });
+    let lets = |found, batch| {
+        own_record_of_another_batch(Named::Database(&oid), (&own, 1), (found, batch), other)
+    };
+    let query = Found::Query {
+        item: 0,
+        weak: false,
+    };
+    assert!(lets(query, BatchOfFind::Later));
+    assert!(lets(query, BatchOfFind::Earlier));
+    assert!(!lets(query, BatchOfFind::Reporting));
+    assert!(!lets(
+        Found::Query {
+            item: 0,
+            weak: true
+        },
+        BatchOfFind::Later
+    ));
+    assert!(!lets(Found::Several { weak: false }, BatchOfFind::Untold));
+    assert!(!lets(Found::Later, BatchOfFind::Later));
+    assert!(!lets(Found::Unnumbered { weak: false }, BatchOfFind::Later));
+}
+
+// Line RG-XT item X7-2h-V3: the find of an EARLIER batch's query by the sequence's own Seq-align
+// id beside outfmt 5 (lead answer L17 of line RG item X7-2h): the second batch's query `lcl|v3c`
+// reports the database sequence `lcl|v3a`, the first batch's query. Outfmt 5's scope of the run
+// shows that query's Bioseq, the reports whose scope holds one batch (outfmt 6, 0) the sequence
+// itself: where the query is the sequence's own record, the same bytes, and the call of outfmt 5
+// and those reports lets it through (an ordinary self-search's homolog of an earlier query; probe
+// `self3` of h/lead90/SELF.md); outfmt 5 alone notes it as before. Another title, a taxid, other
+// letters and a call without `SeenRun::other_batches` keep the refusal of an earlier batch's query.
+#[test]
+fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_record() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    // The first batch: query 0 (record 0); the second: queries 1 and 2 (records 1 and 2).
+    let first = read(b">lcl|v3a first query\nMKVLA\n");
+    let second = read(b">lcl|v3b other\nWWWW\n>lcl|v3c homolog\nMKVLAG\n");
+    let records: Vec<&crate::record::FastaRecord> = first.iter().chain(&second).collect();
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    scopes.add_batch(&first, &[false], 0).unwrap();
+    scopes.add_batch(&second, &[false, false], 1).unwrap();
+    let xml = blastp_writers(vec![FoundWriter::Xml]);
+    let call = blastp_writers(vec![
+        FoundWriter::Xml,
+        FoundWriter::Table(None),
+        FoundWriter::Annots,
+        FoundWriter::Pairwise,
+    ]);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(0);
+    // The callers give the queries up to the reporting batch's end.
+    let held = |query: usize| records.get(query).map(|record| QueryRecordRef::of(record));
+    let checked = |subject: &ParsedSubject, writers, stored: &[u8], other: bool| {
+        let letters = |_: u32| Some(stored.to_vec());
+        check(
+            &mut FoundShown::default(),
+            subject,
+            Named::Database(&oid),
+            (2, 0),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &SeenRun {
+                shows: true,
+                known: 0..usize::MAX,
+                record: &held,
+                skipped: &no_skipped,
+                protein: true,
+                writers: Some(writers),
+                taxdb: false,
+                loads_found: false,
+                load_texts: false,
+                found: NOT_COMPARED,
+                other_batches: other.then_some(OtherBatches {
+                    record: &held,
+                    letters: &letters,
+                }),
+            },
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string())
+    };
+    let refused = |result: Result<(), String>| {
+        let Err(refusal) = &result else {
+            panic!("{result:?}");
+        };
+        assert!(
+            refusal.contains(
+                "has the Seq-align id lcl|v3a, the id of an earlier query batch's query read \
+                 with -parse_deflines"
+            ),
+            "{refusal}"
+        );
+    };
+    let own = db_record(&[("lcl|v3a", "first query", None)]);
+    for writers in [&xml, &call] {
+        assert_eq!(checked(&own, writers, b"MKVLA", true), Ok(()));
+    }
+    refused(checked(&own, &call, b"MKVLA", false));
+    assert_eq!(checked(&own, &xml, b"MKVLA", false), Ok(()));
+    for subject in [
+        db_record(&[("lcl|v3a", "first query", Some(9606))]),
+        db_record(&[("lcl|v3a", "another title", None)]),
+    ] {
+        refused(checked(&subject, &call, b"MKVLA", true));
+        assert_eq!(checked(&subject, &xml, b"MKVLA", true), Ok(()));
+    }
+    for letters in [&b"MKVLG"[..], b"MKVL", b""] {
+        refused(checked(&own, &call, letters, true));
+    }
 }

@@ -113,7 +113,7 @@ impl TblastxDatabase {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
     }
@@ -136,6 +136,7 @@ impl TblastxDatabase {
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Tblastx,
+            None,
         )
     }
 
@@ -144,7 +145,10 @@ impl TblastxDatabase {
     /// `-db_hard_mask`; series NP, M4b PR 2) (`shared::restrict_database`, whose warnings go to
     /// `diagnostics`), for the running application `app` (`TblastxArgs::app`: NCBI's lower-case
     /// name is the prefix of the run's posts and the upper-case one LOSAT's refusals', neither
-    /// TBLASTX's where the run is another program's strategy).
+    /// TBLASTX's where the run is another program's strategy). `opened` is the database's opening
+    /// before the search (`shared::open_for_total`: BLASTN's application running a TBLASTX
+    /// strategy, whose mixer reads the database's total for its first size), which it takes in
+    /// place of its own, its error too: one opening per search (`shared::open_database_or`).
     pub(crate) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -152,8 +156,10 @@ impl TblastxDatabase {
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         app: crate::blastinput::app::Program,
+        opened: Option<shared::OpenedDatabase>,
     ) -> Result<Self> {
-        let mut db = shared::open_database(name, SeqType::Nucleotide, settings, app.name())?;
+        let mut db =
+            shared::open_database_or(opened, name, SeqType::Nucleotide, settings, app.name())?;
         // A database with parsed Seq-ids is read (line DBID, ID2b).
         let parsed = shared::restrict_database(
             &mut db,
@@ -196,15 +202,16 @@ impl TblastxDatabase {
     }
 
     /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and,
-    /// where its prefetch loads them (`prefetch`), of those loads (`shared::batch_title_posts`,
-    /// asked before the batch's prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
-    pub(crate) fn batch_title_posts(
+    /// where its prefetch loads them (`prefetch`), of those loads, apart: a batch whose prefetch
+    /// stops writes the Seq-aligns' alone (`shared::batch_title_parts`, asked before the batch's
+    /// prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
+    pub(crate) fn batch_title_parts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
         prefetch: bool,
-    ) -> Result<crate::report::diag_log::Posts> {
-        shared::batch_title_posts(
+    ) -> Result<shared::TitlePosts> {
+        shared::batch_title_parts(
             &self.db,
             aligned,
             utf8_posted,
@@ -801,6 +808,7 @@ fn note_loaded(
     if database.parsed_seqids() {
         let batch = [queries];
         database.taxdb.note_loaded_with(
+            crate::report::db_subject::FormatAnswers::FIRST,
             start,
             || {
                 loaded_subjects(
@@ -857,7 +865,9 @@ pub(crate) fn batch_loads_before(
     let loads = if start == 0 || !database.parsed_seqids() {
         database.taxdb.calls_before()
     } else {
-        database.taxdb.loads_before(Some(start))
+        database
+            .taxdb
+            .loads_before(crate::report::db_subject::FormatAnswers::FIRST, Some(start))
     };
     BatchBefore {
         loads,
@@ -1229,7 +1239,7 @@ pub(crate) fn prefetch_format(
 }
 
 /// Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of their
-/// titles (`common::database::TitleReads::Prefetched`, `batch_title_posts`), for the reports
+/// titles (`common::database::TitleReads::Prefetched`, `batch_title_parts`), for the reports
 /// `formats` at the run's `PRE_FETCH_SEQS_LIMIT` `limit` ([`parsed_shown`]).
 pub(crate) fn titles_prefetched(
     formats: &[crate::api::local_blast::FormatOutput<'_>],

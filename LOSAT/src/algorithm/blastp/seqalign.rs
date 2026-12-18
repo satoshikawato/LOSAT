@@ -44,6 +44,7 @@ type HspKey = (u32, u32, u32);
 /// Empty unless a query or subject has pyrrolysine, a subject a stored gap character, or the
 /// reports show a holder's letters for a subject (line DBID hr-2). PHI-BLAST's engine counts
 /// nothing (`EngineCounts::of_call`).
+#[derive(Clone)]
 pub(crate) struct EngineCounts {
     saved: Vec<(HspKey, (usize, usize))>,
     /// Every HSP's engine counts are 0: PHI-BLAST's call (`EngineCounts::of_call`).

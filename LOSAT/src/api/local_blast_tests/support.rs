@@ -416,8 +416,10 @@ fn alignment_span(section: &str, label: &str) -> (usize, usize) {
 }
 
 /// A library call of the engine of the command line `argv` (blastp's, psiblast's, blastn's,
-/// blastx's, tblastn's or tblastx's, with `-subject` or `-db`; paths under `tests/` are the
-/// crate's) that writes the formats `formats`
+/// blastx's, tblastn's or tblastx's, with `-subject` or `-db`, or the strategy of its
+/// `-import_search_strategy`, imported as the library imports it, `api::strategy::apply`, whose
+/// queries and database `-query` and `-db` give; paths under `tests/` are the crate's) that writes
+/// the formats `formats`
 /// (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`), each to its
 /// own writer: the call's result, each format's bytes and the error of each format that failed
 /// alone. The records are read as the library's call reads them (`api::input::read_search_inputs`,
@@ -458,6 +460,30 @@ pub(super) fn search_refusing_posts_with(
     Vec<Option<String>>,
     Vec<u8>,
 ) {
+    let called = search_called(argv, formats, hits, None, None);
+    (called.result, called.sinks, called.refused, called.posts)
+}
+
+/// What a call of [`search_called`] gave: its result, each format's bytes, the error of each
+/// format that failed alone, the call's posts and the hit lists it handed over.
+pub(super) struct Called {
+    pub(super) result: Result<(), String>,
+    pub(super) sinks: Vec<Vec<u8>>,
+    pub(super) refused: Vec<Option<String>>,
+    pub(super) posts: Vec<u8>,
+    pub(super) hit_lists: usize,
+}
+
+/// [`search_refusing_posts_with`], whose call gives the later formats' warnings to `later`
+/// (`ReportOutputs::later_warnings`, as LOSAT Web's calls do) and its events to `observer`
+/// (`ReportOutputs::observer`) where they are given.
+pub(super) fn search_called(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+    later: Option<&mut [Vec<u8>]>,
+    mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+) -> Called {
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
         run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -478,6 +504,12 @@ pub(super) fn search_refusing_posts_with(
         None => Vec::new(),
     };
     let mut command = try_parse_from(&argv).expect("argv").command;
+    if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
+        let bytes = std::fs::read(&path).expect("the imported strategy");
+        command = crate::api::strategy::apply(command, &bytes)
+            .expect("the strategy's import")
+            .command;
+    }
     let strategy =
         crate::web_adapter::open_strategy_file(&command, &crate::report::run_files::RunFiles::Disk)
             .expect("the strategy file");
@@ -510,7 +542,8 @@ pub(super) fn search_refusing_posts_with(
     crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
-    let mut on_hits = |_| {};
+    let mut hit_lists = 0;
+    let mut on_hits = |_| hit_lists += 1;
     let mut outputs = ReportOutputs {
         other_outfmts: &[],
         html_posts: None,
@@ -528,12 +561,14 @@ pub(super) fn search_refusing_posts_with(
             })
             .collect(),
         diagnostics: &mut diagnostics,
-        later_warnings: None,
+        later_warnings: later,
         hits: match hits {
             true => Some(&mut on_hits),
             false => None,
         },
-        observer: None,
+        observer: observer.as_mut().map(|observer| {
+            &mut **observer as &mut (dyn crate::api::local_blast::FormatObserver + Send)
+        }),
     };
     let database = !argv.iter().any(|word| word == "-subject");
     let settings = ApplicationSettings::default;
@@ -582,12 +617,13 @@ pub(super) fn search_refusing_posts_with(
         .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
         .collect();
     drop(outputs);
-    (
-        result.map_err(|error| error.to_string()),
+    Called {
+        result: result.map_err(|error| error.to_string()),
         sinks,
         refused,
-        diagnostics,
-    )
+        posts: diagnostics,
+        hit_lists,
+    }
 }
 
 /// Each format of `formats` (outfmt, whether its command line alone refuses) of the command line
@@ -597,6 +633,17 @@ pub(super) fn search_refusing_posts_with(
 /// others' alone bytes; the call where every format fails the call (`FailsCall`, the library's)
 /// fails with the first marked format's alone error.
 pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
+    assert_formats_as_alone_with(argv, formats, false);
+}
+
+/// [`assert_formats_as_alone`], whose calls of several formats take the hits where `hits` (LOSAT
+/// Web's calls, [`search_refusing_posts_with`]); each format's run alone is its command line's (no
+/// hits).
+pub(super) fn assert_formats_as_alone_with(argv: &[&str], formats: &[(&str, bool)], hits: bool) {
+    let call = |formats: &[(&str, bool)]| {
+        let (result, sinks, refused, _) = search_refusing_posts_with(argv, formats, hits);
+        (result, sinks, refused)
+    };
     let alone: Vec<Result<Vec<u8>, String>> = formats
         .iter()
         .map(|&(outfmt, _)| {
@@ -616,7 +663,7 @@ pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
         .iter()
         .map(|alone| alone.as_ref().err().cloned())
         .collect();
-    let (result, sinks, refused) = search_refusing(argv, formats);
+    let (result, sinks, refused) = call(formats);
     assert_eq!(result, Ok(()), "the call");
     assert_eq!(refused, alone_errors, "the formats that failed alone");
     for ((&(outfmt, _), sink), alone) in formats.iter().zip(&sinks).zip(&alone) {
@@ -630,7 +677,7 @@ pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
     let fails_call: Vec<(&str, bool)> =
         formats.iter().map(|&(outfmt, _)| (outfmt, false)).collect();
     assert_eq!(
-        search_refusing(argv, &fails_call).0.err(),
+        call(&fails_call).0.err(),
         alone_errors.into_iter().flatten().next(),
         "the call that fails with the first refused format's alone error"
     );

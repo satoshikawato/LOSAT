@@ -214,7 +214,10 @@ impl HspRecord {
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_results.hpp:115-122
 /// The statistics of one query of a search (NCBI's `CBlastAncillaryData`): the values that the
 /// `Statistics` of the query's `Iteration` in outfmt 5 shows. The E-values of the query's HSPs
-/// follow from them and the raw scores, so they say what an E-value of this search means.
+/// follow from them and the raw scores, so they say what an E-value of this search means. Where
+/// `run_collect`'s outfmt 5 and formats of one query batch's scope read the queries apart, they
+/// are the statistics of the latter formats' search, whose HSP records they come with, and
+/// outfmt 5 may show others.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct QueryStats {
@@ -254,8 +257,9 @@ impl QueryStats {
 #[non_exhaustive]
 pub struct QueryRounds {
     /// The statistics of each round of the query, round 1 first: what fixed the E-values of the
-    /// HSPs of that round (`HspRecord::round`). The first is `Outcome::query_stats`'s; a search
-    /// without rounds, and a query that was not searched, have that one only.
+    /// HSPs of that round (`HspRecord::round`), in the search that the HSP records come from
+    /// (`QueryStats`). The first is `Outcome::query_stats`'s; a search without rounds, and a query
+    /// that was not searched, have that one only.
     pub stats: Vec<Option<QueryStats>>,
     /// Whether the query's rounds converged (NCBI's `Search has CONVERGED!`, `HasConverged`):
     /// after two rounds or more, every subject below `-inclusion_ethresh` in the last round was
@@ -275,7 +279,8 @@ pub struct Outcome {
     /// One entry per query record of the inputs, in their order (`HspRecord::q_idx`). `None` for
     /// a query that has no statistics: no valid context (no residues, all `N` or all `X`), or
     /// not searched (its `-query_loc` interval starts past its end, or NCBI searches no query of
-    /// its batch). With psiblast's rounds, round 1's (`rounds`).
+    /// its batch). With psiblast's rounds, round 1's (`rounds`). The statistics are those of the
+    /// search that `hsps` come from (`QueryStats`).
     pub query_stats: Vec<Option<QueryStats>>,
     /// One entry per query record of the inputs, in their order: the statistics of each of its
     /// rounds and whether they converged.
@@ -1733,7 +1738,10 @@ pub(super) fn records(
 /// (rpsblast's 11) with other formats, may search twice. The HSP records and the statistics
 /// are those of the first search (the tabular formats' when the hit list sizes split them, else
 /// the first requested format's), with their rows and sections in the reports of that search;
-/// the reports of another search give them no span. The diagnostics are the first search's: the
+/// the reports of another search give them no span. A search whose outfmt 5 and formats of one
+/// query batch's scope read a later batch's repeat of an earlier query apart
+/// (`ReportOutputs::search_spans_apart`) gives the records of the latter formats, whose rows
+/// they mark, with the statistics of that search. The diagnostics are the first search's: the
 /// command line's standard error for its first format (the first tabular format when the hit list
 /// sizes split the formats, the first requested format otherwise), which holds the warnings the
 /// command line writes once for the run; then the posts of the `-html` reports of the later

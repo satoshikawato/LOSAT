@@ -39,6 +39,7 @@
 use super::neg_window::NegSteps;
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
+use super::x_bnunits::ScanHook;
 use super::{
     scan_subject_disc_words_with_ranges, scan_subject_kmers_with_ranges, select_mb_scan_kind,
     x_bn_pv_once, x_bn_rank_once, x_dc_csr, x_mb_hit_prefetch, DiagHashTable, DiagStruct,
@@ -112,7 +113,10 @@ pub(super) struct TwoStageScanState<'s> {
 /// scan, the scan's time (LOSAT_TIMING, without the time of the ungapped extensions,
 /// `scan_pause_ns`), the last batch, and the debug `[PERF]` line. `neg` is where the batches'
 /// steps go (`neg_window::NegSteps`): `()` for a window of 0 or more, the table of a window below 0
-/// (`neg_window::neg_chunk_hits`).
+/// (`neg_window::neg_chunk_hits`). EXPERIMENT (LOSAT_X_BNUNITS): `hook` walks the ranges
+/// (`x_bnunits::ScanHook`); every caller passes `()`, the walk of every range. A hook that stops
+/// the walk before a segment stops the scan there; the pipelines' drain, the time and the last batch
+/// run as after a whole scan, and the return value says where the scan stopped.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1504-1506,1523-1537
 /// (`s_MBScanSubject_Any`, :1482-1626, one of the scanners that `s_MBChooseScanSubject`,
@@ -130,11 +134,12 @@ pub(super) struct TwoStageScanState<'s> {
 /// scan's loop (13.46 M -> 13.39 M instructions for that query) and the LOSAT_X_DCCSR ring's scan
 /// (26.67 M -> 27.04 M for a 600 kb x 300 kb pair).
 #[inline(always)]
-pub(super) fn scan_two_stage_lookup<N: NegSteps>(
+pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
     x: &TwoStageScanInputs<'_>,
     state: &mut TwoStageScanState<'_>,
     neg: N,
-) {
+    hook: H,
+) -> H::Out {
     let &TwoStageScanInputs {
         scan,
         two_stage,
@@ -346,6 +351,9 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
     // The presence vector and its shift, held by the scans' per-word closures by value
     // (`lookup::XPvView`), which test each word there before they call out.
     let pv_view = two_stage.x_pv_view();
+    // EXPERIMENT (LOSAT_X_BNUNITS): what the walk with `hook` returns (`()` for `()`: the walk of
+    // every range), set by the one scan that runs below; the tails after it run as they are.
+    let stop: H::Out;
     if let Some(disc) = two_stage.disc() {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1684
         // EXPERIMENT (LOSAT_X_DCCSR): a table laid out as CSR has no chains; its
@@ -415,12 +423,13 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             // the warning for a long run comes before that batch's window lines.
             let every_word = debug_mode || blastn_debug;
             let mut words_without_hits = 0usize;
-            scan_subject_disc_words_with_ranges(
+            stop = scan_subject_disc_words_with_ranges(
                 search_seq_packed,
                 s_len,
                 disc,
                 subject_seq_ranges,
                 subject_masked,
+                hook,
                 |s_off, s_range, index, index2| {
                     debug_assert!(index2.is_none());
                     if !every_word && !pv_view.has_hits(index) {
@@ -459,12 +468,13 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             // rest by reference: its values stay in registers over the scan's loop instead of
             // being read again every word through references to the locals here)
             let (fifo_ref, emit_ref, without_ref) = (&mut fifo, &mut emit, &mut words_without_hits);
-            scan_subject_disc_words_with_ranges(
+            stop = scan_subject_disc_words_with_ranges(
                 search_seq_packed,
                 s_len,
                 disc,
                 subject_seq_ranges,
                 subject_masked,
+                hook,
                 move |s_off, s_range, index, index2| {
                     if every_word
                         || pv_view.has_hits(index)
@@ -574,7 +584,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                 let mut words = XWordBatch::new(&mut ring, &mut x_on_word_csr);
                 let words_ref = &mut words;
                 let total_s_positions = &mut *dbg_total_s_positions;
-                scan_subject_kmers_with_ranges(
+                stop = scan_subject_kmers_with_ranges(
                     search_seq_packed,
                     s_len,
                     word_length,
@@ -583,6 +593,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                     &subject_seq_ranges,
                     subject_masked,
                     mb_scan_kind,
+                    hook,
                     move |kmer_start, s_range, current_lut_kmer| {
                         if debug_enabled {
                             *total_s_positions += 1;
@@ -622,7 +633,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         // before that batch's window lines.
         let every_word = debug_mode || blastn_debug;
         let mut words_without_hits = 0usize;
-        scan_subject_kmers_with_ranges(
+        stop = scan_subject_kmers_with_ranges(
             search_seq_packed,
             s_len,
             word_length,
@@ -631,6 +642,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             subject_seq_ranges,
             subject_masked,
             mb_scan_kind,
+            hook,
             |kmer_start, s_range, current_lut_kmer| {
                 if every_word || pv_view.has_hits(current_lut_kmer) {
                     on_word(kmer_start, s_range, current_lut_kmer, None);
@@ -681,6 +693,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                     dbg_seeds_found, dbg_total_s_positions);
         }
     }
+    stop
 }
 
 /// No NCBI counterpart (call layout only): how many words of a CSR scan (`x_scan_csr!`) its

@@ -1,0 +1,61 @@
+case	program	input	enc	kind	depth	in_bytes	extra	arm	stack	rc	out_n	out_sha	outn_sha	err_n	err_sha	errn_sha	wall	rss_kb	dbfiles	err1
+arch_align_text_f11_1	blast_formatter	archive	text	align	1	6442	-outfmt 11	ncbi	8192	0	6670	491ec21ce80e0beb	491ec21ce80e0beb	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	25600	-	-
+arch_align_text_f11_10	blast_formatter	archive	text	align	10	6793	-outfmt 11	ncbi	8192	0	10153	e3fd66bf5f07b969	e3fd66bf5f07b969	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	25600	-	-
+arch_align_text_f11_1	blast_formatter	archive	text	align	1	6442	-outfmt 11	ncbi	unlimited	0	6670	491ec21ce80e0beb	491ec21ce80e0beb	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	25600	-	-
+arch_align_text_f11_10	blast_formatter	archive	text	align	10	6793	-outfmt 11	ncbi	unlimited	0	10153	e3fd66bf5f07b969	e3fd66bf5f07b969	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.03	25600	-	-
+arch_align_text_f9_1	blast_formatter	archive	text	align	1	6442	-outfmt 9	ncbi	8192	0	1304	689d6b058d4ac2e0	689d6b058d4ac2e0	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	25600	-	-
+arch_align_text_f9_10	blast_formatter	archive	text	align	10	6793	-outfmt 9	ncbi	8192	0	1574	4fe7f98294964b66	4fe7f98294964b66	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	25600	-	-
+arch_align_text_f9_1	blast_formatter	archive	text	align	1	6442	-outfmt 9	ncbi	unlimited	0	1304	689d6b058d4ac2e0	689d6b058d4ac2e0	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	25600	-	-
+arch_align_ber_f11_1	blast_formatter	archive	ber	align	1	2372	-outfmt 11	ncbi	8192	0	6670	491ec21ce80e0beb	491ec21ce80e0beb	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	24576	-	-
+arch_align_text_f9_10	blast_formatter	archive	text	align	10	6793	-outfmt 9	ncbi	unlimited	0	1574	4fe7f98294964b66	4fe7f98294964b66	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.04	25600	-	-
+arch_align_ber_f11_1	blast_formatter	archive	ber	align	1	2372	-outfmt 11	ncbi	unlimited	0	6670	491ec21ce80e0beb	491ec21ce80e0beb	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	24576	-	-
+arch_align_ber_f11_10	blast_formatter	archive	ber	align	10	2642	-outfmt 11	ncbi	8192	0	10153	e3fd66bf5f07b969	e3fd66bf5f07b969	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	24576	-	-
+arch_align_ber_f9_1	blast_formatter	archive	ber	align	1	2372	-outfmt 9	ncbi	8192	0	1304	689d6b058d4ac2e0	689d6b058d4ac2e0	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.03	23552	-	-
+arch_align_ber_f11_10	blast_formatter	archive	ber	align	10	2642	-outfmt 11	ncbi	unlimited	0	10153	e3fd66bf5f07b969	e3fd66bf5f07b969	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	24576	-	-
+ss_set_deltablast_0	deltablast	strategy	text	set	0	2076	-	ncbi	8192	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.02	25600	-	BLAST engine error: Missing options
+arch_align_ber_f9_1	blast_formatter	archive	ber	align	1	2372	-outfmt 9	ncbi	unlimited	0	1304	689d6b058d4ac2e0	689d6b058d4ac2e0	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	24576	-	-
+arch_align_ber_f9_10	blast_formatter	archive	ber	align	10	2642	-outfmt 9	ncbi	8192	0	1574	4fe7f98294964b66	4fe7f98294964b66	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	24576	-	-
+ss_set_deltablast_0	deltablast	strategy	text	set	0	2076	-	ncbi	unlimited	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.02	25600	-	BLAST engine error: Missing options
+arch_align_ber_f9_10	blast_formatter	archive	ber	align	10	2642	-outfmt 9	ncbi	unlimited	0	1574	4fe7f98294964b66	4fe7f98294964b66	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.02	24576	-	-
+ss_set_deltablast_1	deltablast	strategy	text	set	1	2096	-	ncbi	8192	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.02	25600	-	BLAST engine error: Missing options
+ss_set_deltablast_10	deltablast	strategy	text	set	10	2276	-	ncbi	8192	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.02	25600	-	BLAST engine error: Missing options
+ss_set_deltablast_1	deltablast	strategy	text	set	1	2096	-	ncbi	unlimited	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.02	25600	-	BLAST engine error: Missing options
+ss_set_deltablast_10	deltablast	strategy	text	set	10	2276	-	ncbi	unlimited	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.02	25600	-	BLAST engine error: Missing options
+ss_set_deltablast_bio_0	deltablast_bio	strategy	text	set	0	2076	-	ncbi	8192	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.14	74752	-	BLAST engine error: Missing options
+ss_set_deltablast_bio_1	deltablast_bio	strategy	text	set	1	2096	-	ncbi	8192	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.16	74752	-	BLAST engine error: Missing options
+ss_set_deltablast_bio_10	deltablast_bio	strategy	text	set	10	2276	-	ncbi	8192	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.18	74752	-	BLAST engine error: Missing options
+ss_set_deltablast_bio_0	deltablast_bio	strategy	text	set	0	2076	-	ncbi	unlimited	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.14	74752	-	BLAST engine error: Missing options
+ss_set_deltablast_bio_1	deltablast_bio	strategy	text	set	1	2096	-	ncbi	unlimited	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.18	74752	-	BLAST engine error: Missing options
+ss_set_deltablast_bio_10	deltablast_bio	strategy	text	set	10	2276	-	ncbi	unlimited	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.15	74752	-	BLAST engine error: Missing options
+arch_align_text_f9_7000	blast_formatter	archive	text	align	7000	279403	-outfmt 9	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.16	31744	-	timeout: the monitored command dumped core
+arch_align_text_f11_7000	blast_formatter	archive	text	align	7000	279403	-outfmt 11	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.16	31744	-	timeout: the monitored command dumped core
+arch_align_ber_f9_7000	blast_formatter	archive	ber	align	7000	212342	-outfmt 9	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.18	29696	-	timeout: the monitored command dumped core
+arch_align_ber_f11_7000	blast_formatter	archive	ber	align	7000	212342	-outfmt 11	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.2	30720	-	timeout: the monitored command dumped core
+arch_align_text_f9_7000	blast_formatter	archive	text	align	7000	279403	-outfmt 9	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.16	30720	-	timeout: the monitored command dumped core
+arch_align_text_f11_7000	blast_formatter	archive	text	align	7000	279403	-outfmt 11	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.16	31744	-	timeout: the monitored command dumped core
+arch_align_ber_f9_7000	blast_formatter	archive	ber	align	7000	212342	-outfmt 9	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.16	30720	-	timeout: the monitored command dumped core
+arch_align_ber_f11_7000	blast_formatter	archive	ber	align	7000	212342	-outfmt 11	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.16	30720	-	timeout: the monitored command dumped core
+arch_align_text_f9_7000	blast_formatter	archive	text	align	7000	279403	-outfmt 9	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.16	31744	-	timeout: the monitored command dumped core
+arch_align_text_f9_7000	blast_formatter	archive	text	align	7000	279403	-outfmt 9	ncbi	unlimited	0	211274	1c7950813c6c200b	1c7950813c6c200b	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.04	44032	-	-
+arch_align_text_f11_7000	blast_formatter	archive	text	align	7000	279403	-outfmt 11	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.16	31744	-	timeout: the monitored command dumped core
+arch_align_ber_f9_7000	blast_formatter	archive	ber	align	7000	212342	-outfmt 9	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.16	30720	-	timeout: the monitored command dumped core
+arch_align_ber_f11_7000	blast_formatter	archive	ber	align	7000	212342	-outfmt 11	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.16	30720	-	timeout: the monitored command dumped core
+arch_align_ber_f9_7000	blast_formatter	archive	ber	align	7000	212342	-outfmt 9	ncbi	unlimited	0	211274	1c7950813c6c200b	1c7950813c6c200b	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.1	44032	-	-
+ss_set_deltablast_20000	deltablast	strategy	text	set	20000	402076	-	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.15	29696	-	timeout: the monitored command dumped core
+ss_set_deltablast_20000	deltablast	strategy	text	set	20000	402076	-	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.17	29696	-	timeout: the monitored command dumped core
+ss_set_deltablast_bio_20000	deltablast_bio	strategy	text	set	20000	402076	-	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.25	72704	-	timeout: the monitored command dumped core
+ss_set_deltablast_20000	deltablast	strategy	text	set	20000	402076	-	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.15	29696	-	timeout: the monitored command dumped core
+ss_set_deltablast_20000	deltablast	strategy	text	set	20000	402076	-	ncbi	unlimited	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.13	81992	-	BLAST engine error: Missing options
+ss_set_deltablast_bio_20000	deltablast_bio	strategy	text	set	20000	402076	-	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.23	72704	-	timeout: the monitored command dumped core
+ss_set_deltablast_bio_20000	deltablast_bio	strategy	text	set	20000	402076	-	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.23	73728	-	timeout: the monitored command dumped core
+ss_set_deltablast_bio_20000	deltablast_bio	strategy	text	set	20000	402076	-	ncbi	unlimited	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.2	132996	-	BLAST engine error: Missing options
+arch_align_ber_f11_7000	blast_formatter	archive	ber	align	7000	212342	-outfmt 11	ncbi	unlimited	0	589791405	9698d20224670c48	9698d20224670c48	0	e3b0c44298fc1c14	e3b0c44298fc1c14	2.04	44032	-	-
+arch_align_text_f11_7000	blast_formatter	archive	text	align	7000	279403	-outfmt 11	ncbi	unlimited	0	589791405	9698d20224670c48	9698d20224670c48	0	e3b0c44298fc1c14	e3b0c44298fc1c14	2.08	41984	-	-
+arch_align_ber_f9_100000	blast_formatter	archive	ber	align	100000	3002342	-outfmt 9	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.15	30720	-	timeout: the monitored command dumped core
+ss_set_deltablast_100000	deltablast	strategy	text	set	100000	2002076	-	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.15	29696	-	timeout: the monitored command dumped core
+arch_align_text_f9_100000	blast_formatter	archive	text	align	100000	3906403	-outfmt 9	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.16	31744	-	timeout: the monitored command dumped core
+ss_set_deltablast_bio_100000	deltablast_bio	strategy	text	set	100000	2002076	-	ncbi	8192	139	0	e3b0c44298fc1c14	e3b0c44298fc1c14	43	de25f493e2a030af	de25f493e2a030af	0.23	73728	-	timeout: the monitored command dumped core
+arch_align_ber_f9_100000	blast_formatter	archive	ber	align	100000	3002342	-outfmt 9	ncbi	unlimited	0	3001274	a834814ccb89f468	a834814ccb89f468	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.57	323252	-	-
+arch_align_text_f9_100000	blast_formatter	archive	text	align	100000	3906403	-outfmt 9	ncbi	unlimited	0	3001274	a834814ccb89f468	a834814ccb89f468	0	e3b0c44298fc1c14	e3b0c44298fc1c14	0.69	318308	-	-
+ss_set_deltablast_bio_100000	deltablast_bio	strategy	text	set	100000	2002076	-	ncbi	unlimited	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.86	366140	-	BLAST engine error: Missing options
+ss_set_deltablast_100000	deltablast	strategy	text	set	100000	2002076	-	ncbi	unlimited	3	1014	39c46787935e2cdc	39c46787935e2cdc	36	7e85d168927045dc	7e85d168927045dc	0.98	310992	-	BLAST engine error: Missing options

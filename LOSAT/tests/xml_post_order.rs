@@ -21,6 +21,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// A case: name, program, options (a `.faa` name is an input under `tests/db_search/xpost`; with
@@ -478,7 +481,7 @@ fn run(case: &Case, query: Option<&str>) -> (i32, Vec<u8>, Vec<u8>) {
             command.env(name, value);
         }
     }
-    command.env("HOME", &dir).env("USERPROFILE", &dir);
+    empty_home(&mut command, &dir);
     let status = command.status().expect("run LOSAT CLI");
     let merged = std::fs::read(&path).unwrap();
     let mut files = Vec::new();
@@ -634,10 +637,8 @@ fn a_strategy_fifo_gets_the_requests_that_ncbi_writes() {
         .stdout(Stdio::from(file.try_clone().unwrap()))
         .stderr(Stdio::from(file));
     clear_env(&mut command);
-    command
-        .env("BATCH_SIZE", "1")
-        .env("HOME", &dir)
-        .env("USERPROFILE", &dir);
+    command.env("BATCH_SIZE", "1");
+    empty_home(&mut command, &dir);
     let status = command.status().expect("run LOSAT CLI");
     // A run that ends before it opens the FIFO leaves the reader waiting in its open: a writer
     // that opens the FIFO without blocking and closes it ends that wait (the reader reads nothing),

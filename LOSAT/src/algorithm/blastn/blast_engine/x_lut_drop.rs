@@ -72,6 +72,6 @@ pub(super) fn after_prelim(tables: LookupTables, last_keep: Option<&Keep>) {
 pub(super) fn print_summary() {
     let dropped = DROPPED.load(Ordering::Relaxed);
     if crate::utils::xtiming::on() && dropped > 0 {
-        eprintln!("[TIMING] x_bn_lut_drop: batches={dropped}");
+        crate::report::ostream::diag_line!("[TIMING] x_bn_lut_drop: batches={dropped}");
     }
 }

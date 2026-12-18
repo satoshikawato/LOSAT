@@ -38,8 +38,8 @@ fn help_and_version_flags() {
     }
 
     let ver = format!(
-        "cleanup-blastdb-volumes.py {}\n",
-        crate::wording::LOSAT_VERSION
+        "cleanup-blastdb-volumes.py 1.0{}\n",
+        crate::wording::VERSION_LINE_SUFFIX
     );
     for words in [
         &["-version"][..],
@@ -99,37 +99,67 @@ fn resolve_columns_follows_python_terminal_size_precedence() {
     assert_eq!(resolve_columns(None, Some(100)), 100);
 }
 
+// Python 3.13.3's `argparse` with NCBI's `-version` action and the text `%(prog)s 1.0 compatible
+// (LOSAT 0.2.0)` (the Owner 2026-12-10 「Q-VERLINE=A」), run with each `COLUMNS` below.
 #[test]
 fn version_wraps_with_terminal_columns() {
-    let v = crate::wording::LOSAT_VERSION;
-    let wrapped_two = format!("cleanup-blastdb-volumes.py\n{v}\n");
-    let split_ver = "cleanup-blastdb-volumes.py LOSAT\n0.2.0\n";
-    // Narrow widths break on hyphens like Python 3.13 `argparse.HelpFormatter`.
     assert_eq!(
-        version_text_for_columns(1),
-        format!("cleanup-\nblastdb-\nvolumes.py\n{v}\n")
+        env!("CARGO_PKG_VERSION"),
+        "0.2.0",
+        "the wraps below hold LOSAT 0.2.0's line"
     );
-    assert_eq!(
-        version_text_for_columns(18),
-        "cleanup-blastdb-\nvolumes.py LOSAT\n0.2.0\n"
-    );
-    assert_eq!(
-        version_text_for_columns(24),
-        format!("cleanup-blastdb-\nvolumes.py {v}\n")
-    );
-    for cols in [28, 31] {
-        assert_eq!(version_text_for_columns(cols), wrapped_two, "cols={cols}");
+    let one_line = "cleanup-blastdb-volumes.py 1.0 compatible (LOSAT 0.2.0)\n";
+    for (cols, wrapped) in [
+        (
+            1,
+            "cleanup-\nblastdb-\nvolumes.py\n1.0\ncompatible\n(LOSAT\n0.2.0)\n",
+        ),
+        (
+            12,
+            "cleanup-\nblastdb-\nvolumes.py\n1.0\ncompatible\n(LOSAT\n0.2.0)\n",
+        ),
+        (
+            18,
+            "cleanup-blastdb-\nvolumes.py 1.0\ncompatible\n(LOSAT 0.2.0)\n",
+        ),
+        (
+            24,
+            "cleanup-blastdb-\nvolumes.py 1.0\ncompatible (LOSAT\n0.2.0)\n",
+        ),
+        (
+            28,
+            "cleanup-blastdb-volumes.py\n1.0 compatible (LOSAT\n0.2.0)\n",
+        ),
+        (
+            31,
+            "cleanup-blastdb-volumes.py\n1.0 compatible (LOSAT 0.2.0)\n",
+        ),
+        (
+            34,
+            "cleanup-blastdb-volumes.py 1.0\ncompatible (LOSAT 0.2.0)\n",
+        ),
+        (
+            40,
+            "cleanup-blastdb-volumes.py 1.0\ncompatible (LOSAT 0.2.0)\n",
+        ),
+        (
+            44,
+            "cleanup-blastdb-volumes.py 1.0 compatible\n(LOSAT 0.2.0)\n",
+        ),
+        (
+            56,
+            "cleanup-blastdb-volumes.py 1.0 compatible (LOSAT\n0.2.0)\n",
+        ),
+        (57, one_line),
+        (80, one_line),
+    ] {
+        assert_eq!(version_text_for_columns(cols), wrapped, "cols={cols}");
     }
-    for cols in [34, 39] {
-        assert_eq!(version_text_for_columns(cols), split_ver, "cols={cols}");
-    }
-    assert_eq!(
-        version_text_for_columns(40),
-        format!("cleanup-blastdb-volumes.py {v}\n")
-    );
     assert_eq!(
         parse_with_columns(&os(&["-version"]), 31),
-        ParseOutcome::Version(wrapped_two)
+        ParseOutcome::Version(
+            "cleanup-blastdb-volumes.py\n1.0 compatible (LOSAT 0.2.0)\n".to_string()
+        )
     );
 }
 

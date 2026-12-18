@@ -22,19 +22,21 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// One run with no `LOSAT_*` variable that chooses a code path, in LOSAT/.
-fn run(program: impl AsRef<std::ffi::OsStr>, words: &[&str]) -> Output {
+/// One run's command with no `LOSAT_*` variable that chooses a code path, in LOSAT/.
+fn command(program: impl AsRef<std::ffi::OsStr>, words: &[&str]) -> Command {
     let mut command = Command::new(program);
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
             command.env_remove(name);
         }
     }
+    command.current_dir(env!("CARGO_MANIFEST_DIR")).args(words);
     command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(words)
-        .output()
-        .unwrap()
+}
+
+/// The run of `command`.
+fn run(program: impl AsRef<std::ffi::OsStr>, words: &[&str]) -> Output {
+    command(program, words).output().unwrap()
 }
 
 fn shim(dir: &Path, name: &str) -> PathBuf {
@@ -71,6 +73,24 @@ const PROGRAMS: [&str; 22] = [
     "blast_formatter",
 ];
 
+/// The first line of NCBI's `<name> -version` (NCBI BLAST+ 2.17.0's programs, RpsbProc 0.5.1):
+/// the BLAST+ release `2.17.0+` for most programs, the program's own version for the maskers
+/// (`1.0.0`), rpsbproc (`0.5.1`) and makembindex (`2.17.0`), and the Python script's argparse
+/// form `%(prog)s 1.0` (no colon). LOSAT's first line is this, then LOSAT's name and version
+/// (`losat::wording::VERSION_LINE_SUFFIX`).
+pub(crate) fn ncbi_first_line(name: &str) -> String {
+    let version = match name {
+        "dustmasker" | "segmasker" | "windowmasker" => "1.0.0",
+        // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:388
+        "rpsbproc" => "0.5.1",
+        "makembindex" => "2.17.0",
+        // NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:40,152-153
+        "cleanup-blastdb-volumes.py" => return format!("{name} 1.0"),
+        _ => "2.17.0+",
+    };
+    format!("{name}: {version}")
+}
+
 /// The program names that `losat --install-shims` listed on standard output (one path per
 /// line): the file names without the executable suffix. The list must hold `PROGRAMS`.
 fn installed_names(installed: &Output) -> Vec<String> {
@@ -100,17 +120,24 @@ fn a_shim_prints_what_the_subcommand_prints() {
     let installed = install(&dir);
     assert!(installed.status.success(), "{installed:?}");
     for name in installed_names(&installed).iter().map(String::as_str) {
-        // `blastn -version` is what tools read the version from (`blastn: LOSAT 0.2.0`, where NCBI's
-        // is `blastn: 2.17.0+`; rpsbproc and the maskers write LOSAT's too, where NCBI's are
-        // `rpsbproc: 0.5.1`, `dustmasker: 1.0.0`, `segmasker: 1.0.0`, `windowmasker: 1.0.0`,
-        // `makembindex: 2.17.0`).
+        // `blastn -version` is what tools read BLAST's version from (ABRicate, Prokka): its first
+        // line is NCBI's, then LOSAT's name and version (`blastn: 2.17.0+ compatible (LOSAT
+        // 0.2.0)`; the Owner 2026-12-10 「Q-VERLINE=A」).
         let version = run(shim(&dir, name), &["-version"]);
         assert!(version.status.success(), "{name}: {version:?}");
-        let first_line = if name == "cleanup-blastdb-volumes.py" {
-            format!("{name} LOSAT {}\n", env!("CARGO_PKG_VERSION"))
-        } else {
-            format!("{name}: LOSAT {}\n", env!("CARGO_PKG_VERSION"))
-        };
+        let first_line = format!(
+            "{} compatible (LOSAT {})\n",
+            ncbi_first_line(name),
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(
+            first_line,
+            format!(
+                "{}{}\n",
+                ncbi_first_line(name),
+                losat::wording::VERSION_LINE_SUFFIX
+            )
+        );
         assert!(
             version.stdout.starts_with(first_line.as_bytes()),
             "{name}: {version:?}"
@@ -228,9 +255,14 @@ fn installing_twice_is_fine_and_another_file_is_left_alone() {
     assert!(replaced.status.success(), "{replaced:?}");
     let version = run(shim(&moved, "blastx"), &["-version"]);
     assert!(
-        version
-            .stdout
-            .starts_with(concat!("blastx: LOSAT ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()),
+        version.stdout.starts_with(
+            concat!(
+                "blastx: 2.17.0+ compatible (LOSAT ",
+                env!("CARGO_PKG_VERSION"),
+                ")\n"
+            )
+            .as_bytes()
+        ),
         "{version:?}"
     );
     let help = run(losat(), &["-h"]);
@@ -253,9 +285,14 @@ fn the_default_directory_is_the_executables_and_the_links_are_relative() {
     assert!(installed.status.success(), "{installed:?}");
     let version = run(shim(&dir, "blastn"), &["-version"]);
     assert!(
-        version
-            .stdout
-            .starts_with(concat!("blastn: LOSAT ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()),
+        version.stdout.starts_with(
+            concat!(
+                "blastn: 2.17.0+ compatible (LOSAT ",
+                env!("CARGO_PKG_VERSION"),
+                ")\n"
+            )
+            .as_bytes()
+        ),
         "{version:?}"
     );
     #[cfg(unix)]
@@ -584,4 +621,138 @@ fn the_bioconda_recipe_tests_every_program() {
             "the recipe's description does not name {name}"
         );
     }
+}
+
+// A line of LOSAT's own on a standard error that cannot take it, a full device or a pipe whose
+// reader has gone, is dropped (`eprintln!` panicked there; `report::ostream::diag_line!`): the
+// run ends as it would have, with the report of the same run whose standard error takes the line.
+// `--install-shims` with a wrong command line or a directory it refuses ends with exit status 1;
+// the notice of a diagnostic variable that the build ignores leaves the run as it is, and so do
+// LOSAT's diagnostic lines, `LOSAT_STARTUP_TRACE`'s in a diagnostic build, `LOSAT_TIMING`'s and
+// `LOSAT_DIAGNOSTICS`'s. Each row's run with a working standard error writes its line first, in
+// either build, so no row passes where the line is not written. Line RG-T item W2h; RGCUT-1,
+// Owner 2026-12-04 Q-RGCUT=A.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
+    use std::process::Stdio;
+    fn sinks() -> [(&'static str, Stdio); 2] {
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        [
+            ("full", full.into()),
+            ("closed", crate::closed_pipe::closed_pipe()),
+        ]
+    }
+    // `run` with `variable` set and standard output and error on `stdout` and `stderr`.
+    fn run_to(words: &[&str], variable: Option<&str>, stdout: Stdio, stderr: Stdio) -> Output {
+        let mut command = command(losat(), words);
+        if let Some(name) = variable {
+            command.env(name, "1");
+        }
+        command.stdout(stdout).stderr(stderr).output().unwrap()
+    }
+    let taken = temp_dir("w2h-taken");
+    fs::write(shim(&taken, "blastp"), "NCBI\n").unwrap();
+    // A query of 600 bases and a subject that holds 400 of them: a few hits.
+    let mut state = 1u32;
+    let bases: String = (0..600)
+        .map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            char::from(b"ACGT"[(state >> 16) as usize % 4])
+        })
+        .collect();
+    let query = taken.join("q.fa");
+    let subject = taken.join("s.fa");
+    fs::write(&query, format!(">q1\n{bases}\n")).unwrap();
+    fs::write(
+        &subject,
+        format!(">s1\n{}{}\n", &bases[100..500], "ACGT".repeat(50)),
+    )
+    .unwrap();
+    let (query, subject) = (query.to_str().unwrap(), subject.to_str().unwrap());
+    let taken = taken.to_str().unwrap();
+    let search = |program| {
+        [
+            program, "-query", query, "-subject", subject, "-outfmt", "6",
+        ]
+    };
+    // A default build writes the notice that it ignores the variable, a diagnostic build (CI's
+    // `--all-features`) the trace's lines.
+    let startup = if cfg!(feature = "diagnostics") {
+        "[startup] enter main"
+    } else {
+        "LOSAT_STARTUP_TRACE is ignored"
+    };
+    for (words, variable, status, line) in [
+        (
+            &["--install-shims", "a", "b"][..],
+            None,
+            1,
+            "usage: losat --install-shims",
+        ),
+        (
+            &["--install-shims", taken],
+            None,
+            1,
+            "losat --install-shims: ",
+        ),
+        (
+            &["blastn", "-version"],
+            Some("LOSAT_STARTUP_TRACE"),
+            0,
+            startup,
+        ),
+        (&search("blastn"), Some("LOSAT_TIMING"), 0, "[TIMING] "),
+        (
+            &search("tblastx"),
+            Some("LOSAT_DIAGNOSTICS"),
+            0,
+            "=== Phase 1a: ",
+        ),
+    ] {
+        let written = run_to(words, variable, Stdio::piped(), Stdio::piped());
+        assert_eq!(
+            written.status.code(),
+            Some(status),
+            "{words:?} {variable:?}: {written:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&written.stderr).contains(line),
+            "{words:?} {variable:?}: {written:?}"
+        );
+        for (sink, stderr) in sinks() {
+            let ran = run_to(words, variable, Stdio::piped(), stderr);
+            assert_eq!(
+                ran.status.code(),
+                Some(status),
+                "{words:?} {variable:?}, standard error {sink}: {ran:?}"
+            );
+            assert_eq!(ran.stdout, written.stdout, "{words:?} {variable:?} {sink}");
+        }
+    }
+    // The lines leave NCBI's `cerr` as it was: where the report cannot be written either, the
+    // run ends as the run without the variable ends (a failed notice marked `cerr` bad, and the
+    // run ended at another place).
+    let pairwise = [
+        "blastn", "-query", query, "-subject", subject, "-outfmt", "0",
+    ];
+    let sink = |index: usize| sinks().into_iter().nth(index).unwrap();
+    for (out, err) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let ((out_sink, stdout), (err_sink, stderr)) = (sink(out), sink(err));
+        let plain = run_to(&pairwise, None, stdout, stderr);
+        let (stdout, stderr) = (sink(out).1, sink(err).1);
+        let traced = run_to(&pairwise, Some("LOSAT_STARTUP_TRACE"), stdout, stderr);
+        assert_eq!(
+            traced.status, plain.status,
+            "standard output {out_sink}, standard error {err_sink}"
+        );
+    }
+    assert_eq!(
+        fs::read(shim(Path::new(taken), "blastp")).unwrap(),
+        b"NCBI\n"
+    );
+    fs::remove_dir_all(taken).unwrap();
 }

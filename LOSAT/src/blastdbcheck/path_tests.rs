@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::test_dir::ncbi_platform_path;
 
 #[test]
 fn a_path_splits_into_its_directory_base_and_extension() {
@@ -7,7 +8,7 @@ fn a_path_splits_into_its_directory_base_and_extension() {
     assert_eq!(file.base, b"gi.list");
     assert_eq!(file.ext, b".gil");
     let bare = FileParts::of(b"p5");
-    assert_eq!(bare.dir, [b'.', RULES.separator()]);
+    assert_eq!(bare.dir, ncbi_platform_path("./").as_bytes());
     assert_eq!(bare.base, b"p5");
     assert_eq!(bare.ext, b"");
     let dotted = FileParts::of(b"dir/.gil/");
@@ -23,15 +24,17 @@ fn make_path_joins_an_absolute_name_as_any_other() {
         b"/run/a//run/a/gi.txt"
     );
     assert_eq!(make_path(b"", b"x"), b"x");
-    assert_eq!(
-        make_path(b"d", b"x"),
-        [&b"d"[..], &[RULES.separator()], b"x"].concat()
-    );
+    assert_eq!(make_path(b"d", b"x"), ncbi_platform_path("d/x").as_bytes());
 }
 
 #[test]
 fn the_entries_of_a_directory_are_named_after_its_reset_path() {
-    assert_eq!(entries_base(b"/run/in//"), b"/run/in/");
+    // `AddTrailingPathSeparator` adds the platform's separator (`\` on Windows); the leading `/`
+    // is kept as given.
+    assert_eq!(
+        entries_base(b"/run/in//"),
+        [&b"/run/in"[..], ncbi_platform_path("/").as_bytes()].concat()
+    );
     assert_eq!(entries_base(b"/"), b"/");
-    assert_eq!(entries_base(b""), [b'.', RULES.separator()]);
+    assert_eq!(entries_base(b""), ncbi_platform_path("./").as_bytes());
 }

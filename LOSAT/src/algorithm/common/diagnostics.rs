@@ -141,25 +141,27 @@ impl Default for ProteinDiagnosticCounters {
 impl ProteinDiagnosticCounters {
     /// Print a summary of all diagnostic counters for TBLASTX
     pub fn print_summary(&self, min_ungapped_score: i32) {
-        eprintln!("\n=== TBLASTX Pipeline Diagnostics ===");
+        crate::report::ostream::diag_line!("\n=== TBLASTX Pipeline Diagnostics ===");
 
         // Self-comparison detection
         let self_comps = self.base.self_comparisons.load(AtomicOrdering::Relaxed);
         if self_comps > 0 {
-            eprintln!("Self-Comparison Detection:");
-            eprintln!(
+            crate::report::ostream::diag_line!("Self-Comparison Detection:");
+            crate::report::ostream::diag_line!(
                 "  Self-comparison pairs:      {} (query == subject)",
                 self_comps
             );
-            eprintln!("  WARNING: Self-comparisons may produce very long alignments");
+            crate::report::ostream::diag_line!(
+                "  WARNING: Self-comparisons may produce very long alignments"
+            );
         }
 
-        eprintln!("Seed Stage:");
-        eprintln!(
+        crate::report::ostream::diag_line!("Seed Stage:");
+        crate::report::ostream::diag_line!(
             "  K-mer matches found:        {}",
             self.base.kmer_matches.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  Seeds filtered (low score): {}",
             self.base.seeds_low_score.load(AtomicOrdering::Relaxed)
         );
@@ -170,58 +172,65 @@ impl ProteinDiagnosticCounters {
             let seed_score_max = self.base.seed_score_max.load(AtomicOrdering::Relaxed);
             let seed_score_sum = self.base.seed_score_sum.load(AtomicOrdering::Relaxed);
             let seed_score_avg = seed_score_sum as f64 / seed_score_count as f64;
-            eprintln!("  Seed score statistics:");
-            eprintln!("    Count:                      {}", seed_score_count);
+            crate::report::ostream::diag_line!("  Seed score statistics:");
+            crate::report::ostream::diag_line!(
+                "    Count:                      {}",
+                seed_score_count
+            );
             if seed_score_min != i32::MAX && seed_score_max != i32::MIN {
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "    Range:                      {} - {}",
-                    seed_score_min, seed_score_max
+                    seed_score_min,
+                    seed_score_max
                 );
-                eprintln!("    Average:                    {:.2}", seed_score_avg);
+                crate::report::ostream::diag_line!(
+                    "    Average:                    {:.2}",
+                    seed_score_avg
+                );
             }
         }
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  Seeds suppressed (mask):    {}",
             self.base.seeds_masked.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  Seeds flag reset (post-ext): {}",
             self.base.seeds_flag_reset.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  Seeds filtered (two-hit):   {}",
             self.base.seeds_two_hit_failed.load(AtomicOrdering::Relaxed)
         );
-        eprintln!("  Seed distribution (two-hit analysis):");
-        eprintln!(
+        crate::report::ostream::diag_line!("  Seed distribution (two-hit analysis):");
+        crate::report::ostream::diag_line!(
             "    First seed on diagonal:    {}",
             self.base.seeds_first_hit.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "    Second seed (in window):   {}",
             self.base
                 .seeds_second_hit_window
                 .load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "    Second seed (too far):     {}",
             self.base
                 .seeds_second_hit_too_far
                 .load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "    Second seed (overlapping): {}",
             self.base
                 .seeds_second_hit_overlap
                 .load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "    Ctx boundary failed:      {}",
             self.base
                 .seeds_ctx_boundary_fail
                 .load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  Seeds passed to extension:  {}",
             self.base.seeds_passed.load(AtomicOrdering::Relaxed)
         );
@@ -229,27 +238,27 @@ impl ProteinDiagnosticCounters {
         // Diagonal mask statistics
         let mask_updates = self.base.mask_updates.load(AtomicOrdering::Relaxed);
         if mask_updates > 0 {
-            eprintln!("Diagonal Mask Statistics:");
-            eprintln!("  Mask updates:               {}", mask_updates);
+            crate::report::ostream::diag_line!("Diagonal Mask Statistics:");
+            crate::report::ostream::diag_line!("  Mask updates:               {}", mask_updates);
         }
-        eprintln!("Ungapped Extension Stage:");
-        eprintln!(
+        crate::report::ostream::diag_line!("Ungapped Extension Stage:");
+        crate::report::ostream::diag_line!(
             "  Total extensions:           {}",
             self.base.ungapped_extensions.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  One-hit extensions (left-only): {}",
             self.base
                 .ungapped_one_hit_extensions
                 .load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  Two-hit extensions (left+right): {}",
             self.base
                 .ungapped_two_hit_extensions
                 .load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  Filtered (low score < {}):  {}",
             min_ungapped_score,
             self.base.ungapped_low_score.load(AtomicOrdering::Relaxed)
@@ -263,24 +272,27 @@ impl ProteinDiagnosticCounters {
         let max_len = self.base.extension_max_length.load(AtomicOrdering::Relaxed);
         let num_ext = self.base.ungapped_extensions.load(AtomicOrdering::Relaxed);
         if num_ext > 0 {
-            eprintln!("  Extension lengths:");
-            eprintln!(
+            crate::report::ostream::diag_line!("  Extension lengths:");
+            crate::report::ostream::diag_line!(
                 "    Average length:           {:.1}",
                 total_len as f64 / num_ext as f64
             );
-            eprintln!("    Maximum length:           {}", max_len);
+            crate::report::ostream::diag_line!("    Maximum length:           {}", max_len);
             if max_len > 10000 {
-                eprintln!("    WARNING: Very long extensions detected (may indicate self-comparison issue)");
+                crate::report::ostream::diag_line!("    WARNING: Very long extensions detected (may indicate self-comparison issue)");
             }
         }
 
-        eprintln!("Ungapped-Only Hits (skipped gapped extension):");
-        eprintln!(
+        crate::report::ostream::diag_line!("Ungapped-Only Hits (skipped gapped extension):");
+        crate::report::ostream::diag_line!(
             "  Total ungapped-only:        {}",
             self.ungapped_only_hits.load(AtomicOrdering::Relaxed)
         );
         let cutoff_failed_count = self.ungapped_cutoff_failed.load(AtomicOrdering::Relaxed);
-        eprintln!("  Filtered (cutoff_score):     {}", cutoff_failed_count);
+        crate::report::ostream::diag_line!(
+            "  Filtered (cutoff_score):     {}",
+            cutoff_failed_count
+        );
         if cutoff_failed_count > 0 {
             let min_score = self
                 .ungapped_cutoff_failed_min_score
@@ -291,81 +303,88 @@ impl ProteinDiagnosticCounters {
             // Display score range if at least one value was updated
             if min_score != i32::MAX || max_score != i32::MIN {
                 if min_score == i32::MAX {
-                    eprintln!("    Score range:                N/A - {}", max_score);
+                    crate::report::ostream::diag_line!(
+                        "    Score range:                N/A - {}",
+                        max_score
+                    );
                 } else if max_score == i32::MIN {
-                    eprintln!("    Score range:                {} - N/A", min_score);
+                    crate::report::ostream::diag_line!(
+                        "    Score range:                {} - N/A",
+                        min_score
+                    );
                 } else {
-                    eprintln!(
+                    crate::report::ostream::diag_line!(
                         "    Score range:                {} - {}",
-                        min_score, max_score
+                        min_score,
+                        max_score
                     );
                 }
             } else {
-                eprintln!("    Score range:                (not updated)");
+                crate::report::ostream::diag_line!("    Score range:                (not updated)");
             }
         }
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  E-value passed:             {}",
             self.ungapped_evalue_passed.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  E-value failed:             {}",
             self.ungapped_evalue_failed.load(AtomicOrdering::Relaxed)
         );
-        eprintln!("Gapped Extension Stage:");
-        eprintln!(
+        crate::report::ostream::diag_line!("Gapped Extension Stage:");
+        crate::report::ostream::diag_line!(
             "  Gapped extensions run:      {}",
             self.gapped_extensions.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  Gapped hits (e-value ok):   {}",
             self.gapped_evalue_passed.load(AtomicOrdering::Relaxed)
         );
-        eprintln!("Post-Processing Stage:");
-        eprintln!(
+        crate::report::ostream::diag_line!("Post-Processing Stage:");
+        crate::report::ostream::diag_line!(
             "  HSPs before chaining:       {}",
             self.base.hsps_before_chain.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  Clusters (single HSP):      {}",
             self.base.clusters_single.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  Clusters (merged):          {}",
             self.base.clusters_merged.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  HSPs in merged clusters:    {}",
             self.base
                 .hsps_in_merged_clusters
                 .load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  HSPs after chaining:        {}",
             self.base.hsps_after_chain.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  HSPs culled (dominated):    {}",
             self.base
                 .hsps_culled_dominated
                 .load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  Final hits (after filter):  {}",
             self.base
                 .hsps_after_overlap_filter
                 .load(AtomicOrdering::Relaxed)
         );
-        eprintln!("Output Source:");
-        eprintln!(
+        crate::report::ostream::diag_line!("Output Source:");
+        crate::report::ostream::diag_line!(
             "  From ungapped extension:    {}",
             self.output_from_ungapped.load(AtomicOrdering::Relaxed)
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  From gapped extension:      {}",
             self.output_from_gapped.load(AtomicOrdering::Relaxed)
         );
-        eprintln!("====================================\n");
+        crate::report::ostream::diag_line!("====================================\n");
     }
 }
 

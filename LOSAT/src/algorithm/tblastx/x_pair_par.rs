@@ -231,6 +231,7 @@ use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
 use crate::utils::x_mapped::X_MAPPED_BYTES;
+use crate::utils::x_regions::XRegions;
 use std::sync::OnceLock;
 
 // Diagnostic (LOSAT_TIMING, LOSAT_X_STATS): what the scan of a unit records besides its init
@@ -674,7 +675,7 @@ pub fn print_summary() {
         let records = SC_RECORDS.load(AtomicOrdering::Relaxed);
         let saved_per_record =
             (std::mem::size_of::<InitHSP>() - std::mem::size_of::<XUnitHsp>()) as u64;
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] SEEDCOMPACT subjects={} units={} records={} bytes_saved={}",
             SC_SUBJECTS.load(AtomicOrdering::Relaxed),
             SC_UNITS.load(AtomicOrdering::Relaxed),
@@ -686,7 +687,7 @@ pub fn print_summary() {
     // (`seed_unmap_active`). Zero counters at one thread, where no unit path runs, where the rule
     // never holds, and where it does not act.
     if seed_unmap() && std::env::var_os("LOSAT_X_STATS").is_some() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] SEEDUNMAP active={} diag={} records={} copies={}",
             u8::from(seed_unmap_active()),
             SU_DIAG.load(AtomicOrdering::Relaxed),
@@ -699,14 +700,14 @@ pub fn print_summary() {
     // path's decision (zero where no unit took a masked table); not for the other programs.
     if let Some(kib) = unit_mask_kib().filter(|_| load(&BATCHES) > 0) {
         if std::env::var_os("LOSAT_X_STATS").is_some() {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] TBXUNITMASK kib={kib} units_masked={}",
                 load(&UM_UNITS)
             );
         }
     }
     if std::env::var_os("LOSAT_X_STATS").is_some() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] PAIRPAR batches={} subjects={} units={} init_hsps={} fallback_gate={} fallback_guard={} fallback_cost={} band={}",
             load(&BATCHES),
             load(&SUBJECTS),
@@ -719,7 +720,7 @@ pub fn print_summary() {
         );
     }
     if timing() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_pairpar: sublookup {:.3}s units {:.3}s merge {:.3}s (subjects={} units={})",
             load(&NS_SUBLOOKUP) as f64 / 1e9,
             load(&NS_UNITS) as f64 / 1e9,
@@ -730,13 +731,13 @@ pub fn print_summary() {
     }
     // The units' seed / extension split (LOSAT_TIMING) or diagonal statistics (LOSAT_X_STATS).
     if let Some(line) = x_unit_probe::timing_line() {
-        eprintln!("{line}");
+        crate::report::ostream::diag_line!("{line}");
     }
     for line in x_unit_probe::stats_lines() {
-        eprintln!("{line}");
+        crate::report::ostream::diag_line!("{line}");
     }
     if std::env::var_os("LOSAT_X_STATS").is_some() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] PAIRLUT batches_direct={} groups={} fallback={}",
             load(&LUT_BATCHES),
             load(&LUT_GROUPS),
@@ -746,7 +747,7 @@ pub fn print_summary() {
     if timing() {
         // The direct build (query preparation, group tables, stub); it is part of the search's
         // `[TIMING] build_lookup`, and `sublookup` above is then 0 (no `build_groups`).
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_pairlut: direct {:.3}s (batches={} groups={} fallback={})",
             load(&NS_LUT_DIRECT) as f64 / 1e9,
             load(&LUT_BATCHES),
@@ -1269,9 +1270,8 @@ fn lut_wide_groups(
     pool: &crate::utils::threading::SearchPool<'_>,
 ) -> Option<Vec<XGroup>> {
     let locations = q.x_group_locations(starts)?;
-    let mapped = locations.len() <= X_MAX_GROUPS;
     Some(
-        q.x_build_tables_wide(&locations, pool, mapped)
+        q.x_build_tables_wide(&locations, pool, &XRegions::new())
             .into_iter()
             .map(XGroup::from_direct)
             .collect(),
@@ -1310,8 +1310,10 @@ fn lut_direct_tables(
     on_pool: bool,
 ) -> Vec<XGroup> {
     let to_group = XGroup::from_direct;
-    // A cut group's slices are many tables (x_tbx_qslice.rs), each a region of address space.
-    let mapped = locations.len() <= X_MAX_GROUPS;
+    // The batch's backbones and overflow arrays, carved from regions of their own and returned
+    // together at the seed release, wherever the thread timing put blocks around them
+    // (utils/x_regions.rs).
+    let regions = XRegions::new();
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1320,14 +1322,14 @@ fn lut_direct_tables(
         return pool.install(|| {
             locations
                 .par_iter()
-                .map(|group_locations| to_group(q.x_build_group(group_locations, mapped)))
+                .map(|group_locations| to_group(q.x_build_group(group_locations, &regions)))
                 .collect()
         });
     }
     let _ = (pool, on_pool);
     locations
         .iter()
-        .map(|group_locations| to_group(q.x_build_group(group_locations, mapped)))
+        .map(|group_locations| to_group(q.x_build_group(group_locations, &regions)))
         .collect()
 }
 
@@ -3661,8 +3663,8 @@ fn build_tables(lookup: &BlastAaLookupTable, bounds: &[i32]) -> Vec<XGroup> {
         .into_iter()
         .map(|b| {
             let lookup = BlastAaLookupTable {
-                backbone: b.backbone,
-                overflow: b.overflow,
+                backbone: b.backbone.into(),
+                overflow: b.overflow.into(),
                 pv: b.pv,
                 frame_bases: lookup.frame_bases.clone(),
                 num_contexts: lookup.num_contexts,

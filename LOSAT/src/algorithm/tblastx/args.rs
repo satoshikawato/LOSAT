@@ -200,12 +200,12 @@ pub struct TblastxArgs {
     // application's loop sizes them (BLASTN's mixer where blastn runs a TBLASTX strategy); these
     // records are that batch, whatever its size. No argument of the command line sets this.
     pub(crate) one_query_batch: bool,
-    /// LOSAT's refusal of a record of these records with the id of a query of an earlier call of
-    /// the run (`query_batch::ScopeRefusal`), where the library searches each query batch as a call
-    /// of its own (`api::run_batches`): the call's add of its batch gives it, so that the batch
-    /// stops in the command line's form (line WQA D10 round 5, 2026-11-20). `None` on the command
-    /// line. Not a public option.
-    pub(crate) scope_refusal: Option<crate::blastinput::query_batch::ScopeRefusal>,
+    /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
+    /// LOSAT's refusal of a record whose id matches a query of an earlier call
+    /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
+    /// 2026-11-20) or pre-applied views of queries repeating an earlier call's record
+    /// (`BatchScope::Repeats`). `None` on the command line. Not a public option.
+    pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The file that NCBI BLAST+ reads for a `-matrix` that its tables do not have
     /// (`ncbi_environment::ApplicationSettings::matrix_file`), found before the search by the
     /// command line and the library API (`find_matrix_file`); `None` in LOSAT Web. Not a public
@@ -289,7 +289,7 @@ impl TblastxArgs {
             subject_taxdb: Default::default(),
             taxdb_setting: Default::default(),
             first_query_ordinal: Default::default(),
-            scope_refusal: Default::default(),
+            batch_scope: Default::default(),
             matrix_file: Default::default(),
         })
     }

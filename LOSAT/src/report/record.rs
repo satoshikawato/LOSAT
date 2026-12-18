@@ -14,6 +14,7 @@ use crate::blastinput::app::{Program, ReportFormat};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::common::GapEditOp;
+use crate::core::subject_pos::SubjectPos;
 
 use super::seqid::SeqId;
 
@@ -49,9 +50,11 @@ pub struct StdSegNullb {
     pub omit_scores: bool,
     /// Last Std-seg override `(subject_fuzz_to_in_searched_coords, query_to_decrement)`:
     /// writes an alternative `fuzz-to` at `subject_fuzz_to` shifted by the subject offset on the
-    /// last subject interval and subtracts `query_to_decrement` (1 when the trailing substitution
-    /// has at least two residues, 0 when it has one) from the last query interval's `to`.
-    pub last_seg_fuzz: Option<(u32, i32)>,
+    /// last subject interval and subtracts `query_to_decrement` (1, `true`, when the trailing
+    /// substitution has at least two residues; 0, `false`, when it has one) from the last query
+    /// interval's `to`. A `bool`, as the decrement is only ever 0 or 1, which keeps the pair at 8
+    /// bytes and `HspRecord` at 96 (`core/subject_pos_tests.rs`).
+    pub last_seg_fuzz: Option<(u32, bool)>,
 }
 
 /// One HSP of a query's final hit list, as NCBI's `BlastHSP` holds it when the Seq-aligns
@@ -70,9 +73,10 @@ pub struct HspRecord<'a> {
     /// BLASTX and TBLASTN come mapped, `serial::seqalign::mapped_script`: an end `Ins`), which its
     /// `hsp_percent_coverage` still counts (`MappedScript::query_left_out`); 0 for every other HSP.
     pub q_left_out: i32,
-    /// `subject.offset` and `subject.end` (exclusive), likewise for the subject.
-    pub s_offset: i32,
-    pub s_end: i32,
+    /// `subject.offset` and `subject.end` (exclusive), likewise for the subject: full-subject
+    /// positions ([`SubjectPos`], NCBI's `Int4` widened for subjects of 2^31 letters or more).
+    pub s_offset: SubjectPos,
+    pub s_end: SubjectPos,
     /// `query.frame` and `subject.frame`: 0 for a protein, +1/-1 for a nucleotide strand,
     /// +-1..3 for a translation frame.
     pub q_frame: i8,
@@ -127,15 +131,21 @@ pub struct SubjectRecord<'a> {
     /// `local str "Subject_N"` (`-subject`) or `general { db "BL_ORD_ID", tag id <oid> }`
     /// (`-db`).
     pub id: SeqId<'a>,
-    /// The length of the searched letters (with `-subject_loc`, of the interval).
-    pub searched_length: i32,
+    /// The length of the searched letters (with `-subject_loc`, of the interval; [`SubjectPos`]).
+    pub searched_length: SubjectPos,
     /// The start of the `-subject_loc` interval in the record (0 without one, and always 0
     /// for `-db`), which `s_RemapToSubjectLoc` adds to the subject row.
-    pub offset: i32,
+    pub offset: SubjectPos,
     /// The strings of the Seq-aligns' `use_this_seqid` (`ParsedSubject::use_this_seqid`), empty
-    /// when they have none: every search but a `-db` search with a positive list.
-    pub use_this_seqid: &'a [Vec<u8>],
+    /// ([`NO_USE_THIS_SEQID`]) when they have none: every search but a `-db` search with a
+    /// positive list. A reference to the owner's `Vec` (8 bytes, not a slice's 16), which keeps the
+    /// record at 48 bytes with its 64-bit `searched_length` and `offset`
+    /// (`core/subject_pos_tests.rs`).
+    pub use_this_seqid: &'a Vec<Vec<u8>>,
 }
+
+/// The `use_this_seqid` of a subject without strings (`SubjectRecord::use_this_seqid`).
+pub static NO_USE_THIS_SEQID: Vec<Vec<u8>> = Vec::new();
 
 /// What a whole search contributes to every document.
 #[derive(Clone, Copy, Debug)]
@@ -258,13 +268,18 @@ impl<'a> SubjectNames<'a> {
     /// whole and have no subject remap (`CanReturnPartialSequence` is false for CSeqDB,
     /// blast_seqalign.cpp:1630-1645); their length is `database_length` (the caller's, where
     /// a row reads it).
-    pub fn record(&self, index: usize, offset: usize, database_length: i32) -> SubjectRecord<'a> {
+    pub fn record(
+        &self,
+        index: usize,
+        offset: usize,
+        database_length: SubjectPos,
+    ) -> SubjectRecord<'a> {
         match *self {
             SubjectNames::Records(records) => SubjectRecord {
                 id: self.seq_id(index),
-                searched_length: records[index].seq().len() as i32,
-                offset: offset as i32,
-                use_this_seqid: &[],
+                searched_length: records[index].seq().len() as SubjectPos,
+                offset: offset as SubjectPos,
+                use_this_seqid: &NO_USE_THIS_SEQID,
             },
             SubjectNames::Database { parsed, .. } => SubjectRecord {
                 id: self.seq_id(index),

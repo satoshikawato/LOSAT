@@ -164,8 +164,11 @@ fn a_failed_batch_keeps_the_db_report_and_loses_the_held_subject_report() {
                 );
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 assert_eq!(output.status.code(), Some(1), "{mode} {format}: {stderr}");
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
-                    stderr.starts_with("LOSAT query error: CFastaReader: Near line 13"),
+                    stderr.starts_with(&*losat::wording::losat_text(
+                        "LOSAT query error: CFastaReader: Near line 13"
+                    )),
                     "{mode} {format}: {stderr}"
                 );
                 assert_eq!(

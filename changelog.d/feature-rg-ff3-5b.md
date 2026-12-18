@@ -8,7 +8,7 @@
   (apart from the LOSAT version line, error prefixes and the SAM `CL:` tag, which holds LOSAT's
   command line), also when the output cannot be written.
   Archives of other programs get NCBI BLAST+'s own message for SAM. Still refused by name: the
-  organism report of translated searches and of queries with a title on their set, and archives
+  organism report of translated searches, and archives
   of both formats whose queries are given as locations or whose Seq-aligns take a form that
   NCBI's search programs do not write.
 - `blastn` and `tblastx` `-outfmt 17`: a query or subject of 2^31 letters or more gets its length

@@ -1,0 +1,5 @@
+#
+# Alias file of line RG-KB item 12i (review 1 F1): pord_vx of line DBID N2a with taxids
+#
+TITLE pordt_vx (two databases, parsed Seq-ids, taxids)
+DBLIST pordt_x pordt_v5

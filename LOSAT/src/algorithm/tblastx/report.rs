@@ -10,6 +10,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::{record_frame, Placements};
 use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::outfmt6::{write_hit_fields_bytes, OutputConfig};
 use crate::report::pairwise::PairwiseHit;
 use crate::report::shown_bioseq::FoundBioseq;
@@ -923,7 +924,14 @@ pub(crate) fn query_row_masks(
     subject: Option<SubjectRow<'_>>,
     row_masks: &mut crate::report::query_anchored::HspMasks,
 ) -> bool {
-    let also = subject.map(|subject| (subject.low, subject.high));
+    // The query's masks lie at a query's positions (`i32`, `FrameMasks`): a subject's row past
+    // them meets none, and one that ends past them meets those that it meets up to there.
+    let also = subject.and_then(|subject| {
+        Some((
+            i32::try_from(subject.low).ok()?,
+            i32::try_from(subject.high).unwrap_or(i32::MAX),
+        ))
+    });
     for frame_masks in masks.iter().filter(|masks| masks.frame == frame) {
         row_masks.add_meeting(&frame_masks.seek, low, high, also, |from, to| {
             (from.max(0) as u32, to.max(0) as u32, frame)
@@ -937,14 +945,14 @@ pub(crate) fn query_row_masks(
         crate::report::query_anchored::LocRow {
             letters: row,
             residue,
-            seq_range: (low.max(0) as u32, high.max(0) as u32),
+            seq_range: (low.max(0) as u64, high.max(0) as u64),
             plus: frame > 0,
             width: 3,
         },
         subject.map(|subject| crate::report::query_anchored::LocRow {
             letters: subject.letters,
             residue,
-            seq_range: (subject.low.max(0) as u32, subject.high.max(0) as u32),
+            seq_range: (subject.low.max(0) as u64, subject.high.max(0) as u64),
             plus: subject.plus,
             width: 3,
         }),
@@ -982,6 +990,7 @@ pub(crate) fn pairwise_hits(
     query_code: &GeneticCode,
     db_code: &GeneticCode,
     query_placements: &Placements,
+    query_lengths: &[usize],
     subject_placements: &Placements,
     pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
@@ -994,6 +1003,7 @@ pub(crate) fn pairwise_hits(
         query_code,
         db_code,
         query_placements,
+        query_lengths,
         subject_placements,
         pairs,
     );
@@ -1091,8 +1101,8 @@ pub(crate) fn row_pairs(
 #[derive(Clone, Copy)]
 pub(crate) struct SubjectRow<'a> {
     letters: &'a [u8],
-    low: i32,
-    high: i32,
+    low: SubjectPos,
+    high: SubjectPos,
     plus: bool,
 }
 
@@ -1101,7 +1111,7 @@ impl<'a> SubjectRow<'a> {
     /// of the plus strand (`plus`) or the minus strand.
     #[inline(always)]
     pub(crate) fn new(letters: &'a [u8], ends: (usize, usize), plus: bool) -> Self {
-        let (start, end) = (ends.0 as i32, ends.1 as i32);
+        let (start, end) = (ends.0 as SubjectPos, ends.1 as SubjectPos);
         Self {
             letters,
             low: start.min(end) - 1,
@@ -1180,6 +1190,9 @@ pub(crate) struct PairwiseRows<'a> {
     query_code: &'a GeneticCode,
     db_code: &'a GeneticCode,
     query_placements: &'a Placements,
+    /// The length of each query's Bioseq (`TblastxReportRun::query_lengths`; empty: the searched
+    /// length).
+    query_lengths: &'a [usize],
     subject_placements: &'a Placements,
     /// The pairs whose rows' Seq-ids match (`query_row_masks`; none asked when no query shows a
     /// mask).
@@ -1196,6 +1209,7 @@ impl<'a> PairwiseRows<'a> {
         query_code: &'a GeneticCode,
         db_code: &'a GeneticCode,
         query_placements: &'a Placements,
+        query_lengths: &'a [usize],
         subject_placements: &'a Placements,
         pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     ) -> Self {
@@ -1227,6 +1241,7 @@ impl<'a> PairwiseRows<'a> {
             query_code,
             db_code,
             query_placements,
+            query_lengths,
             subject_placements,
             pairs,
         }
@@ -1265,11 +1280,17 @@ impl<'a> PairwiseRows<'a> {
         let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
         let mut hit = hsp.hit.clone();
         shift_hit(&mut hit, query_placements, subject_placements);
-        let query_length = query_placements.length(q_idx, query.seq().len());
+        let query_length = self
+            .query_lengths
+            .get(q_idx)
+            .copied()
+            .unwrap_or(query.seq().len());
         let subject_length = subject_placements.length(s_idx, subject_letters.length(s_idx));
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:430-440
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422,430-440
         // The frames that the report prints come from the records' coordinates and
-        // lengths (`seq_range::record_frame`); without ranges they are the search's.
+        // lengths (`seq_range::record_frame`); without ranges they are the search's. The
+        // query's is the length of its Bioseq in NCBI's scope (`RepeatQuery::first_length` for
+        // a query whose ids repeat an earlier record's), which only the minus frame reads.
         let query_frame = record_frame(hit.query_frame > 0, hit.q_start - 1, query_length) as i8;
         let subject_frame =
             record_frame(hsp.subject_frame > 0, hit.s_start - 1, subject_length) as i8;

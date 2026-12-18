@@ -9,7 +9,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { CONTROLS } from '../../src/ui/press-hold';
-import { chooseRun, openSearch, paste, program, submit, waitStatus } from './support/search';
+import { chooseRun, openSearch, paste, program, showDotPlot, submit, waitStatus } from './support/search';
 
 test.setTimeout(120_000);
 
@@ -236,21 +236,16 @@ test('the page holds for a press on a control of the results, and not on a headi
       },
       [selector, CONTROLS] as const,
     );
-  const tabs = {
-    hits: page.getByTestId('results-view-hits'),
-    dotplot: page.getByTestId('pane-dotplot'),
-  };
-  await tabs.hits.click();
+  await page.getByTestId('results-view-hits').click();
   expect(await isControl('[data-testid="graphic-canvas"]'), 'the Graphic Summary’s canvas').toBe(true);
-  expect(await isControl('[data-testid="hsp-list"] [data-testid^="hsp-row-"]'), 'a row of the HSP table').toBe(true);
-  expect(await isControl('[data-testid="hsp-list"]'), 'the HSP table’s viewport, with its scroll bar').toBe(false);
-  await tabs.dotplot.click();
+  expect(await isControl('[data-testid="section-alignments"] [data-testid="hsp-list"] [data-testid^="hsp-row-"]'), 'a row of the HSP table').toBe(true);
+  expect(await isControl('[data-testid="section-alignments"] [data-testid="hsp-list"]'), 'the HSP table’s viewport, with its scroll bar').toBe(false);
+  await showDotPlot(page);
   expect(await isControl('[data-testid="dotplot-canvas"]'), 'the dot plot’s canvas').toBe(true);
-  // The Alignments are in the Hits view, under its tables.
-  await tabs.hits.click();
+  // The Alignments are in the Hits view, above the Dot Plot.
   await expect(page.getByTestId('alignments')).toBeVisible();
   expect(await isControl('[data-testid="range-label"]'), 'the text of a Range’s heading').toBe(false);
-  expect(await isControl('[data-testid="hsp-list"]'), 'the HSP table’s viewport in the Alignments').toBe(false);
+  expect(await isControl('[data-testid="section-alignments"] [data-testid="hsp-list"]'), 'the HSP table’s viewport in the Alignments').toBe(false);
   expect(await isControl('[data-testid="range-next"]'), 'Next Match').toBe(true);
   expect(await isControl('[data-testid="alignments-next-subject"]'), 'Next').toBe(true);
   expect(await isControl('[data-testid="tab-search"]'), 'a tab').toBe(true);

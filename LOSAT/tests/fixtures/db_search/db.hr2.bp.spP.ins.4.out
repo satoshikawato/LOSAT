@@ -1,0 +1,73 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: spP.fa; pP
+           3 sequences; 325 total letters
+
+
+
+Query= qhi held subject's letters without 81-90
+
+Length=130
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_100001.1 stitle short holder, first 45 letters                     265     9e-98
+NP_100001.1 stitle short holder, first 45 letters                     96.7    2e-32
+NP_100000.1 ptitle 0 of the protein set                               13.5    3.1  
+
+
+
+Query_1      1    MKCESRLSLVWDQHNLNCLVAWTKLGGG--PGYKIEPAAWKHLCKKQTCGWCNNQKLKPW  58
+NP_100001.1  1    MKCESRLSLVWDQHNLNCLVAWTKLGGG--PGYKIEPAAWKHLCKKQ-------------  58
+NP_100001.1  1    MKCESRLSLVWDQHNLNCLVAWTKLGGG--PGYKIEPAAWKHLCKKQ               45
+NP_100000.1  93             WSRYHAPMHQQFTKVNNGAEPGRQEEIRFTHGTYKKRDCA            132
+
+Query_1      59   YPNGLSTTRPWGRQQEGHWGRP----------MHNAIESEHVLEKKKGPDESREAQKMDR  108
+NP_100001.1  59   ------------------------------------------------------------  118
+
+Query_1      109  NPLYSVRFGKAIEDDKDTPFDH  130
+NP_100001.1  119  ----------------------  140
+
+
+Lambda      K        H        a         alpha
+   0.316    0.135    0.467    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 29150
+
+
+  Database: spP.fa
+    Posted date:  Nov 24, 2026  4:20 AM
+  Number of letters in database: 45
+  Number of sequences in database:  1
+
+  Database: pP
+    Posted date:  Nov 14, 2026  10:37 PM
+  Number of letters in database: 280
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

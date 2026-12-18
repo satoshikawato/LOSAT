@@ -1,0 +1,627 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastn",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qp test protein query"
+                  }
+                }
+              },
+              title "qp test protein query"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 100,
+              seq-data ncbieaa "MFHRKRELHYIHFEWSGKLLQFEIPKPPNYAHMVHHDWAFVAHGAC
+IPNCFAMNQAKCDEWNDYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMRSDGY"
+            }
+          }
+        }
+      },
+      subject database "in/db/6h_n",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 51680
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 518
+          },
+          {
+            id str "blast_score",
+            value int 518
+          },
+          {
+            id str "e_value",
+            value real { 245764977898142, 10, -87 }
+          },
+          {
+            id str "bit_score",
+            value real { 204141612605233, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 95
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 95
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "subjA"
+            },
+            loc {
+              int {
+                from 0,
+                to 99,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 100,
+                to 399,
+                strand plus,
+                id local str "subjA"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 514
+          },
+          {
+            id str "blast_score",
+            value int 514
+          },
+          {
+            id str "e_value",
+            value real { 857505029551927, 10, -87 }
+          },
+          {
+            id str "bit_score",
+            value real { 202600814301564, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 94
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 96
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "SRA",
+                tag str "srahit"
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 99,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 100,
+                to 399,
+                strand plus,
+                id general {
+                  db "SRA",
+                  tag str "srahit"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 512
+          },
+          {
+            id str "blast_score",
+            value int 512
+          },
+          {
+            id str "e_value",
+            value real { 184702769319445, 10, -86 }
+          },
+          {
+            id str "bit_score",
+            value real { 201830415149729, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 95
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 97
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "nowhere"
+            },
+            loc {
+              int {
+                from 0,
+                to 99,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 100,
+                to 399,
+                strand plus,
+                id local str "nowhere"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 29
+          },
+          {
+            id str "blast_score",
+            value int 29
+          },
+          {
+            id str "e_value",
+            value real { 906532679698432, 10, -15 }
+          },
+          {
+            id str "bit_score",
+            value real { 157790199816472, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 4
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 8
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 155, 10, -1 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "nowhere"
+            },
+            loc {
+              int {
+                from 34,
+                to 48,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 209,
+                to 253,
+                strand minus,
+                id local str "nowhere"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 23
+          },
+          {
+            id str "blast_score",
+            value int 23
+          },
+          {
+            id str "e_value",
+            value real { 69634557457181, 10, -13 }
+          },
+          {
+            id str "bit_score",
+            value real { 134678225261431, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 8
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 13
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 245, 10, -1 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "nowhere"
+            },
+            loc {
+              int {
+                from 15,
+                to 38,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 303,
+                to 374,
+                strand minus,
+                id local str "nowhere"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 507
+          },
+          {
+            id str "blast_score",
+            value int 507
+          },
+          {
+            id str "e_value",
+            value real { 110257399920418, 10, -85 }
+          },
+          {
+            id str "bit_score",
+            value real { 199904417270142, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 94
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 96
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              ddbj {
+                accession "AB000012",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 99,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 100,
+                to 399,
+                strand plus,
+                id ddbj {
+                  accession "AB000012",
+                  version 1
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 32
+          },
+          {
+            id str "blast_score",
+            value int 32
+          },
+          {
+            id str "e_value",
+            value real { 433692893617485, 10, -15 }
+          },
+          {
+            id str "bit_score",
+            value real { 169346187093993, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 8
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 13
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 245, 10, -1 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              ddbj {
+                accession "AB000012",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 15,
+                to 38,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 303,
+                to 374,
+                strand minus,
+                id ddbj {
+                  accession "AB000012",
+                  version 1
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 25
+          },
+          {
+            id str "blast_score",
+            value int 25
+          },
+          {
+            id str "e_value",
+            value real { 340010963569458, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 142382216779778, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 5
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 11
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 195, 10, -1 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "fill1"
+            },
+            loc {
+              int {
+                from 27,
+                to 45,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 322,
+                to 378,
+                strand minus,
+                id local str "fill1"
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 326225037860377, 10, -15 },
+        k { 140038623891004, 10, -15 },
+        h { 517739071906217, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 51680",
+      "Effective search space used: 51680",
+      "Length adjustment: 24"
+    }
+  }
+}

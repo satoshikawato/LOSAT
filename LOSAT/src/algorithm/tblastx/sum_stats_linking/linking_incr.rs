@@ -570,7 +570,7 @@ pub(super) fn link_hsp_group_incr_slice(
         IncrOptions::from_env(),
     );
     if let Some(started) = started {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[LINK_INCR_STATS] n={} us={} bound={} max_pass_sum={} max_num={} rounds={} passes={} removed={} visited0={} kept0={} searched0={} visited1={} kept1={} searched1={} same0={} same1={} swept={} fallbacks={} verified_passes={} wide={} clamped={}",
             n,
             started.elapsed().as_micros(),
@@ -1538,7 +1538,7 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                     k,
                     xsum[0][bi],
                     eff_query_len as i32,
-                    eff_subject_len as i32,
+                    eff_subject_len as i64,
                     eff_search_space,
                     divisor,
                 );
@@ -1557,7 +1557,7 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                     k,
                     xsum[1][bi],
                     eff_query_len as i32,
-                    eff_subject_len as i32,
+                    eff_subject_len as i64,
                     eff_search_space,
                     divisor,
                 );
@@ -1582,7 +1582,7 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                 k,
                 xsum[1][bi],
                 eff_query_len as i32,
-                eff_subject_len as i32,
+                eff_subject_len as i64,
                 eff_search_space,
                 divisor,
             );

@@ -1,0 +1,14 @@
+# BLASTP 2.17.0+
+# Query: prf||AB12 query prf name AB12
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+AB12	AB12	94.286	105	6	0	1	105	1	105	4.98e-77	209
+# BLASTP 2.17.0+
+# Query: local query nine
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+local	ABXY	22.581	31	24	0	24	54	36	66	0.003	20.0
+local	ABXY	50.000	6	3	0	8	13	48	53	4.3	11.5
+# BLAST processed 2 queries

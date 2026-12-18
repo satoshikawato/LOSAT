@@ -23,6 +23,9 @@
 
 use std::process::{Command, Stdio};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// The cases: name (`<case>.<variant>`), taxonomy database (under `tests/seqdb/taxdb`), program,
@@ -236,6 +239,7 @@ fn merged(dir: &RunDir, taxdb: &str, program: &str, words: &[&str]) -> (Vec<u8>,
             command.env_remove(&name);
         }
     }
+    empty_home(&mut command, &dir.0);
     let status = command
         .current_dir(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -250,8 +254,6 @@ fn merged(dir: &RunDir, taxdb: &str, program: &str, words: &[&str]) -> (Vec<u8>,
         .stderr(Stdio::from(file))
         .env("BLASTDB", format!("../../seqdb/taxdb/{taxdb}"))
         .env("NCBI_CONFIG_PATH", &dir.0)
-        .env("HOME", &dir.0)
-        .env("USERPROFILE", &dir.0)
         .status()
         .expect("run LOSAT CLI");
     (std::fs::read(&path).unwrap(), status.code().unwrap())
@@ -357,6 +359,7 @@ fn assert_refused(program: &str, words: &[&str], blastdb: &str, reason: &str) {
             command.env_remove(&name);
         }
     }
+    empty_home(&mut command, &dir.0);
     let output = command
         .current_dir(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -369,8 +372,6 @@ fn assert_refused(program: &str, words: &[&str], blastdb: &str, reason: &str) {
         .stdin(Stdio::null())
         .env("BLASTDB", blastdb)
         .env("NCBI_CONFIG_PATH", &dir.0)
-        .env("HOME", &dir.0)
-        .env("USERPROFILE", &dir.0)
         .output()
         .expect("run LOSAT CLI");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -588,7 +589,7 @@ const PIPE_CASES: &[(&str, &str, &str, &str, &[&str], i32)] = &[
         "good",
         "blastdbcmd",
         NOT_FOUND,
-        0,
+        6,
     ),
     (
         "closed.dust_acclist.offset_last_past_end",
@@ -596,7 +597,7 @@ const PIPE_CASES: &[(&str, &str, &str, &str, &[&str], i32)] = &[
         OFFSET,
         "dustmasker",
         DUST_ACCLIST,
-        0,
+        6,
     ),
     (
         "pipe.long_cmd_all.offset_last_past_end",
@@ -684,6 +685,7 @@ fn piped(
             command.env_remove(&variable);
         }
     }
+    empty_home(&mut command, &dir.0);
     command
         .current_dir(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -695,9 +697,7 @@ fn piped(
         .args(words)
         .stdin(Stdio::null())
         .env("BLASTDB", format!("../../seqdb/taxdb/{taxdb}"))
-        .env("NCBI_CONFIG_PATH", &dir.0)
-        .env("HOME", &dir.0)
-        .env("USERPROFILE", &dir.0);
+        .env("NCBI_CONFIG_PATH", &dir.0);
     match mode {
         "pipe" => {
             let (mut reader, writer) = std::io::pipe().unwrap();
@@ -713,11 +713,9 @@ fn piped(
             (bytes, Vec::new(), child.wait().unwrap().code().unwrap())
         }
         "closed" => {
-            let (reader, writer) = std::io::pipe().unwrap();
-            drop(reader);
             let output = command
                 .args(["-out", "/dev/stdout"])
-                .stdout(writer)
+                .stdout(crate::closed_pipe::closed_pipe())
                 .stderr(Stdio::piped())
                 .output()
                 .expect("run LOSAT CLI");
@@ -739,7 +737,15 @@ fn texts_land_after_ncbi_s_last_write_of_the_out_file() {
         assert_eq!(code, status, "{name}: {}", String::from_utf8_lossy(&err));
         let (want_out, want_err) = match name.split('.').next().unwrap() {
             "pipe" => (fixture(&format!("{name}.txt")), Vec::new()),
-            "closed" => (Vec::new(), fixture(&format!("{name}.err"))),
+            // NCBI's texts, then LOSAT's text of a failed write where the closed pipe ended the
+            // run (exit status 6; the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04).
+            "closed" => {
+                let mut err = fixture(&format!("{name}.err"));
+                if status == 6 {
+                    err.extend_from_slice(b"BLAST failed to write output\n");
+                }
+                (Vec::new(), err)
+            }
             _ => (
                 fixture(&format!("{name}.out")),
                 fixture(&format!("{name}.err")),

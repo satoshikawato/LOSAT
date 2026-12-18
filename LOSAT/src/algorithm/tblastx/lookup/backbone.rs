@@ -17,6 +17,7 @@ use crate::stats::karlin_calc::{
 };
 use crate::stats::KarlinParams;
 use crate::utils::matrix::{blosum62_ncbistdaa_score_row, protein_score};
+use crate::utils::x_regions::{XRegions, XStore};
 
 pub const AA_HITS_PER_CELL: usize = 3;
 
@@ -116,6 +117,9 @@ pub struct BackboneCell {
     pub num_used: i32,
     pub entries: [i32; AA_HITS_PER_CELL],
 }
+
+// SAFETY: a cell is `#[repr(C)]` integers; zero bytes are the empty cell (`Default`).
+unsafe impl crate::utils::x_regions::XZeroed for BackboneCell {}
 
 impl Default for BackboneCell {
     fn default() -> Self {
@@ -698,9 +702,12 @@ fn lookup_matrix_score(matrix: ScoringMatrix, query: usize, subject: usize) -> i
 /// table has `XCell::PAD_CELLS` zero cells after its `backbone_size` cells and `XCell::PAD_HITS`
 /// zero hits after its overflow (the AVX2 tail of the fused loop reads 16 bytes from a hit list's
 /// start); the padding is in no count, `longest_chain` or presence bit.
+///
+/// The backbone and the overflow array are `XStore`s (`utils/x_regions.rs`): vectors, or blocks
+/// carved from the regions of a TBLASTX query batch; either reads as a slice.
 pub struct BlastAaLookupTable<C: XCell = BackboneCell> {
-    pub backbone: Vec<C>,
-    pub overflow: Vec<C::Hit>,
+    pub backbone: XStore<C>,
+    pub overflow: XStore<C::Hit>,
     // Presence vector: PV_ARRAY_TYPE = Uint4
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:41-44
     pub pv: Vec<u32>,
@@ -782,12 +789,12 @@ struct XChainArena {
     free: Vec<Vec<std::ptr::NonNull<i32>>>,
     /// Slabs of `SLAB_INTS` kept by `x_reset` for the next build (the pooled build).
     spare: Vec<Box<[i32]>>,
-    /// EXPERIMENT (LOSAT_X_BPDBKEEP): every allocation is made by `x_allocate_unthresholded`.
-    x_unthresholded: bool,
-    /// EXPERIMENT (LOSAT_X_BPDBKEEP): the regions of `x_allocate_unthresholded`.
-    x_unthresholded_slabs: Vec<Vec<i32>>,
-    /// EXPERIMENT (LOSAT_X_BPDBKEEP): the ints of the last region given out.
-    x_unthresholded_used: usize,
+    /// EXPERIMENT (LOSAT_X_BPDBKEEP): when set, every allocation is made by
+    /// `x_allocate_unthresholded`, carved from these regions.
+    x_unthresholded: Option<std::sync::Arc<XRegions>>,
+    /// EXPERIMENT (LOSAT_X_BPDBKEEP): the blocks of `x_allocate_unthresholded`; each holds the
+    /// regions, which are freed with the last of them.
+    x_unthresholded_blocks: Vec<XStore<std::mem::MaybeUninit<i32>>>,
 }
 
 impl XChainArena {
@@ -801,9 +808,8 @@ impl XChainArena {
             remaining: 0,
             free: Vec::new(),
             spare: Vec::new(),
-            x_unthresholded: false,
-            x_unthresholded_slabs: Vec::new(),
-            x_unthresholded_used: 0,
+            x_unthresholded: None,
+            x_unthresholded_blocks: Vec::new(),
         }
     }
 
@@ -815,8 +821,11 @@ impl XChainArena {
                 self.spare.push(slab);
             }
         }
-        self.x_unthresholded_slabs.clear();
-        self.x_unthresholded_used = 0;
+        if self.x_unthresholded.is_some() {
+            // The regions go back with their blocks; the next build carves from new ones.
+            self.x_unthresholded_blocks.clear();
+            self.x_unthresholded = Some(XRegions::new());
+        }
         self.cursor = std::ptr::null_mut();
         self.remaining = 0;
         for list in &mut self.free {
@@ -832,8 +841,8 @@ impl XChainArena {
                 return start;
             }
         }
-        if self.x_unthresholded {
-            return self.x_allocate_unthresholded(ints);
+        if let Some(regions) = &self.x_unthresholded {
+            return Self::x_allocate_unthresholded(regions, &mut self.x_unthresholded_blocks, ints);
         }
         let mut slab = vec![0i32; ints].into_boxed_slice();
         let start = slab.as_mut_ptr();
@@ -843,38 +852,27 @@ impl XChainArena {
     }
 
     // No NCBI counterpart (LOSAT_X_BPDBKEEP): where the ints are allocated.
-    /// `allocate(ints)` from a region that glibc maps and unmaps without raising its mmap threshold
-    /// (`utils::x_mapped::x_unthresholded_capacity`: zeroed by `calloc`, whose mapped pages are not
-    /// touched until written). The slabs and long chains are cut from the last region while it has
-    /// room, so that a build reserves the address space of one region per 32 MiB of chains, not
-    /// one per slab (3,000 human proteins x `BlastDBSpecies6` at one thread, blocks of 50,000 query
-    /// letters: VmPeak 129 -> 97 MB, RssAnon the same).
+    /// `allocate(ints)` carved from `regions` (`utils/x_regions.rs`; the block is kept in
+    /// `blocks`), which take at least
+    /// `utils::x_mapped::X_MAPPED_BYTES` each on 64-bit glibc: glibc maps and unmaps them without
+    /// raising its mmap threshold, and only the pages written are resident. The slabs and long
+    /// chains are cut from the last region while it has room, so that a build reserves the address
+    /// space of one region per 32 MiB of chains, not one per slab (3,000 human proteins x
+    /// `BlastDBSpecies6` at one thread, blocks of 50,000 query letters: VmPeak 129 -> 97 MB,
+    /// RssAnon the same), and a region left for a new one returns its pages past its blocks
+    /// (`x_mapped::x_return_unused`). The ints are not written here: the regions are allocated
+    /// zeroed, `take`'s blocks have unspecified contents, and every chain writes all its ints
+    /// before it is read (`LookupChain::x_zeroed8`, `LookupChain::x_resize`).
     #[inline(never)]
-    fn x_allocate_unthresholded(&mut self, ints: usize) -> *mut i32 {
-        let room = self
-            .x_unthresholded_slabs
-            .last()
-            .map_or(0, |region| region.len() - self.x_unthresholded_used);
-        if room < ints {
-            self.x_unthresholded_slabs.push(vec![
-                0i32;
-                crate::utils::x_mapped::x_unthresholded_capacity(
-                    ints,
-                    std::mem::size_of::<i32>()
-                )
-            ]);
-            self.x_unthresholded_used = 0;
-        }
-        let used = self.x_unthresholded_used;
-        let region = self
-            .x_unthresholded_slabs
-            .last_mut()
-            .expect("a region with room for the ints");
-        debug_assert!(used + ints <= region.len());
-        // SAFETY: `used + ints <= region.len()`, and the region is never resized, so the ints
-        // stay inside it, where earlier cuts do not reach, until the arena drops it.
-        let start = unsafe { region.as_mut_ptr().add(used) };
-        self.x_unthresholded_used = used + ints;
+    fn x_allocate_unthresholded(
+        regions: &std::sync::Arc<XRegions>,
+        blocks: &mut Vec<XStore<std::mem::MaybeUninit<i32>>>,
+        ints: usize,
+    ) -> *mut i32 {
+        let mut block = XStore::<std::mem::MaybeUninit<i32>>::x_uninit(Some(regions), ints);
+        let start = block.as_mut_ptr().cast::<i32>();
+        // Moving the block into the list does not move its ints.
+        blocks.push(block);
         start
     }
 
@@ -1008,7 +1006,7 @@ impl LookupBackboneChains {
         ));
         cells.resize_with(backbone_size, || None);
         let mut arena = XChainArena::new();
-        arena.x_unthresholded = true;
+        arena.x_unthresholded = Some(XRegions::new());
         Self { cells, arena }
     }
 
@@ -1432,7 +1430,7 @@ pub fn x_tbn_lut_print_summary() {
         .each_ref()
         .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
     if lean + chain > 0 {
-        eprintln!("[X_STATS] TBNLUTLEAN lean={lean} chain={chain}");
+        crate::report::ostream::diag_line!("[X_STATS] TBNLUTLEAN lean={lean} chain={chain}");
     }
 }
 
@@ -2366,18 +2364,18 @@ fn build_lookup_from_prepared(
             .map(lookup_chain_num_used)
             .max()
             .unwrap_or(0);
-        eprintln!("\n=== Phase 1a: Exact Indexing Diagnostics ===");
-        eprintln!(
+        crate::report::ostream::diag_line!("\n=== Phase 1a: Exact Indexing Diagnostics ===");
+        crate::report::ostream::diag_line!(
             "Total exact positions indexed: {}",
             build_stats.total_exact_positions
         );
-        eprintln!("Unique exact words: {}", unique_exact_words);
-        eprintln!("Max offsets per exact word: {}", max_exact_per_word);
-        eprintln!(
+        crate::report::ostream::diag_line!("Unique exact words: {}", unique_exact_words);
+        crate::report::ostream::diag_line!("Max offsets per exact word: {}", max_exact_per_word);
+        crate::report::ostream::diag_line!(
             "Skipped (invalid residue): {}",
             build_stats.skipped_invalid_residue
         );
-        eprintln!("Skipped (SEG mask): {}", build_stats.skipped_seg_mask);
+        crate::report::ostream::diag_line!("Skipped (SEG mask): {}", build_stats.skipped_seg_mask);
     }
 
     // Phase 1b: Add neighboring words (NCBI precomputed neighbors).
@@ -2428,29 +2426,29 @@ fn build_lookup_from_prepared(
 
     // Phase 1b diagnostics (guarded)
     if diag_enabled {
-        eprintln!("\n=== Phase 1b: Neighbor Generation Diagnostics ===");
-        eprintln!("Threshold: {}", threshold);
-        eprintln!(
+        crate::report::ostream::diag_line!("\n=== Phase 1b: Neighbor Generation Diagnostics ===");
+        crate::report::ostream::diag_line!("Threshold: {}", threshold);
+        crate::report::ostream::diag_line!(
             "Exact entries added (self_score < threshold): {}",
             build_stats.exact_added_count
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Neighbor entries added: {}",
             build_stats.neighbor_added_count
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Neighbor words generated (unique): {}",
             build_stats.neighbor_words_generated
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Words with exact-only additions: {}",
             build_stats.words_with_exact_only
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Words with neighbor generation: {}",
             build_stats.words_with_neighbors
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Max neighbors generated for single word: {}",
             build_stats.max_neighbors_for_single_word
         );
@@ -2458,9 +2456,12 @@ fn build_lookup_from_prepared(
             let w0 = (build_stats.max_neighbor_word_idx >> (2 * charsize)) & residue_mask;
             let w1 = (build_stats.max_neighbor_word_idx >> charsize) & residue_mask;
             let w2 = build_stats.max_neighbor_word_idx & residue_mask;
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "  Word with max neighbors: idx={} (residues {},{},{})",
-                build_stats.max_neighbor_word_idx, w0, w1, w2
+                build_stats.max_neighbor_word_idx,
+                w0,
+                w1,
+                w2
             );
         }
         let expansion_factor = if build_stats.total_exact_positions > 0 {
@@ -2469,7 +2470,7 @@ fn build_lookup_from_prepared(
         } else {
             0.0
         };
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Expansion factor (total_entries / exact_positions): {:.2}x",
             expansion_factor
         );
@@ -2484,7 +2485,7 @@ fn build_lookup_from_prepared(
 
     // Pre-finalize diagnostics: analyze high-frequency k-mers (guarded)
     if diag_enabled {
-        eprintln!("\n=== Phase 2: High-Frequency K-mer Analysis ===");
+        crate::report::ostream::diag_line!("\n=== Phase 2: High-Frequency K-mer Analysis ===");
 
         // Collect (count, idx) pairs and sort by count descending
         let mut count_idx_pairs: Vec<(usize, usize)> = counts
@@ -2496,12 +2497,12 @@ fn build_lookup_from_prepared(
         count_idx_pairs.sort_by(|a, b| b.0.cmp(&a.0));
 
         // Show top 10 high-frequency k-mers
-        eprintln!("Top 10 high-frequency k-mers (before suppression):");
+        crate::report::ostream::diag_line!("Top 10 high-frequency k-mers (before suppression):");
         for (rank, &(count, idx)) in count_idx_pairs.iter().take(10).enumerate() {
             let w0 = (idx >> (2 * charsize)) & residue_mask;
             let w1 = (idx >> charsize) & residue_mask;
             let w2 = idx & residue_mask;
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "  #{}: count={}, idx={} (residues {},{},{})",
                 rank + 1,
                 count,
@@ -2536,7 +2537,7 @@ fn build_lookup_from_prepared(
                 }
             }
         }
-        eprintln!("Hit count distribution:");
+        crate::report::ostream::diag_line!("Hit count distribution:");
         let mut prev = 0;
         for (i, &bucket) in hist_buckets.iter().enumerate() {
             if hist[i] > 0 {
@@ -2545,9 +2546,11 @@ fn build_lookup_from_prepared(
                 } else {
                     format!("{}-{}", prev + 1, bucket)
                 };
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "  {}: {} cells, {} entries",
-                    label, hist[i], hist_entries[i]
+                    label,
+                    hist[i],
+                    hist_entries[i]
                 );
             }
             prev = bucket;
@@ -2599,31 +2602,31 @@ fn build_lookup_from_prepared(
     let nonempty = backbone.iter().filter(|c| c.num_used > 0).count();
     let total: usize = backbone.iter().map(|c| c.num_used.max(0) as usize).sum();
     if diag_enabled {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "\n=== NCBI Backbone Lookup Table (BLASTAA_SIZE={}) ===",
             LOOKUP_ALPHABET_SIZE
         );
-        eprintln!("Contexts: {}", contexts.len());
-        eprintln!(
+        crate::report::ostream::diag_line!("Contexts: {}", contexts.len());
+        crate::report::ostream::diag_line!(
             "Backbone size: {} cells ({:.1} MB)",
             backbone_size,
             (backbone_size * std::mem::size_of::<BackboneCell>()) as f64 / 1e6
         );
-        eprintln!("Non-empty cells: {}", nonempty);
-        eprintln!("Total entries: {}", total);
-        eprintln!(
+        crate::report::ostream::diag_line!("Non-empty cells: {}", nonempty);
+        crate::report::ostream::diag_line!("Total entries: {}", total);
+        crate::report::ostream::diag_line!(
             "Overflow size: {} ({:.1} MB)",
             overflow_cursor,
             (overflow_cursor * 4) as f64 / 1e6
         );
-        eprintln!("Longest chain: {}", longest_chain);
-        eprintln!("==========================================\n");
+        crate::report::ostream::diag_line!("Longest chain: {}", longest_chain);
+        crate::report::ostream::diag_line!("==========================================\n");
     }
 
     (
         BlastAaLookupTable {
-            backbone,
-            overflow,
+            backbone: backbone.into(),
+            overflow: overflow.into(),
             pv,
             frame_bases,
             num_contexts: contexts.len(),

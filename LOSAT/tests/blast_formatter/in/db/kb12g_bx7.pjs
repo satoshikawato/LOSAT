@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "kb12g_bx7",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "in/kb12g_bx7.faa",
+  "number-of-letters": 650,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T07:35:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50135,
+  "bytes-to-cache": 773,
+  "files": [
+    "kb12g_bx7.pdb",
+    "kb12g_bx7.phr",
+    "kb12g_bx7.pin",
+    "kb12g_bx7.pog",
+    "kb12g_bx7.pos",
+    "kb12g_bx7.pot",
+    "kb12g_bx7.psq",
+    "kb12g_bx7.ptf",
+    "kb12g_bx7.pto"
+  ]
+}

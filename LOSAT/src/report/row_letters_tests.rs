@@ -111,7 +111,7 @@ fn a_short_holder_clamps_on_plus_and_empties_reaching_segments_on_minus() {
 #[test]
 fn a_segment_of_length_0_reads_nothing_on_either_strand() {
     for minus in [false, true] {
-        assert_eq!(seq_string_range(6, minus, 0, u32::MAX), None);
+        assert_eq!(seq_string_range(6, minus, 0, u64::MAX), None);
         assert_eq!(seq_string_range(6, minus, 3, 2), None);
         assert_eq!(seq_string_range(6, minus, 6, 5), None);
         assert_eq!(seq_string_range(6, minus, 0, 0), Some((0, 1)));

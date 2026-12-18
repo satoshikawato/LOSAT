@@ -1,0 +1,71 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), \"A greedy algorithm for aligning DNA sequences\", J Comput Biol 2000; 7(1-2):203-14.",
+      "search_target": {
+        "db": "tests/db_search/kb12c/kcn"
+      },
+      "params": {
+        "expect": 1e-10,
+        "sc_match": 1,
+        "sc_mismatch": -2,
+        "gap_open": 0,
+        "gap_extend": 0,
+        "filter": "L;m;"
+      },
+      "results": {
+        "search": {
+          "query_id": "KCW91006.1",
+          "query_title": "q weak_alone pos1",
+          "query_len": 480,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gb|KCW91006.1|KCNAMEF",
+                  "accession": "KCW91006",
+                  "title": "q weak_alone pos1"
+                }
+              ],
+              "len": 480,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 665.914,
+                  "score": 360,
+                  "evalue": 0,
+                  "identity": 360,
+                  "query_from": 1,
+                  "query_to": 360,
+                  "query_strand": "Plus",
+                  "hit_from": 1,
+                  "hit_to": 360,
+                  "hit_strand": "Plus",
+                  "align_len": 360,
+                  "gaps": 0,
+                  "qseq": "GGTGACTGCCCGACCCAGACCCCGAAAGAAGGTCCGGCTCCGGACACCATGCTGTTCGCTCTGAAAGGTAACTGCCAGGAACACCGTTTCGAACAGTGCTGCCAGCAGTCTGACCACTGCGACACCCGTCTGCAGATCGGTGGTGGTAAATGCTGGGGTCCGTCTAACTTCGTTTGCTTCGTTTGGTACGCTCTGTGCATCGGTCCGTCTACCGCTCTGTGCATGATGGGTCGTAACTCTTGGACCGCTCACATGCGTGTTGGTGGTTTCGGTCTGTTCGTTTTCATGATCCTGTGCATCAACGAAGACACCCCGCGTACCTACGGTATGGAACGTCTGCAGGAAGAAAAAATCGACGCT",
+                  "hseq": "GGTGACTGCCCGACCCAGACCCCGAAAGAAGGTCCGGCTCCGGACACCATGCTGTTCGCTCTGAAAGGTAACTGCCAGGAACACCGTTTCGAACAGTGCTGCCAGCAGTCTGACCACTGCGACACCCGTCTGCAGATCGGTGGTGGTAAATGCTGGGGTCCGTCTAACTTCGTTTGCTTCGTTTGGTACGCTCTGTGCATCGGTCCGTCTACCGCTCTGTGCATGATGGGTCGTAACTCTTGGACCGCTCACATGCGTGTTGGTGGTTTCGGTCTGTTCGTTTTCATGATCCTGTGCATCAACGAAGACACCCCGCGTACCTACGGTATGGAACGTCTGCAGGAAGAAAAAATCGACGCT",
+                  "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 20,
+            "db_len": 9600,
+            "hsp_len": 14,
+            "eff_space": 4343120,
+            "kappa": 0.46,
+            "lambda": 1.28,
+            "entropy": 0.85
+          }
+        }
+      }
+    }
+  }
+]
+}

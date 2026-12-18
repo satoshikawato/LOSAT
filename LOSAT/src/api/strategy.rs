@@ -282,10 +282,7 @@ impl Search {
     pub fn read_strategy(&self, strategy: &[u8]) -> Result<Strategy, Error> {
         // No call has started (`validate` reads its argv so too): the posts of an argument error
         // are the error's.
-        let command = self.strategy_command(
-            None,
-            &crate::blastinput::ncbi_environment::DiagTarget::Stderr,
-        )?;
+        let command = self.strategy_command()?;
         let applied = apply(command, strategy)?;
         let records = read_search_inputs(
             program_of(&applied.command).unwrap_or(self.program()),

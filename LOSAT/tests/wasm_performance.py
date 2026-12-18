@@ -31,6 +31,7 @@ import certify_platform_native_v010 as authority
 import certify_integrated_runtime_v010 as integrated
 import certify_blastn_v010 as blastn_cert
 import audit_tblastx_v010 as tblastx_audit
+import losat_wording  # LOSAT's words in NCBI's output, AGENTS.md rule 8
 
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = ROOT / "LOSAT/tests"
@@ -559,6 +560,19 @@ def raw_gate(result, expected):
     return "PASS" if result["raw_output_sha256"] == expected else "BASELINE_PARITY_FAIL"
 
 
+def losat_gate(result, expected):
+    """`raw_gate` for a LOSAT result. `losat_sha256` is the hash of a LOSAT v0.1.x output, which wrote NCBI's
+    version line; LOSAT writes its own name and version since 2026-11-21 (AGENTS.md rule 8), so its output is
+    read back in NCBI's words first, and one that still writes NCBI's words fails
+    (`losat_wording.ncbi_words_sha256`). The NCBI oracle stays on `raw_gate`."""
+    if result["status"] != "PASS":
+        return result["status"]
+    if result.get("raw_output_sha256") is None:
+        return "BASELINE_PARITY_FAIL"
+    observed = losat_wording.ncbi_words_sha256(Path(result["output"]).read_bytes())
+    return "PASS" if observed == expected else "BASELINE_PARITY_FAIL"
+
+
 def oracle_contract(case, oracle, result):
     if oracle["status"] != "PASS":
         return oracle["status"]
@@ -566,7 +580,9 @@ def oracle_contract(case, oracle, result):
         return "NOT_RUN"
     ncbi, losat = Path(oracle["output"]), Path(result["output"])
     if case["classification"] == "EXACT_TEXT":
-        return "PASS" if ncbi.read_bytes() == losat.read_bytes() else "ORACLE_FAIL"
+        # LOSAT's output against LOSAT's text of NCBI's (AGENTS.md rule 8, `losat_wording`).
+        exact = losat_wording.losat_output_bytes(ncbi.read_bytes()) == losat.read_bytes()
+        return "PASS" if exact else "ORACLE_FAIL"
     if case["classification"] == "SOURCE_UNDETERMINED_ACCEPTED":
         try:
             exceptions = blastn_cert.read_source_exceptions(
@@ -882,7 +898,8 @@ def run(args):
                         environment(manifest, diagnostic),
                         timeout,
                     )
-                    status = raw_gate(result, case["losat_sha256"])
+                    canonical_gate = losat_gate(result, case["losat_sha256"])
+                    status = canonical_gate
                     behavioral_status = oracle_contract(case, oracle, result)
                     if status == "PASS" and (
                         oracle_status != "PASS" or behavioral_status != "PASS"
@@ -904,7 +921,7 @@ def run(args):
                         **result,
                         "status": status,
                         "oracle_contract_status": behavioral_status,
-                        "canonical_gate": raw_gate(result, case["losat_sha256"]),
+                        "canonical_gate": canonical_gate,
                         "repeat": i,
                         "timed": args.phase == "benchmark"
                         and warmups <= i < warmups + timed,
@@ -1033,6 +1050,12 @@ def run_warm(args, manifest, dest):
             with (dest / "samples.jsonl").open("a") as handle:
                 handle.write(json.dumps(sample) + "\n")
             continue
+        # The host refuses later repeats when a repeat's raw output differs from `expected_sha256`.
+        # The oracle passed `raw_gate` above, so its bytes are NCBI's output with `losat_sha256`, and
+        # LOSAT's text of them (AGENTS.md rule 8, `losat_wording`) is what each repeat must write.
+        losat_expected_sha256 = hashlib.sha256(
+            losat_wording.losat_output_bytes(Path(oracle["output"]).read_bytes())
+        ).hexdigest()
         jobs = []
         for i in range(warmups + repeats):
             output = directory / f"repeat-{i}.txt"
@@ -1046,7 +1069,7 @@ def run_warm(args, manifest, dest):
                     "repeat": i,
                     "argv": argv,
                     "output": str(output),
-                    "expected_sha256": case["losat_sha256"],
+                    "expected_sha256": losat_expected_sha256,
                 }
             )
         dump(directory / "jobs.json", jobs)
@@ -1087,7 +1110,7 @@ def run_warm(args, manifest, dest):
                     "compile_seconds": measured["compile_seconds"],
                 }
             )
-            sample["status"] = raw_gate(sample, case["losat_sha256"])
+            sample["status"] = losat_gate(sample, case["losat_sha256"])
             if (
                 sample["process_lifetime_peak_rss_bytes"]
                 > manifest["measurement"]["memory_budget_bytes"]

@@ -369,18 +369,20 @@ impl Rows<'_> {
         self.query_masks.get(q_idx).map_or(&[], Vec::as_slice)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited at
     // `found_rows_into`)
     /// Where the letters that the rows of the call's query `q_idx` read for the subject `s_idx`
-    /// lie in the subject's record (the one owner of this for outfmt 0's rows, their length and
-    /// the query-anchored sections, as BLASTP's `HeldLetters::placement`): none where they read
-    /// the Bioseq that the scope finds (`found_at`), whole, at the Seq-align's coordinates (the
-    /// record's where `-subject_loc`'s remap moves the pair, the searched where it keeps it,
-    /// `Placements::remap_offset`, line WUX item D-59-3; `found_rows_into` reads them past the
-    /// HSP's searched offsets by the shift that `run::shift_to_records` made), with that Bioseq's
-    /// length; else the subject's `-subject_loc` placement (`placements`), by whose start the
-    /// rows of its own searched letters move, with its record's length (line WUX item D-59-1).
+    /// lie in the subject's record, as BLASTP's `HeldLetters::placement`. Its readers are the
+    /// subject lengths of outfmt 0 and of the caller's hit records (the `-subject_loc` lengths in
+    /// `run::post_process_hits_and_write`) and the query-anchored sections' subject letters
+    /// (`anchored`); outfmt 0's rows read `found_at` and the HSP's shift (`found_rows_into`).
+    /// None where the rows read the Bioseq that the scope finds (`found_at`), whole, at the
+    /// Seq-align's coordinates (the record's where `-subject_loc`'s remap moves the pair, the
+    /// searched where it keeps it, `Placements::remap_offset`, line WUX item D-59-3;
+    /// `found_rows_into` reads them past the HSP's searched offsets by the shift that
+    /// `run::shift_to_records` made), with that Bioseq's length; else the subject's `-subject_loc`
+    /// placement (`placements`), by whose start the rows of its own searched letters move, with
+    /// its record's length (line WUX item D-59-1).
     pub(crate) fn subject_placement(
         &self,
         q_idx: usize,
@@ -393,13 +395,16 @@ impl Rows<'_> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
     /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported
-    /// sequence `s_idx` (by rank) of a database search (`with_found`; none for a subject set):
-    /// the one Bioseq whose letters and length outfmt 0's rows and the query-anchored sections
-    /// (`algorithm::blastn::anchored`) read in the sequence's place (line RG item X7-3), with
-    /// whether it is the query `q_idx`'s own (`report::query_bioseq::FoundFrom::of_with_own`):
-    /// its query-anchored section has that one Bioseq on both rows, and NCBI BLAST+ may abort on
-    /// it (`blast_engine::report_write::refuse_pairwise_reports`).
+    /// sequence `s_idx` (by rank of a database search, by subject index of a `-subject` set, line
+    /// RG-XT item X7-6; `with_found`): the one Bioseq whose letters and length outfmt 0's rows
+    /// (`pairwise_hits`), `subject_placement` and the query-anchored sections
+    /// (`algorithm::blastn::anchored`) read in the sequence's place (line RG item X7-3), and the
+    /// caller's found subjects name, with whether it is the query `q_idx`'s own
+    /// (`report::query_bioseq::FoundFrom::of_with_own`): its query-anchored section has that one
+    /// Bioseq on both rows, and NCBI BLAST+ may abort on it
+    /// (`blast_engine::report_write::refuse_pairwise_reports`).
     pub(crate) fn found_at(
         &self,
         q_idx: usize,

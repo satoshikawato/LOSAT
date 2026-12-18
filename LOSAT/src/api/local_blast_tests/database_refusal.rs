@@ -556,12 +556,14 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
 // of NCBI BLAST+ 2.17.0), `-parse_deflines`, `BATCH_SIZE=1` (each query a batch). The first
 // query `v3p1` (`v3n1`) finds the third, `v3p3` (`v3n3`), a later batch's query that outfmt 5's
 // scope of the run finds by the database sequence's own Seq-align id: NCBI writes the reporting
-// batch's XML with the sequence itself and searches that query as the sequence, so where the query
-// is the sequence's own record (the same ids, title and letters, Owner decision 15) every format of
-// LOSAT Web's call (outfmt 5 its own, then 6, 7, 11 and 0) writes as its command line alone, in
-// BLASTP, PSIBLAST (one round), BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5). Where
-// the later query's title is another (`self_p_title.faa`), outfmt 5 keeps LOSAT's refusal with its
-// words and the other formats write.
+// batch's XML with the sequence itself and searches that query as the sequence; the third query
+// finds the first, an earlier batch's query, which outfmt 5 shows as that query's Bioseq and the
+// formats whose scope holds one batch as the sequence itself. Where the query is the sequence's own
+// record (the same ids, title and letters, Owner decision 15) both are the same bytes, and every
+// format of LOSAT Web's call (outfmt 5 its own, then 6, 7, 11 and 0) writes as its command line
+// alone, in BLASTP, PSIBLAST (one round), BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt
+// 5). Where the later query's title is another (`self_p_title.faa`), outfmt 5 keeps LOSAT's refusal
+// with its words and the other formats write.
 #[test]
 fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_own_record() {
     let test =
@@ -570,20 +572,23 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
         return;
     }
     const FIXTURES: &str = "tests/db_search/x72h";
-    let web = |xml: bool| {
+    // The formats of the call, each with whether its command line alone refuses.
+    let web = |xml: bool, pairwise: bool| {
         [
             ("5", xml),
             ("6", false),
             ("7", false),
             ("11", false),
-            ("0", false),
+            ("0", pairwise),
         ]
     };
-    for (program, query, database) in [
-        ("blastp", "self_p.faa", "self_p"),
-        ("psiblast", "self_p.faa", "self_p"),
-        ("blastn", "self_n.fna", "self_n"),
-        ("tblastx", "self_n.fna", "self_n"),
+    // TBLASTX's pairwise report alone refuses the self-hit of each query in its own batch, which
+    // NCBI writes (Owner decision 19, a known difference that this item leaves).
+    for (program, query, database, pairwise) in [
+        ("blastp", "self_p.faa", "self_p", false),
+        ("psiblast", "self_p.faa", "self_p", false),
+        ("blastn", "self_n.fna", "self_n", false),
+        ("tblastx", "self_n.fna", "self_n", true),
     ] {
         eprintln!("{program}");
         let (query, database) = (
@@ -599,7 +604,7 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
             &database,
             "-parse_deflines",
         ];
-        assert_formats_as_alone_with(&argv, &web(false), true);
+        assert_formats_as_alone_with(&argv, &web(false, pairwise), true);
     }
     let query = format!("{FIXTURES}/self_p_title.faa");
     let database = format!("{FIXTURES}/self_p");
@@ -622,5 +627,5 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
         ),
         "{refusal}"
     );
-    assert_formats_as_alone_with(&argv, &web(true), true);
+    assert_formats_as_alone_with(&argv, &web(true, false), true);
 }

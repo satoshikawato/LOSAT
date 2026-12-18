@@ -9234,13 +9234,13 @@ fn check_batch_found_queries(
         input.clone(),
     )
     .with_records(&found_record, false);
-    // A later batch's query that outfmt 5's scope finds (the same numbers: the run's input
-    // records), with the reported sequence's letters (`SeenRun::later`).
-    let later_letters =
+    // A query of another batch that outfmt 5's scope finds (the same numbers: the run's input
+    // records), with the reported sequence's letters (`SeenRun::other_batches`).
+    let other_letters =
         |ordinal: u32| crate::report::query_bioseq::found_letters(&database.db, ordinal);
-    let later = crate::report::query_bioseq::LaterQueries {
+    let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &found_record,
-        letters: &later_letters,
+        letters: &other_letters,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -9258,7 +9258,7 @@ fn check_batch_found_queries(
             loads_found: false,
             load_texts: database.loads_write_texts(),
             found: &found,
-            later: Some(later),
+            other_batches: Some(other_batches),
         };
         crate::algorithm::common::database::refuse_reported_ids_of_queries(
             titles,
@@ -9481,7 +9481,7 @@ fn check_batch_subject_finds(
             loads_found: false,
             load_texts: false,
             found: crate::report::query_bioseq::NOT_COMPARED,
-            later: None,
+            other_batches: None,
         };
         check_subject_find_pairs(
             (finds, parsed),

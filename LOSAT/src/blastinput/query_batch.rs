@@ -2692,11 +2692,11 @@ impl QueryScopes {
     /// NCBI keeps for the run): each batch keeps its first searched query and the number of its
     /// first record in the scope (`batch_of_find`), for the formats beside outfmt 5 whose scope
     /// holds one batch (`report::query_bioseq::FoundWriters::span_of`), which do not find an
-    /// earlier batch's query (line RG item X7-2h, lead answer L17), and for outfmt 5's find of a
-    /// later batch's query that is the reported sequence's own record
-    /// (`report::query_bioseq::SeenRun::later`, line RG-XT item X7-2h-V3). BLASTP, BLASTN and
-    /// TBLASTX keep them in every database search; BLASTX and TBLASTN, whose queries are never a
-    /// database sequence's own record, only beside another format (`outfmts_have_both_spans`).
+    /// earlier batch's query (line RG item X7-2h, lead answer L17), and for outfmt 5's find of
+    /// another batch's query that is the reported sequence's own record
+    /// (`report::query_bioseq::SeenRun::other_batches`, line RG-XT item X7-2h-V3). BLASTP, BLASTN
+    /// and TBLASTX keep them in every database search; BLASTX and TBLASTN, whose queries are never
+    /// a database sequence's own record, only beside another format (`outfmts_have_both_spans`).
     /// Other calls keep none.
     pub(crate) fn with_batch_starts(mut self, keep: bool) -> Self {
         if keep && self.span == QueryScopeSpan::Run {

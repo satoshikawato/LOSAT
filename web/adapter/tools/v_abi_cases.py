@@ -426,7 +426,8 @@ FOUND_QUERY_HIT_LISTS = {
 
 def found_queries() -> list[dict]:
     """`-subject` searches under `-parse_deflines` whose subject file holds records that NCBI's scope finds as a query
-    of the run (lines RG-XT items X7-6, X7-6c and X7-2h, 2026-12-08 to 2026-12-16): the `db.x76.<program>` rows of
+    of the run (lines RG-XT items X7-6, X7-6c and X7-2h, 2026-12-08 to 2026-12-16, and WUX D-59-1/D-59-3 under
+    `-subject_loc`, 2026-12-18): the `db.x76.<program>` rows of
     tests/db_search_manifest of each program of `FOUND_QUERY_PROGRAMS` whose run needs no environment variable
     (`BATCH_SIZE=1`), shows no HTML, reads its query with `-query` (not `-in_msa` or `-in_pssm`, a query cell `msa:`
     or `pssm-gz:`) and reads no file that a search does not register (`-phi_pattern`), one search per argv with the

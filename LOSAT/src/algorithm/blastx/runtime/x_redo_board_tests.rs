@@ -400,13 +400,13 @@ fn released_batch_lets_pooled_workers_drop_its_query_infos() {
             .fallback_workers
             .lock()
             .unwrap()
-            .push(super::super::XKappaWorker(Box::new(ended.build())));
+            .push(super::super::XKappaWorker(ended.build()));
         assert_eq!(ended.x_infos_holders(), 3);
         board
             .fallback_workers
             .lock()
             .unwrap()
-            .push(super::super::XKappaWorker(Box::new(running.build())));
+            .push(super::super::XKappaWorker(running.build()));
         assert_eq!(running.x_infos_holders(), 2);
 
         board.x_release_batch(&ended);

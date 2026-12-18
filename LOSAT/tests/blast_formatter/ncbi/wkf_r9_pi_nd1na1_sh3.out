@@ -1,0 +1,104 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: fa/r_d_mt.fa
+           3 sequences; 261 total letters
+
+
+
+Query= local query nine
+
+Length=78
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+ABXY db gb ABXY NAMEY second for lq9                                  162      162    100%   3e-59  96%       
+
+
+>ABXY db gb ABXY NAMEY second for lq9
+Length=78
+
+ Score = 162 bits (411),  Expect = 3e-59, Method: Compositional matrix adjust.
+ Identities = 75/78 (96%), Positives = 75/78 (96%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQN NQDEDEDEKR RKRSTSTSTAVAVAVIL LILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNANQDEDEDEKRARKRSTSTSTAVAVAVILALILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+
+Lambda      K        H
+   0.328    0.141    0.575 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 13608
+
+
+Query= AB12 query gb name AB12
+
+Length=105
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+pir|AB12| db pir AB12                                                 209      209    100%   7e-77  94%       
+
+
+>pir|AB12| db pir AB12
+Length=105
+
+ Score = 209 bits (532),  Expect = 7e-77, Method: Compositional matrix adjust.
+ Identities = 99/105 (94%), Positives = 105/105 (100%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAK+RQISFVKSHFSRQLEERLGLI+VQAPILSRVGDGTQDNLSGAEKAV+VKVK
+Sbjct  1    MKTAYIAKERQISFVKSHFSRQLEERLGLIDVQAPILSRVGDGTQDNLSGAEKAVKVKVK  60
+
+Query  61   ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEV+HSLAKWKRQ+LGQHDFSAGEGLY+HMKALRPDEDR
+Sbjct  61   ALPDAQFEVIHSLAKWKRQSLGQHDFSAGEGLYSHMKALRPDEDR  105
+
+
+
+Lambda      K        H
+   0.328    0.141    0.575 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 13608
+
+
+  Database: fa/r_d_mt.fa
+    Posted date:  Dec 7, 2026  10:29 PM
+  Number of letters in database: 261
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

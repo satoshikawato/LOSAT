@@ -1,0 +1,180 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: prot_v5 (parsed Seq-ids)
+           51 sequences; 4,677 total letters
+
+
+
+Query= DAA00016.1 q own_tpg
+
+Length=137
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+DAA00016.1 q own_tpg                                                  285     1e-104
+XP_000001.1 alpha protein [Homo sapiens]                              211     4e-75 
+CAA90002.1 second defline with a gi                                   206     2e-73 
+NP_000002.1 gi plus ref protein                                       206     2e-73 
+XP_910001.1 long title number 01 with many words so that it is lo...  200     5e-71 
+
+
+>DAA00016.1 TPA: q own_tpg
+Length=137
+
+ Score = 285 bits (730),  Expect = 1e-104, Method: Compositional matrix adjust.
+ Identities = 137/137 (100%), Positives = 137/137 (100%), Gaps = 0/137 (0%)
+
+Query  1    MWMEHSVLKACFAVRFKVMDCMKIRDGPMAVWKGWENYGCWANMKWKILMKYEFSSDSHT  60
+            MWMEHSVLKACFAVRFKVMDCMKIRDGPMAVWKGWENYGCWANMKWKILMKYEFSSDSHT
+Sbjct  1    MWMEHSVLKACFAVRFKVMDCMKIRDGPMAVWKGWENYGCWANMKWKILMKYEFSSDSHT  60
+
+Query  61   WICWIKWWQQTPFVWKTVTLHCAEMGLWIAKYPKHWCCMVRYWDQSNRHWEINTDANFEK  120
+            WICWIKWWQQTPFVWKTVTLHCAEMGLWIAKYPKHWCCMVRYWDQSNRHWEINTDANFEK
+Sbjct  61   WICWIKWWQQTPFVWKTVTLHCAEMGLWIAKYPKHWCCMVRYWDQSNRHWEINTDANFEK  120
+
+Query  121  LKLLHYMVGHGRTASEG  137
+            LKLLHYMVGHGRTASEG
+Sbjct  121  LKLLHYMVGHGRTASEG  137
+
+
+>XP_000001.1 alpha protein [Homo sapiens]
+ P99999.2 alpha-like protein
+ AAA00001.1 hypothetical protein, partial
+Length=137
+
+ Score = 211 bits (536),  Expect = 4e-75, Method: Compositional matrix adjust.
+ Identities = 111/138 (80%), Positives = 115/138 (83%), Gaps = 2/138 (1%)
+
+Query  1    MWMEHSVLKACFAVRFKVMDCMKIRDGPMAVWKGWENYGCW-ANMKWKILMKYEFSSDSH  59
+            MWMEHSVLKA FAVR KVMD  KIRDGPMAV KGWENY CW ANM WK+LMKYEFSSD H
+Sbjct  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENY-CWPANMSWKVLMKYEFSSDIH  59
+
+Query  60   TWICWIKWWQQTPFVWKTVTLHCAEMGLWIAKYPKHWCCMVRYWDQSNRHWEINTDANFE  119
+             WICWI   QQTP  WKT TLH AEMGLW+ KYPK  C MVRY DQS RHWEINTDANFE
+Sbjct  60   PWICWIPKEQQTPGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHWEINTDANFE  119
+
+Query  120  KLKLLHYMVGHGRTASEG  137
+            KLK+LH+MVGHGRTASEG
+Sbjct  120  KLKILHHMVGHGRTASEG  137
+
+
+>XP_900001.1 first defline without a gi
+ CAA90002.1 second defline with a gi
+ P90003.1 third defline swissprot
+Length=137
+
+ Score = 206 bits (525),  Expect = 2e-73, Method: Compositional matrix adjust.
+ Identities = 109/138 (79%), Positives = 113/138 (82%), Gaps = 2/138 (1%)
+
+Query  1    MWMEHSVLKACFAVRFKVMDCMKIRDGPMAVWKGWENYGCW-ANMKWKILMKYEFSSDSH  59
+            MWMEHSVLKA FAVR KVMD  KIRDGPMAV KGWENY CW ANM WK+LMKYEFSSD H
+Sbjct  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENY-CWPANMSWKVLMKYEFSSDIH  59
+
+Query  60   TWICWIKWWQQTPFVWKTVTLHCAEMGLWIAKYPKHWCCMVRYWDQSNRHWEINTDANFE  119
+             WICWI   QQTP  WKT T H AE GLW+ KYPK  C MVRY DQS RHWEINTDANFE
+Sbjct  60   PWICWIPKEQQTPGWWKTDTQHMAEAGLWMHKYPKCMCVMVRYTDQSLRHWEINTDANFE  119
+
+Query  120  KLKLLHYMVGHGRTASEG  137
+            KLK+LH+MVGHGRTASEG
+Sbjct  120  KLKILHHMVGHGRTASEG  137
+
+
+>NP_000002.1 gi plus ref protein
+Length=137
+
+ Score = 206 bits (525),  Expect = 2e-73, Method: Compositional matrix adjust.
+ Identities = 109/138 (79%), Positives = 113/138 (82%), Gaps = 2/138 (1%)
+
+Query  1    MWMEHSVLKACFAVRFKVMDCMKIRDGPMAVWKGWENYGCW-ANMKWKILMKYEFSSDSH  59
+            MWMEHSVLKA FAVR KVMD  KIRDGPMAV KGWENY CW ANM WK+LMKYEFSSD H
+Sbjct  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENY-CWPANMSWKVLMKYEFSSDIH  59
+
+Query  60   TWICWIKWWQQTPFVWKTVTLHCAEMGLWIAKYPKHWCCMVRYWDQSNRHWEINTDANFE  119
+             WICWI   QQTP  WKT T H AE GLW+ KYPK  C MVRY DQS RHWEINTDANFE
+Sbjct  60   PWICWIPKEQQTPGWWKTDTQHMAEAGLWMHKYPKCMCVMVRYTDQSLRHWEINTDANFE  119
+
+Query  120  KLKLLHYMVGHGRTASEG  137
+            KLK+LH+MVGHGRTASEG
+Sbjct  120  KLKILHHMVGHGRTASEG  137
+
+
+>XP_910001.1 long title number 01 with many words so that it is longer than 
+sixty characters in total
+ XP_910002.1 long title number 02 with many words so that it is longer than 
+sixty characters in total
+ XP_910003.1 long title number 03 with many words so that it is longer than 
+sixty characters in total
+ XP_910004.1 long title number 04 with many words so that it is longer than 
+sixty characters in total
+ XP_910005.1 long title number 05 with many words so that it is longer than 
+sixty characters in total
+ XP_910006.1 long title number 06 with many words so that it is longer than 
+sixty characters in total
+ XP_910007.1 long title number 07 with many words so that it is longer than 
+sixty characters in total
+ XP_910008.1 long title number 08 with many words so that it is longer than 
+sixty characters in total
+ XP_910009.1 long title number 09 with many words so that it is longer than 
+sixty characters in total
+ XP_910010.1 long title number 10 with many words so that it is longer than 
+sixty characters in total
+ XP_910011.1 long title number 11 with many words so that it is longer than 
+sixty characters in total
+ XP_910012.1 long title number 12 with many words so that it is longer than 
+sixty characters in total
+Length=137
+
+ Score = 200 bits (509),  Expect = 5e-71, Method: Compositional matrix adjust.
+ Identities = 107/138 (78%), Positives = 111/138 (80%), Gaps = 2/138 (1%)
+
+Query  1    MWMEHSVLKACFAVRFKVMDCMKIRDGPMAVWKGWENYGCW-ANMKWKILMKYEFSSDSH  59
+            MWMEHSVLKA FAVR KVMD  KIRDGPMAV KGWENY CW ANM WK+LM YEFSSD  
+Sbjct  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENY-CWPANMSWKVLMIYEFSSDIQ  59
+
+Query  60   TWICWIKWWQQTPFVWKTVTLHCAEMGLWIAKYPKHWCCMVRYWDQSNRHWEINTDANFE  119
+             W CWI   QQT   WKT TLH AEMGLW+ KYPK  C MVRY DQS RHWEINTDANFE
+Sbjct  60   PWACWIPKEQQTQGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHWEINTDANFE  119
+
+Query  120  KLKLLHYMVGHGRTASEG  137
+            KLK+LH+MVGHGRTASEG
+Sbjct  120  KLKILHHMVGHGRTASEG  137
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.136    0.537    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 286941
+
+
+  Database: prot_v5 (parsed Seq-ids)
+    Posted date:  Oct 26, 2026  9:07 PM
+  Number of letters in database: 4,677
+  Number of sequences in database:  51
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

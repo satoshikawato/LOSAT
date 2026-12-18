@@ -605,9 +605,12 @@ fn a_master_that_starts_a_longer_row_above_it_is_refused() {
 }
 
 // N1 of the PS6 review: the two refusals of a query Seq-id name what the user gave, the
-// alignment's master sequence, not a PSSM (review probes `i.r1.gim`, `i.r1.gnl.ord`).
+// alignment's master sequence, not a PSSM (review probes `i.r1.gim`, `i.r1.gnl.ord`). They are the
+// run's stop at `-in_pssm`'s stage, after round 1's PSSM files, not an error of the read (NCBI
+// BLAST+ 2.17.0 writes the request and those files first, probes e.gim and e.ord of line WQA D48
+// B-D48b2; line WQA DECISIONS 157 (c)).
 #[test]
-fn the_id_refusals_name_the_master_sequence() {
+fn the_id_refusals_name_the_master_sequence_after_round_1s_files() {
     for (id, said) in [
         (
             "gim|12345",
@@ -634,15 +637,22 @@ fn the_id_refusals_name_the_master_sequence() {
             master_index: None,
             ignore_master: false,
         };
-        let error = read_in_msa(
+        let (search, _) = read_in_msa(
             &input,
             &scoring("BLOSUM62", 11, 1),
             crate::algorithm::pssm_search::in_pssm::PssmReader::PSIBLAST,
             &mut std::io::sink(),
         )
-        .err()
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(error.to_string(), said);
+        use crate::algorithm::pssm_search::{PssmQueryStop, StopError};
+        for strategy in [false, true] {
+            assert_eq!(
+                search.stop_before_search(strategy, true),
+                Some(PssmQueryStop::Setup(StopError::Refused(said.to_string()))),
+                "{id} {strategy}"
+            );
+            assert!(search.writes_round_files(strategy, true), "{id} {strategy}");
+        }
     }
 }

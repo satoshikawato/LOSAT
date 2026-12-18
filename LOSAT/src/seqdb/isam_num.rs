@@ -45,6 +45,21 @@ fn be_i32(bytes: &[u8]) -> i32 {
 }
 
 impl NumericIsam {
+    /// Opens both files of a volume's GI ISAM only when both exist as regular files, avoiding a
+    /// read-open of a lone `.nni`/`.pni` (such as a newly created `-logfile`) when its `.nnd`/`.pnd`
+    /// is absent, while preserving NCBI's silent catch on any open error. Each file's existence is
+    /// tested once (`isam::index_exists`; `DbFile::open_existing` opens it without a second test).
+    fn open_gi_files(base: &Path, seqtype: SeqType) -> Option<(DbFile, DbFile)> {
+        let index_path = with_extension(base, seqtype, "ni");
+        let data_path = with_extension(base, seqtype, "nd");
+        if !super::isam::index_exists(&index_path, &data_path) {
+            return None;
+        }
+        let index = DbFile::open_existing(&index_path).ok()?;
+        let data = DbFile::open_existing(&data_path).ok()?;
+        Some((index, data))
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:161-175
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:64-118
     // The constructor runs `x_FindIndexBounds` whatever `x_InitSearch` returned. A data file of
@@ -54,10 +69,7 @@ impl NumericIsam {
     /// The GI ISAM of the volume `base`: `None` when its files do not open (NCBI's silent
     /// catch) or the data file has another length than the index says (every lookup misses).
     pub fn open_volume(base: &Path, seqtype: SeqType) -> Result<Option<Self>, SeqDbError> {
-        let (Ok(index), Ok(data)) = (
-            DbFile::open(&with_extension(base, seqtype, "ni")),
-            DbFile::open(&with_extension(base, seqtype, "nd")),
-        ) else {
+        let Some((index, data)) = Self::open_gi_files(base, seqtype) else {
             return Ok(None);
         };
         Self::from_files(index, data, "GI")
@@ -118,10 +130,7 @@ impl NumericIsam {
         }
         match kind {
             ListIsam::Gi => {
-                let (Ok(index), Ok(data)) = (
-                    DbFile::open(&with_extension(base, seqtype, "ni")),
-                    DbFile::open(&with_extension(base, seqtype, "nd")),
-                ) else {
+                let Some((index, data)) = Self::open_gi_files(base, seqtype) else {
                     return Ok(None);
                 };
                 Self::open_files(index, data, "GI").map(Some)

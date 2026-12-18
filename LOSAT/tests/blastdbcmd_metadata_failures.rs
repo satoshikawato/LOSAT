@@ -2,8 +2,12 @@
 //! `tests/blastdbcmd/metadata_failures.tsv`, NCBI BLAST+ 2.17.0 blastdbcmd writing the JSON of
 //! `db/p4` (with prefixes that make documents of 401 to 21,408 bytes) to standard output or to
 //! `-out`, on `/dev/full` or on a file under a size limit (`RLIMIT_FSIZE`, with SIGXFSZ
-//! ignored: the write that reaches the limit is short and the next one fails). LOSAT must exit
-//! with NCBI's status, post NCBI's lines (in LOSAT's words) and leave NCBI's bytes in the file.
+//! ignored: the write that reaches the limit is short and the next one fails). LOSAT must post
+//! NCBI's lines (in LOSAT's words), leave NCBI's bytes in the file and exit with NCBI's status,
+//! but where NCBI's write failed (its report of `eWrite`, or a file cut short of the document)
+//! and NCBI ended with exit status 0: LOSAT ends that run with LOSAT's text of a failed write
+//! after NCBI's lines and exit status 6 (line RG's RGCUT-1, the Owner's answer 「Q-RGCUT=A」 of
+//! 2026-12-04; `blastdbcmd::metadata`).
 //! The rows need `/dev/full`, `sh` and util-linux's `prlimit`: Linux only.
 #![cfg(target_os = "linux")]
 
@@ -103,15 +107,36 @@ fn a_metadata_write_that_fails_is_reported_as_ncbi_reports_it() {
         "the rows need a temporary directory (TMPDIR) on a file system of 4096-byte blocks"
     );
     let rows = fs::read_to_string(run_dir().join("metadata_failures.tsv")).unwrap();
+    let rows: Vec<&str> = rows.lines().filter(|line| !line.starts_with('#')).collect();
+    // The document's length for each prefix: the longest file of its rows (each prefix has a row
+    // whose limit passes the document).
+    let mut document = std::collections::BTreeMap::<&str, usize>::new();
+    for row in &rows {
+        let fields: Vec<&str> = row.split('\t').collect();
+        if let Ok(size) = fields[4].parse::<usize>() {
+            let longest = document.entry(fields[1]).or_default();
+            *longest = (*longest).max(size);
+        }
+    }
     let mut checked = 0;
-    for row in rows.lines().filter(|line| !line.starts_with('#')) {
+    for row in rows {
         let fields: Vec<&str> = row.split('\t').collect();
         let [where_, prefix, limit, status, size, hash, stderr] = fields[..] else {
             panic!("row {row:?}");
         };
         let (code, err, file) = run(where_, prefix.parse().unwrap(), limit, dir);
-        let want_err =
+        let cut = size
+            .parse::<usize>()
+            .is_ok_and(|size| size < document[prefix]);
+        let failed = status == "0" && (!stderr.is_empty() || cut);
+        let mut want_err =
             losat::wording::losat_output_bytes(stderr.replace("\\n", "\n").as_bytes()).into_owned();
+        let status = if failed {
+            want_err.extend_from_slice(b"BLAST failed to write output\n");
+            "6"
+        } else {
+            status
+        };
         assert_eq!(
             String::from_utf8_lossy(&err),
             String::from_utf8_lossy(&want_err),

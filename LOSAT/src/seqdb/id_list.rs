@@ -34,16 +34,6 @@ impl IdListKind {
         IdListKind::TaxId,
     ];
 
-    /// The alias file's key.
-    pub(crate) fn key(self) -> &'static str {
-        match self {
-            IdListKind::Gi => "GILIST",
-            IdListKind::Ti => "TILIST",
-            IdListKind::Si => "SEQIDLIST",
-            IdListKind::TaxId => "TAXIDLIST",
-        }
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:2016-2090
     /// The words of NCBI's error for a value with a space: `has multiple <words> (<value>).`.
     pub(crate) fn multiple_words(self) -> &'static str {

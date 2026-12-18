@@ -666,13 +666,12 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     };
     let token = 0;
     const data = new DataService({
-      store: new MemoryBlockStore(),
+      session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
       scanner: new FakeScanner(),
       inflater: new NodeInflater(),
       checker: new FakeInputChecker(),
       digest: sha256Hex,
       newToken: () => `token-${++token}`,
-      cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
     });
     const coordinator = new Coordinator({
       engine,

@@ -492,7 +492,7 @@ pub fn blast_spouge_stoe(
     kbp: &KarlinParams,
     gbp: &BlastGumbelBlk,
     query_length: i32,
-    subject_length: i32,
+    subject_length: i64,
 ) -> f64 {
     spouge_stoe_at(f64::from(score), kbp, gbp, query_length, subject_length)
 }
@@ -506,7 +506,7 @@ fn spouge_stoe_at(
     kbp: &KarlinParams,
     gbp: &BlastGumbelBlk,
     query_length: i32,
-    subject_length: i32,
+    subject_length: i64,
 ) -> f64 {
     let scale_factor = kbp.lambda / gbp.lambda;
     let db_scale_factor = if gbp.db_length != 0 {
@@ -567,7 +567,7 @@ pub fn blast_spouge_etos(
     kbp: &KarlinParams,
     gbp: &BlastGumbelBlk,
     query_length: i32,
-    subject_length: i32,
+    subject_length: i64,
 ) -> i32 {
     let stoe = |score: i64| {
         // A score of the search is below 2^33, where a double holds every integer.

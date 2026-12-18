@@ -544,8 +544,12 @@ fn ncbis_posts_of_a_failed_report_name_the_running_application() {
         };
         let output = run(&case, None);
         let want = frozen(&case.err);
-        assert!(String::from_utf8_lossy(&want)
-            .contains(&format!("[{program}] CObjectOStream: error at byte ")));
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+        assert!(
+            String::from_utf8_lossy(&want).contains(&*losat::wording::losat_text(&format!(
+                "[{program}] CObjectOStream: error at byte "
+            )))
+        );
         if output.status.code() != Some(case.rc)
             || !output.stdout.is_empty()
             || output.stderr != want

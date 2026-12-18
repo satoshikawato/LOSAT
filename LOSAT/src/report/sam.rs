@@ -17,6 +17,7 @@
 //! Std-segs change a row's strand has no record (the conversion throws; `SamDocument::query` counts
 //! it), and a record has no score tags (the Seq-align holds no scores).
 
+use crate::core::subject_pos::SubjectPos;
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write};
@@ -29,6 +30,7 @@ use super::serial::seqalign::{
     gapped_segments, seq_align_hsps, seqalign_evalue, translated_segments, ungapped_segments,
     untranslated, Segments, Strand, GAP_VALUE,
 };
+use super::serial::seqalign_read::PairDenseg;
 use crate::seqid::ParsedSeqId;
 
 /// The words of the custom specification of outfmt 17 that NCBI reads.
@@ -62,9 +64,13 @@ impl SamSpec {
 /// with `-parse_deflines` the id of the record's Bioseq that `AdjustSeqIdType` with
 /// `eGetId_ForceAcc` finds (`db_subject::forced_accession`).
 ///
-/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132
+/// The Seq-id is the one of the alignment's own Seq-loc (`FastaRecord::seq_loc_believed`): a
+/// repeated query is named by its own record's id, not the earlier record's that the scope finds
+/// (line RG-XT item X7-2c, R7a defect A).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132, :133-142
 pub fn fasta_sam_id(record: &crate::blastinput::fasta_reader::FastaRecord) -> SeqId<'_> {
-    match record.believed() {
+    match record.seq_loc_believed() {
         Some(ids) => SeqId::Db(crate::report::db_subject::forced_accession(
             &ids.best, &ids.ids,
         )),
@@ -240,9 +246,9 @@ pub struct SamSequence<'a> {
     pub key: SamKey,
     /// The sequence's index for [`SamLetters`].
     pub index: usize,
-    /// The length of the whole Bioseq (`GetBioseqLength`, also where a range was searched):
-    /// NCBI's `TSeqPos`, which `@SQ LN` and the clips write unsigned.
-    pub length: u32,
+    /// The length of the whole Bioseq (`GetBioseqLength`, also where a range was searched;
+    /// [`SubjectPos`]: NCBI's `TSeqPos`, widened for subjects of 2^32 letters or more).
+    pub length: SubjectPos,
 }
 
 /// The Seq-id, searched length and range start of a query or a subject.
@@ -364,11 +370,9 @@ pub struct SamScores {
 pub struct SamAlign<'d> {
     /// The subject (index into the call's subjects).
     pub subject: usize,
-    /// Two per segment (query row, subject row; `-1` for a gap).
-    pub starts: &'d [i32],
-    pub lens: &'d [u32],
-    /// The rows' strands in the first segment.
-    pub strands: [Strand; 2],
+    /// The Dense-seg: its starts two per segment (query row, subject row; `-1` for a gap), its
+    /// lengths and the rows' strands in the first segment.
+    pub dense_seg: &'d PairDenseg,
     pub scores: SamScores,
     /// The e-value that `GetAlnScores` reads for the sort of the default mode, `None` where it
     /// throws.
@@ -381,7 +385,7 @@ pub struct SamAlign<'d> {
 /// sort reads the lowest start of the query rows).
 #[derive(Clone, Copy, Debug)]
 struct SegmentRead {
-    offsets: [i32; 2],
+    offsets: [SubjectPos; 2],
     offset_gaps: bool,
     std_segs: bool,
 }
@@ -582,9 +586,7 @@ impl SamDocument {
             // in that order, so a record that throws is kept in its place (`Rendered::stop`).
             let mut stops: Vec<anyhow::Error> = Vec::new();
             for align in aligns {
-                scratch
-                    .segments
-                    .set_dense_seg(align.starts, align.lens, align.strands);
+                scratch.segments.set_dense_seg(align.dense_seg);
                 let begin = scratch.buf.len();
                 match self.render_segments(
                     [query, &subjects[align.subject]],
@@ -726,7 +728,7 @@ impl SamDocument {
         self.sq.extend_from_slice(b"@SQ\tSN:");
         self.sq.extend_from_slice(name);
         self.sq.extend_from_slice(b"\tLN:");
-        push_int(&mut self.sq, i64::from(reference.length));
+        push_int(&mut self.sq, reference.length);
         self.sq.push(b'\n');
     }
 
@@ -799,7 +801,7 @@ impl SamDocument {
             align.last().expect("a Seq-align holds an HSP")
         };
         let read = SegmentRead {
-            offsets: [query_record.offset, subject_record.offset],
+            offsets: [SubjectPos::from(query_record.offset), subject_record.offset],
             offset_gaps: !run.gapped,
             std_segs: translated,
         };
@@ -830,7 +832,6 @@ impl SamDocument {
     ) -> Result<()> {
         let [query, subject] = rows;
         let segments = &scratch.segments;
-        let starts = segments.starts();
         let lens = segments.lens();
         let strands = segments.strands();
         let offsets = read.offsets;
@@ -838,8 +839,8 @@ impl SamDocument {
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:910-917
         // `CDense_diag::OffsetRow` adds the range offset unconditionally (unsigned `TSeqPos`),
         // whereas `CDense_seg::OffsetRow` only shifts starts >= 0.
-        let start_of = |seg: usize, row: usize| -> i32 {
-            let start = starts[2 * seg + row];
+        let start_of = |seg: usize, row: usize| -> SubjectPos {
+            let start = segments.start(2 * seg + row);
             if read.offset_gaps || start >= 0 {
                 start.wrapping_add(offsets[row])
             } else {
@@ -889,14 +890,14 @@ impl SamDocument {
                 continue;
             };
             if ref_seq {
-                let (from, to) = (i64::from(ref_start), i64::from(ref_start) + len);
+                let (from, to) = (ref_start, ref_start + len);
                 ref_range = Some(match ref_range {
                     Some((r_from, r_to)) => (r_from.min(from), r_to.max(to)),
                     None => (from, to),
                 });
             }
             if tgt_seq {
-                let (from, to) = (i64::from(tgt_start), i64::from(tgt_start) + len);
+                let (from, to) = (tgt_start, tgt_start + len);
                 tgt_range = Some(match tgt_range {
                     Some((t_from, t_to)) => (t_from.min(from), t_to.max(to)),
                     None => (from, to),
@@ -910,6 +911,7 @@ impl SamDocument {
         // NCBI reference (598d8ae6): c++/include/util/range.hpp:290-309
         // An empty `CAlnMap::TSignedRange` has `GetFrom() == GetToOpen() == i32::MAX`.
         let empty_range = (i64::from(i32::MAX), i64::from(i32::MAX));
+        let ref_from = ref_range.map(|(from, _)| from);
         let ref_range = ref_range.unwrap_or(empty_range);
         let tgt_range = tgt_range.unwrap_or(empty_range);
         // NM: `m_NumDif`, an `int`, adds the count of each operation other than M (`AddSegment`).
@@ -924,7 +926,7 @@ impl SamDocument {
         } else {
             (subject, query)
         };
-        let target_length = i64::from(target.length);
+        let target_length = target.length;
         let mut clip_front: Option<i64> = None;
         let mut clip_back: Option<i64> = None;
         if tgt_range.0 > 0 {
@@ -989,9 +991,14 @@ impl SamDocument {
         buf.push(b'\t');
         // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:193-196
         // Adding 1 to the reference range start wraps in 32-bit signed `TSignedSeqPos`,
-        // sign-extends to 64-bit, and prints as unsigned `Uint8` (`18446744071562067968` for an
-        // empty reference range).
-        let pos = ((ref_range.0 as i32).wrapping_add(1) as i64) as u64;
+        // sign-extends to 64-bit, and prints as unsigned `Uint8`: `18446744071562067968` for an
+        // empty reference range (its start is `i32::MAX`). A start of a reference of 2^31 letters
+        // or more is its value plus 1 (line RG-D2 item ls, Owner Q-LS-OUT=A, 2026-11-30): only
+        // the empty range wraps, every start below 2^31-1 is the same either way.
+        let pos = match ref_from {
+            Some(from) => from as u64 + 1,
+            None => ((ref_range.0 as i32).wrapping_add(1) as i64) as u64,
+        };
         push_u64(buf, pos);
         buf.extend_from_slice(b"\t255\t");
         if let Some(front) = clip_front {
@@ -1124,16 +1131,16 @@ fn write_lines(out: &mut dyn Write, lines: &[u8]) -> io::Result<()> {
 /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_diag.cpp:72-90
 /// Returns `None` when every segment of row 0 has a start < 0 after applying `offset`, in which
 /// case `CDense_seg::GetSeqStop` and `GetSeqStart` throw `Row is empty`.
-fn query_row_start(segments: &Segments, offset: i32, gapped: bool) -> Option<i32> {
-    let starts = segments.starts();
+fn query_row_start(segments: &Segments, offset: SubjectPos, gapped: bool) -> Option<i32> {
     let lens = segments.lens();
+    // A query's start, below 2^31: the truncation is NCBI's `int` sum.
     let start_of = |seg: usize| -> i32 {
-        let start = starts[2 * seg];
-        if !gapped || start >= 0 {
-            start.wrapping_add(offset)
+        let start = segments.start(2 * seg);
+        (if !gapped || start >= 0 {
+            start + offset
         } else {
             start
-        }
+        }) as i32
     };
     let mut rows = (0..lens.len()).filter(|&seg| start_of(seg) >= 0);
     let first = rows.next()?;
@@ -1154,10 +1161,9 @@ fn query_row_start(segments: &Segments, offset: i32, gapped: bool) -> Option<i32
 /// intervals; the lesser of them is the lowest start. A `TSeqPos` (unsigned).
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:152-300
-fn translated_row_start(segments: &Segments, offset: i32) -> i32 {
-    let starts = segments.starts();
+fn translated_row_start(segments: &Segments, offset: SubjectPos) -> i32 {
     (0..segments.lens().len())
-        .map(|seg| (starts[2 * seg] + offset) as u32)
+        .map(|seg| (segments.start(2 * seg) + offset) as u32)
         .min()
         .unwrap_or(0) as i32
 }

@@ -1,0 +1,11 @@
+# BLASTN 2.17.0+
+# Query: AB000011 q1 query one
+# Database: User specified sequence set (Input: )
+# Fields: query id, query gi, query acc., query acc.ver, query length, subject id, subject length, q. start, q. end, s. start, s. end, query seq, subject seq, evalue, bit score, score, alignment length, % identity, identical, mismatches, positives, gap opens, gaps, % positives, query/sbjct frames, query frame, sbjct frame, BTOP, subject strand, % query coverage per subject, % query coverage per hsp, % query coverage per uniq subject
+# 1 hits found
+gb|AB000011.1|	0	AB000011	AB000011.1	40	s1	400	1	21	101	120	MKVLAAGIVGLLLAQSPAWAE	CGCAGTTGGG-TATTGTCCGA	1.82e-61	217	117	21	4.762	1	19	1	1	1	4.76	1/1	1	1	MCKGVCLAAGATGTIGVG1L-LTLAATQTSGPTACWCAGEA	plus	18	100	18
+# BLASTN 2.17.0+
+# Query: AB000011.1 q1 query one
+# Database: User specified sequence set (Input: )
+# 0 hits found
+# BLAST processed 2 queries

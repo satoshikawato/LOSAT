@@ -722,7 +722,7 @@ impl<S: AsnSource> XmlInput<S> {
     fn file_header(&mut self) -> R<Option<Vec<u8>>> {
         if self.style == XmlStyle::Std {
             return Err(Fail::unsupported(
-                "standard XML (SetEnforcedStdXml) is not read by LOSAT's XML reader".into(),
+                "standard XML is not read by LOSAT's XML reader".into(),
             ));
         }
         self.x.reset_state();
@@ -1207,6 +1207,18 @@ impl<S: AsnSource> Input for XmlInput<S> {
             self,
             self.number(u64::from(u32::MAX), false).map(|n| n as u32)
         )
+    }
+
+    /// `ReadInt4`'s (`signed`) or `ReadUint4`'s form read to 2^63 - 1 (`number`).
+    fn read_position(&mut self, signed: bool) -> R<i64> {
+        step!(self, self.number(i64::MAX as u64, signed))
+    }
+
+    /// `ReadInt4`'s or `ReadUint4`'s overflow, whose report names only the line.
+    #[cold]
+    #[inline(never)]
+    fn refuse_position(&mut self, _mark: usize, _signed: bool) -> R<i64> {
+        Err(self.number_error(NumberStop::Overflow))
     }
 
     fn skip_number(&mut self, signed: bool) -> R<()> {

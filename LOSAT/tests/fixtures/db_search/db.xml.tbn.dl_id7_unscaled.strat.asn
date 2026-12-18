@@ -1,0 +1,143 @@
+Blast4-request ::= {
+  body queue-search {
+    program "blastp",
+    service "psi",
+    queries pssm {
+      pssm {
+        isProtein TRUE,
+        numRows 28,
+        numColumns 1,
+        byRow FALSE,
+        query seq {
+          id {
+            local str "Query_1"
+          },
+          descr {
+            title "rnd random",
+            pub {
+              pub {
+                gen {
+                  authors {
+                    names std {
+                      {
+                        name dbtag {
+                          db "x",
+                          tag id 7
+                        }
+                      }
+                    }
+                  },
+                  title "t"
+                }
+              }
+            }
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 1,
+            seq-data ncbistdaa '0C'H
+          }
+        },
+        intermediateData {
+          freqRatios {
+            { 0, 10, 0 },
+            { 707107, 10, -6 },
+            { 0, 10, 0 },
+            { 5, 10, -1 },
+            { 353553, 10, -6 },
+            { 5, 10, -1 },
+            { 1, 10, 0 },
+            { 353553, 10, -6 },
+            { 5, 10, -1 },
+            { 141421, 10, -5 },
+            { 707107, 10, -6 },
+            { 2, 10, 0 },
+            { 8, 10, 0 },
+            { 5, 10, -1 },
+            { 353553, 10, -6 },
+            { 1, 10, 0 },
+            { 707107, 10, -6 },
+            { 5, 10, -1 },
+            { 707107, 10, -6 },
+            { 141421, 10, -5 },
+            { 5, 10, -1 },
+            { 0, 10, 0 },
+            { 707107, 10, -6 },
+            { 0, 10, 0 },
+            { 0, 10, 0 },
+            { 0, 10, 0 },
+            { 0, 10, 0 },
+            { 0, 10, 0 }
+          }
+        }
+      },
+      params {
+        pseudocount 0
+      }
+    },
+    subject database "tests/db_search/tslice",
+    algorithm-options {
+      {
+        name "EvalueThreshold",
+        value cutoff e-value { 1, 10, 1 }
+      },
+      {
+        name "InclusionThreshold",
+        value real { 2, 10, -3 }
+      },
+      {
+        name "PseudoCountWeight",
+        value integer 0
+      },
+      {
+        name "SmithWatermanMode",
+        value boolean FALSE
+      },
+      {
+        name "DbGeneticCode",
+        value integer 1
+      },
+      {
+        name "WordThreshold",
+        value integer 13
+      },
+      {
+        name "UngappedMode",
+        value boolean FALSE
+      },
+      {
+        name "LongestIntronLength",
+        value integer 0
+      },
+      {
+        name "MaskAtHash",
+        value boolean FALSE
+      },
+      {
+        name "SegFilteringWindow",
+        value integer 12
+      },
+      {
+        name "SegFilteringLocut",
+        value real { 22, 10, -1 }
+      },
+      {
+        name "SegFilteringHicut",
+        value real { 25, 10, -1 }
+      },
+      {
+        name "WindowSize",
+        value integer 40
+      },
+      {
+        name "HitlistSize",
+        value integer 500
+      },
+      {
+        name "CompositionBasedStats",
+        value integer 0
+      }
+    }
+  }
+}

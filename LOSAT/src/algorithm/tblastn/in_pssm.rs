@@ -108,13 +108,10 @@ pub(super) fn check_limits(
     // An exception of NCBI's object manager when the query joins the scope (`PsiSearch::
     // annot_abort`) ends the run before any report: its posts and its error, with outfmt 11 the
     // error archive (NCBI BLAST+ 2.17.0, line RG D3-1 `om/` cases t04, k02 and the other cases of
-    // exit status 255 with -outfmt 11). No refusal of the reports below applies to it.
-    let index_stops = psi.annot.abort.is_some();
-    // The XML and JSON query definition of a query whose annotations NCBI reads for it
-    // (`in_pssm::refuse_annot_defline`), in every run that writes a report.
-    if !index_stops {
-        crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(psi, outfmt, "TBLASTN")?;
-    }
+    // exit status 255 with -outfmt 11). No refusal of the reports below applies to it, nor to a
+    // run that NCBI stops before its search or whose search strategy's request NCBI's stream
+    // throws in (`PsiSearch::searches`, which requires the query to join the scope).
+    let searched = psi.searches(args.strategy.is_some(), args.db.is_some());
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:159-164
     // NCBI's split by queries reads the query file, which a PSSM search has not opened: NCBI
     // BLAST+ 2.17.0 aborts (probe `ts1.mt1.n2.6`). With `-subject` it runs on one thread.
@@ -131,12 +128,10 @@ pub(super) fn check_limits(
     // NCBI stops before the search (`PsiSearch::stop_before_search`: the search strategy's "Remote
     // PSI-BL2SEQ" with `-subject`, NCBI's check of the PSSM, the PSSM engine's scores) writes the
     // prolog of its format and NCBI's error, with outfmt 11 the error archive (NCBI 2.17.0, line
-    // RG F1b-2 fix 1: `t.sub.f*`, `t.scaled.db.f11`, `t.ratios45.f11`; review 4 R5-6): these
-    // refusals of the search's reports do not apply to it.
-    let searched = !index_stops
-        && psi
-            .stop_before_search(args.strategy.is_some(), args.db.is_some())
-            .is_none();
+    // RG F1b-2 fix 1: `t.sub.f*`, `t.scaled.db.f11`, `t.ratios45.f11`; review 4 R5-6), and so does
+    // a run whose search strategy's request NCBI's stream throws in (`PssmQueryRequest::throws`;
+    // line WQA item D48 probe row t.full11): these refusals of the search's reports do not apply
+    // to it (`PsiSearch::searches`).
     // The query-anchored formats 1 to 4 are outfmt 0's report with another alignment section
     // (line RG T3b: NCBI 2.17.0's `-in_pssm` sections, probes `tn.t3b.pssm.*`, are those of the
     // PSSM's query).

@@ -41,6 +41,9 @@ pub(crate) mod blast_hspstream;
 pub(crate) mod hspfilter_besthit;
 pub mod hspfilter_culling;
 
+// A subject position that outlives a chunk (`SubjectPos`) and a chunk's origin (`ChunkOrigin`)
+pub mod subject_pos;
+
 // The chunks of a database sequence with hard ranges (NCBI core/blast_engine.c's
 // `s_GetNextSubjectChunk`): BLASTN's `-db_hard_mask` search and its refusals
 pub mod subject_split;

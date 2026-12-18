@@ -301,7 +301,7 @@ pub(super) fn x_count_packed_plan() {
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub fn print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_some() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] TBNSTORE subjects={} stored_bytes={} letters_made={} packed_plans={}",
             STORED_SUBJECTS.load(Ordering::Relaxed),
             STORED_BYTES.load(Ordering::Relaxed),

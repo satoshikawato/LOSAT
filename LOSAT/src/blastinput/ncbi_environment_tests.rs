@@ -1121,8 +1121,11 @@ fn window_masker_registry_values_are_read_or_refused_as_ncbi_stores_them() {
         let Ok(ConfigLoad::Loaded(at_start)) = start.config else {
             panic!("{program}: {:?}", start.config);
         };
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
         assert!(
-            at_start.starts_with("Critical: (110.6) CNcbiRegistry: "),
+            at_start.starts_with(&*crate::wording::losat_text(
+                "Critical: (110.6) CNcbiRegistry: Syntax error in system-wide configuration file: "
+            )),
             "{program}"
         );
         let settings = start.settings.unwrap();
@@ -1199,9 +1202,13 @@ fn window_masker_registry_values_are_read_or_refused_as_ncbi_stores_them() {
         assert_eq!(registry.path.as_deref(), Some(b"/w".as_slice()));
         assert!(!registry.posts_once);
         let mut expected = posts.clone();
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
         expected.post(
             CRITICAL,
-            "Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: ",
+            crate::wording::losat_text(
+                "Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: ",
+            )
+            .into_owned(),
         );
         assert!(
             registry.load_posts.text().starts_with(&expected.text()),
@@ -1264,7 +1271,9 @@ fn window_masker_registry_values_are_read_or_refused_as_ncbi_stores_them() {
                 registry.load_posts.text().starts_with(
                     // NCBI's `... file: NCBI C++ Exception:\n    T0 ...` in LOSAT's words
                     // (`crate::wording::losat_text`) goes on with the message at once.
-                    b"Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: "
+                    &crate::wording::losat_bytes(
+                        b"Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: "
+                    )
                 ),
                 "{text:?} {extra:?}: {}",
                 String::from_utf8_lossy(&registry.load_posts.text())
@@ -1557,6 +1566,108 @@ fn a_log_name_is_read_on_windows_as_ncbi_reads_it() {
             Some(normalized.as_bytes().to_vec()),
             "{path:?}"
         );
+    }
+}
+
+/// `CreateAbsolutePath` on Windows (by NCBI's source, ncbifile.cpp:664-710; no Windows run): a
+/// disk's or a network path normalized; a name from a separator after the first 3 bytes of the
+/// working directory as it is (also where it cannot be read: the name alone); a relative name
+/// joined to the working directory and normalized; a name with a disk's ':' that is not a disk's
+/// path refused (`CFileException::eRelativePath`).
+#[test]
+fn a_name_is_made_absolute_on_windows_as_ncbi_makes_it() {
+    let absolute = |name: &str, cwd: &str| {
+        PathRules::Windows
+            .create_absolute_path(name.as_bytes(), || cwd)
+            .map(|path| String::from_utf8(path).unwrap())
+    };
+    let cwd = "C:\\w";
+    for (name, made) in [
+        ("/tmp/x/db", Some("C:\\/tmp/x/db")),
+        ("\\tmp\\x\\db", Some("C:\\\\tmp\\x\\db")),
+        ("\\tmp/x/db", Some("C:\\\\tmp/x/db")),
+        ("/tmp/x/db/", Some("C:\\/tmp/x/db/")),
+        ("/ db", Some("C:\\/ db")),
+        ("C:db", None),
+        ("C:sub\\db", None),
+        ("sub\\a:b", None),
+        ("//server/s/db", Some("\\\\server\\s\\db")),
+        ("C:/x/db", Some("C:\\x\\db")),
+        ("C:\\x\\..\\db\\", Some("C:\\db")),
+        ("sub/db", Some("C:\\w\\sub\\db")),
+        ("sub\\", Some("C:\\w\\sub")),
+        (" db\t", Some("C:\\w\\db")),
+        ("..\\..\\db", Some("C:\\..\\db")),
+    ] {
+        assert_eq!(absolute(name, cwd), made.map(String::from), "{name:?}");
+    }
+    // `GetCwd` gives "" (a working directory that cannot be read, or of 4095 UTF-16 units or
+    // more): the name from a separator as it is, a relative name normalized, still relative.
+    for (name, made) in [
+        ("/tmp/x/db", Some("/tmp/x/db")),
+        ("sub/./db", Some("sub\\db")),
+        ("C:db", None),
+    ] {
+        assert_eq!(absolute(name, ""), made.map(String::from), "{name:?}");
+    }
+}
+
+/// `CreateAbsolutePath` on Unix (ncbifile.cpp:664-710, 776-788): an absolute name normalized
+/// without following links; a relative one joined to the working directory with the C spaces at
+/// both ends cut (makeblastdb 2.17.0 printed "New DB name:   <cwd>/t" for `-out $'t\t'`, and
+/// "<parent>/sp/m" for `-out m` in a directory `sp `) and normalized; without a working directory
+/// (`GetCwd` gives "") the name normalized, still relative (makeblastdb 2.17.0 in a working
+/// directory of 4095 and of 4300 bytes printed "New DB name:   db" for `-out db`, line RL4's C6,
+/// 2026-12-10).
+#[test]
+fn a_name_is_made_absolute_on_unix_as_ncbi_makes_it() {
+    let absolute = |name: &str, cwd: &str| {
+        String::from_utf8(
+            PathRules::Unix
+                .create_absolute_path(name.as_bytes(), || cwd)
+                .expect("Unix's rules refuse no name"),
+        )
+        .unwrap()
+    };
+    for (name, made) in [
+        ("/a//b/./c/../d/", "/a/b/d"),
+        ("/a/b/..", "/a"),
+        ("/../a", "/a"),
+        ("/a/./", "/a"),
+        ("/", "/"),
+        ("/a/..", "/"),
+        ("C:db", "/w/C:db"),
+    ] {
+        assert_eq!(absolute(name, "/w"), made, "{name:?}");
+    }
+    for (cwd, name, made) in [
+        ("/w", "n", "/w/n"),
+        ("/w/", "n", "/w/n"),
+        ("/", "n", "/n"),
+        ("/w", "./sub/../n", "/w/n"),
+        ("/w", "../n", "/n"),
+        ("/w", "sub/", "/w/sub"),
+        ("/w", "/abs//n/", "/abs/n"),
+        ("/w", "t\t", "/w/t"),
+        ("/w", "\t/x", "/w/x"),
+        ("/w/sp ", "m", "/w/sp/m"),
+    ] {
+        assert_eq!(absolute(name, cwd), made, "{cwd:?} {name:?}");
+    }
+    for (name, made) in [
+        ("", ""),
+        ("n", "n"),
+        ("./n", "n"),
+        ("a/./b//c/", "a/b/c"),
+        ("a/../b", "b"),
+        ("a/..", "."),
+        ("../a/../../b", "../../b"),
+        (".", "."),
+        (".//a", ".//a"),
+        ("./a/../n\t", "n"),
+        ("\t/x", "/x"),
+    ] {
+        assert_eq!(absolute(name, ""), made, "{name:?}");
     }
 }
 

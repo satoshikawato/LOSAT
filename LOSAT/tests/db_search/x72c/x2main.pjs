@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "x2main",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "x2main.faa",
+  "number-of-letters": 36,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T22:50:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49546,
+  "bytes-to-cache": 151,
+  "files": [
+    "x2main.pdb",
+    "x2main.phr",
+    "x2main.pin",
+    "x2main.pog",
+    "x2main.pos",
+    "x2main.pot",
+    "x2main.psq",
+    "x2main.ptf",
+    "x2main.pto"
+  ]
+}

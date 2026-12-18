@@ -10,6 +10,7 @@ import {
   optionKey,
   OTHER_BYTES_TEXT_VALUE,
   RANGE_VALUE,
+  showSupportBadge,
   SUPPORTED_LABEL,
   TEXT_VALUE,
   TOOL_PATH_VALUES,
@@ -448,5 +449,22 @@ describe('verification table', () => {
       expect(badge.level, argv.join(' ')).toBe('outside');
       expect(badge.label, argv.join(' ')).toBe(NOT_SUPPORTED_LABEL);
     }
+  });
+});
+
+describe('showSupportBadge', () => {
+  it('hides certified runs and shows outside and development runs', () => {
+    expect(showSupportBadge(undefined)).toBe(false);
+    expect(showSupportBadge({ level: 'certified', label: SUPPORTED_LABEL, details: ['ok'], exceptions: [] })).toBe(false);
+    expect(
+      showSupportBadge({
+        level: 'certified',
+        label: SUPPORTED_LABEL,
+        details: ['ok'],
+        exceptions: ['Approved exception: -db_gencode 11'],
+      }),
+    ).toBe(false);
+    expect(showSupportBadge({ level: 'outside', label: NOT_SUPPORTED_LABEL, details: ['not compared'], exceptions: [] })).toBe(true);
+    expect(showSupportBadge({ level: 'development', label: 'Development build', details: ['fake'], exceptions: [] })).toBe(true);
   });
 });

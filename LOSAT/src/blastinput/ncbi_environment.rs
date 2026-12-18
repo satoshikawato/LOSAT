@@ -499,12 +499,12 @@ impl PathRules {
     }
 
     /// Whether `byte` is one of `DIR_SEPARATORS`.
-    fn is_dir_separator(self, byte: u8) -> bool {
+    pub(crate) fn is_dir_separator(self, byte: u8) -> bool {
         byte == b'/' || (self == Self::Windows && byte == b'\\')
     }
 
     /// Whether `byte` is one of `ALL_SEPARATORS` (`CDirEntry::IsPathSeparator`).
-    fn is_separator(self, byte: u8) -> bool {
+    pub(crate) fn is_separator(self, byte: u8) -> bool {
         self.is_dir_separator(byte) || (self == Self::Windows && byte == b':')
     }
 
@@ -669,6 +669,29 @@ impl PathRules {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:508-523, 664-710
+    /// `CDirEntry::CreateAbsolutePath` (`eRelativeToCwd`) of `path` in the working directory that
+    /// `cwd` gives (`CDir::GetCwd`, empty where it cannot be read: `ncbi_cwd`), read only for a
+    /// path that is not absolute, as NCBI reads it: an absolute path (`is_absolute`) normalized,
+    /// any other as `absolute_path` makes it, so on Windows a path from a separator follows the
+    /// first 3 bytes of the working directory as it is, not normalized (`/tmp/x/db` in `C:\w` is
+    /// `C:\/tmp/x/db`), and on every platform a relative path stays relative without a working
+    /// directory. `None` where NCBI throws (`CFileException::eRelativePath`): on Windows a path
+    /// with a ':' that is not a disk's path (`C:db`).
+    pub(crate) fn create_absolute_path<C: AsRef<[u8]>>(
+        self,
+        path: &[u8],
+        cwd: impl FnOnce() -> C,
+    ) -> Option<Vec<u8>> {
+        if self.is_absolute(path) {
+            return Some(
+                self.normalize(path, None)
+                    .expect("a path normalized without links has no link limit"),
+            );
+        }
+        self.absolute_path(path, cwd().as_ref())
+    }
+
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:745-773
     /// `CDirEntry::ConvertToOSPath` of `path`: the path that the system opens, `path` normalized; a
     /// relative one (also on Unix, where the working directory cannot be read) with each '\\'
@@ -716,38 +739,39 @@ impl PathRules {
         path: &[u8],
         read_link: Option<&dyn Fn(&[u8]) -> Option<Vec<u8>>>,
     ) -> Option<Vec<u8>> {
+        use std::borrow::Cow;
+        use std::collections::VecDeque;
         if path.is_empty() {
             return Some(Vec::new());
         }
         let windows = self == Self::Windows;
         let separator = self.separator();
-        let mut current = if windows && path.contains(&b':') {
-            path.to_vec()
+        // The parts borrow the bytes of `path` (on Windows both '/' and '\\' separate them, as
+        // after NCBI's replacing each '/' with '\\'); only a link's target is copied.
+        let start = if windows && path.contains(&b':') {
+            path
         } else {
-            self.delete_trailing_separators(path).to_vec()
+            self.delete_trailing_separators(path)
         };
-        if current.is_empty() {
+        if start.is_empty() {
             return Some(vec![separator]);
-        }
-        if windows {
-            for byte in &mut current {
-                if *byte == b'/' {
-                    *byte = b'\\';
-                }
-            }
         }
         // NCBI follows links on Unix only.
         let follow = if windows { None } else { read_link };
         let mut link_depth = 0;
-        let mut head: Vec<Vec<u8>> = Vec::new();
-        let mut tail: std::collections::VecDeque<Vec<u8>> = std::collections::VecDeque::new();
-        while !current.is_empty() || !tail.is_empty() {
-            if !current.is_empty() {
-                let mut pretail: std::collections::VecDeque<Vec<u8>> = current
-                    .split(|&byte| byte == separator)
-                    .map(<[u8]>::to_vec)
-                    .collect();
-                current.clear();
+        let mut current: Option<Cow<'_, [u8]>> = Some(Cow::Borrowed(start));
+        let mut head: Vec<Cow<'_, [u8]>> = Vec::new();
+        let mut tail: VecDeque<Cow<'_, [u8]>> = VecDeque::new();
+        while current.is_some() || !tail.is_empty() {
+            if let Some(text) = current.take() {
+                let is_separator = |byte: &u8| self.is_dir_separator(*byte);
+                let mut pretail: VecDeque<Cow<'_, [u8]>> = match text {
+                    Cow::Borrowed(text) => text.split(is_separator).map(Cow::Borrowed).collect(),
+                    Cow::Owned(text) => text
+                        .split(is_separator)
+                        .map(|part| Cow::Owned(part.to_vec()))
+                        .collect(),
+                };
                 if pretail[0].is_empty() || (windows && pretail[0].contains(&b':')) {
                     head.clear();
                     if windows {
@@ -763,30 +787,34 @@ impl PathRules {
                             1 => 1,
                             _ => 0,
                         };
-                        head.resize(roots, Vec::new());
+                        head.resize(roots, Cow::Borrowed(&[]));
                     }
                 }
-                for part in pretail.into_iter().rev() {
-                    tail.push_front(part);
+                if tail.is_empty() {
+                    tail = pretail;
+                } else {
+                    for part in pretail.into_iter().rev() {
+                        tail.push_front(part);
+                    }
                 }
             }
             let next = tail.pop_front().unwrap_or_default();
             if let Some(last) = head.last_mut() {
-                if last.as_slice() == b"." {
+                if &**last == b"." {
                     if !next.is_empty() {
                         head.pop();
                     }
                 } else if windows && last.last() == Some(&b':') {
                     // Anything follows a disk's name.
-                } else if next == b"." || next.is_empty() {
+                } else if &*next == b"." || next.is_empty() {
                     continue;
-                } else if next == b".." {
+                } else if &*next == b".." {
                     if last.is_empty() {
                         continue;
                     }
                     if windows && last.contains(&b':') {
-                        last.truncate(2);
-                    } else if last.as_slice() != b".." {
+                        last.to_mut().truncate(2);
+                    } else if &**last != b".." {
                         head.pop();
                         continue;
                     }
@@ -794,12 +822,12 @@ impl PathRules {
             }
             if let Some(read) = follow {
                 let link = if head.is_empty() {
-                    next.clone()
+                    next.to_vec()
                 } else {
                     [head.join(&separator).as_slice(), &[separator], &next].concat()
                 };
                 if let Some(target) = read(&link).filter(|target| !target.is_empty()) {
-                    current = target;
+                    current = Some(Cow::Owned(target));
                     link_depth += 1;
                     if link_depth >= 1024 {
                         return None;
@@ -809,7 +837,7 @@ impl PathRules {
             }
             head.push(next);
         }
-        if head.is_empty() || (head.len() == 2 && head[0] == b"." && head[1].is_empty()) {
+        if head.is_empty() || (head.len() == 2 && &*head[0] == b"." && head[1].is_empty()) {
             return Some(b".".to_vec());
         }
         if head.len() == 1 && head[0].is_empty() {
@@ -817,10 +845,10 @@ impl PathRules {
         }
         if windows
             && head[0].contains(&b':')
-            && ((head.len() == 2 && head[1] == b".")
-                || (head.len() == 3 && head[1] == b"." && head[2].is_empty()))
+            && ((head.len() == 2 && &*head[1] == b".")
+                || (head.len() == 3 && &*head[1] == b"." && head[2].is_empty()))
         {
-            return Some([head[0].as_slice(), &[separator]].concat());
+            return Some([&*head[0], &[separator]].concat());
         }
         Some(head.join(&separator))
     }
@@ -1423,8 +1451,8 @@ pub enum DiagTarget {
     /// The standard stream `cerr`: no `-logfile`, `-logfile -`, or a file that cannot be
     /// opened.
     Stderr,
-    /// The file of `-logfile`, appended to.
-    File(std::fs::File),
+    /// The file of `-logfile`, appended to (`DiagTarget::file`).
+    File(LogWriter<std::fs::File>),
     /// Nowhere: `-logfile ""` and `-logfile /dev/null` (a stream handler without a stream).
     Discard,
     /// The file of `-logfile` of a run whose files LOSAT Web gives its host
@@ -1434,8 +1462,8 @@ pub enum DiagTarget {
     /// share (`-out x -logfile x`, D-WW3-9; `-logfile L -out_pssm L`). Behind a lock, so that
     /// every target is written through a shared reference, as a file is (`Write for &File`), and
     /// a target stays `Sync` and `RefUnwindSafe` (`api::Batches` holds one; a `RefCell` would take
-    /// both away from that public type).
-    Stream(std::sync::Mutex<Box<dyn Write + Send>>),
+    /// both away from that public type). Made by `DiagTarget::stream`.
+    Stream(LogWriter<std::sync::Mutex<Box<dyn Write + Send>>>),
     /// The file of `-logfile` of a run whose files LOSAT Web gives its host, where the name is the
     /// process's standard error (`report::run_files::RunFiles::log_target`: `/dev/stderr`): a file,
     /// as NCBI opens one there (`CFileHandleDiagHandler`), whose bytes go to `cerr`. Unlike
@@ -1457,7 +1485,49 @@ pub enum TextPlace {
     Nowhere,
 }
 
+/// The writer of the file of `-logfile` in a target (`DiagTarget::File`, `DiagTarget::Stream`), with
+/// whether a write to it whose error the target dropped failed (`DiagTarget::write_to_file`,
+/// `DiagTarget::write_failed`). No NCBI counterpart: NCBI's file handler ignores what a write
+/// returns (`CFileHandleDiagHandler::Post`), and a run whose post to the file failed ends with exit
+/// status 0; LOSAT's run ends as a failed write ends it (line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A; line RG-T item W2i).
+pub struct LogWriter<W> {
+    writer: W,
+    failed: std::sync::atomic::AtomicBool,
+}
+
+impl<W> LogWriter<W> {
+    fn new(writer: W) -> Self {
+        LogWriter {
+            writer,
+            failed: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Notes a write that failed.
+    fn note_failed(&self) {
+        self.failed
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether a write noted that it failed (`note_failed`).
+    fn failed(&self) -> bool {
+        self.failed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 impl DiagTarget {
+    /// The target of the file of `-logfile` `file`, appended to.
+    pub fn file(file: std::fs::File) -> Self {
+        DiagTarget::File(LogWriter::new(file))
+    }
+
+    /// The target of the file of `-logfile` of a run whose files LOSAT Web gives its host, which
+    /// `writer` writes (`DiagTarget::Stream`).
+    pub fn stream(writer: Box<dyn Write + Send>) -> Self {
+        DiagTarget::Stream(LogWriter::new(std::sync::Mutex::new(writer)))
+    }
+
     /// Where the text written to this target ends up (`write_text`).
     pub fn place(&self) -> TextPlace {
         match self {
@@ -1469,9 +1539,15 @@ impl DiagTarget {
 
     /// Writes `text` where the diagnostics go (`place`; `stderr` for `cerr`). A shared reference is
     /// enough: makeblastdb writes its log through the target's file while its diagnostics go to the
-    /// target (`writedb::makeblastdb::run_with`).
+    /// target (`writedb::makeblastdb::run_with`). A failed write to the file of `-logfile` is
+    /// noted (`write_to_file`); one to `stderr` is dropped.
     pub fn write_text(&self, text: &[u8], stderr: &mut dyn Write) {
-        let _ = self.try_write_text(text, stderr);
+        match self.place() {
+            TextPlace::LogFile => self.write_to_file(text),
+            TextPlace::StandardError | TextPlace::Nowhere => {
+                let _ = self.try_write_text(text, stderr);
+            }
+        }
     }
 
     /// `write_text`, with the error of the write: makeblastdb's diagnostic stream reads it, as a
@@ -1492,9 +1568,30 @@ impl DiagTarget {
     /// Writes `text` to the file of `-logfile` (on disk or in the run's table); nothing for `cerr`
     /// and for no output, nor for a file that is the standard error (`StderrFile`), whose text the caller's
     /// diagnostics have where the caller writes it: the error that ends a run there is the run's
-    /// error, as for `cerr` (`api::start::RunLog::post`).
+    /// error, as for `cerr` (`api::start::RunLog::post`). A write that fails is dropped, as NCBI's
+    /// file handler drops it, and the run goes on; the target notes it (`write_failed`), which the
+    /// run's end reads: a search's run that ends without an error then ends as a failed write
+    /// (`cli::NativeError::write_failure`: "BLAST failed to write output", exit status 6, where
+    /// NCBI's is 0; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A, a pipe whose reader has closed
+    /// it too, Owner 2026-12-04 Q-RGT-PIPE=A; line RG-T item W2i).
     pub fn write_to_file(&self, text: &[u8]) {
-        let _ = self.try_write_to_file(text);
+        if self.try_write_to_file(text).is_err() {
+            match self {
+                DiagTarget::File(file) => file.note_failed(),
+                DiagTarget::Stream(stream) => stream.note_failed(),
+                DiagTarget::Stderr | DiagTarget::Discard | DiagTarget::StderrFile => {}
+            }
+        }
+    }
+
+    /// Whether a write to the file of `-logfile` that this target dropped failed
+    /// (`write_to_file`, `write_text`).
+    pub fn write_failed(&self) -> bool {
+        match self {
+            DiagTarget::File(file) => file.failed(),
+            DiagTarget::Stream(stream) => stream.failed(),
+            DiagTarget::Stderr | DiagTarget::Discard | DiagTarget::StderrFile => false,
+        }
     }
 
     /// `write_to_file`, with the error of the file's write: a program whose process NCBI's write
@@ -1504,10 +1601,11 @@ impl DiagTarget {
         match self {
             DiagTarget::File(file) => {
                 // `Write for &File`: the one open file, written through a shared reference.
-                let mut file: &std::fs::File = file;
+                let mut file: &std::fs::File = &file.writer;
                 file.write_all(text)
             }
-            DiagTarget::Stream(writer) => writer
+            DiagTarget::Stream(stream) => stream
+                .writer
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .write_all(text),
@@ -1547,7 +1645,7 @@ impl DiagTarget {
         let file = match self {
             // The messages go to the standard error, which is where the target writes.
             DiagTarget::Stderr | DiagTarget::StderrFile => return Ok(()),
-            DiagTarget::File(file) => file,
+            DiagTarget::File(file) => file.writer,
             DiagTarget::Discard => {
                 let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
                 std::fs::OpenOptions::new()
@@ -1571,6 +1669,25 @@ static TERMINAL_STDERR: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock
 /// target (`DiagTarget::into_standard_error`), or `None` when it was not replaced.
 pub fn terminal_stderr() -> Option<&'static std::fs::File> {
     TERMINAL_STDERR.get()
+}
+
+/// Whether a post of the command line's run to the file of `-logfile` failed
+/// (`note_log_write_failed`).
+static LOG_WRITE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Notes that a post of the command line's run to the file of `-logfile` failed: the
+/// configuration load's (`DiagTarget::write_failed` of the command line's target), or a message
+/// of a run whose standard error is that file (`into_standard_error`; `report::ostream::Cerr`).
+/// A run that ends without an error then ends as a failed write (`log_write_failed`,
+/// `cli::main_entry`; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T item W2i).
+pub fn note_log_write_failed() {
+    LOG_WRITE_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a post of the command line's run to the file of `-logfile` failed
+/// (`note_log_write_failed`).
+pub fn log_write_failed() -> bool {
+    LOG_WRITE_FAILED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// No NCBI counterpart: the standard error (fd 2) becomes a copy of `file`'s descriptor; a copy
@@ -1815,7 +1932,7 @@ fn open_log_file(name: &OsStr, cwd: Option<&OsStr>) -> DiagTarget {
         Ok(_) if free_disk_space(&file.space, cwd).is_some_and(|free| free < LOW_DISK_SPACE) => {
             DiagTarget::Discard
         }
-        Ok(opened) => DiagTarget::File(opened),
+        Ok(opened) => DiagTarget::file(opened),
         Err(_) => DiagTarget::Stderr,
     }
 }
@@ -1956,6 +2073,21 @@ pub enum Preparsed<S> {
         conffile: Option<OsString>,
         dryrun: bool,
     },
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 1035-1041
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:924-932
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1304-1308
+/// Whether `program` with `-dryrun` reads inputs after its argument reader: rpsbproc and
+/// makeprofiledb run their own `DryRun` after their `Init`, which opens the files of a run's
+/// `Init` (rpsbproc's, `rpsbproc::dry_run`, which the command line's entry runs for its
+/// `Commands::Rpsbproc`; a program on `ncbi_app` whose `Tool::dry_run` is a body, read from
+/// there: makeprofiledb's); every other program keeps NCBI's default `DryRun`, which reads
+/// nothing (`cli::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
+/// (`report::log_inputs`; one owner).
+pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
+    program == "rpsbproc"
+        || crate::ncbi_app::tool(program).is_some_and(|tool| tool.dry_run.is_some())
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1015
@@ -2137,6 +2269,18 @@ impl ApplicationStart {
     /// checks (`report::log_inputs`).
     pub(crate) fn registry_inputs(&self) -> &[PathBuf] {
         &self.registry_inputs
+    }
+
+    /// Whether the configuration load ends the application (`write_config_load` gives an exit
+    /// status): the file of `-conffile` is not a file (exit status 255), or the program's `.ini`
+    /// (or the file of `-conffile`) throws (exit status 2). NCBI's application ends there, after
+    /// it opened its `-logfile` and before its argument reader, having read only the registry
+    /// files (`registry_inputs`).
+    pub(crate) fn config_load_ends_run(&self) -> bool {
+        matches!(
+            self.config,
+            Ok(ConfigLoad::NotFound(_) | ConfigLoad::Failed(_))
+        )
     }
 
     /// The NCBI application settings that LOSAT reproduces after the start, or LOSAT's refusal

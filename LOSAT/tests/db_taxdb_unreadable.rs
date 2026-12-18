@@ -23,6 +23,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::empty_home;
+
 /// The rows: `id program db query words target status stdout stderr losat`. A text field escapes
 /// `\\`, `\n` and `\t`; `\e` is empty; `{W}` is the run's directory. `words` are the arguments
 /// after `-db DB -query QUERY` (no `-db` for an empty `db`), separated by `|`; a word `env:NAME=VALUE`
@@ -127,9 +130,9 @@ fn run(dir: &Path, row: &[String], threads: Option<&str>) -> (String, String, i3
             command.env_remove(&name);
         }
     }
+    command.current_dir(dir);
+    empty_home(&mut command, dir.join("home"));
     let output = command
-        .current_dir(dir)
-        .env("HOME", dir.join("home"))
         .env("BLASTDB", dir)
         .arg(&row[1])
         .args(["-db", &row[2]].into_iter().filter(|_| !row[2].is_empty()))

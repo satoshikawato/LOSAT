@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "f3_pig",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "f3_pig",
+  "number-of-letters": 18,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-05T21:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49425,
+  "bytes-to-cache": 116,
+  "files": [
+    "f3_pig.pdb",
+    "f3_pig.phr",
+    "f3_pig.pin",
+    "f3_pig.pog",
+    "f3_pig.pos",
+    "f3_pig.pot",
+    "f3_pig.psq",
+    "f3_pig.ptf",
+    "f3_pig.pto"
+  ]
+}

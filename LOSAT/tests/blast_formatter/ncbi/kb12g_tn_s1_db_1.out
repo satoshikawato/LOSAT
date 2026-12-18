@@ -1,0 +1,76 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12g_tn_s.fna
+           2 sequences; 1,240 total letters
+
+
+
+Query= prot 300
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+z1 other                                                              336     4e-120
+p1 prot 300                                                           94.0    8e-29 
+
+
+
+p1  1    MKRKRXXVFFQEARNRKKNQFEPLFTFFAKMLAWQkrmkrkrxxvffkkLEIVKKINLSL  60
+z1  1    .....**...................................**................  180
+z1  135          .................A................**................  290
+z1  396                                                   ......       413
+p1  1    XXXXX..XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX..XXXXXXXXXXXXXXXX  180
+p1  135          XXXXXXXXXXXXXXXXXXXXXXXXXXX                           215
+p1  38                                                    XXXXXXXXXXX  70
+
+p1  61   FLLFLQKCsrgkngxngkgskffsrssksxkksIXASFYIFLYEKFILssksxkksIXAS  120
+z1  181  ..............*..............*....*.................*....*..  360
+z1  291  ..H.                                                          302
+z1  60                                    .*......                     83
+p1  181  XXXXXXXX                                                      204
+p1  71   XXXXXXXX                                                      94
+p1  60                                    X.XXXXXX                     83
+p1  176                                                            XX  181
+
+p1  121  FCIFLYEKVILssksxkkmkikPVYFTCLIPSESIDLXHSFKRKCMKSSIYVLQFEKLNS  180
+z1  361  ...............*.....................*......................  540
+p1  182  XXXX                                                          193
+
+p1  181  TNNLXKKCFXSALFLHTLFLKTXSQTHIREiifyyliyihifEKSSFTIXYIHRYVERDY  240
+z1  541  ....*....*............*..........................*..........  720
+z1  654                          H.....                                671
+
+p1  241  TSFSMIQLXLFNFNQihlifhniixyfiisiqyqTFSILIFFLNLYCFDIFLMLEIVFYI  300
+z1  721  ........*...............*...................................  900
+
+
+Lambda      K        H
+   0.337    0.146    0.440 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 97104
+
+
+  Database: in/kb12g_tn_s.fna
+    Posted date:  Dec 5, 2026  3:50 AM
+  Number of letters in database: 1,240
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

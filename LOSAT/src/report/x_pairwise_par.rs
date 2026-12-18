@@ -107,7 +107,7 @@ pub(crate) fn pool<'p, 'q>(pool: &'p SearchPool<'q>) -> Option<&'p SearchPool<'q
 }
 
 /// How many alignment headings NCBI's display starts for one subject of a query
-/// (`QueryGroup::heading_rank`).
+/// (`QueryGroup::heading`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HeadingStarts {
     /// One heading, for the subject's first alignment.
@@ -127,9 +127,19 @@ pub(crate) struct QueryGroup<'h> {
     pub(crate) subject_hits: HashMap<u32, Vec<&'h PairwiseHit>>,
     pub(crate) subject_hit_indices: HashMap<u32, Vec<HspIndex>>,
     pub(crate) subject_titles: HashMap<u32, Vec<u8>>,
-    /// The rank of each subject's alignment heading (`heading_rank`), made at the first `-html`
-    /// heading of the query.
-    heading_ranks: std::sync::OnceLock<HashMap<u32, usize>>,
+    /// The rank of each subject's alignment heading and whether it has none (`heading`), made at
+    /// the first call of the query.
+    headings: std::sync::OnceLock<HashMap<u32, HeadingPlace>>,
+}
+
+/// One subject's alignment heading in NCBI's display of one query (`QueryGroup::heading`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeadingPlace {
+    /// NCBI's `m_cur_align` at the heading, the `blast_rank` of its `-html` links.
+    pub(crate) rank: usize,
+    /// No heading: the subject's Seq-align id `Match`es `previousId`, that of the alignment the
+    /// display showed last.
+    pub(crate) continued: bool,
 }
 
 impl<'h> QueryGroup<'h> {
@@ -179,47 +189,74 @@ impl<'h> QueryGroup<'h> {
             subject_hits,
             subject_hit_indices,
             subject_titles,
-            heading_ranks: std::sync::OnceLock::new(),
+            headings: std::sync::OnceLock::new(),
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1929, 1955-1981, 2307
-    /// The rank of subject `s_idx`'s alignment heading (NCBI's `m_cur_align`, the `blast_rank` of
-    /// its `-html` links, from 1 for each query): `x_PrintDefLine` counts each heading it starts
-    /// (`starts`): once for a subject, once for each alignment of a subject whose heading throws
-    /// (its title cannot be made; NCBI tries again at each alignment, as `write_hsps_or_skips`
-    /// notes), and never for a subject whose load throws (the display's load of the alignment's
-    /// subject fails before the heading is started; line RG T4a2 review N1). The ranks are made
-    /// once, at the first call (only `-html` headings call it); a heading that the registry fails
-    /// throws in every subject, so it shows no rank.
-    pub(crate) fn heading_rank(&self, s_idx: u32, starts: impl Fn(u32) -> HeadingStarts) -> usize {
-        let ranks = self.heading_ranks.get_or_init(|| {
-            let mut started = 0;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1929, 1941-1984, 2307
+    /// Subject `s_idx`'s alignment heading in NCBI's display. `rank`: NCBI's `m_cur_align`, the
+    /// `blast_rank` of its `-html` links, from 1 for each query: `x_PrintDefLine` counts each
+    /// heading it starts (`starts`): once for a subject, once for each alignment of a subject
+    /// whose heading throws (its title cannot be made, or with `-html` the registry's read; NCBI
+    /// tries again at each alignment, as `write_hsps_or_skips` notes), and never for a subject
+    /// whose load throws (the display's load of the alignment's subject fails before the heading
+    /// is started; line RG T4a2 review N1), nor for its HSPs skipped before the display
+    /// (`PairwiseHit::skips_pairwise_hsp`, which throw in the same `try` before
+    /// `x_PrintDefLine`). `continued`: the display asks for no heading where the alignment's
+    /// Seq-align id `Match`es `previousId`, the id of the alignment it showed last
+    /// (`same_ids(a, b)`, of two HSPs by their index in the query's hits): set after each
+    /// alignment it shows and kept over the alignments it skips, those whose load, row or
+    /// heading throws, so a later run of one subject of an archive continues the alignments of
+    /// an earlier one (`blast_formatter`; a continued subject neither starts a heading nor counts
+    /// one). The alignment asked is the subject's first shown HSP, `previousId` the last shown
+    /// HSP of the subjects before it (of a subject whose heading was made or that continued);
+    /// the subject's later HSPs follow its first (`### New finding` of line WQA F-D63L4: a
+    /// heading inside one subject's HSPs, where an HSP between two is skipped and their ids do
+    /// not `Match`, is not made). Where every heading throws (`starts` is `EachAlignment`, also
+    /// for each subject where the `-html` registry's read throws), no alignment shows one, so
+    /// `previousId` stays unset and no subject continues another. Made once, at the first call
+    /// (`-html` headings, and the subjects of a query whose ids may `Match`).
+    pub(crate) fn heading(
+        &self,
+        s_idx: u32,
+        same_ids: impl Fn(HspIndex, HspIndex) -> bool,
+        starts: impl Fn(u32) -> HeadingStarts,
+    ) -> HeadingPlace {
+        let headings = self.headings.get_or_init(|| {
+            let (mut started, mut shown_last) = (0, None);
             self.subject_order
                 .iter()
                 .map(|&subject| {
                     let rank = started + 1;
-                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982,3965-3972
-                    // An HSP whose query row starts left of its record throws in `x_PrepareRowData`
-                    // before `x_PrintDefLine`, so it neither starts a heading nor increments `m_cur_align`.
-                    let shown_hsps = self.subject_hits[&subject]
+                    let starts = starts(subject);
+                    let mut shown = self.subject_hits[&subject]
                         .iter()
-                        .filter(|hit| !hit.query_left_of_record())
-                        .count();
-                    started += if shown_hsps == 0 {
-                        0
-                    } else {
-                        match starts(subject) {
-                            HeadingStarts::Once => 1,
-                            HeadingStarts::EachAlignment => shown_hsps,
-                            HeadingStarts::Never => 0,
-                        }
+                        .zip(&self.subject_hit_indices[&subject])
+                        .filter(|(hit, _)| !hit.skips_pairwise_hsp())
+                        .map(|(_, &index)| index);
+                    let first = shown.next();
+                    let (shown_hsps, last) = shown.fold(
+                        (usize::from(first.is_some()), first),
+                        |(count, _), index| (count + 1, Some(index)),
+                    );
+                    let continued = starts != HeadingStarts::Never
+                        && first
+                            .zip(shown_last)
+                            .is_some_and(|(first, last)| same_ids(last, first));
+                    started += match starts {
+                        _ if continued || shown_hsps == 0 => 0,
+                        HeadingStarts::Once => 1,
+                        HeadingStarts::EachAlignment => shown_hsps,
+                        HeadingStarts::Never => 0,
                     };
-                    (subject, rank)
+                    if continued || starts == HeadingStarts::Once {
+                        shown_last = last.or(shown_last);
+                    }
+                    (subject, HeadingPlace { rank, continued })
                 })
                 .collect()
         });
-        ranks[&s_idx]
+        headings[&s_idx]
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
@@ -237,7 +274,7 @@ impl<'h> QueryGroup<'h> {
             subject_titles,
             SectionsJoins(sections),
             sort,
-            tblastx,
+            (tblastx, sections.seq_scores()),
         )
     }
 
@@ -245,18 +282,19 @@ impl<'h> QueryGroup<'h> {
     /// one place where the writer's grouping and order of one query's subjects are built, for
     /// the report itself (`for_sections`) and for what is decided before it is written (the
     /// described subjects of BLASTP's refusals, `pairwise::blastp_report_group`), so that the
-    /// refusal model cannot drift from the report.
+    /// refusal model cannot drift from the report. `seq_scores`: the `seq_` scores of the HSPs
+    /// that `-sorthits 3` compares (`QuerySections::seq_scores`).
     pub(crate) fn sorted(
         query_hits: &[(HspIndex, &'h PairwiseHit)],
         subject_titles: &[Arc<[u8]>],
         joins: impl HitJoins,
         sort: super::hit_sort::ReportSort,
-        tblastx: bool,
+        (tblastx, seq_scores): (bool, &[(u32, [f64; 2])]),
     ) -> Option<Self> {
         let mut group = Self::new(query_hits, subject_titles, |previous, s_idx| {
             joins.joins(previous, s_idx)
         })?;
-        group.sort(sort, tblastx, joins);
+        group.sort(sort, tblastx, seq_scores, joins);
         Some(group)
     }
 
@@ -266,20 +304,36 @@ impl<'h> QueryGroup<'h> {
     /// subject of the group (the HSPs of the subjects shown in its hit too, whose Seq-ids
     /// `Match`). The description table and the alignments then read the sorted group, as NCBI's
     /// `x_DisplayDeflines` and `PruneSeqalign` read the sorted Seq-align set. Nothing is done
-    /// (or allocated) when `sort` sorts nothing.
+    /// (or allocated) when `sort` sorts nothing. Each HSP's values are its row's with the `seq_`
+    /// scores of `seq_scores` by its index (`PairwiseConfig::seq_scores`); a sorted hit joins the
+    /// hit before as `joins` tells (`sort_group`).
     pub(crate) fn sort(
         &mut self,
         sort: super::hit_sort::ReportSort,
         tblastx: bool,
+        seq_scores: &[(u32, [f64; 2])],
         joins: impl HitJoins,
     ) {
         if !sort.sorts() {
             return;
         }
+        let indices = &self.subject_hit_indices;
         let Some(sorted) = sort_group(
             &self.subject_order,
             &self.subject_hits,
-            |hit| super::hit_sort::HspScores::of(hit),
+            |s_idx, k, hit| {
+                let scores = super::hit_sort::HspScores::of(hit);
+                // No `seq_` scores (all but `-sorthits 3` of an archive that carries them): no
+                // lookup per HSP.
+                if seq_scores.is_empty() {
+                    return scores;
+                }
+                let seq = indices
+                    .get(&s_idx)
+                    .and_then(|indices| indices.get(k))
+                    .and_then(|&index| super::hit_sort::given_seq_scores(seq_scores, index));
+                scores.with_seq_scores(seq)
+            },
             |earlier, later| joins.joins(earlier.hit.s_idx, later.hit.s_idx),
             sort,
             tblastx,
@@ -407,7 +461,7 @@ impl<'h> QueryGroup<'h> {
         let sorted = sort_group(
             &order,
             &grouped,
-            |&at| scores[at],
+            |_, _, &at| scores[at],
             |&earlier, &later| rejoins(earlier, later),
             sort,
             tblastx,
@@ -468,7 +522,7 @@ impl<'h> QueryGroup<'h> {
         if let Some(sorted) = sort_group(
             &order,
             &grouped,
-            |(_, hit)| scores(hit),
+            |_, _, (_, hit)| scores(hit),
             |&(earlier, _), &(later, _)| joins(earlier, later),
             reading.sort,
             tblastx,
@@ -541,7 +595,8 @@ pub(crate) fn writer_reads(
 ) -> super::db_subject::PairwiseReads {
     let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
     let titles: Vec<Arc<[u8]>> = Vec::new();
-    let Some(group) = QueryGroup::sorted(&query_hits, &titles, joins, reading.sort, tblastx) else {
+    let Some(group) = QueryGroup::sorted(&query_hits, &titles, joins, reading.sort, (tblastx, &[]))
+    else {
         return Default::default();
     };
     let position = |shown: &u32| group.subject_order.iter().position(|s| s == shown).unwrap();
@@ -681,20 +736,21 @@ pub(crate) fn shown_subjects(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1781
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
 /// `hit_sort::sort_query_hits` of a group's subjects `order`, each with its hits `hits` (in the
-/// order of the rows) and the values of a hit `scores`, or `None` (nothing read) where `sort`
-/// sorts nothing: the report's hits in the order of `-sorthits` and `-sorthsps`, each its HSPs as
-/// (index of `order`, index among that subject's `hits`) in their order. NCBI flattens its sorted
-/// hits into one Seq-align list (`HitListToHspList`) that the description table and the
-/// alignments group again by the ids of the Seq-aligns that follow each other: a hit whose first
-/// HSP `rejoins` the last HSP of the hit before (the writer's `joins` of their own subjects, or
-/// the Seq-aligns' ids) is shown in that hit (NCBI BLAST+ 2.17.0 on an archive of the ids
-/// `gb||LOCN`, `sp|P99999.1|OTHER` and `gb|XY000002.2|LOCN` of two Bioseqs under `-sorthits 4`:
-/// one `LOCN` hit of total score 346 = 266 + 80.1; line DBID item bfmix). [`QueryGroup::sort`],
-/// [`QueryGroup::sorted_reads`] and [`QueryGroup::read_order`] sort by it.
+/// order of the rows) and the values of a hit `scores` (of its subject and its place among the
+/// subject's hits), or `None` (nothing read) where `sort` sorts nothing: the report's hits in the
+/// order of `-sorthits` and `-sorthsps`, each its HSPs as (index of `order`, index among that
+/// subject's `hits`) in their order. NCBI flattens its sorted hits into one Seq-align list
+/// (`HitListToHspList`) that the description table and the alignments group again by the ids of
+/// the Seq-aligns that follow each other: a hit whose first HSP `rejoins` the last HSP of the hit
+/// before (the writer's `joins` of their own subjects, or the Seq-aligns' ids) is shown in that
+/// hit (NCBI BLAST+ 2.17.0 on an archive of the ids `gb||LOCN`, `sp|P99999.1|OTHER` and
+/// `gb|XY000002.2|LOCN` of two Bioseqs under `-sorthits 4`: one `LOCN` hit of total score 346 =
+/// 266 + 80.1; line DBID item bfmix). [`QueryGroup::sort`], [`QueryGroup::sorted_reads`] and
+/// [`QueryGroup::read_order`] sort by it.
 fn sort_group<T>(
     order: &[u32],
     hits: &HashMap<u32, Vec<T>>,
-    scores: impl Fn(&T) -> super::hit_sort::HspScores,
+    scores: impl Fn(u32, usize, &T) -> super::hit_sort::HspScores,
     rejoins: impl Fn(&T, &T) -> bool,
     sort: super::hit_sort::ReportSort,
     tblastx: bool,
@@ -704,7 +760,13 @@ fn sort_group<T>(
     }
     let scores: Vec<Vec<super::hit_sort::HspScores>> = order
         .iter()
-        .map(|s_idx| hits[s_idx].iter().map(&scores).collect())
+        .map(|&s_idx| {
+            hits[&s_idx]
+                .iter()
+                .enumerate()
+                .map(|(k, hit)| scores(s_idx, k, hit))
+                .collect()
+        })
         .collect();
     let sorted = super::hit_sort::sort_query_hits(sort, tblastx, &scores)?;
     let hit = |(group, k): (usize, usize)| &hits[&order[group]][k];
@@ -793,6 +855,12 @@ pub(crate) trait QuerySections: Sync {
     /// of a batch whose prefetch is off follow (`read_order`), is the report's (review 3 of line
     /// DBID pfoff-3, L-1).
     fn sort(&self) -> (super::hit_sort::ReportSort, bool);
+
+    /// The `seq_evalue` and `seq_percent_identity` of the HSPs of an archive's Seq-aligns that
+    /// carry them, which `-sorthits 3` compares (`PairwiseConfig::seq_scores`); none by default.
+    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
+        &[]
+    }
 
     /// `\n\n`, the query's header, then "No hits found" and the query's footer (`group` is
     /// `None`), or the description table and the blank line after it; `place` at each

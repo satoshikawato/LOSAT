@@ -13,8 +13,8 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
     let lo = bounds[g];
     let hi = bounds.get(g + 1).copied().unwrap_or(i32::MAX);
     let mut table = BlastAaLookupTable {
-        backbone: vec![BackboneCell::default(); full.backbone.len()],
-        overflow: Vec::new(),
+        backbone: vec![BackboneCell::default(); full.backbone.len()].into(),
+        overflow: Vec::new().into(),
         pv: vec![0u32; full.pv.len()],
         frame_bases: full.frame_bases.clone(),
         num_contexts: full.num_contexts,
@@ -27,6 +27,7 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
         threshold: full.threshold,
         row_max: full.row_max.clone(),
     };
+    let mut overflow: Vec<i32> = Vec::new();
     let mut q_min = u32::MAX;
     let mut q_max = 0u32;
     for idx in 0..full.backbone.len() {
@@ -44,8 +45,8 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
         if chain.len() <= AA_HITS_PER_CELL {
             table.backbone[idx].entries[..chain.len()].copy_from_slice(&chain);
         } else {
-            table.backbone[idx].set_cursor(table.overflow.len());
-            table.overflow.extend_from_slice(&chain);
+            table.backbone[idx].set_cursor(overflow.len());
+            overflow.extend_from_slice(&chain);
         }
         table.longest_chain = table.longest_chain.max(chain.len() as i32);
         for &q in &chain {
@@ -53,6 +54,7 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
             q_max = q_max.max(q as u32);
         }
     }
+    table.overflow = overflow.into();
     XPairLutGroup {
         q_min: if table.longest_chain > 0 { q_min } else { 0 },
         q_max,
@@ -83,7 +85,11 @@ fn check(
         .x_group_locations(&starts)
         .expect("every location inside one group");
     assert_eq!(locations.len(), starts.len());
-    let groups: Vec<XPairLutGroup> = locations.iter().map(|l| q.x_build_group(l, true)).collect();
+    let regions = XRegions::new();
+    let groups: Vec<XPairLutGroup> = locations
+        .iter()
+        .map(|l| q.x_build_group(l, &regions))
+        .collect();
     let mut with_entries = 0usize;
     let mut in_overflow = 0usize;
     for (g, direct) in groups.iter().enumerate() {

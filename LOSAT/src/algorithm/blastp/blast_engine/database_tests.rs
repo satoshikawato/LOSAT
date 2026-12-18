@@ -363,9 +363,12 @@ fn the_first_header_of_each_volume_is_read_at_open() {
         let posts = read
             .post(&database.db, Some("blastp"))
             .expect("the first post");
+        // NCBI's text in LOSAT's words (`crate::wording::losat_bytes`).
         assert_eq!(
             posts.text(),
-            b"Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
+            &*crate::wording::losat_bytes(
+                b"Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
+            )
         );
         assert!(read.post(&database.db, Some("blastp")).is_none());
         // Once posted, a reader names no member again.
@@ -1579,10 +1582,19 @@ fn listed_subjects_read_the_stored_residues_by_rank() {
                 "{residues:?} {rank}"
             );
             if kept {
-                // Between two sentinel bytes.
+                // Between two sentinel bytes (the gap residue, as the search's letters have
+                // them).
                 assert_eq!(
                     shown.encoded[rank].aa_seq.len(),
                     lengths[rank] + 2,
+                    "{residues:?} {rank}"
+                );
+                assert_eq!(
+                    (
+                        shown.encoded[rank].aa_seq[0],
+                        shown.encoded[rank].aa_seq[lengths[rank] + 1]
+                    ),
+                    (NCBISTDAA_GAP, NCBISTDAA_GAP),
                     "{residues:?} {rank}"
                 );
                 assert_eq!(
@@ -1772,6 +1784,86 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
     titles
         .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
         .unwrap();
+}
+
+// The residues that the reports keep (`XShownEncoded::x_lend`) take the idle buffers of the pool
+// that have touched their bytes already, the longest subjects first (in rank order the first long
+// subject would take the larger buffer and the longest none); a subject that no idle buffer holds
+// without new pages takes none (its read makes one of exactly its bytes); a short subject takes
+// none. When the reports are done, the pool's buffers go back to it, and only those.
+#[test]
+fn shown_residues_take_resident_buffers_longest_first() {
+    use crate::utils::x_mapped::{XPool, X_MAPPED_ALLOCATOR, X_MAPPED_FROM};
+    fn unbounded() -> usize {
+        usize::MAX
+    }
+    // A pool of this test's own, which no parallel test takes from.
+    static POOL: XPool<u8> = XPool::new(unbounded);
+    struct TestPool;
+    impl XShownPool for TestPool {
+        fn pool() -> &'static XPool<u8> {
+            &POOL
+        }
+    }
+    let mf = X_MAPPED_FROM;
+    // Idle buffers that touched 3 MiB + 2, 2 MiB + 2 and 1 MiB + 5 bytes.
+    let mut idle: Vec<Vec<u8>> = [3 * mf + 2, 2 * mf + 2, mf + 5]
+        .iter()
+        .map(|&len| POOL.x_filled(len, 7))
+        .collect();
+    let addrs: Vec<usize> = idle.iter().map(|v| v.as_ptr() as usize).collect();
+    for v in &mut idle {
+        POOL.give(v);
+    }
+    // By rank: 1 MiB + 10 residues (1 MiB + 12 bytes: more than the third buffer touched), 40,
+    // 2 MiB, 3 MiB, and 5 MiB not read.
+    let lengths = [mf + 10, 40, 2 * mf, 3 * mf, 5 * mf];
+    let subjects = lengths
+        .iter()
+        .map(|&aa_len| EncodedProtein {
+            aa_seq: Vec::new(),
+            aa_len,
+        })
+        .collect();
+    let shown = XShownEncoded::<TestPool>::x_lend(subjects, &[0, 1, 2, 3]);
+    let held: Vec<usize> = shown.iter().map(|s| s.aa_seq.as_ptr() as usize).collect();
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(shown.lent, vec![3, 2], "the longest subjects first");
+        assert_eq!((held[3], held[2]), (addrs[0], addrs[1]));
+        for rank in [0, 1, 4] {
+            assert_eq!(
+                shown[rank].aa_seq.capacity(),
+                0,
+                "rank {rank}: no pool buffer"
+            );
+        }
+        assert!(
+            POOL.contains_idle(addrs[2]),
+            "a buffer that touched too few bytes stays"
+        );
+    } else {
+        assert!(shown.lent.is_empty());
+    }
+    drop(shown);
+    if X_MAPPED_ALLOCATOR {
+        for addr in &addrs {
+            assert!(POOL.contains_idle(*addr), "the lent buffers go back");
+        }
+    }
+    // A buffer that the pool did not lend is freed, not pooled, however long.
+    let exact = Vec::with_capacity(2 * mf + 2);
+    let exact_addr = exact.as_ptr() as usize;
+    let mut shown = XShownEncoded::<TestPool>::x_lend(
+        vec![EncodedProtein {
+            aa_seq: Vec::new(),
+            aa_len: 2 * mf,
+        }],
+        &[],
+    );
+    shown.subjects[0].aa_seq = exact;
+    drop(shown);
+    assert!(!POOL.contains_idle(exact_addr));
+    POOL.x_clear_idle();
 }
 
 // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): the lean titles are the records' titles, rank by rank,
@@ -2379,18 +2471,319 @@ fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
 fn a_pssm_read_held_after_the_report_takes_the_holders_letters_first() {
     // Line DBID hr-3: the reads that another sequence holds after the query's report
     // (`ListedTitles::pssm_holds`) answer before the lookup's (`read`) and the subject's own
-    // letters, for that query only.
+    // letters, for that query only. The reads keep another sequence's letters between two
+    // sentinels (`SeqDb::x_read_protein_head`) and give them without.
     let mut reads = PssmReads::default();
     reads.read.insert(2, None);
-    let own = || Ok(b"OWN".to_vec());
+    reads.read.insert(4, Some(b"\0READ\0".to_vec()));
+    let own = || Ok(std::borrow::Cow::Borrowed(&b"OWN"[..]));
     assert_eq!(reads.letters(0, 2, own).unwrap(), None);
-    assert_eq!(reads.letters(0, 3, own).unwrap(), Some(b"OWN".to_vec()));
+    assert_eq!(
+        reads.letters(0, 3, own).unwrap().as_deref(),
+        Some(&b"OWN"[..])
+    );
+    assert_eq!(
+        reads.letters(0, 4, own).unwrap().as_deref(),
+        Some(&b"READ"[..])
+    );
     let held =
-        std::collections::BTreeMap::from([((0, 2), Some(b"HOLDER".to_vec())), ((1, 3), None)]);
+        std::collections::BTreeMap::from([((0, 2), Some(b"\0HOLDER\0".to_vec())), ((1, 3), None)]);
     assert!(reads.held.set(held).is_ok());
-    assert_eq!(reads.letters(0, 2, own).unwrap(), Some(b"HOLDER".to_vec()));
+    // A read held already is lent, not copied.
+    let holder = reads.letters(0, 2, own).unwrap();
+    assert_eq!(holder.as_deref(), Some(&b"HOLDER"[..]));
+    assert!(matches!(holder, Some(std::borrow::Cow::Borrowed(_))));
     assert!(reads.is_held(0, 2) && !reads.is_held(1, 2));
     assert_eq!(reads.letters(1, 2, own).unwrap(), None);
     assert_eq!(reads.letters(1, 3, own).unwrap(), None);
-    assert_eq!(reads.letters(0, 3, own).unwrap(), Some(b"OWN".to_vec()));
+    assert_eq!(
+        reads.letters(0, 3, own).unwrap().as_deref(),
+        Some(&b"OWN"[..])
+    );
+}
+
+#[test]
+fn pssm_reads_without_parsed_ids_reach_the_domain_loader_and_not_the_db_walk() {
+    // Line DBID item dlz fix 2 (S3, probe `nn.it2`): a read by an ordinal id
+    // (`gnl|BL_ORD_ID|n`, `unparsed`) loads only its own blob from `-db`, so the call's walk
+    // does not take it (`after_reads`); deltablast's scope offers it to the domain database's
+    // loader first (`domain_reads`), in the order of the reads, by query.
+    let mut reads = PssmReads {
+        order: vec![(0, vec![(3, 10, 12), (5, 4, 6)]), (2, vec![(5, 4, 6)])],
+        ..PssmReads::default()
+    };
+    reads.unparsed.insert(5);
+    assert_eq!(reads.after_reads(3), vec![vec![3], vec![], vec![]]);
+    assert_eq!(reads.domain_reads(3), vec![vec![3, 5], vec![], vec![5]]);
+    // Only the call's first `queries` queries.
+    assert_eq!(reads.domain_reads(1), vec![vec![3, 5]]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
+/// deltablast's `-show_domain_hits` loaders (`ListedTitles::loader_shown`) take `x_GetOid`'s
+/// answer from its one front end (`shared::loader_oid`; review 36b of line RG item X7-2c, F4 and
+/// N1), asked here for a Seq-id without a parsed subject: the lookup's own read of a header with a
+/// UTF8String (the version check of `ref|XP_800001.3|` in a copy of `tests/blastdbcmd/db/d4`
+/// whose OID 1 has a UTF8String title) refuses while the run has not posted NCBI's warning, where
+/// the loader took no note of it before (N1), and serves nothing once it has; the header of the
+/// sequence that the lookup gives (`dlz/u8dom`'s `lcl|Query_1`) refuses as before, and once the
+/// warning is posted, the sequence it keeps with parsed Seq-ids refuses for the subject without
+/// them; a first OID that the loader does not keep, though a later one holds the id
+/// (`lcl|QUERY_1` of the list `dlz/pq dlz/pz`, review 36's m1), and an id that the lookup does not
+/// find serve nothing.
+#[cfg(unix)]
+#[test]
+fn the_domain_loaders_take_the_answers_of_the_one_x_get_oid_front_end() {
+    let main = open("prot_mv");
+    let mut first = BlastpHitList::new(10);
+    first.update(BlastpHspList {
+        oid: 0,
+        query_index: 0,
+        hsps: vec![test_hsp(0, 60)],
+        best_evalue: 1e-5,
+    });
+    let mut hit_lists = vec![Some(first)];
+    let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
+    let titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
+    let refuse = |rank: usize, reason: &str| anyhow::anyhow!("rank {rank} {reason}");
+    let loader_db = |path: String| {
+        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
+            .unwrap_or_else(|error| panic!("{path}: {error:#}"))
+    };
+    let shown = |loader: &BlastpDatabase, text: &str, utf8_posted: bool| -> Result<bool> {
+        let lookup = loader.seqdb().seqid_lookup().unwrap();
+        let id = crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+            .clone()
+            .unwrap();
+        let mut faults = Vec::new();
+        let shown = titles.loader_shown(
+            (
+                loader,
+                &lookup,
+                utf8_posted,
+                ("the domain database", "domain sequence"),
+            ),
+            (0, None, &id),
+            &refuse,
+            &mut faults,
+        )?;
+        assert!(faults.is_empty(), "{text}");
+        assert!(lookup.take_utf8().is_none(), "{text}");
+        Ok(shown.is_some())
+    };
+    let refusal = |answer: Result<bool>| answer.unwrap_err().to_string();
+    let dir = crate::utils::test_dir::d4_with_utf8_title("loader-shown-utf8");
+    let d4 = loader_db(dir.join("d4").to_str().unwrap().to_owned());
+    assert_eq!(
+        refusal(shown(&d4, "ref|XP_800001.3|", false)),
+        "rank 0 has a Seq-align id whose lookup in the domain database reads a header that holds \
+         a UTF8String, whose warning NCBI BLAST+ posts at its read"
+    );
+    assert!(!shown(&d4, "ref|XP_800001.3|", true).unwrap());
+    let dlz_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let dlz = |name: &str| dlz_dir.join(name).to_str().unwrap().to_owned();
+    let u8dom = loader_db(dlz("u8dom"));
+    assert_eq!(
+        refusal(shown(&u8dom, "lcl|Query_1", false)),
+        "rank 0 has a Seq-align id that the domain database gives for a sequence whose header \
+         holds a UTF8String, whose warning NCBI BLAST+ posts at its read"
+    );
+    // #1944's rule (line RG-KB item 12i-b): only a subject without parsed Seq-ids refuses here.
+    assert!(refusal(shown(&u8dom, "lcl|Query_1", true)).contains(
+        "has no parsed Seq-ids and a Seq-align id (gnl|BL_ORD_ID|n) that a sequence of the \
+         domain database with parsed Seq-ids holds"
+    ));
+    let pq_pz = loader_db(format!("{} {}", dlz("pq"), dlz("pz")));
+    for text in ["lcl|QUERY_1", "lcl|Query_9"] {
+        assert!(!shown(&pq_pz, text, false).unwrap(), "{text}");
+    }
+}
+
+#[test]
+fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_named() {
+    // deltablast's domain section (`others_made`: its report's `-db` `Hit`s were made before
+    // this walk) whose report fails at a carried `Hit`'s load: NCBI loads none of the report's
+    // `Hit`s, which LOSAT refuses, naming the program; a throw at the walk's own `Hit`, or a
+    // run whose other `Hit`s are not made before (psiblast's epilog), is not this refusal.
+    use crate::report::db_subject::{HeldKey, HeldMade, HitLoad, HitLoads};
+    let database = open("prot_v4");
+    // The first `Hit`'s load throws (`HitLoads::make_held` keeps its exception with `thrown`).
+    let made = |hits: Vec<HeldKey>| {
+        HitLoads::making(vec![HeldMade {
+            at: 0,
+            hits,
+            answers: vec![HitLoad::Throws],
+            thrown: Some(0),
+            exception: Some(crate::ncbi_exception::NcbiException::new(
+                crate::seqdb::GET_BIOSEQ_SITE,
+                crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
+            )),
+            made_first: false,
+        }])
+    };
+    let carried_first = made(vec![HeldKey::Carried(0), HeldKey::Key(1)]);
+    // `MadeRecord` has no `Debug`: no `expect_err`.
+    let Err(error) = database.check_held_in(&[], &carried_first, Some("DELTABLAST"), None) else {
+        panic!("a carried Hit that throws first is refused");
+    };
+    let words = error.to_string();
+    assert!(
+        words.contains("-show_domain_hits")
+            && words.ends_with("this is not supported by LOSAT's DELTABLAST"),
+        "{words}"
+    );
+    assert!(database
+        .check_held_in(&[], &carried_first, None, None)
+        .is_ok());
+    let own_first = made(vec![HeldKey::Key(1), HeldKey::Carried(0)]);
+    assert!(database
+        .check_held_in(&[], &own_first, Some("DELTABLAST"), None)
+        .is_ok());
+}
+
+// Line DBID hlb step 2b-1: the records that a subject's checks made in the scopes that read it
+// (`ShownRecords::keep`): one that every scope writes is the call's; else each record with the
+// scopes that write it, of which LOSAT refuses any (`report_prep::refuse_scoped_records`).
+#[test]
+fn a_record_of_some_query_batches_only_is_kept_with_its_scopes() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/prot_v4");
+    let db =
+        crate::seqdb::SeqDb::open(base.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap();
+    let shown = |oid| crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(ParsedSubject::new(db.defline_set(oid).unwrap()).unwrap()),
+        source: crate::seqdb::DbSequence::of_unrestricted(oid),
+    };
+    let (a, b) = (shown(0), shown(1));
+    assert_ne!(a, b);
+    let mut records = ShownRecords::default();
+    let mut others = Vec::new();
+    // The call's record (one scope, or no scope with an entry).
+    assert_eq!(
+        records.keep(3, Some((None, Some(a.clone()))), &mut others),
+        0..0
+    );
+    assert_eq!(records.keep(4, Some((None, None)), &mut others), 0..0);
+    assert_eq!(records.keep(5, None, &mut others), 0..0);
+    // One holder's record in each scope that reads the subject.
+    others.push((Some(2), Some(a.clone())));
+    assert_eq!(
+        records.keep(6, Some((Some(0), Some(a.clone()))), &mut others),
+        0..0
+    );
+    assert!(others.is_empty());
+    // The subject's own in each scope.
+    others.push((Some(1), None));
+    assert_eq!(records.keep(8, Some((Some(0), None)), &mut others), 0..0);
+    let ranks = records
+        .call
+        .iter()
+        .map(|(rank, _)| *rank)
+        .collect::<Vec<_>>();
+    assert_eq!(ranks, [3, 6]);
+    // A's record in the first and third scopes, the subject's own in the second, B's in the
+    // fourth.
+    others.extend([
+        (Some(1), None),
+        (Some(2), Some(a.clone())),
+        (Some(3), Some(b.clone())),
+    ]);
+    assert_eq!(
+        records.keep(7, Some((Some(0), Some(a.clone()))), &mut others),
+        0..2
+    );
+    assert!(others.is_empty());
+    assert_eq!(
+        records.scoped,
+        [(7, vec![0, 2], a.clone()), (7, vec![3], b)]
+    );
+    // The subject's own in the first scope, A's in the second.
+    others.push((Some(1), Some(a.clone())));
+    assert_eq!(records.keep(9, Some((Some(0), None)), &mut others), 2..3);
+    assert_eq!(records.scoped[2], (9, vec![1], a));
+    assert_eq!(records.call.len(), 2);
+}
+
+// Line DBID hlb 2b, review rv1 N4: a record that the reports of some query batches only write
+// (`ShownRecords::scoped`) is refused where a query of one of those batches finds the subject
+// (`ListedTitles::keep_shown`, `HitLoads::found_in`: NCBI's scope gives that query, not the
+// holder), not where only another batch's query does; and where a format of the run reads a
+// subject's record by rank (`report_prep::refuse_scoped_records`), not for the pairwise report
+// and the query-anchored formats alone.
+#[test]
+fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subject() {
+    use super::super::BlastpReport;
+    use crate::report::pairwise::PairwiseView;
+    let db = open("prot_v4");
+    let mut first = BlastpHitList::new(10);
+    first.update(BlastpHspList {
+        oid: 0,
+        query_index: 0,
+        hsps: vec![test_hsp(0, 60)],
+        best_evalue: 1e-5,
+    });
+    let mut hit_lists = vec![Some(first)];
+    let listed = ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let titles = listed.read_titles(&db, &hit_lists, &[0]).unwrap();
+    let subject = ParsedSubject::new(db.seqdb().defline_set(0).unwrap()).unwrap();
+    let holder = crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(ParsedSubject::new(db.seqdb().defline_set(1).unwrap()).unwrap()),
+        source: crate::seqdb::DbSequence::of_unrestricted(1),
+    };
+    // Reports 0 (scope 0) and 1 (scope 1, whose loads hold an entry).
+    let loads = |found: &[(usize, usize)]| {
+        HitLoads::with_copies_joined_after(1, 2, &[(1, 0)]).finding(found)
+    };
+    let kept = |records: &mut ShownRecords, holder_scope: u32, loads: &HitLoads| {
+        let own = (Some(1 - holder_scope), None);
+        let mut others = vec![own];
+        titles.keep_shown(
+            records,
+            (0, &subject),
+            Some((Some(holder_scope), Some(holder.clone()))),
+            &mut others,
+            loads,
+        )
+    };
+    let refusal = "in a query batch that has a query with the subject's Seq-align id";
+    // The holder's record in the first batch's scope; a query of the second finds the subject.
+    let mut records = ShownRecords::default();
+    kept(&mut records, 0, &loads(&[(1, 0)])).unwrap();
+    assert_eq!(records.scoped, [(0, vec![0], holder.clone())]);
+    // A query of the holder's batch finds it.
+    let error = kept(&mut ShownRecords::default(), 0, &loads(&[(0, 0)])).unwrap_err();
+    assert!(format!("{error:#}").contains(refusal), "{error:#}");
+    let error = kept(&mut ShownRecords::default(), 1, &loads(&[(1, 0)])).unwrap_err();
+    assert!(format!("{error:#}").contains(refusal), "{error:#}");
+    // The kept record: the pairwise report and the query-anchored formats read it by query.
+    let pairwise = [
+        BlastpReport::Pairwise(PairwiseView::Pairwise),
+        BlastpReport::Pairwise(PairwiseView::QueryAnchored {
+            identity: true,
+            anchored: false,
+        }),
+    ];
+    let refuse = |plans: &[BlastpReport]| {
+        super::super::report_prep::refuse_scoped_records(&titles, &records, plans, "BLASTP")
+    };
+    refuse(&pairwise).unwrap();
+    refuse(&[]).unwrap();
+    let error = refuse(&[
+        BlastpReport::Pairwise(PairwiseView::Pairwise),
+        BlastpReport::Xml,
+    ])
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("the reports of some query batches only write the record"),
+        "{error:#}"
+    );
+    assert!(refuse(&[BlastpReport::Archive]).is_err());
+    // A call without such records.
+    let none = ShownRecords::default();
+    super::super::report_prep::refuse_scoped_records(
+        &titles,
+        &none,
+        &[BlastpReport::Archive],
+        "BLASTP",
+    )
+    .unwrap();
 }

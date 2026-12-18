@@ -1,0 +1,36 @@
+# BLASTX 2.17.0+
+# Query: q1 a
+# Database: User specified sequence set (Input: tests/db_search/bslice.faa)
+# Fields: query id, query length, query frame, q. start, q. end, % query coverage per subject, % query coverage per hsp
+# 7 hits found
+q1	240	-1	240	73	70	70
+q1	240	2	155	190	25	15
+q1	240	2	119	142	25	10
+q1	240	-1	129	61	29	29
+q1	240	-3	214	158	24	24
+q1	240	2	188	229	18	18
+q1	240	2	158	199	18	18
+# BLASTX 2.17.0+
+# Query: q2 c
+# Database: User specified sequence set (Input: tests/db_search/bslice.faa)
+# Fields: query id, query length, query frame, q. start, q. end, % query coverage per subject, % query coverage per hsp
+# 7 hits found
+q2	240	-1	240	73	70	70
+q2	240	2	155	190	25	15
+q2	240	2	119	142	25	10
+q2	240	-1	129	61	29	29
+q2	240	-3	214	158	24	24
+q2	240	2	188	229	18	18
+q2	240	2	158	199	18	18
+# BLASTX 2.17.0+
+# Query: q1 a
+# Database: User specified sequence set (Input: tests/db_search/bslice.faa)
+# Fields: query id, query length, query frame, q. start, q. end, % query coverage per subject, % query coverage per hsp
+# 6 hits found
+q1	240	-1	192	73	50	61
+q1	240	2	155	190	25	18
+q1	240	2	119	142	25	12
+q1	240	-1	129	61	38	35
+q1	240	-2	35	15	38	11
+q1	240	2	152	199	20	24
+# BLAST processed 3 queries

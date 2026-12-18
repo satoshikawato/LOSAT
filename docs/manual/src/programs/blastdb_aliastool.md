@@ -2,7 +2,7 @@
 
 `losat blastdb_aliastool` makes alias files: small text files that name one or more BLAST databases, optionally with a list of the sequences to keep, so that `-db` can search a combination or a subset of databases without copying them. It also converts text lists of GIs and of sequence ids into the binary lists that `-gilist`-style alias keys and `-seqidlist` read fastest, and shows what a binary seqid list holds.
 
-It writes the same files as NCBI's `blastdb_aliastool` 2.17.0, byte for byte apart from the date in them, with the same messages and exit statuses.
+It writes the same files as NCBI's `blastdb_aliastool` 2.17.0, byte for byte apart from the date in them, with the same messages and exit statuses, except where an output cannot be written (see Differences below).
 
 ## Synopsis
 
@@ -37,6 +37,8 @@ For every option: `losat blastdb_aliastool -help`.
 
 ## Differences from NCBI BLAST+
 
-None in the files or the messages, apart from the date written into each file, for the inputs LOSAT runs.
+None in the files or the messages, apart from the date written into each file, for the inputs LOSAT runs, except where an output cannot be written:
+
+When a file that `blastdb_aliastool` writes by its name (`-seqid_file_out`, `-gi_file_out`, an alias file) or its `-logfile` cannot be written, as on a full disk, or when the text of `-seqid_file_info` or a list that `-seqid_file_out` writes to `/dev/stdout` meets a standard output that is full or whose reader has closed the pipe, LOSAT ends with `BLAST failed to write output` (exit status 6) where NCBI ends with exit status 0 (or, at a closed pipe, by SIGPIPE). So does the binary GI list of `-gi_file_in` when it cannot be opened (`<gi_file_in>.bgl`, its name without `-gi_file_out`, when that file exists without write permission). See [A write that fails, a closed pipe, memory](../differences.md#a-write-that-fails-a-closed-pipe-memory) and [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 10.
 
 A name or title with bytes that are not UTF-8 (a Latin-1 name, say), in any option or in a line of `-dblist_file` or `-vdblist_file`, is read and written as those bytes, as NCBI's. Every mode, including alias files with `-seqidlist` or `-taxidlist` over version 4 and version 5 databases, is supported.

@@ -239,6 +239,7 @@ fn x_spawn_helper(helped: &Arc<XHelped>) {
                 .get_or_insert(panic);
         });
     });
+    crate::utils::threading::x_flow_wake();
 }
 
 /// `run(i)` for every `i < n`; returns when every item has run. In a pool of 2+ threads this thread

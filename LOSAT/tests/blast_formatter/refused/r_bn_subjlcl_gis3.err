@@ -1,0 +1,1 @@
+Error: a BLAST archive on which NCBI BLAST+ has no defined result (the -show_gis GI of the outfmt 0 to 4 description line of a local or SRA subject Seq-id that neither the request nor the database holds, where NCBI BLAST+ reads memory the archive does not decide) is not supported by LOSAT's BLAST_FORMATTER

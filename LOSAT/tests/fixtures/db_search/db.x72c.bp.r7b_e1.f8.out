@@ -1,0 +1,352 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastp",
+          data int 2
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "db/rb_no.faa",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 379
+        },
+        {
+          id str "blast_score",
+          value int 379
+        },
+        {
+          id str "e_value",
+          value real { 16243788647838, 10, -59 }
+        },
+        {
+          id str "bit_score",
+          value real { 150598871552721, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 142
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 188
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 975189701897019, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 17,
+        ids {
+          genbank {
+            accession "AB000001",
+            version 1
+          },
+          genbank {
+            accession "OT000001",
+            version 1
+          }
+        },
+        starts {
+          9,
+          2,
+          -1,
+          48,
+          55,
+          52,
+          61,
+          -1,
+          63,
+          58,
+          -1,
+          114,
+          119,
+          115,
+          144,
+          -1,
+          146,
+          140,
+          -1,
+          192,
+          198,
+          193,
+          234,
+          -1,
+          235,
+          229,
+          259,
+          -1,
+          261,
+          253,
+          335,
+          -1,
+          337,
+          327
+        },
+        lens {
+          46,
+          4,
+          6,
+          2,
+          56,
+          1,
+          25,
+          2,
+          52,
+          1,
+          36,
+          1,
+          24,
+          2,
+          74,
+          2,
+          30
+        },
+        strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastp",
+          data int 2
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "db/rb_no.faa",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 379
+        },
+        {
+          id str "blast_score",
+          value int 379
+        },
+        {
+          id str "e_value",
+          value real { 16243788647838, 10, -59 }
+        },
+        {
+          id str "bit_score",
+          value real { 150598871552721, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 142
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 188
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 975189701897019, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 17,
+        ids {
+          other {
+            accession "NP_000001",
+            version 1
+          },
+          genbank {
+            accession "OT000001",
+            version 1
+          }
+        },
+        starts {
+          9,
+          2,
+          -1,
+          48,
+          55,
+          52,
+          61,
+          -1,
+          63,
+          58,
+          -1,
+          114,
+          119,
+          115,
+          144,
+          -1,
+          146,
+          140,
+          -1,
+          192,
+          198,
+          193,
+          234,
+          -1,
+          235,
+          229,
+          259,
+          -1,
+          261,
+          253,
+          335,
+          -1,
+          337,
+          327
+        },
+        lens {
+          46,
+          4,
+          6,
+          2,
+          56,
+          1,
+          25,
+          2,
+          52,
+          1,
+          36,
+          1,
+          24,
+          2,
+          74,
+          2,
+          30
+        },
+        strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}

@@ -119,9 +119,12 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
     if trace_hsp_target().is_some() {
         // Diagonal table length is the next power of two above query length plus window size.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-61
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TRACE_HSP] diag_table query_length={} window={} diag_array_size={} diag_mask={}",
-            query_length, window, diag_array_size, diag_mask
+            query_length,
+            window,
+            diag_array_size,
+            diag_mask
         );
     }
 

@@ -16,7 +16,9 @@ pub(super) const MINUTIAE: i32 = 4;
 /// What ends a run before NCBI's run ends.
 pub(super) enum Stop {
     /// A write found the report's pipe closed, where SIGPIPE ends NCBI's process
-    /// (`files::OutputFile::closed`): the run ends at once, with exit status 0 and no message.
+    /// (`files::OutputFile::closed`): the run ends at once; the stop's status is 0, and the run's end
+    /// makes it `BLAST failed to write output`, exit status 6 (`StreamEnd::Closed`, Q-RGT-PIPE=A,
+    /// 2026-12-04).
     Closed,
     /// LOSAT's refusal: what NCBI does there is not what LOSAT gives (the reason).
     Refused(String),

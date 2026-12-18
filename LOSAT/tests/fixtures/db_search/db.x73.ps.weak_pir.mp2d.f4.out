@@ -1,0 +1,83 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: kc12c kcp
+           20 sequences; 3,200 total letters
+
+Results from round 1
+
+
+Query= pir||KCPIR7 q weak_pir pos2
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb6 kc12c weak_pir better                                            418     2e-153
+pir||KCPIR7 q weak_pir pos2                                           256     1e-90 
+
+
+
+KCPIR7  1    WESRNMPYYQHWCSRFMIDCCFCVDLIGIHPKRPFCMPDLPWFVFQVLQYSCPMSRVEKS  60
+kcb6    1    WESRNMPYYQHWCSRFMIDCCFCVDLIGIHPKRPFCMPDLPWFVFQVLQYSCPMSRVEKS  60
+
+KCPIR7  61   KSGFFAFFMNARLIEPRRWPNWIDREIEWWCEQQYPSNMRYILNDLMNEITVESYPHPVQ  120
+kcb6    61   KSGFFAFFMNARLIEPRRWPNWIDREIEWWCEQQYPSNMRYILNDLMNEITVESYPHPVQ  120
+
+KCPIR7  121  ACVMRRFHFRLEAWDEKMGRFYKEREKYVWDPDLRCVGQAWEIECDFEPKLTPWFNYLPN  180
+kcb6    121  ACVMRRFHFRLEAWDEKMGRFYKEREKYVWDPDLRCVGQAWEIECDFEPKLTPWFNYLPN  180
+
+KCPIR7  181  QGADPCIDPQDDTHLKNGFIFNSIECYHAEHKRKVCMTQLIIMTTGKWREHMTAFEDHPW  240
+kcb6    181  QGADPCIDPQDDTHLKNGFI                                          200
+KCPIR7  1                        WESRNMPYYQHWCSRFMIDCCFCVDLIGIHPKRPFCMPDL  40
+
+KCPIR7  241  SFWGLCCEKVQGIPPTEREHWHQIDLCSAMVADCYYVWDNVNTCLVYDGDYMFGQWPSKQ  300
+KCPIR7  41   PWFVFQVLQYSCPMSRVEKSKSGFFAFFMNARLIEPRRWPNWIDREIEWWCEQQYPSNMR  100
+
+KCPIR7  301  GYPSHAQVTLFPVYQMTWPP  320
+KCPIR7  101  YILNDLMNEITVESYPHPVQ  120
+
+
+Lambda      K        H        a         alpha
+   0.327    0.141    0.525    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+  Database: kc12c kcp
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -292,6 +292,87 @@ fn damaged_files_fail_with_the_command_line_sentence() {
     }
 }
 
+// ruzstd 0.9.1: src/decoding/frame_decoder.rs:25, 136-145
+#[test]
+fn zstd_window_size_is_bounded_at_128_mib() {
+    let _turn = turn();
+    // Engine ZstdFrames delegates to ruzstd's default 128 MiB window limit and rejects larger
+    // frame headers with the command line's sentence before allocating decoder scratch buffers.
+    const ZSTD_MAX_WINDOW_SIZE: u64 = 128 * 1024 * 1024;
+
+    // Valid multi-segment frame at window log 27 (Window_Descriptor 0x88 = 128 MiB).
+    let payload = b">r1\nACGTACGT\n";
+    let mut at_limit = 0xFD2F_B528u32.to_le_bytes().to_vec();
+    at_limit.extend_from_slice(&[0x00, 0x88]);
+    let block_hdr = 1u32 | ((payload.len() as u32) << 3);
+    at_limit.extend_from_slice(&block_hdr.to_le_bytes()[..3]);
+    at_limit.extend_from_slice(payload);
+    assert_eq!(
+        alike(Compression::Zstd, "log27.fa.zst", "log27.fa", &at_limit),
+        Ok(payload.to_vec())
+    );
+
+    // Crafted 14-byte multi-segment frame header requesting a 4 GiB window (Window_Descriptor
+    // 0xB0 = window log 32, with an 8-byte Frame_Content_Size field).
+    let mut multi_4gib = 0xFD2F_B528u32.to_le_bytes().to_vec();
+    multi_4gib.extend_from_slice(&[0xC0, 0xB0]);
+    multi_4gib.extend_from_slice(&(1u64 << 32).to_le_bytes());
+    assert_eq!(multi_4gib.len(), 14);
+
+    // Crafted 14-byte single-segment frame requesting a 4 GiB window via Frame_Content_Size.
+    let mut single_4gib = 0xFD2F_B528u32.to_le_bytes().to_vec();
+    single_4gib.push(0xE0);
+    single_4gib.extend_from_slice(&(1u64 << 32).to_le_bytes());
+    single_4gib.push(0x01);
+    assert_eq!(single_4gib.len(), 14);
+
+    // Crafted 14-byte multi-segment frame just over 128 MiB (Window_Descriptor 0x89 = 144 MiB).
+    let mut over_128mib = 0xFD2F_B528u32.to_le_bytes().to_vec();
+    over_128mib.extend_from_slice(&[0x04, 0x89]);
+    over_128mib.extend_from_slice(&[0x03, 0x00, 0x00, b'A', 0, 0, 0, 0]);
+    assert_eq!(over_128mib.len(), 14);
+
+    // A valid frame followed by an oversized second frame is also refused cleanly.
+    let second_huge = [zstd_raw(payload), multi_4gib.clone()].concat();
+
+    for (name, plain, bytes, requested) in [
+        (
+            "huge_multi.fa.zst",
+            "huge_multi.fa",
+            &multi_4gib[..],
+            1u64 << 32,
+        ),
+        (
+            "huge_single.fa.zst",
+            "huge_single.fa",
+            &single_4gib[..],
+            1u64 << 32,
+        ),
+        (
+            "over_limit.fa.zst",
+            "over_limit.fa",
+            &over_128mib[..],
+            144 * 1024 * 1024,
+        ),
+        (
+            "second_huge.fa.zst",
+            "second_huge.fa",
+            &second_huge[..],
+            1u64 << 32,
+        ),
+    ] {
+        let fault = format!(
+            "Specified window_size is too big; Requested: {requested}, Max: {ZSTD_MAX_WINDOW_SIZE}"
+        );
+        let sentence = Compression::Zstd.not_data(name, &fault);
+        assert_eq!(
+            alike(Compression::Zstd, name, plain, bytes),
+            Err(sentence),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn an_unknown_handle_is_an_error() {
     let _turn = turn();

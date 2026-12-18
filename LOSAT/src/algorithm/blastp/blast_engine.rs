@@ -6193,7 +6193,9 @@ pub fn run_local_database(
 /// items L2-STOPTEXT of line RG item X7-2h PR 2, ad-RG-XT-78, and Left 2 of ad-RG-XT-80; P2: each
 /// format refuses as its run alone does, with every text that run writes before its stop): under
 /// `FailsAlone` that format's (`FormatRefusal::Refused`), under `FailsCall` the call's, which is
-/// that of the first of the stopping answer's formats that fails the call. It runs inside the
+/// that of the first of the stopping answer's formats that fails the call (`fails_call`; in the
+/// search of a call whose formats are searched apart, `FailsCallAt`, the error noted at that
+/// format's place, as the stop's was: review RVF1 NEW-1 of PR 2105). It runs inside the
 /// call's run of records (`ReportOutputs::run_records`), before the call's archive ends, whose
 /// error archive is then that error's. That run's bytes and posts are not the call's (the format
 /// failed). Where that run writes its report after all, LOSAT's refusal stays
@@ -6269,12 +6271,20 @@ fn alone_stop_errors(
         outputs
             .formats
             .get(at)
-            .is_some_and(|format| matches!(format.refusal, FormatRefusal::FailsCall))
+            .is_some_and(|format| format.refusal.fails_call())
     });
-    match failing.and_then(|at| alone_error(outputs.formats[at].outfmt)) {
-        Some(alone) => Err(alone),
-        None => Err(error),
-    }
+    let Some((at, alone)) =
+        failing.and_then(|at| Some((at, alone_error(outputs.formats[at].outfmt)?)))
+    else {
+        return Err(error);
+    };
+    // The format's check of that error, which gives it back: the call's, noted at the format's
+    // place in a call whose formats are searched apart (`FormatRefusal::FailsCallAt`), so that the
+    // call orders it among its searches' errors as the stop's.
+    outputs.formats[at]
+        .refusal
+        .check(Err(alone))
+        .and(Err(error))
 }
 
 /// [`run_local_database`] of the call's formats together; `alone`, the arguments and settings of

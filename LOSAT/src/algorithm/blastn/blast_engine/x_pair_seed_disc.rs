@@ -124,7 +124,7 @@ fn latest_on() -> bool {
 
 /// No NCBI counterpart: reads LOSAT_X_DCEMITHOIST once (a strict-set switch since 2026-11-25: on
 /// unless it is `0`). With it the strips scan of a table laid out as CSR (`scan_strip_disc_csr`,
-/// LOSAT_X_DCCSR) hands each word's run to `DcPairs::run` (`scan_strip_disc_csr_hoist`): the values
+/// LOSAT_X_DCCSR) hands each word's run to `DcPairs::run` (its `HOIST` instance): the values
 /// `seed_of_pair` reads for every pair read once per strip, the context form chosen once per run,
 /// the subject's bound tested once per word, and a strip's list given room for the run at once.
 /// The same pairs give the same seeds in the same order (the argument at `DcPairs`), so it does not
@@ -307,9 +307,9 @@ pub(super) fn scan_strip_disc_from<O: SeedOut, const PIECE: bool>(
         // EXPERIMENT (LOSAT_X_DCEMITHOIST): its runs through `DcPairs::run`.
         reach_emit_hoist(true);
         if emit_hoist_on() {
-            return scan_strip_disc_csr_hoist::<O, PIECE>(x, disc, csr, job, from, out);
+            return scan_strip_disc_csr::<O, PIECE, true>(x, disc, csr, job, from, out);
         }
-        return scan_strip_disc_csr::<O, PIECE>(x, disc, csr, job, from, out);
+        return scan_strip_disc_csr::<O, PIECE, false>(x, disc, csr, job, from, out);
     }
     reach_emit_hoist(false);
     let two_stage = x.two_stage;
@@ -413,10 +413,15 @@ fn x_disc_word_pairs<O: SeedOut, const PIECE: bool>(
 /// late through `x_dc_csr::Ring` (whose prefetches bring in the cell's offsets and the ends of
 /// its run), then the same presence test and the cell's run, which lists the chain's offsets in
 /// the chain's order; so the same pairs reach `seed_of_pair` in the same order.
+/// EXPERIMENT (LOSAT_X_DCEMITHOIST): with `HOIST` each word's run goes to `DcPairs::run` instead
+/// of `seed_of_pair` pair by pair: for each word the same seeds in the same order (`DcPairs`); the
+/// same cut of a piece (`Cut::fit`, and `Cut::run_cold` with `seed_of_pair` itself). A word in the
+/// ring has passed the presence test (the scan's closure lets no other word in, and the ring hands
+/// out only the words it took), so `emit` does not test it again.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
 #[inline(never)]
-fn scan_strip_disc_csr<O: SeedOut, const PIECE: bool>(
+fn scan_strip_disc_csr<O: SeedOut, const PIECE: bool, const HOIST: bool>(
     x: &Inputs<'_>,
     disc: &DiscTemplates,
     csr: &Csr,
@@ -429,13 +434,21 @@ fn scan_strip_disc_csr<O: SeedOut, const PIECE: bool>(
     // (the presence vector by value: `lookup::XPvView`)
     let pv_view = two_stage.x_pv_view();
     let s_range = job.s_range;
+    // EXPERIMENT (LOSAT_X_DCEMITHOIST): the strip's values of `DcPairs` and the context index's
+    // form, made once
+    let hoist = if HOIST {
+        Some((DcPairs::new(x, s_range), x.query_context_index.x_view()))
+    } else {
+        None
+    };
     let kind = choose_disc_scan_subject(disc.template_type, disc.two_templates);
     let cut = Cut::new(&from);
     let start = from.s;
     let mut emit = |(s_off, index): (i32, u32)| {
-        if !two_stage.has_hits(u64::from(index)) {
+        if !HOIST && !two_stage.has_hits(u64::from(index)) {
             return;
         }
+        debug_assert!(two_stage.has_hits(u64::from(index)));
         let kmer_start = s_off as usize;
         let mut run = csr.run(index as usize);
         if PIECE {
@@ -448,6 +461,10 @@ fn scan_strip_disc_csr<O: SeedOut, const PIECE: bool>(
                     return;
                 }
             }
+        }
+        if let (true, Some((pairs, form))) = (HOIST, hoist) {
+            pairs.run(form, run, kmer_start, out);
+            return;
         }
         for &q_off_1 in run {
             seed_of_pair(x, q_off_1 as usize - 1, kmer_start, s_range, out);
@@ -468,75 +485,6 @@ fn scan_strip_disc_csr<O: SeedOut, const PIECE: bool>(
             // a place in it. The words with hits leave in the same order, so the same pairs reach
             // `seed_of_pair` in the same order; a cut stops only in `emit`, which runs only in a
             // push, and is seen after that push as before.
-            if !pv_view.has_hits(u64::from(index)) {
-                return true;
-            }
-            let left = ring.push((s_off, index), |w| w.1 as usize, &mut emit);
-            !PIECE || !left || cut.go()
-        },
-    );
-    // (a stopped scan drops the words still in the ring: the next piece scans them again)
-    if !PIECE || cut.go() {
-        ring.flush(&mut emit);
-    }
-    cut.stop.get()
-}
-
-/// EXPERIMENT (LOSAT_X_DCEMITHOIST): `scan_strip_disc_csr` with each word's run handed to
-/// `DcPairs::run` instead of `seed_of_pair` pair by pair: the same words in the same order through
-/// the same ring, the same cut of a piece (`Cut::fit`, and `Cut::run_cold` with `seed_of_pair`
-/// itself), and for each word the same seeds in the same order (`DcPairs`). A word in the ring has
-/// passed the presence test (the scan's closure lets no other word in, and the ring hands out only
-/// the words it took), so its emit does not test the presence bit again.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
-#[inline(never)]
-fn scan_strip_disc_csr_hoist<O: SeedOut, const PIECE: bool>(
-    x: &Inputs<'_>,
-    disc: &DiscTemplates,
-    csr: &Csr,
-    job: &StripJob,
-    from: Resume,
-    out: &mut O,
-) -> Option<Resume> {
-    debug_assert!(!disc.two_templates);
-    let two_stage = x.two_stage;
-    // (the presence vector by value: `lookup::XPvView`)
-    let pv_view = two_stage.x_pv_view();
-    let s_range = job.s_range;
-    let pairs = DcPairs::new(x, s_range);
-    let form = x.query_context_index.x_view();
-    let kind = choose_disc_scan_subject(disc.template_type, disc.two_templates);
-    let cut = Cut::new(&from);
-    let start = from.s;
-    let mut emit = |(s_off, index): (i32, u32)| {
-        debug_assert!(two_stage.has_hits(u64::from(index)));
-        let kmer_start = s_off as usize;
-        let mut run = csr.run(index as usize);
-        if PIECE {
-            match cut.fit(run, out) {
-                Ok(fit) => run = fit,
-                Err((skip, rest)) => {
-                    cut.run_cold(kmer_start, skip, rest, out, |q_off_1, out| {
-                        seed_of_pair(x, q_off_1 as usize - 1, kmer_start, s_range, out)
-                    });
-                    return;
-                }
-            }
-        }
-        pairs.run(form, run, kmer_start, out);
-    };
-    let mut ring: Ring<'_, (i32, u32)> = Ring::new(csr);
-    disc_word_scan_subject_until(
-        kind,
-        x.search_seq_packed,
-        disc.template_type,
-        disc.second_template_type,
-        disc.template_length as i32,
-        [start as i32, job.end as i32],
-        // (a cut stops only in `emit`, so only a word that let one out can have stopped it)
-        &mut |s_off, index, _index2| {
-            // (as in `scan_strip_disc_csr`: a word without hits does not enter the ring)
             if !pv_view.has_hits(u64::from(index)) {
                 return true;
             }

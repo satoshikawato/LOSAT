@@ -189,11 +189,12 @@ impl BlastpDatabase {
     /// epilog (no report, no prefetch): only the later calls' subjects of its batch's one prefetch
     /// that it takes (`CallReads::batch_pass`) and the `Hit`s of the held report that the calls
     /// before handed on (`CallReads::held_in`) load, at the call's first arrival or at the epilog,
-    /// after the loads of the calls before on this database; with the walk's order of those loads
-    /// for the call's record (`HitLoads::of_noted`, `BlastpDatabase::note_call_loads`).
+    /// after the loads of the calls before on this database in the run record of the throw answer
+    /// `answer` (`db_subject::FormatAnswers`), whose walk it is; with the walk's order of those
+    /// loads for the call's record (`HitLoads::of_noted`, `BlastpDatabase::note_call_loads`).
     pub(super) fn held_loads(
         &self,
-        (batch_base, prefetch): (usize, Option<&shared::BatchPrefetch>),
+        (batch_base, prefetch, answer): (usize, Option<&shared::BatchPrefetch>, usize),
         reports: usize,
         (run, call): (
             crate::report::db_subject::FormatThrow,
@@ -208,7 +209,7 @@ impl BlastpDatabase {
         };
         HitLoads::of_noted(
             self.taxdb
-                .loads_before(prefetch.and_then(|_| read(0).batch)),
+                .loads_before(answer, prefetch.and_then(|_| read(0).batch)),
             run,
             (0..reports).map(|query| {
                 (
@@ -278,10 +279,11 @@ impl BlastpDatabase {
     /// note of the call's batch `batch`, with the call's walk's loads that NCBI's places answered
     /// with another sequence (`held`, `HitLoads::held_loads`) and the walk's order of all of them
     /// (`order`, `HitLoads::of_noted`): it tells which sequence registered an id last, also where
-    /// a sequence that the held report loads holds another's id.
+    /// a sequence that the held report loads holds another's id. In the run record of the throw
+    /// answer `answer` (`db_subject::FormatAnswers`), whose walk the note is.
     pub(super) fn note_call_loads<'s, I: IntoIterator<Item = shared::PrefetchSubject<'s>>>(
         &self,
-        batch: usize,
+        (answer, batch): (usize, usize),
         (own, arrived): (impl FnOnce() -> I, &'s [crate::report::db_subject::HeldHit]),
         (held, order): (
             &[&crate::report::db_subject::HeldLoad],
@@ -289,6 +291,7 @@ impl BlastpDatabase {
         ),
     ) {
         self.taxdb.note_loaded_with(
+            answer,
             batch,
             || {
                 let mut noted = rustc_hash::FxHashSet::default();
@@ -445,18 +448,26 @@ impl BlastpDatabase {
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
     /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
     /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`).
+    /// (`shared::TaxdbRun::set_separate_xml2`); one run record per throw answer of the run
+    /// (`report_prep::run_answers`), each keeping earlier batches' scopes as its formats alone do
+    /// (`record_keeps`, by answer; `shared::TaxdbRun::set_record_keeps_scope`).
     pub(super) fn keeping_scope(
         mut self,
         keeps: bool,
         separate_xml2: bool,
-        record_keeps: Option<bool>,
+        record_keeps: impl IntoIterator<Item = Option<bool>>,
     ) -> Self {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope(record_keeps);
         self
+    }
+
+    /// The number of the run's throw answers that its records hold, those of a call of `answers`
+    /// answers made (`shared::TaxdbRun::answer_records`).
+    pub(super) fn answer_records(&self, answers: usize) -> usize {
+        self.taxdb.answer_records(answers)
     }
 
     /// Mirrors `CBlastFormat::ResetScopeHistory` at the end of a query batch (or of a query's
@@ -2264,7 +2275,7 @@ fn rename_to_ranks(
 
 /// The records of holders and domain sequences that the reports write in place of subjects' own
 /// (`ListedTitles::check_parsed_reports`), by rank (ascending).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct ShownRecords {
     /// The records that every query batch's reports write (every record of a call whose reports
     /// are of one query batch), which `show_holders` puts in the subjects' places.
@@ -2407,6 +2418,24 @@ impl HeldTitles {
         &self.parsed
     }
 
+    /// These titles with the subjects' places `parsed` (`ListedTitles::parsed`) of another record
+    /// set of the call (`blast_engine::SetWrites`, line RG item X7-2h, lead answer L14): the
+    /// titles that the formats of that set's throw answers read.
+    pub(super) fn with_parsed(&self, parsed: Vec<Option<Arc<ParsedSubject>>>) -> Self {
+        Self {
+            shown: self.shown.clone(),
+            replaced_title_bytes: self.replaced_title_bytes.clone(),
+            sources: self.sources.clone(),
+            parsed,
+            program: self.program,
+            utf8: self.utf8.clone(),
+            seen: self.seen.clone(),
+            seen_first: self.seen_first,
+            ordinal_taxonomy: self.ordinal_taxonomy.clone(),
+            prefetch_warning: self.prefetch_warning,
+        }
+    }
+
     /// The titles of the subjects `listed` of `database`, which they were read of.
     pub(super) fn listed<'a>(
         self,
@@ -2535,6 +2564,7 @@ pub(super) struct OrdinalShown {
 }
 
 /// The titles (and letters) of the listed subjects as the reports read them, by rank.
+#[derive(Clone)]
 pub(super) enum ListedShown {
     /// The stored titles (empty for a subject in no final hit list) and the stored letters.
     Records(Vec<FastaRecord>),
@@ -3637,6 +3667,40 @@ impl ListedTitles<'_> {
         self.replaced_title_bytes[rank]
     }
 
+    /// The failure `error` of a batch's prefetch (`batch_prefetch`), which NCBI runs after the
+    /// Seq-aligns of the batch's final hit lists `lists`: where it is its stop
+    /// (`ErrorAfterBatchReports`), with the reads of those Seq-aligns, whose title posts NCBI
+    /// writes before the stop error (`ErrorAfterBatchReports::of_seq_aligns`). `traceback`: the
+    /// ranks of the traceback hit lists of an app that prunes its lists after the traceback
+    /// (psiblast, deltablast, rpsblast), of which LOSAT does not model the Seq-aligns that NCBI
+    /// makes before the stop: LOSAT's refusal of the first with a title that posts, as where its
+    /// reports read it (`shared::TitleReads::Reports`).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn prefetch_failure(
+        &self,
+        database: &BlastpDatabase,
+        error: anyhow::Error,
+        lists: &[Option<BlastpHitList>],
+        traceback: Option<&[usize]>,
+    ) -> anyhow::Error {
+        let Some(traceback) = traceback else {
+            return ErrorAfterBatchReports::of_seq_aligns(
+                error,
+                self.listed.seq_align_reads(lists),
+            );
+        };
+        if error.is::<ErrorAfterBatchReports>() {
+            if let Some(refusal) = traceback.iter().find_map(|&rank| {
+                self.check_rank_title(database, rank, shared::TitleReads::Reports)
+                    .err()
+            }) {
+                return refusal;
+            }
+        }
+        error
+    }
+
     /// NCBI's posts of the titles that each batch of `batches` (the queries of each, with the
     /// batch's number in the run's record of its loads, `shared::BatchPrefetch::report_read`)
     /// reads where it makes the Seq-aligns of its final hit lists `hit_lists` (`read_titles`' order;
@@ -3797,6 +3861,24 @@ impl ListedTitles<'_> {
                 };
                 (self.listed.ordinals[rank], record)
             }),
+            self.program,
+        )
+    }
+
+    /// LOSAT's refusal of a call's later format whose run alone stops at the prefetch of the batch
+    /// of the subjects of ranks `ranks` (`ListedTitles::prefetch_stop`), where the call's first
+    /// format prefetches nothing and goes on (`report_prep::other_call_reads`,
+    /// `report_prep::other_stop_error`): the text of `report_prep::AloneStop`, whose error the
+    /// library's entry makes by the search of that format alone, and which stays where that search
+    /// writes its report (`blast_engine::alone_stop_errors`).
+    pub(super) fn stop_refusal(&self, ranks: Vec<usize>) -> anyhow::Error {
+        let (rank, words) = ranks
+            .into_iter()
+            .find_map(|rank| Some((rank, self.parsed_subject(rank)?.prefetch_stop_words()?)))
+            .unwrap_or_default();
+        shared::parsed_refusal(
+            self.oids.oid(self.listed.ordinals[rank]),
+            &format!("{words}, in a call whose first format reads no subject before its report"),
             self.program,
         )
     }
@@ -4339,9 +4421,28 @@ impl ListedTitles<'_> {
         &self,
         database: &BlastpDatabase,
         reads: &PssmReads,
-        (hit_loads, domain): (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
+        walk: (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
         prefetch: &shared::BatchPrefetch,
     ) -> Result<Option<anyhow::Error>> {
+        let (held, refusal) = self.pssm_held(database, reads, walk, prefetch)?;
+        if reads.held.set(held).is_err() {
+            bail!("internal error of LOSAT's PSIBLAST: the PSSM's reads were answered twice");
+        }
+        Ok(refusal)
+    }
+
+    /// [`Self::pssm_holds`]'s answers of the reads `reads` by the walk `hit_loads` of a throw
+    /// answer of the call whose batches load as `prefetch` says, without keeping them: the
+    /// letters by query and rank (`PssmReads::held`) and LOSAT's refusal. The call's first
+    /// format's walk keeps them (`pssm_holds`); a library call compares those of its other throw
+    /// answers with them (`report_prep::PssmApart`).
+    pub(super) fn pssm_held(
+        &self,
+        database: &BlastpDatabase,
+        reads: &PssmReads,
+        (hit_loads, domain): (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
+        prefetch: &shared::BatchPrefetch,
+    ) -> Result<(PssmHeld, Option<anyhow::Error>)> {
         let mut held = std::collections::BTreeMap::new();
         let mut refusal = None;
         for (query, order) in &reads.order {
@@ -4441,10 +4542,7 @@ impl ListedTitles<'_> {
                 }
             }
         }
-        if reads.held.set(held).is_err() {
-            bail!("internal error of LOSAT's PSIBLAST: the PSSM's reads were answered twice");
-        }
-        Ok(refusal)
+        Ok((held, refusal))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1129-1140
@@ -4559,7 +4657,7 @@ impl ListedTitles<'_> {
         let mut texts = Vec::new();
         for rank in ranks {
             // A read that another sequence holds writes nothing (`pssm_held_load_reason`).
-            if reads.is_held(query, rank as usize) {
+            if reads.is_held(None, query, rank as usize) {
                 texts.push((rank, Vec::new()));
                 continue;
             }
@@ -4858,16 +4956,20 @@ impl ListedTitles<'_> {
 
     /// The holders' records `shown` (by rank, `check_parsed_reports`) in the places of their
     /// subjects among the subjects with parsed Seq-ids `parsed` (a `ListedTitles`'): every writer
-    /// reads a subject's record there (report::shown_bioseq).
+    /// reads a subject's record there (report::shown_bioseq). The record set of the call's one
+    /// throw answer (`db_subject::RecordSets`), entered once.
     pub(super) fn show_holders(
         parsed: &mut [Option<Arc<ParsedSubject>>],
         shown: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
     ) {
-        for (rank, bioseq) in shown {
-            if let Some(place) = parsed.get_mut(*rank) {
-                *place = Some(Arc::clone(&bioseq.record));
-            }
+        if shown.is_empty() {
+            return;
         }
+        crate::report::db_subject::RecordSets::of_answers([shown
+            .iter()
+            .map(|(rank, bioseq)| (*rank, Some(Arc::clone(&bioseq.record))))
+            .collect()])
+        .enter(crate::report::db_subject::FormatAnswers::FIRST, parsed);
     }
 
     /// deltablast's `-show_domain_hits`: the domain sequences without parsed Seq-ids `shown` (by
@@ -5142,7 +5244,8 @@ impl ListedTitles<'_> {
     /// A pairwise run (outfmt 0 to 4) reads of query `query` what its writer reads,
     /// `pairwise_reads(query)` (by rank), asked where its batch reads one by one. The reports come
     /// after the loads of the run's record on `database` (psiblast's rounds before, and the calls
-    /// before whose loads it does not hold, `shared::TaxdbRun::loads_before`), each query's report
+    /// before whose loads it does not hold, `shared::TaxdbRun::loads_before`, the record of the
+    /// throw answer `answer`, `db_subject::FormatAnswers`, whose walk it is), each query's report
     /// in the scope of its batch, numbered from `batch_base` (`BatchPrefetch::report_read`). The
     /// call's one walk (`HitLoads::of_noted`, with its `m_Ids` for psiblast's record of the round)
     /// also loads `call`: the further subjects of each
@@ -5153,7 +5256,7 @@ impl ListedTitles<'_> {
     /// names are read from `database` (`shared::holder_lines`).
     pub(super) fn hit_loads(
         &self,
-        (database, batch_base): (Option<&BlastpDatabase>, usize),
+        (database, batch_base, answer): (Option<&BlastpDatabase>, usize, usize),
         hit_lists: &[Option<BlastpHitList>],
         prefetch: &shared::BatchPrefetch,
         (run, call): (
@@ -5167,19 +5270,14 @@ impl ListedTitles<'_> {
                 &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
             })
         };
-        // Without a subject of parsed Seq-ids no lookup throws.
-        let run = if self.parsed.is_empty() && call.held_in.iter().all(|hit| hit.subject.is_none())
-        {
-            crate::report::db_subject::FormatThrow::Unread
-        } else {
-            run
-        };
+        // `run` reads nothing where no lookup throws (without a subject of parsed Seq-ids:
+        // `report_prep::call_answers`).
         let pairwise = run.run().is_some_and(|run| run.after.is_pairwise());
         let before =
             database.map_or_else(crate::report::db_subject::LoadsBefore::none, |database| {
                 database
                     .taxdb
-                    .loads_before(prefetch.report_read(0, batch_base).batch)
+                    .loads_before(answer, prefetch.report_read(0, batch_base).batch)
             });
         HitLoads::of_noted(
             before,
@@ -5722,8 +5820,12 @@ pub(super) struct PssmReads {
     /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, between two
     /// sentinels as `read`'s, or `None` for no sequence), before `read`; set where a PSSM is
     /// made, after the call's walk, for the round only (nothing of it outlives the call).
-    held: std::sync::OnceLock<std::collections::BTreeMap<(usize, usize), Option<Vec<u8>>>>,
+    held: std::sync::OnceLock<PssmHeld>,
 }
+
+/// By query (of the call) and rank, the letters of psiblast's PSSM reads that another sequence
+/// holds after the query's report (`PssmReads::held`).
+pub(super) type PssmHeld = std::collections::BTreeMap<(usize, usize), Option<Vec<u8>>>;
 
 /// What the PSSM's reads of a query need beyond its hit list after the formatter's cut
 /// (`PssmReads::loads`): `kept`, that list's length, which `pssm_load_texts` checks; `beyond`, the
@@ -5837,16 +5939,16 @@ impl PssmReads {
     /// subject of rank `s_idx`: another sequence's that holds the id after the query's report
     /// (`held`), else what the lookup gives (`read`): another sequence's, `None` for no sequence,
     /// or `own()` (its own letters).
+    /// `apart`: the reads that another sequence holds by an apart answer's walk
+    /// (`ListedTitles::pssm_held`, `SubjectKeys::held`), in place of `held`.
     pub(super) fn letters<'s>(
         &'s self,
+        apart: Option<&'s PssmHeld>,
         query: usize,
         s_idx: u32,
         own: impl FnOnce() -> Result<std::borrow::Cow<'s, [u8]>>,
     ) -> Result<Option<std::borrow::Cow<'s, [u8]>>> {
-        let held = self
-            .held
-            .get()
-            .and_then(|held| held.get(&(query, s_idx as usize)));
+        let held = (self.held_of(apart)).and_then(|held| held.get(&(query, s_idx as usize)));
         match held.or_else(|| self.read.get(&(s_idx as usize))) {
             Some(read) => Ok(read
                 .as_deref()
@@ -5855,13 +5957,26 @@ impl PssmReads {
         }
     }
 
+    /// The reads that another sequence holds, as the call's first format's walk answered them
+    /// (`ListedTitles::pssm_holds`; `None` before).
+    pub(super) fn held(&self) -> Option<&PssmHeld> {
+        self.held.get()
+    }
+
     /// Whether the PSSM of the call's query `query` reads the subject of rank `rank` from another
-    /// sequence that holds its Seq-align id after the query's report (`held`): that read loads
-    /// none of the subject's blob (`ListedTitles::pssm_load_texts`, the run's record of loads).
-    pub(super) fn is_held(&self, query: usize, rank: usize) -> bool {
-        self.held
-            .get()
-            .is_some_and(|held| held.contains_key(&(query, rank)))
+    /// sequence that holds its Seq-align id after the query's report (`held`, or by an apart
+    /// answer's walk `apart`, as `letters` reads them): that read loads none of the subject's blob
+    /// (`ListedTitles::pssm_load_texts`, the run's record of loads), and it gives the PSSM
+    /// another sequence's letters or none (fact (c) of `archive_reads::ReadKeys`).
+    pub(super) fn is_held(&self, apart: Option<&PssmHeld>, query: usize, rank: usize) -> bool {
+        (self.held_of(apart)).is_some_and(|held| held.contains_key(&(query, rank)))
+    }
+
+    /// The reads that another sequence holds by the walk whose PSSM reads them: an apart
+    /// answer's (`apart`), else the call's lead walk's (`held`). One owner for `letters` and
+    /// `is_held`.
+    fn held_of<'s>(&'s self, apart: Option<&'s PssmHeld>) -> Option<&'s PssmHeld> {
+        apart.or_else(|| self.held.get())
     }
 }
 

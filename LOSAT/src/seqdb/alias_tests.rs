@@ -1849,6 +1849,64 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
     }
 }
 
+// Line RG-XT item X7-2h V1: BLASTN's mixer reads the records of the names for its first size on the
+// opening that the search takes, and the search reads them again after its list
+// (`common::database::names_total_length`, `restrict_database`). The names of a `-db` list of
+// several names are opened alone, without the list: the second read of the same value and masks
+// keeps the first's records and lines (here without the files of a name, removed between the
+// reads), and a read of other masks opens the names again.
+#[test]
+fn the_names_of_a_list_are_opened_once_for_their_records() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let dir = crate::utils::test_dir::TempDir::unique("losat-x72h-names-read");
+    let volume =
+        ["phr", "pin", "pnd", "pni", "pog", "psd", "psi", "psq"].map(|ext| format!("g4.{ext}"));
+    for file in volume
+        .into_iter()
+        .chain(["g4_sqff.pal".into(), "sq_ff.txt".into()])
+    {
+        std::fs::copy(idlist.join(&file), dir.join(&file)).unwrap();
+    }
+    let value = format!(
+        "{} {}",
+        dir.join("g4_sqff").display(),
+        dir.join("g4").display()
+    );
+    let line = b"WARNING:  \x0c\x0c is not a valid seqid string.\n".to_vec();
+    let shown = |db: &SeqDb| {
+        db.name_records()
+            .iter()
+            .map(|record| {
+                (
+                    record.name.clone(),
+                    record.title.clone(),
+                    record.num_seqs,
+                    record.total_length,
+                    record.open_cerr.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut db = SeqDb::open(&value, SeqType::Protein).unwrap();
+    db.read_name_records(value.as_bytes(), false).unwrap();
+    let first = shown(&db);
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].1, b"sq ff v4");
+    assert_eq!(db.take_name_cerr(), std::slice::from_ref(&line));
+    std::fs::remove_file(dir.join("g4_sqff.pal")).unwrap();
+    db.read_name_records(value.as_bytes(), false).unwrap();
+    assert_eq!(shown(&db), first, "the records of the first read");
+    assert_eq!(
+        db.take_name_cerr(),
+        std::slice::from_ref(&line),
+        "its lines"
+    );
+    db.read_name_records(value.as_bytes(), true)
+        .expect_err("other masks open the names again");
+    db.read_name_records(value.as_bytes(), false)
+        .expect_err("a read that failed keeps nothing");
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:235-240
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:62-73
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181

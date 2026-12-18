@@ -9608,6 +9608,188 @@ impl From<Option<RunThrow>> for FormatThrow {
     }
 }
 
+/// One throw answer of a call ([`FormatAnswers`]): what decides the loads of its formats' NCBI
+/// run alone, so that formats of equal answers load alike (lead decision L19 (1)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FormatAnswer {
+    /// What the formats do where a subject's lookup throws.
+    pub throw: FormatThrow,
+    /// Whether the query batches of the formats' run prefetch by the other answer of NCBI's
+    /// `s_PreFetchSeqs` than those of the call's first format (outfmt 6 after outfmt 8, or the
+    /// reverse): `common::database::FormatBatches::by_other`, a call having two kinds of batches
+    /// at most.
+    pub by_other: bool,
+}
+
+/// The answer of a format whose batches prefetch as those of the call's first.
+impl From<FormatThrow> for FormatAnswer {
+    fn from(throw: FormatThrow) -> Self {
+        FormatAnswer {
+            throw,
+            by_other: false,
+        }
+    }
+}
+
+/// The throw answers of a call's formats (line RG item X7-2h, lead answer L14): each format's
+/// own [`FormatAnswer`], the answer of its NCBI run alone, the formats whose answers are equal
+/// sharing one, in the order of their first format. A call walks its reports' loads once per
+/// answer, with that answer's batches (`blastp::report_prep::AnswerBatches`) and run record
+/// (`common::database::TaxdbRun::loads_before`), and each format reads the walk, the records and
+/// the checks of its own answer (`query_bioseq::per_answer`, [`RecordSets`]). A call of one format, or of formats that answer
+/// alike, has one answer: the one walk of the ordinary path. A call with no format has the answer
+/// of a format that reads nothing ([`FormatThrow::Unread`]), so that every call has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormatAnswers {
+    /// The distinct answers, in the order of their first format; never empty.
+    answers: Vec<FormatAnswer>,
+    /// Each format's answer (an index of `answers`), by its position in the call's format list;
+    /// empty where the call has one answer, which is every format's.
+    of_format: Vec<usize>,
+}
+
+impl FormatAnswers {
+    /// The answer of the call's first format: the one answer of a call whose formats agree, and
+    /// the walk that the run-wide reads take (the posts and texts of the first format's own).
+    pub const FIRST: usize = 0;
+
+    /// The call's one answer `answer`, which every format reads.
+    pub fn one(answer: FormatThrow) -> Self {
+        FormatAnswers {
+            answers: vec![answer.into()],
+            of_format: Vec::new(),
+        }
+    }
+
+    /// The answers of a call whose formats answer `formats` (each its own, in the call's order),
+    /// equal answers kept once, at their first format.
+    pub fn of_formats(formats: impl IntoIterator<Item = FormatAnswer>) -> Self {
+        let mut answers: Vec<FormatAnswer> = Vec::new();
+        let of_format: Vec<usize> = formats
+            .into_iter()
+            .map(
+                |answer| match answers.iter().position(|known| *known == answer) {
+                    Some(index) => index,
+                    None => {
+                        answers.push(answer);
+                        answers.len() - 1
+                    }
+                },
+            )
+            .collect();
+        match answers.len() {
+            0 => Self::one(FormatThrow::Unread),
+            1 => Self::one(answers[0].throw),
+            _ => FormatAnswers { answers, of_format },
+        }
+    }
+
+    /// The distinct answers, in the order of their first format (index = answer).
+    pub fn answers(&self) -> &[FormatAnswer] {
+        &self.answers
+    }
+
+    /// The answer of the call's first format ([`Self::FIRST`]), whose batches are the call's.
+    pub fn first(&self) -> FormatThrow {
+        self.answers[Self::FIRST].throw
+    }
+
+    /// The answer (an index of [`Self::answers`]) of the format at position `format` of the
+    /// call's format list.
+    pub fn answer_of(&self, format: usize) -> usize {
+        if self.answers.len() == 1 {
+            Self::FIRST
+        } else {
+            self.of_format[format]
+        }
+    }
+}
+
+/// Places that a [`RecordSets`] fills: each place, by its index, holds a value that a set puts
+/// there and takes back.
+pub trait RecordPlaces<V> {
+    /// Puts `value` at `place` and returns what was there; `None` (and nothing put) where there
+    /// is no such place.
+    fn swap(&mut self, place: usize, value: V) -> Option<V>;
+}
+
+impl<V> RecordPlaces<V> for [V] {
+    fn swap(&mut self, place: usize, value: V) -> Option<V> {
+        self.get_mut(place)
+            .map(|slot| std::mem::replace(slot, value))
+    }
+}
+
+/// The record sets of a call's throw answers (line RG item X7-2h, lead answer L14;
+/// [`FormatAnswers`]): what each answer's walk puts in the subjects' places before a format of
+/// that answer is written (the holders' records, by the subject's rank), answers whose lists are
+/// equal (`==` of each place and value: an `Arc`'s contents, not its address) sharing one set.
+/// [`RecordSets::enter`] puts a set in, after taking back what the set entered before put there,
+/// so that every format's writers read its own answer's records where they read them today. A
+/// call with one set enters it once and keeps nothing to take back.
+#[derive(Debug)]
+pub struct RecordSets<V> {
+    /// The distinct sets, each a list of (place, value).
+    sets: Vec<Vec<(usize, V)>>,
+    /// Each answer's set (an index of `sets`).
+    of_answer: Vec<usize>,
+    /// The set in the places now, if any.
+    entered: Option<usize>,
+    /// What the entered set replaced, in the order it was put (with two sets or more).
+    kept: Vec<(usize, V)>,
+}
+
+impl<V: Clone + PartialEq> RecordSets<V> {
+    /// The sets of answers whose walks give the (place, value) lists `lists`, by answer.
+    pub fn of_answers(lists: impl IntoIterator<Item = Vec<(usize, V)>>) -> Self {
+        let mut sets: Vec<Vec<(usize, V)>> = Vec::new();
+        let of_answer = lists
+            .into_iter()
+            .map(|list| match sets.iter().position(|set| *set == list) {
+                Some(index) => index,
+                None => {
+                    sets.push(list);
+                    sets.len() - 1
+                }
+            })
+            .collect();
+        RecordSets {
+            sets,
+            of_answer,
+            entered: None,
+            kept: Vec::new(),
+        }
+    }
+
+    /// The number of distinct sets.
+    #[cfg(test)]
+    pub fn sets(&self) -> usize {
+        self.sets.len()
+    }
+
+    /// Puts the set of answer `answer` in `places`: nothing where it is in already; else what
+    /// the set entered before replaced is put back (last put first), then each value of the set
+    /// is put at its place.
+    pub fn enter<P: RecordPlaces<V> + ?Sized>(&mut self, answer: usize, places: &mut P) {
+        let set = self.of_answer[answer];
+        if self.entered == Some(set) {
+            return;
+        }
+        while let Some((place, value)) = self.kept.pop() {
+            places.swap(place, value);
+        }
+        let keep = self.sets.len() > 1;
+        for (place, value) in &self.sets[set] {
+            if let Some(before) = places.swap(*place, value.clone()) {
+                if keep {
+                    self.kept.push((*place, before));
+                }
+            }
+        }
+        self.entered = Some(set);
+    }
+}
+
 /// The report and field list of the `-outfmt` value `outfmt` as NCBI reads it
 /// (`app::parse_formatting_string`) and `app`'s formatter writes it (`TabularSpec::of_app`);
 /// `None` for a value that NCBI refuses.

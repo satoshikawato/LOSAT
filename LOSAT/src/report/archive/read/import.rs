@@ -720,6 +720,22 @@ pub(crate) struct ImportRun {
 }
 
 impl ImportRun {
+    /// The query range of a search of the import `import` and the argument `query_loc`
+    /// (`-query_loc`): the strategy's, which stands for `-query_loc`'s (`import::apply`), else
+    /// `-query_loc`'s; `None` for a value that does not parse, which stops the search before it
+    /// reads a query batch.
+    pub(crate) fn query_range_of(
+        import: Option<&ImportRun>,
+        query_loc: Option<&std::ffi::OsStr>,
+    ) -> Option<crate::blastinput::seq_range::SequenceRange> {
+        use crate::blastinput::seq_range::{parse_optional_range, RangeRole};
+        import.and_then(|import| import.query_range).or_else(|| {
+            parse_optional_range(query_loc, RangeRole::Query)
+                .ok()
+                .flatten()
+        })
+    }
+
     /// `RecoverSearchStrategy`'s warnings as the running program posts them.
     pub(crate) fn warning_lines(&self) -> Vec<u8> {
         Self::lines(&self.warnings, self.app.ncbi_name())

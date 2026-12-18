@@ -241,6 +241,10 @@ fn search_read_error(error: SeqDbError, program: &str) -> anyhow::Error {
     shared::search_read_error(error, program)
 }
 
+/// The opening of a search's database made before the search (`shared::open_for_total`), its
+/// error too, which the search takes (`BlastnDatabase::open_restricted`).
+pub(super) use shared::OpenedDatabase;
+
 /// The database of a `-db` search: the opened database, its name as NCBI keeps it
 /// (`BlastnArgs::database_name`: the `-db` value without white space at its ends) and its
 /// numbers as the search uses them.
@@ -556,7 +560,7 @@ impl BlastnDatabase {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
     }
@@ -571,7 +575,10 @@ impl BlastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:182-187
     /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
     /// with the command line's errors. The total length is NCBI's `Int8`, which the engine holds
-    /// as such (`SubjectMetadata::db_len_total`) on every target.
+    /// as such (`SubjectMetadata::db_len_total`) on every target. The tests' opening: a search
+    /// opens its database with its list (`open_restricted`), BLASTN's mixer for its first size
+    /// (`shared::open_for_total`).
+    #[cfg(test)]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         Self::open_restricted(
             name.as_ref(),
@@ -580,6 +587,7 @@ impl BlastnDatabase {
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Blastn,
+            None,
         )
     }
 
@@ -588,7 +596,9 @@ impl BlastnDatabase {
     /// database mask `mask` checked as NCBI checks it there (`DbMaskOption::validate_at_open`),
     /// for the running application `app` (`BlastnArgs::app`: NCBI's lower-case name is the prefix
     /// of the run's posts and the upper-case one LOSAT's refusals', neither BLASTN's where the run
-    /// is another program's strategy).
+    /// is another program's strategy). `opened` is the database's opening before the search
+    /// (`shared::open_for_total`), which it takes in place of its own, its error too: one opening
+    /// per search (`shared::open_database_or`).
     pub(super) fn open_restricted(
         name: impl AsRef<[u8]>,
         settings: &ApplicationSettings,
@@ -596,9 +606,11 @@ impl BlastnDatabase {
         mask: Option<&DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         app: crate::blastinput::app::Program,
+        opened: Option<OpenedDatabase>,
     ) -> Result<Self> {
         let name = name.as_ref();
-        let mut db = shared::open_database(name, SeqType::Nucleotide, settings, app.name())?;
+        let mut db =
+            shared::open_database_or(opened, name, SeqType::Nucleotide, settings, app.name())?;
         // A database with parsed Seq-ids is read (line DBID, ID2b).
         let parsed_seqids = shared::restrict_database(
             &mut db,
@@ -907,7 +919,9 @@ impl BlastnDatabase {
         if self.parsed_seqids() {
             let (xml_first, count, cut) = cuts;
             *self.written_batch.lock().expect("the written batch") = WrittenBatch {
-                before: self.taxdb.loads_before(Some(start)),
+                before: self
+                    .taxdb
+                    .loads_before(crate::report::db_subject::FormatAnswers::FIRST, Some(start)),
                 note: Some((start, rows)),
                 cuts: xml_first.then(|| (0..count).map(cut).collect()),
             };
@@ -957,6 +971,7 @@ impl BlastnDatabase {
         let cuts = shared::XmlCuts::of(cuts.is_some(), &cut);
         let batch = [0..hit_lists.len()];
         self.taxdb.note_loaded_with(
+            crate::report::db_subject::FormatAnswers::FIRST,
             start,
             || {
                 Self::loaded_subjects(
@@ -1952,14 +1967,17 @@ impl BlastnDatabase {
     /// first read of such a header goes to the posts of `reads` (the batch's reader messages and
     /// request posts, before its prefetch), also where the read fails after it
     /// (`shared::Utf8Read::of_read`), then NCBI's posts of the titles that its Seq-aligns read
-    /// and, where its prefetch loads the subjects (`prefetch`: `shared::TitleReads::Prefetched`),
-    /// those of the loads (`shared::batch_title_posts`, or those before a failed read,
-    /// `blastinput::app::ErrorAfterBatchReports::title_posts`). The error is `read_titles`'.
+    /// (`shared::batch_title_parts`, or those before a failed read,
+    /// `blastinput::app::ErrorAfterBatchReports::title_posts`); into `loads`: where its prefetch
+    /// loads the subjects (`prefetch`: `shared::TitleReads::Prefetched`), the posts of those loads,
+    /// or LOSAT's refusal of them, which follow those posts where the prefetch does not stop
+    /// (`shared::TitlePosts`). The error is `read_titles`'.
     pub(super) fn batch_titles(
         &self,
         fetched: Option<crate::seqdb::SeqLocation>,
         hit_lists: &mut [Option<BlastnHitList>],
         (titles, posts): (&mut DatabaseTitles, &mut crate::report::diag_log::Posts),
+        loads: &mut Result<crate::report::diag_log::Posts>,
         prefetch: bool,
         hits_only: bool,
     ) -> Result<()> {
@@ -1992,13 +2010,15 @@ impl BlastnDatabase {
             return Err(error);
         }
         // Asked before the batch's prefetch: the run's record as it is.
-        posts.append(&shared::batch_title_posts(
+        let parts = shared::batch_title_parts(
             &self.db,
             aligned,
             warning.is_some(),
             prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
             self.program,
-        )?);
+        )?;
+        posts.append(&parts.seq_aligns);
+        *loads = parts.loads;
         Ok(())
     }
 }
@@ -2490,7 +2510,10 @@ impl QueryFetches<'_> {
             .map(|(index, hit_list)| {
                 let shown = std::slice::from_ref(hit_list);
                 // The batch is recorded after its texts here (`BlastnDatabase::note_written`).
-                let before = self.database.taxdb.loads_before(Some(first));
+                let before = self
+                    .database
+                    .taxdb
+                    .loads_before(crate::report::db_subject::FormatAnswers::FIRST, Some(first));
                 let loads = report_loads(
                     (self.run, &self.database.db, self.seen),
                     self.titles,

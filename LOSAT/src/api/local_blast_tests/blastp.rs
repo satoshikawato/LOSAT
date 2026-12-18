@@ -1850,6 +1850,62 @@ fn assert_archive_beside_later_stop(argv: &[&str], what: &str) {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// The call of `a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on` with
+// outfmt 5 beside its formats, which the call searches apart from them (line RG-XT item X7-2h V1,
+// `ReportOutputs::search_spans_apart`): `BATCH_SIZE=1` and `-parse_deflines`, ldo_qc.faa's query
+// twice under one id, so that the second batch repeats the first's query. Outfmt 8 never
+// prefetches and goes on; the runs alone of outfmt 6 and outfmt 5 stop at their first batch's
+// prefetch (`DB contains no accession info.`). Where every format fails the call, the call fails
+// with the error of the refused format of lowest position, also where that format's batches
+// prefetch by the other answer than its search's first format's (`report_prep::AloneStop`) and
+// that search's formats fail the call at their places in it (`FormatRefusal::FailsCallAt`;
+// review RVF1 NEW-1 of PR 2105: the call failed with LOSAT's refusal of that stop).
+#[test]
+fn a_format_whose_own_batches_stop_fails_the_call_as_alone_in_a_call_searched_apart() {
+    let test = "a_format_whose_own_batches_stop_fails_the_call_as_alone_in_a_call_searched_apart";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let letters = multidb_letters("ldo_qc.faa", "ldo_c ");
+    let query = TempFasta::new(
+        "stop_in_a_call_searched_apart.faa",
+        &[("lcl|qrep first", &letters), ("lcl|qrep again", &letters)],
+    );
+    let query = query.0.display().to_string();
+    let database = multidb_volumes(&["lda", "ldp"]);
+    for program in ["blastp", "psiblast"] {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            query.as_str(),
+            "-db",
+            database.as_str(),
+            "-parse_deflines",
+        ];
+        let alone = |outfmt| search_refusing(&argv, &[(outfmt, false)]).0;
+        assert_eq!(alone("8"), Ok(()), "{program}: outfmt 8 alone");
+        let stop = alone("6").expect_err("outfmt 6 alone stops at its prefetch");
+        assert_eq!(
+            stop.trim_end(),
+            "LOSAT database error: DB contains no accession info.",
+            "{program}: outfmt 6 alone"
+        );
+        assert_eq!(alone("5"), Err(stop.clone()), "{program}: outfmt 5 alone");
+        // Outfmt 6 the first refused format, in the search of outfmt 8, and after outfmt 5.
+        for formats in [["8", "6", "5"], ["8", "5", "6"]] {
+            let call: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+            assert_eq!(
+                search_refusing(&argv, &call).0,
+                Err(stop.clone()),
+                "{program} {formats:?}: the call fails with the first refused format's alone error"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // A format whose batches prefetch by the other answer than the call's first format's, and whose
 // run alone posts NCBI's warning of a UTF8String header before its stop, fails with the error of
 // its run alone (line RG item X7-2h PR 2, HANDOVER19 Left 1, case U): `BATCH_SIZE=1` (each query

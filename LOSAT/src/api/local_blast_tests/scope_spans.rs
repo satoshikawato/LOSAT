@@ -623,6 +623,88 @@ fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
     }
 }
 
+// An error that replaces a format's error in its search (blastp's error of a format's run alone in
+// place of LOSAT's refusal of its stop, `blast_engine::alone_stop_errors`), given to that format's
+// check, fails the call at that format's place, as the replaced error did: the call of
+// `a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place`, whose first search
+// replaces its error of place 0 or 2, fails with the error of the lowest place that fails, and
+// runs its later search where place 1 may come before. Each format of a search fails the call
+// (`FormatRefusal::fails_call`, also `FailsCallAt`), as on the formats given back, and a format
+// that fails alone does not. Until then the replacing error of a format whose refusal was
+// `FailsCallAt` was not taken (review RVF1 NEW-1 of PR 2105), and unnoted it failed the call first.
+#[test]
+fn an_error_that_replaces_a_formats_error_fails_the_call_at_its_place() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+    // (refusing places, the call's error, whether the later search runs)
+    let cases: [(&[usize], &str, bool); 4] = [
+        (&[1, 2], "place 1", true),
+        (&[2], "place 2 alone", true),
+        (&[0, 1], "place 0 alone", false),
+        (&[0], "place 0 alone", false),
+    ];
+    for (refusing, expected, later_runs) in cases {
+        let mut sinks = vec![Vec::new(); 3];
+        let mut diagnostics = Vec::new();
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: ["6", "5", "7"]
+                .iter()
+                .zip(sinks.iter_mut())
+                .map(|(outfmt, sink)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    sink: OutputSink::Writer(sink),
+                    refusal: FormatRefusal::FailsCall,
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        };
+        let mut searches = Vec::new();
+        let result = outputs.search_apart(&mut |search, view| {
+            searches.push(search);
+            let places: &[usize] = if search == 0 { &[0, 2] } else { &[1] };
+            for (at, &place) in places.iter().enumerate() {
+                let refusal = &mut view.formats[at].refusal;
+                assert!(refusal.fails_call(), "place {place} fails the call");
+                if !refusing.contains(&place) {
+                    continue;
+                }
+                let error = refusal
+                    .check(Err(anyhow::anyhow!("place {place}")))
+                    .unwrap_err();
+                if search == 1 {
+                    return Err(error);
+                }
+                return refusal
+                    .check(Err(anyhow::anyhow!("place {place} alone")))
+                    .and(Err(error));
+            }
+            Ok(())
+        });
+        let case = format!("{refusing:?}");
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            Some(expected),
+            "{case}"
+        );
+        assert_eq!(searches.len() == 2, later_runs, "{case}: {searches:?}");
+        assert!(
+            outputs
+                .formats
+                .iter()
+                .all(|format| matches!(format.refusal, FormatRefusal::FailsCall)),
+            "{case}: the refusals given back"
+        );
+    }
+    let mut alone = FormatRefusal::FailsAlone;
+    assert!(FormatRefusal::FailsCall.fails_call() && !alone.fails_call());
+    assert!(!alone.check(Err(anyhow::anyhow!("alone"))).unwrap());
+    assert!(!alone.fails_call());
+}
+
 // The later search's posts that the call's diagnostics take after the first search's
 // (`new_posts`) are its posts that do not repeat one of the first's, a post of several lines
 // whole: the title post of a replaced byte (`Error: (803.7)`, its byte's line and the title, one

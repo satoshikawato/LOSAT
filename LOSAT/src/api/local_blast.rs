@@ -736,6 +736,15 @@ impl FormatRefusal {
         matches!(self, FormatRefusal::Refused(_))
     }
 
+    /// Whether an error of the format fails the call (`FailsCall`, and `FailsCallAt` of a format
+    /// of a call whose formats are searched apart): `check` gives the error back.
+    pub(crate) fn fails_call(&self) -> bool {
+        matches!(
+            self,
+            FormatRefusal::FailsCall | FormatRefusal::FailsCallAt(_)
+        )
+    }
+
     /// The error of a format that failed alone (`Refused`), before the caller takes it.
     pub(crate) fn refused_error(&self) -> Option<&anyhow::Error> {
         match self {
@@ -1307,7 +1316,7 @@ impl SpanCalls {
     /// The `SpanCalls` of `formats`, whose span is `run_span` (that of the first format the first
     /// search's), where both searches have a format that fails the call.
     fn of(formats: &[FormatOutput<'_>], run_span: &[bool]) -> Option<Self> {
-        let fails_call = |at: &usize| matches!(formats[*at].refusal, FormatRefusal::FailsCall);
+        let fails_call = |at: &usize| formats[*at].refusal.fails_call();
         let mut places = (0..formats.len()).filter(fails_call);
         places.clone().find(|&at| run_span[at] == run_span[0])?;
         let lowest_later = places.find(|&at| run_span[at] != run_span[0])?;

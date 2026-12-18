@@ -416,8 +416,10 @@ fn alignment_span(section: &str, label: &str) -> (usize, usize) {
 }
 
 /// A library call of the engine of the command line `argv` (blastp's, psiblast's, blastn's,
-/// blastx's, tblastn's or tblastx's, with `-subject` or `-db`; paths under `tests/` are the
-/// crate's) that writes the formats `formats`
+/// blastx's, tblastn's or tblastx's, with `-subject` or `-db`, or the strategy of its
+/// `-import_search_strategy`, imported as the library imports it, `api::strategy::apply`, whose
+/// queries and database `-query` and `-db` give; paths under `tests/` are the crate's) that writes
+/// the formats `formats`
 /// (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`), each to its
 /// own writer: the call's result, each format's bytes and the error of each format that failed
 /// alone. The records are read as the library's call reads them (`api::input::read_search_inputs`,
@@ -502,6 +504,12 @@ pub(super) fn search_called(
         None => Vec::new(),
     };
     let mut command = try_parse_from(&argv).expect("argv").command;
+    if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
+        let bytes = std::fs::read(&path).expect("the imported strategy");
+        command = crate::api::strategy::apply(command, &bytes)
+            .expect("the strategy's import")
+            .command;
+    }
     let strategy =
         crate::web_adapter::open_strategy_file(&command, &crate::report::run_files::RunFiles::Disk)
             .expect("the strategy file");

@@ -3831,7 +3831,9 @@ Inputs of the rows `db.x72h.*` of `../db_search_manifest/<program>.x72h.tsv` and
 With `-parse_deflines` and `BATCH_SIZE=1` (each query a batch; psiblast's batch is one query anyway) the first
 query finds the third as a database sequence whose Seq-align id is that later batch's query: NCBI's outfmt 5 keeps
 the run's scope, writes the first batch's report with the sequence itself and searches the third query as the
-database sequence, so where the two are one record (Owner decision 15) its XML is the query file's own run.
+database sequence, so where the two are one record (the same ids, title and letters: LOSAT's own rule for `-db`,
+Owner-delegated, docs/decisions/OWNER_DECISIONS.d/2105.md; the criterion of Owner decision 15, superseded for
+`-subject` by X7-6, Q-X76-15=A) its XML is the query file's own run.
 `self_p_title.faa` against `self_p` gives NCBI's XML with the database's title for v3p3's report (9,763 bytes, the
 bytes of `self_p.faa`'s run; one batch, without `BATCH_SIZE`, shows the query's own title, 9,781 bytes): LOSAT
 refuses it (row `db.x72h.bp.title.f5.reject`).

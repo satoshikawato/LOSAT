@@ -1388,7 +1388,7 @@ fn database_rows_show_the_masks_of_their_seq_id() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:338-345 (cited at
 // `shared::names_total_length`)
 // The total that BLASTN's mixer reads for its first size from the opening that the search takes
-// (`BlastnDatabase::open_for_total`, line RG-XT item X7-2h V1: one opening per call) is the
+// (`shared::open_for_total`, line RG-XT item X7-2h V1: one opening per call) is the
 // reports' total of the database opened alone (`pairwise_database`, as `open` reads it), for each
 // form: versions 4 and 5, volumes of an alias file, alias files of several databases, with
 // `LENGTH`, `NSEQ`, OID ranges and id lists, a `-db` of two names; 0 where the database does not
@@ -1427,8 +1427,9 @@ fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
     let mut compared = 0;
     for name in &names {
         // The names' records read with their masks (a search with a database mask) or without.
-        let [(total, opened), (masked, _)] = [false, true]
-            .map(|masks| BlastnDatabase::open_for_total(name.as_bytes(), &settings, masks));
+        let [(total, opened), (masked, _)] = [false, true].map(|masks| {
+            shared::open_for_total(name.as_bytes(), SeqType::Nucleotide, &settings, masks)
+        });
         assert_eq!(masked, total, "{name}: the masks are not counted");
         if opened.is_err() {
             assert_eq!(total, 0, "{name}: does not open");

@@ -136,6 +136,7 @@ impl TblastxDatabase {
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Tblastx,
+            None,
         )
     }
 
@@ -144,7 +145,10 @@ impl TblastxDatabase {
     /// `-db_hard_mask`; series NP, M4b PR 2) (`shared::restrict_database`, whose warnings go to
     /// `diagnostics`), for the running application `app` (`TblastxArgs::app`: NCBI's lower-case
     /// name is the prefix of the run's posts and the upper-case one LOSAT's refusals', neither
-    /// TBLASTX's where the run is another program's strategy).
+    /// TBLASTX's where the run is another program's strategy). `opened` is the database's opening
+    /// before the search (`shared::open_for_total`: BLASTN's application running a TBLASTX
+    /// strategy, whose mixer reads the database's total for its first size), which it takes in
+    /// place of its own, its error too: one opening per search (`shared::open_database_or`).
     pub(crate) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -152,8 +156,10 @@ impl TblastxDatabase {
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         app: crate::blastinput::app::Program,
+        opened: Option<shared::OpenedDatabase>,
     ) -> Result<Self> {
-        let mut db = shared::open_database(name, SeqType::Nucleotide, settings, app.name())?;
+        let mut db =
+            shared::open_database_or(opened, name, SeqType::Nucleotide, settings, app.name())?;
         // A database with parsed Seq-ids is read (line DBID, ID2b).
         let parsed = shared::restrict_database(
             &mut db,

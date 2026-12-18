@@ -7413,11 +7413,11 @@ fn a_refusal_of_the_xml2_formats_leaves_the_others() {
             .map(|((outfmt, refusal), sink)| FormatOutput {
                 outfmt: outfmt.as_bytes(),
                 refusal: match refusal {
-                    FormatRefusal::FailsCall => FormatRefusal::FailsCall,
                     FormatRefusal::FailsAlone => FormatRefusal::FailsAlone,
                     FormatRefusal::Refused(error) => {
                         FormatRefusal::Refused(anyhow::anyhow!("{error}"))
                     }
+                    _ => FormatRefusal::FailsCall,
                 },
                 sink: OutputSink::Writer(sink),
             })

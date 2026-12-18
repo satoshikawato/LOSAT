@@ -203,6 +203,29 @@ pub(crate) fn names_total_length(db: &mut SeqDb, name: &[u8], masks: bool) -> i6
     }
 }
 
+/// The opening of a search's database made before its search (`open_for_total`), its error too,
+/// which the search takes (`open_database_or`).
+pub(crate) type OpenedDatabase = std::result::Result<SeqDb, SeqDbError>;
+
+/// The opening of the database of `-db name` (of `seqtype`) before its search
+/// (`open_search_database`), with the total length of its reports (`names_total_length`, 0 where
+/// it does not open; `masks`: the search has a database mask), which the mixer of BLASTN's
+/// application reads for its first query batch size (a BLASTN search, and a TBLASTX strategy that
+/// BLASTN's application runs); the search takes the opening (`open_database_or`), so a call opens
+/// its database once (line RG-XT item X7-2h V1).
+pub(crate) fn open_for_total(
+    name: &[u8],
+    seqtype: SeqType,
+    settings: &ApplicationSettings,
+    masks: bool,
+) -> (i64, OpenedDatabase) {
+    let mut opened = open_search_database(name, seqtype, settings);
+    let total = opened
+        .as_mut()
+        .map_or(0, |db| names_total_length(db, name, masks));
+    (total, opened)
+}
+
 /// Opens the database of `-db name` (`open_search_database`) with the command line's
 /// errors (`database_error`; LOSAT's refusals name `program`).
 pub(crate) fn open_database(
@@ -212,6 +235,22 @@ pub(crate) fn open_database(
     program: &str,
 ) -> Result<SeqDb> {
     open_search_database(name, seqtype, settings).map_err(|error| database_error(error, program))
+}
+
+/// `open_database` of a search that may have its opening made before (`opened`, `open_for_total`):
+/// the search takes that opening in place of its own, its error too, which comes here, where the
+/// search opens its database, as `open_database` gives it: one opening per search.
+pub(crate) fn open_database_or(
+    opened: Option<OpenedDatabase>,
+    name: &[u8],
+    seqtype: SeqType,
+    settings: &ApplicationSettings,
+    program: &str,
+) -> Result<SeqDb> {
+    match opened {
+        Some(opened) => opened.map_err(|error| database_error(error, program)),
+        None => open_database(name, seqtype, settings, program),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-139

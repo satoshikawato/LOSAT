@@ -459,11 +459,46 @@ fn openings(call: impl FnOnce()) -> [usize; 2] {
 // read, `common::database::names_total_length`).
 #[test]
 fn a_blastn_call_opens_its_database_once_per_search() {
-    let test = "a_blastn_call_opens_its_database_once_per_search";
+    assert_call_opens_its_database_once_per_search(
+        "a_blastn_call_opens_its_database_once_per_search",
+        DUP2[1],
+        &[],
+    );
+}
+
+// The same call of BLASTN's application running a TBLASTX strategy (`-import_search_strategy`,
+// the TBLASTX search of `tests/db_search/xslice` with `-db` and `-query` given): its mixer sizes
+// the first batch as BLASTN's own (`tblastx::blast_engine::library_batch_sizes`), and the search
+// takes the opening of the size (`common::database::open_for_total`). Until then the call opened
+// the database for the size and again for each search (review RV-PR2 finding m3 (i) of line RG-XT
+// item X7-2h, lead ad-RG-XT-96's FIX1 item 1).
+#[test]
+fn a_tblastx_strategy_call_of_blastn_opens_its_database_once_per_search() {
+    let (_, db, query) = DUP2[4];
+    assert_call_opens_its_database_once_per_search(
+        "a_tblastx_strategy_call_of_blastn_opens_its_database_once_per_search",
+        ("blastn", db, query),
+        &[
+            "-import_search_strategy",
+            "tests/fixtures/strategy/import/ss/tblastx.db.ss",
+        ],
+    );
+}
+
+/// The openings of the calls of `CALLS` of `program` against `db` (once and as a `-db` of two
+/// names) for the query file `query`'s two `lcl|dup2` (under `tests/db_search/q1c/`), the first
+/// as it is (one batch, one search) and long (two batches, two searches), with the words `more`
+/// (a strategy to import), in a child of the test binary `test` without `BATCH_SIZE`: each
+/// format alone opens the database once and each name of the list once, the call once per
+/// search, and each format writes as its run alone (`assert_calls_as_alone`).
+fn assert_call_opens_its_database_once_per_search(
+    test: &str,
+    (program, db, query): (&str, &str, &str),
+    more: &[&str],
+) {
     if !lib_child_support::in_child(module_path!(), test, &[]) {
         return;
     }
-    let (program, db, query) = DUP2[1];
     let twice = format!("{db} {db}");
     let records = records_of(&format!("tests/db_search/q1c/{query}"));
     let long = records[0].1.repeat(5000 / records[0].1.len() + 1);
@@ -477,7 +512,8 @@ fn a_blastn_call_opens_its_database_once_per_search() {
                 ],
             );
             let query = fasta.0.display().to_string();
-            let argv = argv_of(program, db, &query);
+            let mut argv = argv_of(program, db, &query).to_vec();
+            argv.extend_from_slice(more);
             for formats in CALLS {
                 for &(outfmt, _) in formats {
                     let alone = openings(|| {
@@ -503,4 +539,132 @@ fn a_blastn_call_opens_its_database_once_per_search() {
             assert_calls_as_alone(&argv);
         }
     }
+}
+
+// A call searched apart (`ReportOutputs::search_apart`) whose spans interleave formats that fail
+// the call (outfmt 6 and 7 in the first search, at places 0 and 2, outfmt 5 in the later one, at
+// place 1; every format failing the call, the library's) fails with the error of the lowest place
+// that fails it, as one search's `query_bioseq::per_format` (a refusal before the round's reports
+// before one after them), also where the first search's error comes in a context. Each search
+// refuses its formats at `refusing` in their order (its first refusal is its error); the later
+// search runs where its format may come before the first search's error. Until then the call
+// failed with the first search's error (review RV-PR2 finding N1 of line RG-XT item X7-2h: place
+// 2's where outfmt 7 and outfmt 5 refuse in one batch). Each format's refusal is `FailsCall` again
+// after the call.
+#[test]
+fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+    use crate::report::query_bioseq::AfterRoundReport;
+    // (refusing places, after the round's reports, the first search's context, the call's
+    // error, whether the later search runs)
+    let cases: [(&[usize], &[usize], bool, Option<&str>, bool); 8] = [
+        (&[1, 2], &[], false, Some("place 1"), true),
+        (&[1, 2], &[], true, Some("place 1"), true),
+        (&[2], &[], false, Some("place 2"), true),
+        (&[0, 1, 2], &[], false, Some("place 0"), false),
+        (&[0, 1], &[0], false, Some("place 1"), true),
+        (&[1, 2], &[1], false, Some("place 2"), true),
+        (&[1], &[], false, Some("place 1"), true),
+        (&[], &[], false, None, true),
+    ];
+    for (refusing, after_round, context, expected, later_runs) in cases {
+        let mut sinks = vec![Vec::new(); 3];
+        let mut diagnostics = Vec::new();
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: ["6", "5", "7"]
+                .iter()
+                .zip(sinks.iter_mut())
+                .map(|(outfmt, sink)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    sink: OutputSink::Writer(sink),
+                    refusal: FormatRefusal::FailsCall,
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        };
+        let mut searches = Vec::new();
+        let result = outputs.search_apart(&mut |search, view| {
+            searches.push(search);
+            let places: &[usize] = if search == 0 { &[0, 2] } else { &[1] };
+            for (format, place) in view.formats.iter_mut().zip(places) {
+                let checked = match (refusing.contains(place), after_round.contains(place)) {
+                    (false, _) => Ok(()),
+                    (true, false) => Err(anyhow::anyhow!("place {place}")),
+                    (true, true) => Err(AfterRoundReport(anyhow::anyhow!("place {place}")).into()),
+                };
+                match format.refusal.check(checked) {
+                    Err(error) if context && search == 0 => {
+                        return Err(error.context("the first search"));
+                    }
+                    checked => checked?,
+                };
+            }
+            Ok(())
+        });
+        let case = format!("{refusing:?} after the round {after_round:?}, context {context}");
+        let error = result.err().map(|error| match error.chain().last() {
+            Some(cause) if error.chain().count() > 1 => cause.to_string(),
+            _ => error.to_string(),
+        });
+        assert_eq!(error.as_deref(), expected, "{case}");
+        assert_eq!(searches.len() == 2, later_runs, "{case}: {searches:?}");
+        assert!(
+            outputs
+                .formats
+                .iter()
+                .all(|format| matches!(format.refusal, FormatRefusal::FailsCall)),
+            "{case}: the refusals given back"
+        );
+    }
+}
+
+// The later search's posts that the call's diagnostics take after the first search's
+// (`new_posts`) are its posts that do not repeat one of the first's, a post of several lines
+// whole: the title post of a replaced byte (`Error: (803.7)`, its byte's line and the title, one
+// write) that repeats the first search's goes, and one of another title before it, whose header
+// and byte lines are those of the first search's post, stays whole, also where its title starts
+// like a post's header. A write of several one-line posts (`Warning: ` lines) is each line a post, and a line
+// written in pieces is one post. Until then the later search's lines were matched one by one, so
+// the post of another title kept only its title line (review RV-PR2 finding N2 of line RG-XT item
+// X7-2h).
+#[test]
+fn the_later_search_adds_its_new_posts_whole() {
+    use crate::api::local_blast::{new_posts, Posted};
+    use std::io::Write;
+    let post = |title: &str| {
+        format!(
+            "Error: (803.7) [blastn] Blast-def-line-set.E.title\n\
+             Bad char [0xE9] in string at byte 18\n{title}\n"
+        )
+    };
+    let mut first = Posted::default();
+    first.write_all(post("w1 fam#one").as_bytes()).unwrap();
+    first
+        .write_all(b"Warning: [blastn] one\nWarning: [blastn] two\n")
+        .unwrap();
+    let mut later = Posted::default();
+    later.write_all(post("w2 fam#two").as_bytes()).unwrap();
+    later.write_all(post("w1 fam#one").as_bytes()).unwrap();
+    later
+        .write_all(post("Warning: fam#three").as_bytes())
+        .unwrap();
+    later
+        .write_all(b"Warning: [blastn] two\nWarning: [blastn] three\n")
+        .unwrap();
+    for piece in ["Warning: [blastn] ", "one", "\n"] {
+        later.write_all(piece.as_bytes()).unwrap();
+    }
+    assert_eq!(
+        String::from_utf8(new_posts(&first, &later)).unwrap(),
+        format!(
+            "{}{}Warning: [blastn] three\n",
+            post("w2 fam#two"),
+            post("Warning: fam#three")
+        )
+    );
 }

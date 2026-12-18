@@ -2939,7 +2939,8 @@ type RecordsTaken<'o> = (
 );
 
 impl<'o> LineMask<'o> {
-    /// Masks the formats `masked` of `outputs`, and with `apart` its diagnostics.
+    /// Masks the formats `masked` of `outputs`, and with `apart` its diagnostics and the library's
+    /// records.
     fn apply(outputs: &mut ReportOutputs<'o>, masked: &[usize], apart: bool) -> Self {
         use crate::api::local_blast::FormatRefusal;
         let saved = masked

@@ -9703,16 +9703,22 @@ impl FormatAnswers {
     /// (`HitLoads::unordered`, whose holders the PSSM's reads would refuse where those runs read
     /// the subject's own letters). The formats share the answers that the refusal gives them, so
     /// the call walks no more than with the refusal alone.
-    pub fn refused(formats: impl IntoIterator<Item = FormatAnswer>, refusal: ThrowRefusal) -> Self {
-        let own: Vec<FormatAnswer> = formats.into_iter().collect();
-        let mut answers = Self::of_formats(own.iter().map(|answer| FormatAnswer {
+    pub fn refused(formats: &[FormatAnswer], refusal: ThrowRefusal) -> Self {
+        let mut answers = Self::of_formats(formats.iter().map(|answer| FormatAnswer {
             throw: FormatThrow::Refused(refusal),
             ..*answer
         }));
-        let of_format: Vec<usize> = (0..own.len()).map(|at| answers.answer_of(at)).collect();
-        for (index, answer) in answers.answers.iter_mut().enumerate() {
-            let reads = (own.iter().zip(&of_format))
-                .any(|(format, &of)| of == index && format.throw != FormatThrow::Unread);
+        let FormatAnswers {
+            answers: made,
+            of_format,
+            ..
+        } = &mut answers;
+        for (index, answer) in made.iter_mut().enumerate() {
+            // `of_format` is empty where the call has one answer, every format's.
+            let reads = formats.iter().enumerate().any(|(at, format)| {
+                of_format.get(at).copied().unwrap_or(Self::FIRST) == index
+                    && format.throw != FormatThrow::Unread
+            });
             if !reads {
                 answer.throw = FormatThrow::Unread;
             }

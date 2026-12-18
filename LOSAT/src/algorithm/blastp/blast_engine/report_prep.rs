@@ -2201,7 +2201,7 @@ pub(super) fn run_answers(
             by_other: by_other(format),
         })
         .collect();
-    let refused = |refusal| FormatAnswers::refused(own.iter().copied(), refusal);
+    let refused = |refusal| FormatAnswers::refused(&own, refusal);
     if !other_outfmts.is_empty() {
         let xml2 = |outfmt: &[u8]| FormatThrow::is_xml2(outfmt);
         // A held report that throws ends NCBI's run at the next query's arrival

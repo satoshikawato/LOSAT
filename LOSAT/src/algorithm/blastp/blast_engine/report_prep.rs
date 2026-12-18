@@ -1229,7 +1229,7 @@ pub(super) fn prefetch_reported_subjects(
         .unwrap_or_default();
     // Each format's own answer (`call_answers`).
     let answers = call_answers(prep, &read_outfmts, &held_in.hits);
-    let after_throw = answers.first();
+    let after_throw = answers.run_throw();
     let mut call_reads = crate::report::db_subject::CallReads {
         prefetched: psiblast_prefetched
             .as_ref()
@@ -2168,7 +2168,9 @@ pub(super) fn holds_reports(args: &ResolvedBlastpArgs) -> bool {
 /// formats of all of them as its one answer: where the call's formats end apart after a throw
 /// (`FormatThrow::of_search`), or where the held XML2 and JSON documents of an iterative program
 /// (`holds_reports`) mix with other formats and a throw ends the run; that refusal is the throw of
-/// every format then, and the formats still read by their own batches. `by_other`: whether the
+/// every format that reads the subjects then, a format that reads none keeping its own, whose run
+/// alone loads no subject (`FormatAnswers::refused`), and the formats still read by their own
+/// batches. `by_other`: whether the
 /// batches of the format at a position of the run's list prefetch by the other answer than the
 /// first's (`common::database::FormatBatches`: `formats_by_other` at the open, the call's
 /// `by_other` after it, at the one limit of the run). The one owner of the run's answers: the open of the run's database makes one run record per answer from them
@@ -2200,12 +2202,7 @@ pub(super) fn run_answers(
             by_other: by_other(format),
         })
         .collect();
-    let refused = |refusal: FormatThrow| {
-        FormatAnswers::of_formats(own.iter().map(|answer| FormatAnswer {
-            throw: refusal,
-            ..*answer
-        }))
-    };
+    let refused = |refusal| FormatAnswers::refused(own.iter().copied(), refusal);
     if !other_outfmts.is_empty() {
         let xml2 = |outfmt: &[u8]| FormatThrow::is_xml2(outfmt);
         // A held report that throws ends NCBI's run at the next query's arrival
@@ -2225,13 +2222,11 @@ pub(super) fn run_answers(
             args.html.is_some(),
         );
         match call {
-            FormatThrow::Refused(_) => return refused(call),
+            FormatThrow::Refused(why) => return refused(why),
             FormatThrow::Writes(run)
                 if mixes_held && run.after == crate::report::db_subject::AfterThrow::EndsRun =>
             {
-                return refused(FormatThrow::Refused(
-                    crate::report::db_subject::ThrowRefusal::Mixed,
-                ));
+                return refused(crate::report::db_subject::ThrowRefusal::Mixed);
             }
             FormatThrow::Writes(_) | FormatThrow::Unread => {}
         }

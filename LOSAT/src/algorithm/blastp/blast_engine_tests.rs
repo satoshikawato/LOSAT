@@ -609,15 +609,41 @@ fn the_answers_of_a_run_are_keyed_by_the_throw_and_the_batches() {
         [false, false, true]
     );
     assert!(throws[0] != throws[1] && throws[1] != throws[2] && throws[0] != throws[2]);
-    // A call whose searches' formats refuse the throw together: the refusal is every format's
-    // throw, each kind of batches still an answer of its own.
-    for (formats, count) in [(&["6", "0"][..], 1), (&["6", "0", "8"], 2)] {
-        let answers = answers_of(formats, None, &["13"]);
-        assert!(
-            (answers.answers().iter()).all(|a| matches!(a.throw, FormatThrow::Refused(_))),
-            "{formats:?}"
+    // A call whose searches' formats refuse the throw together: the refusal is the throw of
+    // every format that reads the subjects, each kind of batches still an answer of its own; a
+    // format that reads none (outfmt 8, `NO_READ`) keeps its own answer, whatever its batches, and
+    // the call's answer to a throw is the refusal (`FormatAnswers::run_throw`).
+    for (formats, limit, of_format, refused) in [
+        (&["6", "0"][..], None, &[0, 0][..], &[true][..]),
+        (&["6", "0", "8"], None, &[0, 0, 1], &[true, false]),
+        (&["8", "6", "0"], None, &[0, 1, 1], &[false, true]),
+        (&["6", NO_READ, "0"], None, &[0, 1, 0], &[true, false]),
+        (&["6", "0", "8"], Some(i32::MAX), &[0, 0, 1], &[true, false]),
+    ] {
+        let answers = answers_of(formats, limit, &["13"]);
+        let (positions, refusals) = (
+            (0..formats.len())
+                .map(|format| answers.answer_of(format))
+                .collect::<Vec<_>>(),
+            (answers.answers().iter())
+                .map(|a| matches!(a.throw, FormatThrow::Refused(_)))
+                .collect::<Vec<_>>(),
         );
-        assert_eq!(answers.answers().len(), count, "{formats:?}");
+        assert_eq!(
+            (&positions[..], &refusals[..]),
+            (of_format, refused),
+            "{formats:?} {limit:?}"
+        );
+        assert!(
+            (answers.answers().iter())
+                .filter(|a| !matches!(a.throw, FormatThrow::Refused(_)))
+                .all(|a| a.throw == FormatThrow::Unread),
+            "{formats:?} {limit:?}"
+        );
+        assert!(
+            matches!(answers.run_throw(), FormatThrow::Refused(_)),
+            "{formats:?} {limit:?}"
+        );
     }
 }
 

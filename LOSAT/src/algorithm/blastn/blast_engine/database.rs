@@ -241,6 +241,10 @@ fn search_read_error(error: SeqDbError, program: &str) -> anyhow::Error {
     shared::search_read_error(error, program)
 }
 
+/// The opening of a search's database made before the search (`BlastnDatabase::open_for_total`),
+/// its error too, which the search takes (`BlastnDatabase::open_restricted`).
+pub(super) type OpenedDatabase = std::result::Result<SeqDb, SeqDbError>;
+
 /// The database of a `-db` search: the opened database, its name as NCBI keeps it
 /// (`BlastnArgs::database_name`: the `-db` value without white space at its ends) and its
 /// numbers as the search uses them.
@@ -571,7 +575,10 @@ impl BlastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:182-187
     /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
     /// with the command line's errors. The total length is NCBI's `Int8`, which the engine holds
-    /// as such (`SubjectMetadata::db_len_total`) on every target.
+    /// as such (`SubjectMetadata::db_len_total`) on every target. The tests' opening: a search
+    /// opens its database with its list (`open_restricted`), BLASTN's mixer for its first size
+    /// (`open_for_total`).
+    #[cfg(test)]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         Self::open_restricted(
             name.as_ref(),
@@ -580,7 +587,26 @@ impl BlastnDatabase {
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Blastn,
+            None,
         )
+    }
+
+    /// The opening of the database of `-db name` before its search
+    /// (`shared::open_search_database`), with the total length of its reports
+    /// (`shared::names_total_length`, 0 where it does not open; `masks`: the search has a
+    /// database mask), which BLASTN's mixer reads for its first size
+    /// (`QueryBatchSizes::of_opened_database`); the search takes the opening
+    /// (`open_restricted`).
+    pub(super) fn open_for_total(
+        name: &[u8],
+        settings: &ApplicationSettings,
+        masks: bool,
+    ) -> (i64, OpenedDatabase) {
+        let mut opened = shared::open_search_database(name, SeqType::Nucleotide, settings);
+        let total = opened
+            .as_mut()
+            .map_or(0, |db| shared::names_total_length(db, name, masks));
+        (total, opened)
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
@@ -588,7 +614,9 @@ impl BlastnDatabase {
     /// database mask `mask` checked as NCBI checks it there (`DbMaskOption::validate_at_open`),
     /// for the running application `app` (`BlastnArgs::app`: NCBI's lower-case name is the prefix
     /// of the run's posts and the upper-case one LOSAT's refusals', neither BLASTN's where the run
-    /// is another program's strategy).
+    /// is another program's strategy). `opened` is the database's opening before the search
+    /// (`open_for_total`), which it takes in place of its own, its error too: one opening per
+    /// search.
     pub(super) fn open_restricted(
         name: impl AsRef<[u8]>,
         settings: &ApplicationSettings,
@@ -596,9 +624,14 @@ impl BlastnDatabase {
         mask: Option<&DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         app: crate::blastinput::app::Program,
+        opened: Option<OpenedDatabase>,
     ) -> Result<Self> {
         let name = name.as_ref();
-        let mut db = shared::open_database(name, SeqType::Nucleotide, settings, app.name())?;
+        let mut db = match opened {
+            // `shared::open_database` of the opening made before.
+            Some(opened) => opened.map_err(|error| shared::database_error(error, app.name()))?,
+            None => shared::open_database(name, SeqType::Nucleotide, settings, app.name())?,
+        };
         // A database with parsed Seq-ids is read (line DBID, ID2b).
         let parsed_seqids = shared::restrict_database(
             &mut db,

@@ -792,6 +792,10 @@ fn write_run(
         subject_finds,
         ..
     } = run;
+    // A later search of its call (`ReportOutputs::later_search`, whose `-html` posts go apart): no
+    // format of it is the call's first, so none writes the batches' shared warnings; each writes
+    // them to its receiver or nowhere, as a later format of the call.
+    let later_search = html_posts.is_some();
     // The query whose batch the run's XML failure stops, of the scopes read ahead
     // (`QueryScopes::xml_failing_query`).
     let xml_matrix = xml_matrix.map(|failure| {
@@ -1101,8 +1105,10 @@ fn write_run(
         // warning: the formats after it do not write that warning again). A format that its
         // checks refused before its first text there leaves the warnings to the next
         // (`SharedWarnings`; line WQA, 2026-11-20: the flag was read off the refusal, so a format
-        // that stopped after a warning left the next one to write the same warning again).
-        let mut warned = false;
+        // that stopped after a warning left the next one to write the same warning again). In a
+        // later search of the call the batch counts as warned: the call's first format, an
+        // earlier search's, wrote them (`later_search`).
+        let mut warned = later_search;
         for (index, ((writer, options), refusal)) in writers
             .iter_mut()
             .zip(resolved)
@@ -1387,7 +1393,45 @@ fn write_run(
 /// its output for a refusal that a later batch can still make, every format of the call is held
 /// in order (`report_batches`). An archive (outfmt 11) ends as the command line's does
 /// (`ReportOutputs::finish_archive`).
+/// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
+/// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
+    args: BlastxArgs,
+    query_records: &[fasta_reader::FastaRecord],
+    query_end: &QueryEnd,
+    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
+    // meets an earlier batch's query (line RG-XT item X7-2h V1).
+    outputs.search_spans_apart(
+        (args, settings),
+        |(args, _)| {
+            crate::blastinput::query_batch::BatchCount::later_batch_meets_earlier(
+                "BLASTX",
+                args.parse_deflines,
+                query_records,
+                crate::report::archive::read::import::ImportRun::query_range_of(
+                    args.import.as_ref(),
+                    args.query_loc.as_deref(),
+                ),
+                || {
+                    app::query_batch_size(BATCH_SIZE as u32)
+                        .map(crate::blastinput::query_batch::LoopBatchSizes::Fixed)
+                },
+            )
+        },
+        |(args, _)| {
+            crate::report::archive::strategy::StrategyExport::later_search(&mut args.strategy)
+        },
+        |(args, settings), outputs| {
+            search_formats_database(args, query_records, query_end, settings, outputs)
+        },
+    )
+}
+
+/// `run_local_database` of the formats of one search.
+fn search_formats_database(
     mut args: BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
     query_end: &QueryEnd,

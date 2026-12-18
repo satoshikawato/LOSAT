@@ -1286,3 +1286,138 @@ fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
         "round-1 CDD PSSM should have been written before the batch's reports"
     );
 }
+
+/// The subject records of the kept-pair lower-case test: one record `gb|KCW91004|` with lower case
+/// at letters 1-12 and 40-50 (inside the searched interval's HSP rows), and one with lower case at
+/// letters 94-100 (a run that starts inside the HSP and ends past it), with NCBI BLAST+ 2.17.0's
+/// outfmt 0 `Sbjct` letters of the two rows of the HSP.
+const KEPT_LCASE_SUBJECTS: [(&str, [&str; 2]); 2] = [
+    (
+        "fnkhnlmkpaphDNKLGSCRKNSWNFHYREHPEQNSNVTcptrcypatnmTNDGADVDKRYIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA",
+        [
+            "wflqptynmsnpIDVQAKLYSRRITNQFTHAFWLHDMIIfgdnsisdcfpHLNEEPSPAS",
+            "QHMYLRRSNKFMAVEGVAPGWEKCQCVGANPAPKCT",
+        ],
+    ),
+    (
+        "FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKRYIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAkseyidmVWQVKMQLTENAEMQYGIRA",
+        [
+            "WFLQPTYNMSNPIDVQAKLYSRRITNQFTHAFWLHDMIIFGDNSISDCFPHLNEEPSPAS",
+            "QHMYLRRSNKFMAVEGVAPGWEKCQCVGANPAPkct",
+        ],
+    ),
+];
+
+/// NCBI BLAST+ 2.17.0's outfmt 0 block (from the hit's `>` line to the line before `Lambda`) of the
+/// kept pair, with the program's score line and the subject rows' letters.
+fn kept_lcase_ncbi_outfmt_0(score: &str, [first, second]: [&str; 2]) -> String {
+    let first = format!("Sbjct  1    {first}  60");
+    let second = format!("Sbjct  61   {second}  96");
+    [
+        ">KCW91004.1 q weak_unver pos2",
+        "Length=320",
+        "",
+        score,
+        " Identities = 3/96 (3%), Positives = 15/96 (16%), Gaps = 0/96 (0%)",
+        "",
+        "Query  205  NLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKRYIFQ  264",
+        "              ++P  + +     +   ++            +         +         ++     ",
+        first.as_str(),
+        "",
+        "Query  265  PHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDM  300",
+        "             H       +                  A       ",
+        second.as_str(),
+        "",
+        "",
+        "",
+    ]
+    .map(|line| format!("{line}\n"))
+    .concat()
+}
+
+/// NCBI BLAST+ 2.17.0's outfmt 1 block (from the first row to the line before `Lambda`) of the kept
+/// pair, for both subject records and the three programs.
+const KEPT_LCASE_NCBI_OUTFMT_1: &str = concat!(
+    "KCW91004.1  205  NLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKRYIFQ  264\n",
+    "KCW91004.1  1    WFLQ.TYNMSNPIDVQAKLYSRRITNQFTHAFWLHDMIIFGDNSISDCFPHLNEEPSPAS  60\n",
+    "\n",
+    "KCW91004.1  265  PHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDM  300\n",
+    "KCW91004.1  61   Q.MYLRRSNKFMAVEGVAPGWEKCQCVG.NPAPKCT  96\n",
+    "\n",
+    "\n",
+);
+
+/// The lines of `report` from the first line that starts with `first` to the line before `Lambda`.
+fn block_from(report: &str, first: &str) -> String {
+    report
+        .split_inclusive('\n')
+        .skip_while(|line| !line.starts_with(first))
+        .take_while(|line| !line.starts_with("Lambda"))
+        .collect()
+}
+
+/// Review 7 High-1 of #2072 (line WUX D-59-3, D-59-12): with `-lcase_masking`, the subject masks
+/// of a found pair that the remap keeps (query `gb|KCW91004.1|`, subject `gb|KCW91004|`, interval
+/// 5-100) are kept by the HSP's searched coordinates, which the remap does not move: before the
+/// fix they were moved back by the interval's start (a debug build panicked with an overflow, a
+/// release build dropped the run at the HSP's end). Outfmt 0 shows NCBI's bytes for BLASTP,
+/// PSI-BLAST and DELTA-BLAST (probe wux59/sloc/r7/lc7c, 2026-12-18). Outfmt 1 is NCBI's but for
+/// letter case: NCBI shows no lower case on the found query's subject row of a weak find in its
+/// query-anchored reports (also without `-subject_loc`), which LOSAT does; that is the known
+/// v0.2.0 difference X7-LCWEAK of line RG-XT (remaining-gaps-20261112/X/xt/x7/INBOX.md, fixed in
+/// v0.2.1), so the case of that block is not compared here.
+#[test]
+fn lower_case_of_a_kept_found_subject_under_subject_loc_is_kept_at_the_searched_coordinates() {
+    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let dir = temp_dir("kept_lcase");
+    let compositional =
+        " Score = 209 bits (531),  Expect = 9e-74, Method: Compositional matrix adjust.";
+    let delta = " Score = 213 bits (542),  Expect = 2e-75, Method: Composition-based stats.";
+    for (index, (letters, rows)) in KEPT_LCASE_SUBJECTS.into_iter().enumerate() {
+        let subject = dir.path().join(format!("s{index}.fa"));
+        std::fs::write(
+            &subject,
+            format!(">gb|KCW91004| kc12c weak_unver subject\n{letters}\n"),
+        )
+        .unwrap();
+        for (program, score) in [
+            ("blastp", compositional),
+            ("psiblast", compositional),
+            ("deltablast", delta),
+        ] {
+            for outfmt in ["0", "1"] {
+                let mut command = losat();
+                command
+                    .current_dir(&tests_dir)
+                    .args([
+                        program,
+                        "-query",
+                        "db_search/x76/qpp_weak_unver_2.faa",
+                        "-subject",
+                    ])
+                    .arg(&subject)
+                    .args(["-subject_loc", "5-100", "-parse_deflines", "-lcase_masking"])
+                    .args(["-evalue", "1e-10", "-outfmt", outfmt, "-num_threads", "1"]);
+                if program == "deltablast" {
+                    command.args(["-rpsdb", "db_search/delta/deltatest"]);
+                }
+                let output = command.output().unwrap();
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let case = format!("{program} s{index} outfmt {outfmt}");
+                assert_eq!(output.status.code(), Some(0), "{case}: {stderr}");
+                if outfmt == "0" {
+                    let block = block_from(&stdout, ">KCW91004.1");
+                    assert_eq!(block, kept_lcase_ncbi_outfmt_0(score, rows), "{case}");
+                } else {
+                    let block = block_from(&stdout, "KCW91004.1  205");
+                    assert_eq!(
+                        block.to_ascii_uppercase(),
+                        KEPT_LCASE_NCBI_OUTFMT_1,
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+}

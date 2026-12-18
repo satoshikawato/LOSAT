@@ -2064,6 +2064,11 @@ pub(crate) struct TblastxReportRun<'a> {
     pub query_reads: &'a [crate::report::query_warnings::QueryReads],
     /// The queries' input and ranges.
     pub ranges: &'a QueryRuns<'a>,
+    /// The pairs of `queries` and `-subject`'s records whose Seq-aligns `-subject_loc`'s remap
+    /// keeps at the searched coordinates (`serial::seqalign::subject_remap_kept_pairs`, line WUX
+    /// item D-59-3), which the reports' subject coordinates read (`Placements::remap_offset`);
+    /// empty for `-db`.
+    pub subject_kept: crate::blastinput::seq_range::KeptSearched,
     /// Whether the reports end with the epilog (not when the search stops at a batch).
     pub epilog: bool,
     /// The queries whose reports earlier calls wrote, which outfmt 7's epilog counts too
@@ -2372,6 +2377,7 @@ fn seqalign_subjects<'a>(
         None => crate::algorithm::tblastx::seqalign::SeqalignSubjects::Records {
             records: run.subjects,
             placements: run.ranges.subject_placements,
+            kept: &run.subject_kept,
         },
     }
 }
@@ -2553,7 +2559,7 @@ fn write_tblastx_outputs(
     report::shift_to_records(
         &mut hits,
         &run.ranges.input.placements,
-        run.ranges.subject_placements,
+        (run.ranges.subject_placements, &run.subject_kept),
     );
     let pairwise = pairwise.map(std::sync::Arc::new);
     if let (Some(hits_sink), Some(pairwise)) = (outputs.hits.as_mut(), pairwise.as_ref()) {
@@ -2634,7 +2640,6 @@ fn write_tblastx_outputs(
             query_placements: &run.ranges.input.placements,
             subjects: run.subjects,
             subject_letters: run.subject_letters,
-            subject_placements: run.ranges.subject_placements,
             names: seqalign_subjects(run),
             show_gis: args.show_gis,
             query_masks: run
@@ -2902,7 +2907,7 @@ fn write_tblastx_outputs(
                                 &db_code,
                                 &run.ranges.input.placements,
                                 run.query_lengths,
-                                run.ranges.subject_placements,
+                                (run.ranges.subject_placements, &run.subject_kept),
                                 || report::row_pairs(&hits, run.queries, &seqalign_subjects(run)),
                             );
                             // The final list is in report order, queries in input order: each batch's
@@ -2997,6 +3002,7 @@ fn write_tblastx_outputs(
                                 crate::algorithm::tblastx::seqalign::SeqalignSubjects::Records {
                                     records: run.subjects,
                                     placements: run.ranges.subject_placements,
+                                    kept: &run.subject_kept,
                                 }
                             }
                         },
@@ -3360,7 +3366,7 @@ fn report_counts<S: TbxScore>(
                     db_code,
                     &run.ranges.input.placements,
                     run.query_lengths,
-                    run.ranges.subject_placements,
+                    (run.ranges.subject_placements, &run.subject_kept),
                     || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 ),
                 pairwise_masks.as_mut(),
@@ -3376,7 +3382,7 @@ fn report_counts<S: TbxScore>(
                 db_code,
                 &run.ranges.input.placements,
                 run.query_lengths,
-                run.ranges.subject_placements,
+                (run.ranges.subject_placements, &run.subject_kept),
                 || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 pairwise_masks.as_mut(),
             ),
@@ -5908,6 +5914,16 @@ impl BatchReports<'_> {
                 warnings: &warnings[reported.clone()],
                 query_reads: &query_reads,
                 ranges,
+                subject_kept: match self.subjects {
+                    ShownSubjects::Fasta { records, .. } => {
+                        crate::report::serial::seqalign::subject_remap_kept_pairs(
+                            queries,
+                            *records,
+                            ranges.subject_placements,
+                        )
+                    }
+                    ShownSubjects::Database { .. } => Default::default(),
+                },
                 epilog,
                 queries_before: first,
                 numbers: self.numbers,

@@ -1263,3 +1263,34 @@ fn a_subject_found_as_the_query_under_subject_loc_shows_the_query_at_record_coor
         480,
     );
 }
+
+// BLASTN under `-subject_loc 13-300`: `-subject`'s record `gb|KCW91004|`, which NCBI's scope finds
+// weakly as the query `gb|KCW91004.1|`, keeps its Seq-align at the searched coordinates (the
+// remap's mapper names the query on that row, `seqid::relation::subject_remap_kept`), so its rows
+// read the found query there; the record `kcb3`, found as nothing, moves by the interval's start.
+// Rows of NCBI BLAST+ 2.17.0 (line WUX item D-59-3, review 6 High-2). The kept pair's row was `13
+// 300` and read the query's letters 13-300.
+#[test]
+fn a_weak_find_that_the_subject_remap_keeps_stays_at_the_searched_coordinates() {
+    let query = "tests/db_search/x76/qnn_weak_unver_2.fna";
+    let table = super::support::subject_loc_table(
+        &[
+            "losat",
+            "blastn",
+            "-query",
+            query,
+            "-subject",
+            "tests/db_search/x76/kcn.fa",
+            "-parse_deflines",
+        ],
+        "13-300",
+        "6 qseqid sseqid sstart send nident sseq",
+    );
+    assert_eq!(
+        super::support::sseq_as_query_slices(&table, query),
+        [
+            "gb|KCW91004.1|\tkcb3\t13\t300\t288\tquery[12..300]",
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t1\t288\t79\tquery[0..288]",
+        ]
+    );
+}

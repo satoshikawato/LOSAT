@@ -1169,3 +1169,38 @@ pub(super) fn assert_found_subject_rows_at_records(argv: &[&str], locs: &[&str],
         }
     }
 }
+
+/// The custom tabular report `fields` (`-outfmt 6 ...`) of the `-subject` search `argv` under
+/// `-subject_loc loc` and `-evalue 1e-10`, as the command line writes it.
+pub(super) fn subject_loc_table(argv: &[&str], loc: &str, fields: &str) -> String {
+    let argv: Vec<&str> = argv
+        .iter()
+        .copied()
+        .chain(["-subject_loc", loc, "-evalue", "1e-10"])
+        .collect();
+    let (result, sinks, _) = search_refusing(&argv, &[(fields, false)]);
+    assert_eq!(result, Ok(()), "{argv:?}");
+    String::from_utf8(sinks[0].clone()).expect("the rows are UTF-8")
+}
+
+/// The rows of `table` (a custom tabular report whose last field is `sseq`) with that field written
+/// as the first slice `query[a..b]` of the letters of the one-record FASTA file `query` that it
+/// equals (else as it is): which letters of the found query a row reads.
+pub(super) fn sseq_as_query_slices(table: &str, query: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(query).expect("the query fixture");
+    let letters: String = text
+        .lines()
+        .filter(|line| !line.starts_with('>'))
+        .map(str::trim)
+        .collect();
+    table
+        .lines()
+        .map(|row| {
+            let (head, sseq) = row.rsplit_once('\t').expect("a field before sseq");
+            match letters.find(sseq) {
+                Some(at) => format!("{head}\tquery[{at}..{}]", at + sseq.len()),
+                None => row.to_owned(),
+            }
+        })
+        .collect()
+}

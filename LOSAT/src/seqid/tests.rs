@@ -2574,6 +2574,51 @@ fn the_remap_mapper_takes_ids_for_one_sequence_by_handle_and_matching_ids() {
     }
 }
 
+/// `-subject_loc`'s remap keeps the Seq-align of a query's and a `-subject`'s Seq-align ids at the
+/// searched coordinates exactly where the subject's handle is among the query's matching ids and
+/// not the other way (`subject_remap_kept`): the 22 kinds of line WUX item D-59-3's probe
+/// (`wux59/sloc/rule`, NCBI BLAST+ 2.17.0 blastp, `-subject_loc 5-100 -parse_deflines`), `true`
+/// where NCBI writes `sstart 1 send 96`, `false` where it writes `5 100`. Query first, then
+/// subject.
+#[test]
+fn the_subject_remap_keeps_a_pair_whose_subject_is_among_the_querys_matching_ids() {
+    use super::relation::subject_remap_kept;
+    let id = |text: &str| -> ParsedSeqId {
+        let mut ids = super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).expect("an id");
+        ids.remove(0).expect("a Seq-id")
+    };
+    for (query, subject, kept) in [
+        ("gb|KCW1.1|", "gb|KCW1|", true),
+        ("gb|KCW2.1|NAMEA", "gb||NAMEA", true),
+        ("gb||NAMEB", "gb|KCW3.1|NAMEB", false),
+        ("pir||PIRA", "pir|PIRA|", false),
+        ("gb|KCW5.1|NAMEC", "gb|KCW5.1|", true),
+        ("gb|KCW6.1|NAMED", "gb|KCW6|NAMED", true),
+        ("gb|KCW7|NAMEE", "gb||NAMEE", true),
+        ("gb|KCW8|NAMEF", "gb|KCW8|", true),
+        ("emb|AB000007.1|", "gb|AB000007|", true),
+        ("prf|PRFA1|PNAME", "prf||PNAME", true),
+        ("sp|P12345.1|NAME_HUMAN", "sp|P12345|", false),
+        ("pdb|1ABC|A", "pdb|1ABC|A", false),
+        ("lcl|123", "lcl|123", false),
+        ("gi|1234", "gi|1234", false),
+        ("ref|NP_1.1|", "ref|NP_1|", true),
+        ("gb|AB000008.2|", "gb|AB000008.1|", false),
+        ("gb|KCW9.1|", "gb|kcw9|", true),
+        ("gb|AB000010.1|", "emb|AB000010|", true),
+        ("gb|KCW11.1|NAMEG", "gb|KCW11|", true),
+        ("sp|P54321.1|NAME2_HUMAN", "sp||NAME2_HUMAN", true),
+        ("tpg|KCT1.1|", "tpg|KCT1|", true),
+        ("gb|KCW12|", "gb|KCW12.1|", false),
+    ] {
+        assert_eq!(
+            subject_remap_kept(&id(query), &id(subject)),
+            kept,
+            "query {query} subject {subject}"
+        );
+    }
+}
+
 /// `handle_tree` + `MapperHandleHashes::may_match` agrees with `mapper_synonyms` across every
 /// Seq-id alternative, Textseq-id `(accession, version, name, release)` combination, and long keys
 /// that spill past the inline stack buffer, with no false negatives.

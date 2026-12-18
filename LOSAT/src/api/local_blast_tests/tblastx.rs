@@ -961,3 +961,49 @@ fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
 fn a_web_call_whose_formats_all_failed_alone_ends_the_run() {
     super::support::assert_all_failed_web_call_ends_run("tblastx", (b'N', 10_002));
 }
+
+// TBLASTX under `-subject_loc 13-300`: `-subject`'s record `gb|KCW91004|`, which NCBI's scope finds
+// weakly as the query `gb|KCW91004.1|`, keeps its Seq-align at the searched coordinates (the
+// remap's mapper names the query on that row, `seqid::relation::subject_remap_kept`), so its rows
+// read the found query there; the record `kcb3`, found as nothing, moves by the interval's start.
+// Rows of NCBI BLAST+ 2.17.0 (line WUX item D-59-3, review 6 High-2). The kept pair's HSPs were 12
+// letters past NCBI's and their identities were counted on the query's letters there.
+#[test]
+fn a_weak_find_that_the_subject_remap_keeps_stays_at_the_searched_coordinates() {
+    let table = super::support::subject_loc_table(
+        &[
+            "losat",
+            "tblastx",
+            "-query",
+            "tests/db_search/x76/qnn_weak_unver_2.fna",
+            "-subject",
+            "tests/db_search/x76/kcn.fa",
+            "-parse_deflines",
+        ],
+        "13-300",
+        "6 qseqid sseqid sstart send nident",
+    );
+    assert_eq!(
+        table,
+        concat!(
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t1\t288\t3\n",
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t287\t3\t6\n",
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t288\t13\t8\n",
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t99\t287\t8\n",
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t3\t41\t0\n",
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t35\t61\t0\n",
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t286\t128\t6\n",
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t52\t2\t0\n",
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t188\t286\t2\n",
+            "gb|KCW91004.1|\tkcb3\t13\t300\t96\n",
+            "gb|KCW91004.1|\tkcb3\t299\t15\t95\n",
+            "gb|KCW91004.1|\tkcb3\t300\t13\t96\n",
+            "gb|KCW91004.1|\tkcb3\t147\t299\t51\n",
+            "gb|KCW91004.1|\tkcb3\t15\t116\t34\n",
+            "gb|KCW91004.1|\tkcb3\t298\t146\t51\n",
+            "gb|KCW91004.1|\tkcb3\t88\t14\t25\n",
+            "gb|KCW91004.1|\tkcb3\t161\t298\t46\n",
+            "gb|KCW91004.1|\tkcb3\t14\t70\t19\n",
+        )
+    );
+}

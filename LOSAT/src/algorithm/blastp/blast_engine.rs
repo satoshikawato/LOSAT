@@ -6459,7 +6459,28 @@ struct BlastpRanges<'a> {
     split_search_spaces: Option<&'a [i64]>,
 }
 
-impl BlastpRanges<'_> {
+impl<'a> BlastpRanges<'a> {
+    /// The ranges of the queries `input_records` (`query_input`) of a search's call that starts at
+    /// its query `base`, searched against `-subject`'s records at `subject_placements` (or a
+    /// database's): one call of its own (no shared batch, no split search spaces), whose kept
+    /// pairs its report call makes (`prefetch_call`, line WUX item D-59-3).
+    fn searched(
+        input_records: &'a [FastaRecord],
+        query_input: &'a seq_range::QueryInput,
+        subject_placements: &'a seq_range::Placements,
+        base: usize,
+    ) -> Self {
+        Self {
+            input_records,
+            query_input,
+            subject_placements,
+            subject_kept: seq_range::KeptSearched::none(),
+            x_ordinal_base: base,
+            shared_batch: None,
+            searched_base: base,
+            split_search_spaces: None,
+        }
+    }
     /// The number of the query batch of the call's first query in the run's record of NCBI's
     /// scopes (`BatchPrefetch::report_read`, `TaxdbRun::note_loaded`): `shared_batch`, else
     /// `x_ordinal_base`.
@@ -7907,16 +7928,12 @@ fn search(
             skipped: query_input.skipped[..input_done].to_vec(),
             range_length: query_input.range_length,
         };
-        let ranges = BlastpRanges {
-            input_records: &query_records[..input_done],
-            query_input: &done_input,
-            subject_placements: &subjects.placements,
-            subject_kept: seq_range::KeptSearched::none(),
-            x_ordinal_base: 0,
-            shared_batch: None,
-            searched_base: 0,
-            split_search_spaces: None,
-        };
+        let ranges = BlastpRanges::searched(
+            &query_records[..input_done],
+            &done_input,
+            &subjects.placements,
+            0,
+        );
         let stopped = std::sync::Mutex::new(stopped);
         let reports = BlastpReports {
             reader_warnings: &batches.warnings[..searched_done],
@@ -8329,16 +8346,12 @@ fn search(
                         &mut block_outputs,
                         pool,
                         None,
-                        &BlastpRanges {
-                            input_records: &query_records[block.clone()],
-                            query_input: &block_input,
-                            subject_placements: &subjects.placements,
-                            subject_kept: seq_range::KeptSearched::none(),
-                            x_ordinal_base: block.start,
-                            shared_batch: None,
-                            searched_base: block.start,
-                            split_search_spaces: None,
-                        },
+                        &BlastpRanges::searched(
+                            &query_records[block.clone()],
+                            &block_input,
+                            &subjects.placements,
+                            block.start,
+                        ),
                         &BlastpReports {
                             reader_warnings: &reader_warnings[block.clone()],
                             identity_warned,

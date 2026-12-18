@@ -235,7 +235,7 @@ pub(super) fn write_seqalign(
             placements: &ranges.query_input.placements,
         },
         subjects,
-        ranges.subject_placements,
+        (ranges.subject_placements, ranges.subject_kept),
         engine_counts,
         &mut writer,
         warnings
@@ -326,6 +326,7 @@ pub(super) fn write_archive(
         query_lengths,
         subjects: subject_names,
         subject_placements: ranges.subject_placements,
+        subject_kept: ranges.subject_kept,
         hit_lists,
         engine_counts,
     };

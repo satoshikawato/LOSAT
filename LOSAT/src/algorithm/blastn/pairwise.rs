@@ -300,9 +300,10 @@ pub(crate) fn xml_rows_into(
 /// (line RG item X7-2b, `report::shown_bioseq::FoundBioseq`): the subject's row shows that
 /// query's letters `found` (upper case) in the sequence's place, to their end (then the gap
 /// character, `context_rows_into`). The found Bioseq is whole: its letters are read at the
-/// Seq-align's record coordinates, which lie past the HSP's searched subject offsets by the start
-/// of a `-subject_loc` interval (`BlastnHsp::subject_record_shift`; line WUX item D-59-1,
-/// 2026-12-18: they were read at the searched offsets).
+/// Seq-align's coordinates, which lie past the HSP's searched subject offsets by the shift that
+/// `run::shift_to_records` made (`BlastnHsp::subject_record_shift`): the start of a `-subject_loc`
+/// interval where the remap moves the pair (line WUX item D-59-1), 0 where it keeps it at the
+/// searched coordinates (`Placements::remap_offset`, line WUX item D-59-3).
 pub(crate) fn found_rows_into(
     hsp: &BlastnHsp,
     queries: QueryRecords<'_>,
@@ -369,6 +370,29 @@ impl Rows<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited at
+    // `found_rows_into`)
+    /// Where the letters that the rows of the call's query `q_idx` read for the subject `s_idx`
+    /// lie in the subject's record (the one owner of this for outfmt 0's rows, their length and
+    /// the query-anchored sections, as BLASTP's `HeldLetters::placement`): none where they read
+    /// the Bioseq that the scope finds (`found_at`), whole, at the Seq-align's coordinates (the
+    /// record's where `-subject_loc`'s remap moves the pair, the searched where it keeps it,
+    /// `Placements::remap_offset`, line WUX item D-59-3; `found_rows_into` reads them past the
+    /// HSP's searched offsets by the shift that `run::shift_to_records` made), with that Bioseq's
+    /// length; else the subject's `-subject_loc` placement (`placements`), by whose start the
+    /// rows of its own searched letters move, with its record's length (line WUX item D-59-1).
+    pub(crate) fn subject_placement(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+        placements: &crate::blastinput::seq_range::Placements,
+    ) -> Option<crate::blastinput::seq_range::RecordPlacement> {
+        match self.found_at(q_idx, s_idx) {
+            Some(_) => None,
+            None => placements.get(s_idx as usize),
+        }
+    }
+
     /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported
     /// sequence `s_idx` (by rank) of a database search (`with_found`; none for a subject set):
     /// the one Bioseq whose letters and length outfmt 0's rows and the query-anchored sections

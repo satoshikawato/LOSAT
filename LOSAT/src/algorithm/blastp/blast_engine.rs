@@ -3358,7 +3358,11 @@ fn shift_to_records(hit: &mut Hit, ranges: &BlastpRanges<'_>, s_shift: usize) {
 /// without the alignment).
 fn shift_hsp_to_records(hsp: &mut BlastpHsp, ranges: &BlastpRanges<'_>) {
     let q_shift = ranges.query_input.placements.offset(hsp.q_idx as usize);
-    let s_shift = ranges.subject_placements.offset(hsp.s_idx as usize);
+    let s_shift = ranges.subject_placements.remap_offset(
+        ranges.subject_kept,
+        hsp.q_idx as usize,
+        hsp.s_idx as usize,
+    );
     hsp.q_start += q_shift;
     hsp.q_end += q_shift;
     hsp.s_start += s_shift;
@@ -6422,6 +6426,11 @@ struct BlastpRanges<'a> {
     input_records: &'a [FastaRecord],
     query_input: &'a seq_range::QueryInput,
     subject_placements: &'a seq_range::Placements,
+    /// The pairs of the call's queries and `-subject`'s records whose Seq-aligns `-subject_loc`'s
+    /// remap keeps at the searched coordinates (`Placements::remap_offset`, line WUX item
+    /// D-59-3): made by the call's reports (`prefetch_call`, `subject_kept_of`) from its queries
+    /// and subjects, empty where a call is built.
+    subject_kept: &'a seq_range::KeptSearched,
     // EXPERIMENT (LOSAT_X_BPQBLOCK): the input position of the first query of a block (0 for a
     // search of every query), added to `query_input`'s positions where a query is named; and
     // psiblast's rounds of one query (`psi_round::run_queries`): its input position.
@@ -7902,6 +7911,7 @@ fn search(
             input_records: &query_records[..input_done],
             query_input: &done_input,
             subject_placements: &subjects.placements,
+            subject_kept: seq_range::KeptSearched::none(),
             x_ordinal_base: 0,
             shared_batch: None,
             searched_base: 0,
@@ -8323,6 +8333,7 @@ fn search(
                             input_records: &query_records[block.clone()],
                             query_input: &block_input,
                             subject_placements: &subjects.placements,
+                            subject_kept: seq_range::KeptSearched::none(),
                             x_ordinal_base: block.start,
                             shared_batch: None,
                             searched_base: block.start,
@@ -10386,6 +10397,7 @@ fn reports_then_batch_error(
         input_records: &ranges.input_records[..input_end],
         query_input: &prefix_input,
         subject_placements: ranges.subject_placements,
+        subject_kept: ranges.subject_kept,
         x_ordinal_base: ranges.x_ordinal_base,
         shared_batch: ranges.shared_batch,
         searched_base: ranges.searched_base,
@@ -11036,6 +11048,7 @@ fn search_split_query_batches(
                     input_records: &parts,
                     query_input: &part_input,
                     subject_placements: &seq_range::Placements::default(),
+                    subject_kept: seq_range::KeptSearched::none(),
                     x_ordinal_base: 0,
                     shared_batch: None,
                     searched_base: 0,
@@ -12333,6 +12346,9 @@ struct CallPrefetch<'a> {
     /// in an ordinary run.
     subject_seen: Option<(crate::report::query_bioseq::FoundShown, usize)>,
     subject_ids: std::borrow::Cow<'a, [crate::algorithm::common::tabular::SubjectId]>,
+    /// The call's pairs that `-subject_loc`'s remap keeps at the searched coordinates
+    /// (`BlastpRanges::subject_kept`).
+    subject_kept: seq_range::KeptSearched,
 }
 
 /// The search of a call (`run_call`) up to NCBI's reads of its results' Seq-align ids (the titles
@@ -13279,6 +13295,13 @@ fn prefetch_call<'a>(
 ) -> Result<Option<(SearchedCall<'a>, CallPrefetch<'a>)>> {
     let database = subject_source.database();
     let subject_records = subject_source.fasta_records();
+    // The pairs whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates, which
+    // every report of the call reads from its ranges (line WUX item D-59-3).
+    let subject_kept = subject_kept_of(query_records, subject_records, ranges);
+    let ranges = &BlastpRanges {
+        subject_kept: &subject_kept,
+        ..*ranges
+    };
     let SearchedCall {
         args,
         requested_formats,
@@ -13667,7 +13690,7 @@ fn prefetch_call<'a>(
     // with NCBI's exception in the search of its query's batch (`empty_alignments`).
     let subject_start_exception = empty_alignments::subject_start_exception(
         &hit_lists,
-        ranges.subject_placements,
+        (ranges.subject_placements, ranges.subject_kept),
         database.is_none(),
     );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
@@ -14131,8 +14154,25 @@ fn prefetch_call<'a>(
         records_parsed,
         subject_seen,
         subject_ids,
+        subject_kept,
     };
     Ok(Some((searched, prefetched)))
+}
+
+/// The pairs of the call's queries (`query_records`, by the hits' query index) and `-subject`'s
+/// records whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates
+/// (`serial::seqalign::subject_remap_kept_pairs`, line WUX item D-59-3): empty for a database
+/// search and without a subject interval that starts past its record's first letter.
+fn subject_kept_of(
+    query_records: &[FastaRecord],
+    subject_records: &[FastaRecord],
+    ranges: &BlastpRanges<'_>,
+) -> seq_range::KeptSearched {
+    crate::report::serial::seqalign::subject_remap_kept_pairs(
+        query_records,
+        subject_records,
+        ranges.subject_placements,
+    )
 }
 
 /// A call's reports (`run_call`), from what its search and its prefetch made (`SearchedCall`,
@@ -14206,7 +14246,12 @@ fn report_call(
         records_parsed,
         subject_seen,
         subject_ids,
+        subject_kept,
     } = prefetched;
+    let ranges = &BlastpRanges {
+        subject_kept: &subject_kept,
+        ..*ranges
+    };
     let query_frames: &[Vec<QueryFrame>] = &query_frames;
     let subjects: &[EncodedProtein] = match listed_subjects.as_ref() {
         Some(listed) => &listed.encoded,
@@ -14899,7 +14944,13 @@ fn shift_and_split_hit_lists(
     if let Some(phi) = phi_call {
         phi.split_occurrences(hit_lists);
         if is_subject_input {
-            phi.remap_subject_past_end(query_records, args, shown_subjects, subjects);
+            phi.remap_subject_past_end(
+                query_records,
+                args,
+                shown_subjects,
+                subjects,
+                ranges.subject_kept,
+            );
         }
         for occ_lists in phi.occurrences_mut().0 {
             shift(occ_lists);

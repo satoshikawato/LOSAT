@@ -373,7 +373,9 @@ impl PhiCall {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
     /// Remaps every `-subject` PHI-BLAST HSP whose Seq-align runs past the end of its searched
-    /// subject sequence (`s_RemapToSubjectLoc` / `RemapAlignToLoc` / `CSeq_loc_Mapper_Base::Map`).
+    /// subject sequence (`s_RemapToSubjectLoc` / `RemapAlignToLoc` / `CSeq_loc_Mapper_Base::Map`),
+    /// except a pair that the remap keeps at the searched coordinates (`kept`, line WUX item
+    /// D-59-3), whose subject row the mapper does not convert.
     ///
     /// Runs after `split_occurrences` (so subject order keeps the original scores) and before
     /// `shift_hsp_to_records` (so coordinates are in searched-sequence space). A `-db` search never
@@ -386,6 +388,7 @@ impl PhiCall {
         args: &ResolvedBlastpArgs,
         shown_subjects: super::ShownSubjects<'_>,
         encoded_subjects: &[EncodedProtein],
+        kept: &crate::blastinput::seq_range::KeptSearched,
     ) {
         let queries = super::ShownQueries::of_shown(query_records, args, &self.shown_gaps);
         let matrix = args.scoring.matrix;
@@ -395,7 +398,9 @@ impl PhiCall {
                 for hsp_list in &mut hit_list.hsplist_array[..count] {
                     for hsp in &mut hsp_list.hsps {
                         let subject_len = encoded_subjects[hsp.s_idx as usize].aa_len;
-                        if hsp.seqalign_ends().1 > subject_len {
+                        if hsp.seqalign_ends().1 > subject_len
+                            && !kept.keeps(hsp.q_idx as usize, hsp.s_idx as usize)
+                        {
                             remap_hsp_subject_past_end(
                                 hsp,
                                 subject_len,

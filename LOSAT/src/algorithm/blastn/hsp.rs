@@ -436,9 +436,10 @@ impl BlastnHsp {
     /// `min(s_start, s_end)`) lies past its searched offsets (`internal_s_offset_0`): the start of
     /// the subject's `-subject_loc` interval once `run::shift_to_records` has moved the reported
     /// offsets to the record, else 0 (`adjust_blastn_offsets` makes the reported offsets from the
-    /// searched ones). A Bioseq that the rows read whole in the subject's place (a found query's,
-    /// `pairwise::found_rows_into`) is read at the searched offsets plus this shift: at the
-    /// Seq-align's record coordinates (line WUX item D-59-1, 2026-12-18).
+    /// searched ones), also 0 for a pair that `-subject_loc`'s remap keeps at the searched
+    /// coordinates (`Placements::remap_offset`, line WUX item D-59-3). A Bioseq that the rows read
+    /// whole in the subject's place (a found query's, `pairwise::found_rows_into`) is read at the
+    /// searched offsets plus this shift: at the Seq-align's coordinates (line WUX item D-59-1).
     #[inline]
     pub fn subject_record_shift(&self) -> usize {
         let record_start = self.s_start.min(self.s_end);

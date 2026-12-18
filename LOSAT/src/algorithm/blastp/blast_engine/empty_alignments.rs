@@ -82,10 +82,12 @@ pub(super) struct SubjectStartException {
 /// of a segment of length 0 at start 0 wraps. It is thrown while the results of the first batch
 /// with such an HSP are made, before that batch's reports. `hit_lists` (one per query of the
 /// call) are in record coordinates (`shift_hsp_to_records`), `placements` the subjects' searched
-/// parts; a database search maps nothing.
+/// parts; a database search maps nothing, nor does the remap of a pair that it keeps at the
+/// searched coordinates (`kept`, line WUX item D-59-3: the mapper converts no row of it, so no
+/// row starts at `kInvalidSeqPos`).
 pub(super) fn subject_start_exception(
     hit_lists: &[Option<BlastpHitList>],
-    placements: &Placements,
+    (placements, kept): (&Placements, &crate::blastinput::seq_range::KeptSearched),
     subject_set: bool,
 ) -> Option<SubjectStartException> {
     if !subject_set {
@@ -96,7 +98,9 @@ pub(super) fn subject_start_exception(
         .position(|hit_list| {
             hit_list.as_ref().is_some_and(|list| {
                 shown_hsps(list).any(|hsp| {
-                    hsp.length == 0 && hsp.s_start - 1 == placements.offset(hsp.s_idx as usize)
+                    hsp.length == 0
+                        && !kept.keeps(hsp.q_idx as usize, hsp.s_idx as usize)
+                        && hsp.s_start - 1 == placements.offset(hsp.s_idx as usize)
                 })
             })
         })

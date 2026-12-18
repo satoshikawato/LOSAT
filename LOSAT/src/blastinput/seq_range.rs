@@ -240,7 +240,16 @@ impl Placements {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeptSearched(Vec<(u32, u32)>);
 
+/// The empty [`KeptSearched`] of a call without a `-subject` interval (`KeptSearched::none`).
+static NO_KEPT_SEARCHED: KeptSearched = KeptSearched(Vec::new());
+
 impl KeptSearched {
+    /// The empty set: a search of a database, or of subjects without `-subject_loc`, or a call
+    /// that writes no report.
+    pub fn none() -> &'static Self {
+        &NO_KEPT_SEARCHED
+    }
+
     /// The set of `pairs` (query index, subject index), in any order.
     pub fn of(mut pairs: Vec<(u32, u32)>) -> Self {
         pairs.sort_unstable();
@@ -251,7 +260,11 @@ impl KeptSearched {
     /// Whether the remap keeps the pair of query `query` and subject `subject` at the searched
     /// coordinates.
     pub fn keeps(&self, query: usize, subject: usize) -> bool {
-        !self.0.is_empty() && self.0.binary_search(&(query as u32, subject as u32)).is_ok()
+        !self.0.is_empty()
+            && self
+                .0
+                .binary_search(&(query as u32, subject as u32))
+                .is_ok()
     }
 }
 

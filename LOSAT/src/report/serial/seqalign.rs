@@ -1677,7 +1677,12 @@ where
         .filter(|&s| placements.offset(s) > 0)
         .filter_map(|s| {
             let id = record_alignment_id(subjects, s)?;
-            Some((s as u32, id, handle_tree(id), relation::mapper_handle_hashes(id)?))
+            Some((
+                s as u32,
+                id,
+                handle_tree(id),
+                relation::mapper_handle_hashes(id)?,
+            ))
         })
         .collect();
     let mut pairs = Vec::new();

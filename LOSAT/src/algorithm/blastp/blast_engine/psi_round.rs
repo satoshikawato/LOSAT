@@ -2547,11 +2547,6 @@ fn run_queries(
                                     && round == 2
                                     && batch_queries.len() > 1
                                     && !batches.rounds_join(batch_queries.clone()));
-                            // The library's records of the round (`FormatObserver::round_begin`):
-                            // the call's hit list and HSP numbers are the round's.
-                            if let Some(observer) = outputs.observer.as_deref_mut() {
-                                observer.round_begin(query, round);
-                            }
                             // The reader's messages of the batch come with its first round
                             // (deltablast's before its domain search; PHI-BLAST's before NCBI's
                             // second `SetOptions`, `phi_second_set_options`).
@@ -2562,8 +2557,14 @@ fn run_queries(
                                     &[]
                                 };
                             // The formats of other lines write nothing of this call, and a line
-                            // apart writes no diagnostics: they are the first line's run's.
+                            // apart writes no diagnostics and no records of the library: they are
+                            // the first line's run's.
                             let mask = LineMask::apply(outputs, &masked, branch.is_some());
+                            // The library's records of the round (`FormatObserver::round_begin`):
+                            // the call's hit list and HSP numbers are the round's.
+                            if let Some(observer) = outputs.observer.as_deref_mut() {
+                                observer.round_begin(query, round);
+                            }
                             let result = run_resolved_in_pool(
                                 round_args,
                                 records,
@@ -2755,8 +2756,9 @@ fn run_queries(
                     }
                 }
                 if state.has_converged() {
-                    if let Some(observer) =
-                        outputs.observer.as_deref_mut().filter(|_| !converged_noted)
+                    // The first line's records (`LineMask`): a line apart's end notes nothing.
+                    if let Some(observer) = (outputs.observer.as_deref_mut())
+                        .filter(|_| !converged_noted && branch.is_none())
                     {
                         observer.rounds_converged(query);
                     }
@@ -2918,12 +2920,23 @@ struct RoundLine {
 
 /// The formats of a call that the running line of a query's rounds does not write
 /// (`RoundLine`), each refused for the line's calls (`FormatRefusal::Refused`, which every writer
-/// skips), and for a line apart its diagnostics, which are the first line's run's: taken away by
-/// `apply`, given back by `restore`. A line of every format takes nothing.
+/// skips), and for a line apart its diagnostics and the library's records of the call (its hit
+/// list, `ReportOutputs::hits`, and the rounds, HSP numbers, places and statistics of
+/// `ReportOutputs::observer`), which are the first line's run's, as the records of a call are
+/// those of its first format's run (`api::run_collect`; the archive's own search, which runs
+/// besides the one it shared, records none either): taken away by `apply`, given back by
+/// `restore`. A line of every format takes nothing.
 struct LineMask<'o> {
     saved: Vec<(usize, crate::api::local_blast::FormatRefusal)>,
     diagnostics: Option<&'o mut (dyn std::io::Write + Send)>,
+    records: Option<RecordsTaken<'o>>,
 }
+
+/// The library's records of a call that a line apart takes away (`LineMask`).
+type RecordsTaken<'o> = (
+    Option<&'o mut crate::api::local_blast::HitsSink<'o>>,
+    Option<&'o mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+);
 
 impl<'o> LineMask<'o> {
     /// Masks the formats `masked` of `outputs`, and with `apart` its diagnostics.
@@ -2945,7 +2958,12 @@ impl<'o> LineMask<'o> {
             let none: &'o mut (dyn std::io::Write + Send) = Box::leak(Box::new(std::io::sink()));
             std::mem::replace(&mut outputs.diagnostics, none)
         });
-        Self { saved, diagnostics }
+        let records = apart.then(|| (outputs.hits.take(), outputs.observer.take()));
+        Self {
+            saved,
+            diagnostics,
+            records,
+        }
     }
 
     /// Gives `outputs` back what `apply` took.
@@ -2955,6 +2973,10 @@ impl<'o> LineMask<'o> {
         }
         if let Some(diagnostics) = self.diagnostics {
             outputs.diagnostics = diagnostics;
+        }
+        if let Some((hits, observer)) = self.records {
+            outputs.hits = hits;
+            outputs.observer = observer;
         }
     }
 

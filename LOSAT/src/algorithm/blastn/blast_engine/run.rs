@@ -8112,8 +8112,10 @@ impl QueryBatchSizes {
 
     /// `of_database` and the opening of the database whose total its mixer read
     /// (`BlastnDatabase::open_for_total`; `None` for fixed sizes, which read none), which the
-    /// search takes (`open_search_database`): a call opens its database once. The total is the
-    /// one its search's reports read (`shared::names_total_length`).
+    /// search takes (`open_search_database`): a call opens its database once, and each name of
+    /// its `-db` list once (the records of the names, read as the search reads them, with their
+    /// masks where it has a database mask). The total is the one its search's reports read
+    /// (`shared::names_total_length`).
     pub(crate) fn of_opened_database(
         args: &BlastnArgs,
         name: &[u8],
@@ -8121,7 +8123,11 @@ impl QueryBatchSizes {
     ) -> Result<(LoopBatchSizes, Option<database::OpenedDatabase>)> {
         let mut opened = None;
         let sizes = Self::of_total_length(args, || {
-            let (total_length, database) = database::BlastnDatabase::open_for_total(name, settings);
+            let (total_length, database) = database::BlastnDatabase::open_for_total(
+                name,
+                settings,
+                args.db_mask.option().is_some(),
+            );
             opened = Some(database);
             total_length
         })?;

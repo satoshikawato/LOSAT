@@ -1426,7 +1426,10 @@ fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
     }
     let mut compared = 0;
     for name in &names {
-        let (total, opened) = BlastnDatabase::open_for_total(name.as_bytes(), &settings);
+        // The names' records read with their masks (a search with a database mask) or without.
+        let [(total, opened), (masked, _)] = [false, true]
+            .map(|masks| BlastnDatabase::open_for_total(name.as_bytes(), &settings, masks));
+        assert_eq!(masked, total, "{name}: the masks are not counted");
         if opened.is_err() {
             assert_eq!(total, 0, "{name}: does not open");
         }

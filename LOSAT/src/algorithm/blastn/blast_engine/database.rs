@@ -590,17 +590,19 @@ impl BlastnDatabase {
 
     /// The opening of the database of `-db name` before its search
     /// (`shared::open_search_database`), with the total length of its reports
-    /// (`shared::names_total_length`, 0 where it does not open), which BLASTN's mixer reads for
-    /// its first size (`QueryBatchSizes::of_opened_database`); the search takes the opening
+    /// (`shared::names_total_length`, 0 where it does not open; `masks`: the search has a
+    /// database mask), which BLASTN's mixer reads for its first size
+    /// (`QueryBatchSizes::of_opened_database`); the search takes the opening
     /// (`open_restricted`).
     pub(super) fn open_for_total(
         name: &[u8],
         settings: &ApplicationSettings,
+        masks: bool,
     ) -> (i64, OpenedDatabase) {
         let mut opened = shared::open_search_database(name, SeqType::Nucleotide, settings);
         let total = opened
             .as_mut()
-            .map_or(0, |db| shared::names_total_length(db, name));
+            .map_or(0, |db| shared::names_total_length(db, name, masks));
         (total, opened)
     }
 

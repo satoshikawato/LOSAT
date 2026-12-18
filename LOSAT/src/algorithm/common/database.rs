@@ -191,11 +191,13 @@ pub(crate) static SEARCH_OPENINGS: std::sync::atomic::AtomicUsize =
 // `blastn::blast_engine::QueryBatchSizes::of_database`)
 /// The total length of the reports' database of the `-db` value `name` (`pairwise_database`:
 /// `GetDbTotalLength` sums each name's database, opened again alone without a list,
-/// `SeqDb::read_name_records`), read on `db`, the search's database as `open_search_database`
-/// opened it, before its list; 0 where a name does not open. The search reads its names again
-/// after its list (`restrict_database`), which replaces these records.
-pub(crate) fn names_total_length(db: &mut SeqDb, name: &[u8]) -> i64 {
-    match db.read_name_records(name, false) {
+/// `SeqDb::read_name_records`, with the names' masks where the search has a database mask,
+/// `masks`), read on `db`, the search's database as `open_search_database` opened it, before its
+/// list; 0 where a name does not open. The search reads its names again after its list
+/// (`restrict_database`), which replaces these records or, where they are those of names opened
+/// alone, keeps them.
+pub(crate) fn names_total_length(db: &mut SeqDb, name: &[u8], masks: bool) -> i64 {
+    match db.read_name_records(name, masks) {
         Ok(()) => pairwise_database(db).total_letters,
         Err(_) => 0,
     }

@@ -611,10 +611,15 @@ pub enum FormatRefusal {
 
 /// The place of a format in a call whose formats are searched apart (`FormatRefusal::FailsCallAt`)
 /// and the errors that the checks of the call's formats failed the call with, each noted with its
-/// format's place (`CallPlace::note`).
+/// format's place (`CallPlace::note`). One pointer, so that a refusal keeps the size of its error
+/// and tag.
 #[doc(hidden)]
 #[derive(Clone, Debug)]
-pub struct CallPlace {
+pub struct CallPlace(std::sync::Arc<PlacedFormat>);
+
+/// What a `CallPlace` points to.
+#[derive(Debug)]
+struct PlacedFormat {
     place: usize,
     failed: CallFailures,
 }
@@ -628,12 +633,13 @@ impl CallPlace {
     fn note(&self, error: &anyhow::Error) {
         let cause: &(dyn std::error::Error + 'static) = &**error;
         let mut failed = self
+            .0
             .failed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // An error whose object took the place of a dropped one replaces its note.
         failed.retain(|(at, ..)| *at != error_address(cause));
-        failed.push((error_address(cause), cause.to_string(), self.place));
+        failed.push((error_address(cause), cause.to_string(), self.0.place));
     }
 
     /// The place of the format whose check failed the call with `error` (`note`; the error, or a
@@ -1266,10 +1272,12 @@ impl SpanCalls {
     /// `FailsCall` where `calls` notes the errors, else `refusal`.
     fn refusal(calls: Option<&Self>, place: usize, refusal: FormatRefusal) -> FormatRefusal {
         match (calls, refusal) {
-            (Some(calls), FormatRefusal::FailsCall) => FormatRefusal::FailsCallAt(CallPlace {
-                place,
-                failed: calls.failed.clone(),
-            }),
+            (Some(calls), FormatRefusal::FailsCall) => {
+                FormatRefusal::FailsCallAt(CallPlace(std::sync::Arc::new(PlacedFormat {
+                    place,
+                    failed: calls.failed.clone(),
+                })))
+            }
             (_, refusal) => refusal,
         }
     }

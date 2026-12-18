@@ -1,0 +1,139 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastn",
+          data int 1
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 288
+        },
+        {
+          id str "blast_score",
+          value int 288
+        },
+        {
+          id str "e_value",
+          value real { 189262457126442, 10, -168 }
+        },
+        {
+          id str "bit_score",
+          value real { 532955394107025, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 288
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 305, 10, -1 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          genbank {
+            accession "KCW91004",
+            version 1
+          },
+          local str "kcb3"
+        },
+        starts {
+          12,
+          12
+        },
+        lens {
+          288
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 288
+        },
+        {
+          id str "blast_score",
+          value int 288
+        },
+        {
+          id str "e_value",
+          value real { 189262457126442, 10, -168 }
+        },
+        {
+          id str "bit_score",
+          value real { 532955394107025, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 288
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 305, 10, -1 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          genbank {
+            accession "KCW91004",
+            version 1
+          },
+          genbank {
+            accession "KCW91004"
+          }
+        },
+        starts {
+          612,
+          0
+        },
+        lens {
+          288
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    }
+  }
+}

@@ -12,3 +12,11 @@
   same names. Format Archive's third source is **Session search** (the searches of this session that keep an
   archive), and its `-outfmt` list, the Outputs and **Download All** name each format in one way, its value
   first (`0 — Pairwise`; **Download All** said `Pairwise (outfmt 0)`).
+- `-subject` with `-parse_deflines` and `-subject_loc`: where a subject record is found as a query of the run
+  (NCBI BLAST+ 2.17.0 takes the query for such a subject), `blastp`, `psiblast`, `deltablast` and `blastn` now
+  show that query as NCBI BLAST+ 2.17.0 does. The pairwise report's `Length=` is the query's length, not the
+  record's, and when the interval starts past the first letter, the subject's letters and the identities,
+  positives and mismatches counted from them are read at the right place in every report. Such a pair stays at
+  coordinates counted from the interval's start where the record's ID is a less specific form of the query's
+  (`gb|X|` found as `gb|X.1|`, `gb||NAME` found as `gb|X.1|NAME`), and moves to the record's own coordinates
+  otherwise, as in NCBI BLAST+; LOSAT moved every such pair, in `tblastx` and in `-outfmt 8` and `11` too.

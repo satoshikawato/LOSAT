@@ -3895,6 +3895,55 @@ setsrc_inner_18_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt 18
 setsrc_inner_6tax_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames'
 setsrc_inner_18_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt 18 -parse_deflines
 setsrc_inner_6tax_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames' -parse_deflines
+# Rows from prefetch_0_6e_def_line on (2026-12-08): whether a table of a database archive leaves the class of definition lines in NCBI's registry, read back by the next archive's message (NCBI's text reader posts the bad bytes of a value, 803.7, only of a class it holds). NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false. New input: in/db_def_line.asn (in/db.asn, then an archive of no results whose message is `:Blast-def-line { title "é" }`). Without the prefetch (PRE_FETCH_SEQS_LIMIT=0) a table whose fields read no subject (`6 qseqid evalue`) loads no definition lines and the message's class is unknown (prefetch_0_6e_def_line); one that shows the subject's id loads them (prefetch_0_6_def_line); with the prefetch (the limit unset) the first table loads them too (prefetch_6e_def_line).
+prefetch_0_6e_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt '6 qseqid evalue'
+prefetch_0_6_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 6
+prefetch_6e_def_line	-archive in/db_def_line.asn -outfmt '6 qseqid evalue'
+# Rows from prefetch_0_0a_def_line on (2026-12-09): whether a pairwise report of a database archive leaves the class of definition lines in NCBI's registry without the prefetch (PRE_FETCH_SEQS_LIMIT=0), read back as above. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false. New input: in/db_matrix_def_line.asn (in/db_def_line.asn with the algorithm options MatchReward 0 and MismatchPenalty 0: blastn's matrix-only scoring, under which the report has no description table). The description table loads its subjects (-num_alignments 0, prefetch_0_0a_def_line), and so does the alignment display (prefetch_0_0_matrix_def_line); a report with neither loads none (prefetch_0_0a_matrix_def_line).
+prefetch_0_0a_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 0 -num_alignments 0
+prefetch_0_0_matrix_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_matrix_def_line.asn -outfmt 0
+prefetch_0_0a_matrix_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_matrix_def_line.asn -outfmt 0 -num_alignments 0
+# Rows from prefetch_0_6_bn_tn_mis_def_line on (2026-12-09): the definition lines' class read back as above, NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false, PRE_FETCH_SEQS_LIMIT=0. New input: in/bn_tn_def_line.asn (in/6h_bn.asn then in/6h_tn.asn, a BLASTN archive and a TBLASTN archive of the same database, as in/6j_bn_tn.asn, each with only its Seq-aligns whose subject the database holds, then the last archive of in/db_def_line.asn). The report's program (BLASTN, whose formatter fetches no letters) decides that the TBLASTN rows (Std-segs) read no subject for mismatch (prefetch_0_6_bn_tn_mis_def_line; nor for pident and nident); the row's form decides that its subject frame reads the subject's Bioseq (prefetch_0_6_bn_tn_frs_def_line). Under -sorthits the description table runs after the sort and loads the subjects of its lines (prefetch_0_0a_sorthits_def_line); under blastn's matrix-only scoring it does not run, sorted or not (prefetch_0_0a_sorthits_matrix_def_line).
+prefetch_0_6_bn_tn_mis_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/bn_tn_def_line.asn -outfmt '6 qseqid mismatch'
+prefetch_0_6_bn_tn_frs_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/bn_tn_def_line.asn -outfmt '6 qseqid sstart sframe'
+prefetch_0_0a_sorthits_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 0 -num_alignments 0 -sorthits 1
+prefetch_0_0a_sorthits_matrix_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_matrix_def_line.asn -outfmt 0 -num_alignments 0 -sorthits 1
+# Rows from prefetch_0_0_unheld_local_def_line on (2026-12-10): whether a report whose hits are subjects that the database does not hold leaves the class of definition lines in NCBI's registry, read back as above. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false. New inputs: in/unheld_local_def_line.asn, in/unheld_sra_def_line.asn, in/self_hit_def_line.asn, in/unheld_def_line.asn and in/unheld_held_def_line.asn (in/db_def_line.asn's database and its closing archive, after a first archive whose Seq-aligns have as subject only local ids, only an SRA id, the query's own Bioseq, both local and SRA ids, or those and a sequence that the database holds). The database's loader finds no OID for an id that no Bioseq holds and builds no definition line for it (bdbloader.cpp:392-395, :406, seqdbvol.cpp:1067-1068), and a subject that is the query's Bioseq comes from the scope: no row of a report whose subjects are all of these builds the class, with or without the prefetch (PRE_FETCH_SEQS_LIMIT) in the formats 0, 6 and 17 for each input and 5, 15, 16 and 18 for the local ids; one held subject among them does (prefetch_0_6_unheld_held_def_line, prefetch_on_0_unheld_held_def_line, and the rows of in/db_def_line.asn in the formats 5, 15, 16, 17, 18).
+prefetch_0_0_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 0
+prefetch_0_6_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 17
+prefetch_on_0_unheld_local_def_line	-archive in/unheld_local_def_line.asn -outfmt 0
+prefetch_on_6_unheld_local_def_line	-archive in/unheld_local_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_unheld_local_def_line	-archive in/unheld_local_def_line.asn -outfmt 17
+prefetch_0_0_unheld_sra_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_sra_def_line.asn -outfmt 0
+prefetch_0_6_unheld_sra_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_sra_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_unheld_sra_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_sra_def_line.asn -outfmt 17
+prefetch_on_0_unheld_sra_def_line	-archive in/unheld_sra_def_line.asn -outfmt 0
+prefetch_on_6_unheld_sra_def_line	-archive in/unheld_sra_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_unheld_sra_def_line	-archive in/unheld_sra_def_line.asn -outfmt 17
+prefetch_0_0_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_def_line.asn -outfmt 0
+prefetch_0_6_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_def_line.asn -outfmt 17
+prefetch_on_0_self_hit_def_line	-archive in/self_hit_def_line.asn -outfmt 0
+prefetch_on_6_self_hit_def_line	-archive in/self_hit_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_self_hit_def_line	-archive in/self_hit_def_line.asn -outfmt 17
+prefetch_0_0_unheld_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_def_line.asn -outfmt 0
+prefetch_0_6_unheld_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_unheld_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_def_line.asn -outfmt 17
+prefetch_on_0_unheld_def_line	-archive in/unheld_def_line.asn -outfmt 0
+prefetch_on_6_unheld_def_line	-archive in/unheld_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_unheld_def_line	-archive in/unheld_def_line.asn -outfmt 17
+prefetch_0_6_unheld_held_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_5_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 5
+prefetch_0_15_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 15
+prefetch_0_16_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 16
+prefetch_0_17_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 17
+prefetch_0_18_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 18
+prefetch_0_5_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 5
+prefetch_0_15_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 15
+prefetch_0_16_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 16
+prefetch_0_18_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 18
+prefetch_on_0_unheld_held_def_line	-archive in/unheld_held_def_line.asn -outfmt 0
 # Rows from bsrc_18_subj_n_srcx on (2026-12-07): archives whose -subject Bioseq, or the query Bioseq that a subject id finds (with or without -db), carries a BioSource or an Org-ref of its own. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs, each the Bioseq that the subject id finds edited (Subject_1 of a -subject archive, else the first query): in/bsrc_subj_n_srcx.asn from in/bn.asn (title removed; a BioSource of genome mitochondrion with strain X1), in/bsrc_subj_p_mag.asn, in/bsrc_subj_p_srcx.asn and in/bsrc_subj_p_org.asn from in/bp_subject.asn (a BioSource with a metagenome-source; title removed and the BioSource of bsrc_subj_n_srcx; an Org-ref descriptor), in/bsrc_qas_n_src.asn and in/bsrc_qas_n_mag.asn from in/self_subj.asn (a BioSource of Homo sapiens; one with a metagenome-source), in/bsrc_qasdb_p_src.asn from in/self_lcl_db.asn (title removed; a BioSource of Homo sapiens). NCBI's organism report reads a taxid only from a Blast-def-line, so it never reads a Bioseq's own BioSource or Org-ref (LOSAT refused those rows); the pairwise, XML and tabular titles are GenerateDefline of the whole Bioseq, which reads its BioSource (LOSAT showed the title descriptor).
 bsrc_18_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 18
 bsrc_18h_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 18 -html

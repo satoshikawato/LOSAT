@@ -6905,13 +6905,15 @@ fn read_cli_subjects(
 
 /// What `search_cli` and `run_local_database` do after the processing of the options and before
 /// the query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
-/// search without `-db`), and the two questions that its reports ask of it.
+/// search without `-db`; `opened`: its opening made before, `QueryBatchSizes::of_opened_database`,
+/// which the search takes, its error here too), and the two questions that its reports ask of it.
 fn open_search_database(
     args: &mut BlastnArgs,
     list: Option<&crate::seqdb::DbList>,
     output_formats: &[BlastnOutputFormat],
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
+    opened: Option<database::OpenedDatabase>,
 ) -> Result<Option<database::BlastnDatabase>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
@@ -6932,6 +6934,7 @@ fn open_search_database(
                     args.archive.as_ref(),
                 ),
                 args.app(),
+                opened,
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
@@ -7065,6 +7068,7 @@ fn search_cli(
         &output_formats,
         &settings,
         outputs,
+        None,
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:201-214
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-860
@@ -7570,7 +7574,10 @@ pub fn run_local_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
-    // meets an earlier batch's query (line RG-XT item X7-2h V1).
+    // meets an earlier batch's query (line RG-XT item X7-2h V1). The database opened for the
+    // mixer's first size is the first search's: the call opens it once more only for a later
+    // search.
+    let opened = std::cell::Cell::new(None);
     outputs.search_spans_apart(
         (args, settings),
         |(args, settings)| {
@@ -7584,7 +7591,10 @@ pub fn run_local_database(
                 ),
                 || {
                     let name = args.database_name().unwrap_or_default();
-                    QueryBatchSizes::of_database(args, &name, settings)
+                    let (sizes, database) =
+                        QueryBatchSizes::of_opened_database(args, &name, settings)?;
+                    opened.set(database);
+                    Ok(sizes)
                 },
             )
         },
@@ -7592,17 +7602,20 @@ pub fn run_local_database(
             crate::report::archive::strategy::StrategyExport::later_search(&mut args.strategy)
         },
         |(args, settings), outputs| {
-            search_formats_database(args, query_records, query_end, settings, outputs)
+            let database = opened.take();
+            search_formats_database(args, query_records, query_end, settings, database, outputs)
         },
     )
 }
 
-/// `run_local_database` of the formats of one search.
+/// `run_local_database` of the formats of one search, which takes the database's opening made
+/// before (`opened`, `open_search_database`).
 fn search_formats_database(
     mut args: BlastnArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    opened: Option<database::OpenedDatabase>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
@@ -7640,6 +7653,7 @@ fn search_formats_database(
             settings,
             outputs,
             None,
+            opened,
         )
     })
 }
@@ -7712,6 +7726,7 @@ pub(crate) fn repeat_search_hits(
                 filter.settings().clone(),
                 &mut outputs,
                 Some(pool),
+                None,
             )
         })
     };
@@ -7744,7 +7759,9 @@ pub(crate) fn repeat_search_hits(
 }
 
 /// `run_local_database` from the taxid or seqid list on, in the pool `within` when one is given
-/// (`repeat_search_hits`).
+/// (`repeat_search_hits`), with the database's opening made before (`opened`,
+/// `open_search_database`).
+#[allow(clippy::too_many_arguments)]
 fn search_database(
     mut args: BlastnArgs,
     query_records: &[FastaRecord],
@@ -7753,6 +7770,7 @@ fn search_database(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
     within: Option<&crate::utils::threading::SearchPool<'_>>,
+    opened: Option<database::OpenedDatabase>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
     let list = args.db_filter.resolve(
@@ -7777,6 +7795,7 @@ fn search_database(
         &output_formats,
         &settings,
         outputs,
+        opened,
     )?
     .ok_or_else(app::missing_subject_error)?;
     let no_placements = Placements::default();
@@ -8082,30 +8101,57 @@ impl QueryBatchSizes {
     ) -> Result<LoopBatchSizes> {
         let total_length =
             crate::blastinput::seq_range::subject_letters(args.subject_loc.as_deref(), subjects)?;
-        Self::of_total_length(args, total_length)
+        Self::of_total_length(args, || total_length)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:338-345
     /// The sizes of a search of the database `name`. A database's total is the `Int8` of its index
     /// files (`GetDbTotalLength` sums `m_DbInfo`, `GetBlastDbInfo`: the whole database's, also with
-    /// a list, as `run_in_pool` reads it). A database that does not open has no total here: the
-    /// search of the first batch fails with NCBI's error.
+    /// a list, as `run_in_pool` reads it: `shared::names_total_length`). A database that does not
+    /// open has no total here: the search fails there with NCBI's error.
     pub(crate) fn of_database(
         args: &BlastnArgs,
         name: &[u8],
         settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     ) -> Result<LoopBatchSizes> {
-        let total_length = database::BlastnDatabase::open(name, settings)
-            .map_or(0, |database| database.pairwise_database().total_letters);
-        Self::of_total_length(args, total_length)
+        Self::of_opened_database(args, name, settings).map(|(sizes, _)| sizes)
     }
 
-    fn of_total_length(args: &BlastnArgs, total_length: i64) -> Result<LoopBatchSizes> {
+    /// `of_database` and the opening of the database whose total its mixer read
+    /// (`BlastnDatabase::open_for_total`; `None` for fixed sizes, which read none), which the
+    /// search takes (`open_search_database`): a call opens its database once, and each name of
+    /// its `-db` list once (the records of the names, read as the search reads them, with their
+    /// masks where it has a database mask). The total is the one its search's reports read
+    /// (`shared::names_total_length`).
+    pub(crate) fn of_opened_database(
+        args: &BlastnArgs,
+        name: &[u8],
+        settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    ) -> Result<(LoopBatchSizes, Option<database::OpenedDatabase>)> {
+        let mut opened = None;
+        let sizes = Self::of_total_length(args, || {
+            let (total_length, database) = database::BlastnDatabase::open_for_total(
+                name,
+                settings,
+                args.db_mask.option().is_some(),
+            );
+            opened = Some(database);
+            total_length
+        })?;
+        Ok((sizes, opened))
+    }
+
+    /// The sizes over a database or subjects of `total_length()` letters (read only for the
+    /// mixer, `QueryBatching::sizes`).
+    fn of_total_length(
+        args: &BlastnArgs,
+        total_length: impl FnOnce() -> i64,
+    ) -> Result<LoopBatchSizes> {
         let (batching, _) = query_batching_from_environment(
             super::super::coordination::task_uses_megablast_chunks(&args.task),
             app_query_batch_size(args)?,
         )?;
-        Ok(batching.sizes(|| total_length))
+        Ok(batching.sizes(total_length))
     }
 }
 

@@ -217,6 +217,42 @@ impl Placements {
     pub fn get(&self, index: usize) -> Option<RecordPlacement> {
         self.0.get(index).copied()
     }
+
+    /// The start of subject record `subject`'s interval by which the reports of its pair with the
+    /// call's query `query` show it at the record's coordinates (`s_RemapToSubjectLoc`): 0 where
+    /// that remap keeps the pair at the searched coordinates (`kept`, line WUX item D-59-3), else
+    /// [`Self::offset`].
+    pub fn remap_offset(&self, kept: &KeptSearched, query: usize, subject: usize) -> usize {
+        if kept.keeps(query, subject) {
+            0
+        } else {
+            self.offset(subject)
+        }
+    }
+}
+
+/// The pairs (the call's query, `-subject`'s record) whose Seq-align `-subject_loc`'s remap
+/// leaves at the searched interval's coordinates (`report::serial::seqalign::
+/// subject_remap_kept_pairs`, `seqid::relation::subject_remap_kept`; line WUX item D-59-3): every
+/// report shows such a pair's subject from 1 of the interval, and its rows read the Bioseq that
+/// the scope finds for the subject there. Empty where no subject's interval starts past its
+/// first letter or the ids are generated (no `-parse_deflines`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeptSearched(Vec<(u32, u32)>);
+
+impl KeptSearched {
+    /// The set of `pairs` (query index, subject index), in any order.
+    pub fn of(mut pairs: Vec<(u32, u32)>) -> Self {
+        pairs.sort_unstable();
+        pairs.dedup();
+        Self(pairs)
+    }
+
+    /// Whether the remap keeps the pair of query `query` and subject `subject` at the searched
+    /// coordinates.
+    pub fn keeps(&self, query: usize, subject: usize) -> bool {
+        !self.0.is_empty() && self.0.binary_search(&(query as u32, subject as u32)).is_ok()
+    }
 }
 
 /// The subjects as NCBI searches them with `-subject_loc`: every record cut to its interval

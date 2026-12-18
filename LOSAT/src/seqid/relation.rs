@@ -1740,16 +1740,53 @@ pub(crate) fn mapper_handle_hashes(id: &ParsedSeqId) -> Option<MapperHandleHashe
 /// reaches this: a record with one is refused when it is read
 /// (`blastinput::fasta_reader::believed::refused_id`).
 pub(crate) fn mapper_synonyms(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
-    let handle = |id: &ParsedSeqId| mask_handle_key(id).ok().flatten();
-    let (Some(a_handle), Some(b_handle)) = (handle(a), handle(b)) else {
+    let (Some(a_handle), Some(b_handle)) = (mapper_handle(a), mapper_handle(b)) else {
         return false;
     };
-    let among = |id: &ParsedSeqId, wanted: &[u8]| {
-        matching_ids(id)
-            .iter()
-            .any(|matching| handle(matching).as_deref() == Some(wanted))
+    a_handle == b_handle
+        || among_matching_handles(b, &a_handle)
+        || among_matching_handles(a, &b_handle)
+}
+
+/// The `CSeq_id_Handle` of `id` as a Seq-loc mapper without a scope keys it
+/// ([`super::mask_handle::mask_handle_key`]).
+fn mapper_handle(id: &ParsedSeqId) -> Option<Vec<u8>> {
+    mask_handle_key(id).ok().flatten()
+}
+
+/// Whether the handle `wanted` is that of one of `id`'s [`matching_ids`].
+fn among_matching_handles(id: &ParsedSeqId, wanted: &[u8]) -> bool {
+    matching_ids(id)
+        .iter()
+        .any(|matching| mapper_handle(matching).as_deref() == Some(wanted))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1540-1546,1630-1637,1855-1860
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1403-1436
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_mapper_base.cpp:2222-2226,2259-2280
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:355-365,1014-1022
+/// Whether `-subject_loc`'s remap of a Seq-align (`s_RemapToSubjectLoc`) leaves its subject row
+/// at the searched interval's coordinates, for the query's Seq-align id `query` and the
+/// subject's `subject`. The mapper, which has no scope, keys its mapping by the subject's handle
+/// and gives it the handles of the subject's [`matching_ids`]; reading the alignment it asks
+/// every row's sequence type, so the query's handle and those of the query's matching ids go to
+/// the query (`CollectSynonyms` overwrites a matching id's entry), unless the query's handle is
+/// one of the subject's already. Where the subject's handle is one of the query's matching ids,
+/// the subject row then names the query, which the mapping does not hold, and stays as it is:
+/// `gb|X|` searched for `gb|X.1|`, `gb||N` for `gb|X.1|N`, `gb|X.1|` for `gb|X.1|N`,
+/// `emb|AB000007|` for `gb|AB000007.1|` (one packed handle), `sp||N` for `sp|P1.1|N` (line WUX
+/// item D-59-3, probe `wux59/sloc/rule`, NCBI 2.17.0). Not `gb|X.1|N` for `gb||N` nor
+/// `pir|ABCD|` for `pir||ABCD` (the query matches nothing less specific), nor `sp|P1|` for
+/// `sp|P1.1|N` (FASTA's `sp|` sets a release that the matching forms drop). Such a subject is
+/// one that the scope finds weakly as that query ([`weak_match_holds`]).
+pub(crate) fn subject_remap_kept(query: &ParsedSeqId, subject: &ParsedSeqId) -> bool {
+    let (Some(query_handle), Some(subject_handle)) = (mapper_handle(query), mapper_handle(subject))
+    else {
+        return false;
     };
-    a_handle == b_handle || among(b, &a_handle) || among(a, &b_handle)
+    query_handle != subject_handle
+        && !among_matching_handles(subject, &query_handle)
+        && among_matching_handles(query, &subject_handle)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 (the reader

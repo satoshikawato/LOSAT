@@ -1656,6 +1656,54 @@ where
     None
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
+/// The pairs of `queries` (the call's, by index) and `subjects` (`-subject`'s records, by index)
+/// whose Seq-align `-subject_loc`'s remap keeps at the searched coordinates
+/// (`seqid::relation::subject_remap_kept` of their Seq-align ids, `record_alignment_id`), asked
+/// only of the subjects whose interval starts past their first letter (`placements`; the others
+/// move by 0). Screened as `subject_remap_stop` screens, then confirmed exactly. Empty without
+/// `-parse_deflines` (generated ids match nothing).
+pub(crate) fn subject_remap_kept_pairs<Q, S>(
+    queries: &[Q],
+    subjects: &[S],
+    placements: &crate::blastinput::seq_range::Placements,
+) -> crate::blastinput::seq_range::KeptSearched
+where
+    Q: crate::blastinput::fasta_reader::NamedRecord,
+    S: crate::blastinput::fasta_reader::NamedRecord,
+{
+    use crate::seqid::{mask_handle::handle_tree, relation};
+    let moved: Vec<_> = (0..subjects.len())
+        .filter(|&s| placements.offset(s) > 0)
+        .filter_map(|s| {
+            let id = record_alignment_id(subjects, s)?;
+            Some((s as u32, id, handle_tree(id), relation::mapper_handle_hashes(id)?))
+        })
+        .collect();
+    let mut pairs = Vec::new();
+    if moved.is_empty() {
+        return crate::blastinput::seq_range::KeptSearched::default();
+    }
+    for q in 0..queries.len() {
+        let Some(query_id) = record_alignment_id(queries, q) else {
+            continue;
+        };
+        let Some(query_hashes) = relation::mapper_handle_hashes(query_id) else {
+            continue;
+        };
+        let tree = handle_tree(query_id);
+        for (s, subject_id, subject_tree, subject_hashes) in &moved {
+            if *subject_tree == tree
+                && query_hashes.may_match(subject_hashes)
+                && relation::subject_remap_kept(query_id, subject_id)
+            {
+                pairs.push((q as u32, *s));
+            }
+        }
+    }
+    crate::blastinput::seq_range::KeptSearched::of(pairs)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:895-900
 /// `CAlnVec::TranslateNAToAA(): NA size expected to be divisible by 3` (alnvec.cpp:898): thrown
 /// when a translated alignment extends past the end of its nucleotide sequence and the clamped

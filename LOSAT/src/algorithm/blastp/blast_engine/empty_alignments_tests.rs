@@ -57,10 +57,8 @@ fn a_length_zero_hsp_at_the_start_of_a_subject_throws_the_mappers_exception() {
     let root = crate::ncbi_exception::NCBI_BUILD_ROOT;
     let thrown = subject_start_exception(
         &lists(vec![hsp((5, 4), (1, 0), 0)]),
-        (
-            &Placements::default(),
-            crate::blastinput::seq_range::KeptSearched::none(),
-        ),
+        &Placements::default(),
+        (&[], &[]),
         true,
     )
     .expect("an HSP of length 0 at the first letter");
@@ -81,15 +79,7 @@ fn a_length_zero_hsp_at_the_start_of_a_subject_throws_the_mappers_exception() {
 fn only_a_shown_length_zero_hsp_at_the_first_letter_of_a_searched_subject_throws() {
     let none = Placements::default();
     let at = |hsps: Vec<BlastpHsp>, placements: &Placements, subject_set: bool| {
-        subject_start_exception(
-            &lists(hsps),
-            (
-                placements,
-                crate::blastinput::seq_range::KeptSearched::none(),
-            ),
-            subject_set,
-        )
-        .is_some()
+        subject_start_exception(&lists(hsps), placements, (&[], &[]), subject_set).is_some()
     };
     // Not at the second letter, not a letter of an ordinary HSP, not with a database.
     assert!(!at(vec![hsp((5, 4), (2, 1), 0)], &none, true));

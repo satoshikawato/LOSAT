@@ -1657,11 +1657,41 @@ where
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:459-463
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1403-1437
+/// Whether `s_RemapToSubjectLoc` keeps the Seq-align of query `q` of `queries` (the call's) and
+/// record `s` of `subjects` (`-subject`'s) at the searched coordinates
+/// (`seqid::relation::subject_remap_kept` of their Seq-align ids, `record_alignment_id`; line WUX
+/// items D-59-3, D-59-11). NCBI remaps every `-subject` pair: a subject's location is an interval
+/// also without `-subject_loc` or with one from the first letter, so the mapper is built, and
+/// keeps such a pair, there too. Asked by the cold paths that a kept pair escapes at any interval
+/// start (`empty_alignments::subject_start_exception`, PHI's `remap_subject_past_end`), of the
+/// one pair whose HSP they flag. False without `-parse_deflines` (generated ids match nothing).
+pub(crate) fn subject_remap_keeps<Q, S>(queries: &[Q], subjects: &[S], q: usize, s: usize) -> bool
+where
+    Q: crate::blastinput::fasta_reader::NamedRecord,
+    S: crate::blastinput::fasta_reader::NamedRecord,
+{
+    match (
+        record_alignment_id(queries, q),
+        record_alignment_id(subjects, s),
+    ) {
+        (Some(query_id), Some(subject_id)) => {
+            crate::seqid::relation::subject_remap_kept(query_id, subject_id)
+        }
+        _ => false,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
 /// The pairs of `queries` (the call's, by index) and `subjects` (`-subject`'s records, by index)
 /// whose Seq-align `-subject_loc`'s remap keeps at the searched coordinates
 /// (`seqid::relation::subject_remap_kept` of their Seq-align ids, `record_alignment_id`), asked
-/// only of the subjects whose interval starts past their first letter (`placements`; the others
-/// move by 0). Screened as `subject_remap_stop` screens, then confirmed exactly. Empty without
+/// only of the subjects whose interval starts past their first letter (`placements`): the set
+/// decides the pairs' shifts (`Placements::remap_offset`), which are 0 for the other subjects
+/// whether the remap keeps a pair or not. The remap keeps such a pair there too: the cold paths
+/// that depend on that ask [`subject_remap_keeps`] of the pair they flag (line WUX item
+/// D-59-11). Screened as `subject_remap_stop` screens, then confirmed exactly. Empty without
 /// `-parse_deflines` (generated ids match nothing).
 pub(crate) fn subject_remap_kept_pairs<Q, S>(
     queries: &[Q],

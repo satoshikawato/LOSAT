@@ -235,8 +235,13 @@ impl Placements {
 /// leaves at the searched interval's coordinates (`report::serial::seqalign::
 /// subject_remap_kept_pairs`, `seqid::relation::subject_remap_kept`; line WUX item D-59-3): every
 /// report shows such a pair's subject from 1 of the interval, and its rows read the Bioseq that
-/// the scope finds for the subject there. Empty where no subject's interval starts past its
-/// first letter or the ids are generated (no `-parse_deflines`).
+/// the scope finds for the subject there. Only the subjects whose interval starts past their
+/// first letter, whose shift the set decides ([`Placements::remap_offset`]): NCBI's remap keeps
+/// such a pair at an interval start of 0 too (no `-subject_loc`, or one from letter 1), where
+/// the shift is 0 either way and the cold paths that depend on it ask the rule of the pair they
+/// flag (`serial::seqalign::subject_remap_keeps`, line WUX item D-59-11). Empty where no
+/// subject's interval starts past its first letter or the ids are generated (no
+/// `-parse_deflines`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeptSearched(Vec<(u32, u32)>);
 

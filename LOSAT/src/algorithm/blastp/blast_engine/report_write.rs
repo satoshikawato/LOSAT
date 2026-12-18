@@ -1909,7 +1909,7 @@ pub(super) fn write_pairwise(
                         x_soft_subject::x_subject_masks(
                             &rows,
                             subject_records,
-                            ranges.subject_placements,
+                            (ranges.subject_placements, ranges.subject_kept),
                         )
                     } else {
                         db_subject_masks.clone().unwrap_or_default()
@@ -1924,7 +1924,11 @@ pub(super) fn write_pairwise(
             // `-lcase_masking`: the subject rows show their records' lower case too; a masked
             // database search, its masks.
             let lcase_masks = if args.lcase_masking {
-                x_soft_subject::x_subject_masks(&rows, subject_records, ranges.subject_placements)
+                x_soft_subject::x_subject_masks(
+                    &rows,
+                    subject_records,
+                    (ranges.subject_placements, ranges.subject_kept),
+                )
             } else {
                 Default::default()
             };

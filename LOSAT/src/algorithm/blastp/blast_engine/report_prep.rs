@@ -2874,7 +2874,8 @@ pub(super) fn refuse_unreportable(
                 (parsed, &found_records),
                 super::empty_alignments::subject_start_exception(
                     hit_lists,
-                    (ranges.subject_placements, ranges.subject_kept),
+                    ranges.subject_placements,
+                    (query_records, subject_records),
                     database.is_none(),
                 )
                 .is_some(),

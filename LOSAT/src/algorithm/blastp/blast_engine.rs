@@ -13704,7 +13704,8 @@ fn prefetch_call<'a>(
     // with NCBI's exception in the search of its query's batch (`empty_alignments`).
     let subject_start_exception = empty_alignments::subject_start_exception(
         &hit_lists,
-        (ranges.subject_placements, ranges.subject_kept),
+        ranges.subject_placements,
+        (query_records, subject_records),
         database.is_none(),
     );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
@@ -14175,8 +14176,9 @@ fn prefetch_call<'a>(
 
 /// The pairs of the call's queries (`query_records`, by the hits' query index) and `-subject`'s
 /// records whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates
-/// (`serial::seqalign::subject_remap_kept_pairs`, line WUX item D-59-3): empty for a database
-/// search and without a subject interval that starts past its record's first letter.
+/// (`serial::seqalign::subject_remap_kept_pairs`, line WUX item D-59-3), for their shifts: empty
+/// for a database search and without a subject interval that starts past its record's first
+/// letter (the cold paths ask the rule of the pair they flag at any start, D-59-11).
 fn subject_kept_of(
     query_records: &[FastaRecord],
     subject_records: &[FastaRecord],
@@ -14958,13 +14960,7 @@ fn shift_and_split_hit_lists(
     if let Some(phi) = phi_call {
         phi.split_occurrences(hit_lists);
         if is_subject_input {
-            phi.remap_subject_past_end(
-                query_records,
-                args,
-                shown_subjects,
-                subjects,
-                ranges.subject_kept,
-            );
+            phi.remap_subject_past_end(query_records, args, shown_subjects, subjects);
         }
         for occ_lists in phi.occurrences_mut().0 {
             shift(occ_lists);

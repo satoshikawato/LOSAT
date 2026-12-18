@@ -1614,6 +1614,97 @@ fn each_format_searches_its_later_rounds_with_its_own_runs_pssm() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
+// The records of a library call (`run_collect`: the HSPs, the rounds and the statistics) are its
+// first format's run's: a format whose run reads another next PSSM searches its later rounds as a
+// line apart (`psi_round::LineMask`), which records nothing, as the archive's own search beside a
+// shared one records nothing (line RG item X7-2h, FIX2 of ad-RG-XT-97: with
+// `LOSAT_X_PSIARCH=0` the archive's line apart gave round 2 twice to the records of
+// `psiblast_archive_join`'s `organisms_weak`).
+#[test]
+fn a_format_searched_apart_in_later_rounds_adds_no_records_to_the_call() {
+    let database = multidb_volumes(&["xpP", "vpP"]);
+    let search =
+        crate::api::validate(crate::api::Program::Psiblast, &["-num_iterations", "2"]).unwrap();
+    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/multidb/pq_1.faa");
+    let bytes = std::fs::read(&query).unwrap();
+    let (records, _) = crate::api::read_inputs(&search, &bytes, b"").unwrap();
+    let name = query.display().to_string();
+    let inputs = crate::api::Inputs::database(&records, &database).named(&name, "ignored");
+    for formats in [["6", "8"], ["8", "6"]] {
+        let alone = crate::api::run_collect(&search, inputs, &formats[..1]).unwrap();
+        let call = crate::api::run_collect(&search, inputs, &formats).unwrap();
+        assert!(
+            alone.hsps.iter().any(|record| record.round == 2),
+            "{formats:?}: round 2 has records"
+        );
+        assert_eq!(
+            call.hsps, alone.hsps,
+            "{formats:?}: the first format's records"
+        );
+        assert_eq!(call.rounds, alone.rounds, "{formats:?}: its rounds");
+        assert_eq!(
+            call.query_stats, alone.query_stats,
+            "{formats:?}: its statistics"
+        );
+    }
+}
+
+// A library call of psiblast whose searches by hit list size refuse a lookup that throws together
+// (outfmt 0 beside the organism report, `FormatThrow::of_search`) gives that refusal to the answers
+// of formats that read the subjects only: outfmt 8, which reads none, by batches of its own that
+// read one by one beside formats that prefetch (after them or first), keeps its own answer, whose
+// run alone loads no subject in its reports (`FormatAnswers::refused`). Its PSSM then reads each
+// included subject as that run does; the walk of the refusal, which loads every subject in an
+// order LOSAT does not know, made the read of `prf||NM1_X`, which database sequences 12 and 26 both
+// hold, a refusal of the call (line RG item X7-2h, FIX2 of ad-RG-XT-97; the archive's cases are
+// `psiblast_archive_join`'s `held_*_18_11`).
+#[test]
+fn a_format_that_reads_no_subject_keeps_its_own_run_beside_formats_that_refuse_a_throw_together() {
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/psiblast_held_reads/prf");
+    let options = [
+        "-num_iterations",
+        "0",
+        "-evalue",
+        "1",
+        "-inclusion_ethresh",
+        "1e-5",
+    ];
+    let search = crate::api::validate(crate::api::Program::Psiblast, &options).unwrap();
+    let query = directory.join("d5_qS.faa");
+    let bytes = std::fs::read(&query).unwrap();
+    let (records, _) = crate::api::read_inputs(&search, &bytes, b"").unwrap();
+    let (name, database) = (
+        query.display().to_string(),
+        directory.join("aH2").display().to_string(),
+    );
+    let inputs = crate::api::Inputs::database(&records, &database).named(&name, "ignored");
+    // Each format's bytes of a call of `formats` (`api::run`, one search per hit list size).
+    let call = |formats: &[&str]| -> Result<Vec<Vec<u8>>, String> {
+        let mut writers: Vec<Vec<u8>> = formats.iter().map(|_| Vec::new()).collect();
+        let mut diagnostics = Vec::new();
+        let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = (formats.iter())
+            .copied()
+            .zip(writers.iter_mut())
+            .map(|(outfmt, writer)| (outfmt, writer as &mut (dyn std::io::Write + Send)))
+            .collect();
+        let result = crate::api::run(&search, inputs, &mut reports, &mut diagnostics);
+        drop(reports);
+        result.map(|()| writers).map_err(|error| error.to_string())
+    };
+    for formats in [["0", "18", "8"], ["8", "0", "18"]] {
+        let reports = call(&formats).unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        for (outfmt, report) in formats.iter().zip(&reports) {
+            let alone = call(&[outfmt]).unwrap_or_else(|error| panic!("{outfmt} alone: {error}"));
+            assert!(
+                *report == alone[0],
+                "{formats:?}: outfmt {outfmt} as a call of it alone"
+            );
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // A format whose batches prefetch by the other answer than the call's first format's

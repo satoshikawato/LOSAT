@@ -1550,9 +1550,11 @@ impl FormatRefusals for HeldRefusals<'_, '_> {
         if self.refused(format) {
             return Ok(false);
         }
-        // The format's own contract (`FormatRefusal::check`), whose `Refused` is held here.
-        let mut refusal = match self.formats[format].refusal {
+        // The format's own contract (`FormatRefusal::check`), whose `Refused` is held here; the
+        // place of a format of a call searched apart (`FailsCallAt`) notes the call's error.
+        let mut refusal = match &self.formats[format].refusal {
             FormatRefusal::FailsAlone => FormatRefusal::FailsAlone,
+            FormatRefusal::FailsCallAt(place) => FormatRefusal::FailsCallAt(place.clone()),
             _ => FormatRefusal::FailsCall,
         };
         let written = refusal.check(checked)?;
@@ -2804,8 +2806,10 @@ pub(crate) fn check(
 /// Whether `check` lets through a database sequence (`named`; `subject`, ordinal id `ordinal`)
 /// that the run's scope of outfmt 5 finds by its own Seq-align id as one query of another batch
 /// than the reporting one (`found`, of the batch `batch`, `QueryScopes::batch_of_find`), where
-/// that query is the sequence's own record ([`own_record`] of `other`'s record and letters; Owner
-/// decision 15: the same id, title and letters), so every report writes the same bytes for the
+/// that query is the sequence's own record ([`own_record`] of `other`'s record and letters: the
+/// same ids, title and letters, LOSAT's own rule for `-db`, Owner-delegated, in
+/// docs/decisions/OWNER_DECISIONS.d/2105.md; the criterion of Owner decision 15, which X7-6
+/// superseded for `-subject`, Q-X76-15=A), so every report writes the same bytes for the
 /// query's Bioseq and for the sequence itself. Of a later batch: NCBI's formatter writes the
 /// reporting query's XML before its reader reads that batch, so the report shows the sequence
 /// itself (its prefetch loads it from the database), and its scope, kept for the run, then takes

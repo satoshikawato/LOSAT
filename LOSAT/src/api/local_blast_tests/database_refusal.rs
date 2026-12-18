@@ -559,13 +559,14 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
 // batch's XML with the sequence itself and searches that query as the sequence; the third query
 // finds the first, an earlier batch's query, which outfmt 5 shows as that query's Bioseq and the
 // formats whose scope holds one batch as the sequence itself. Where the query is the sequence's own
-// record (the same ids, title and letters, Owner decision 15) both are the same bytes, and every
-// format of LOSAT Web's call (outfmt 5 its own, then 6, 7, 11 and 0) writes as its command line
-// alone, in BLASTP, BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5; PSIBLAST's outfmt 5,
-// which cuts the hit lists before each round's PSSM, is searched apart from its other formats by
-// LOSAT Web and the library, `BlastpApp::search_cuts`: its row `db.x72h.ps.self.f5` checks it
-// alone). Where the later query's title is another (`self_p_title.faa`), outfmt 5 keeps LOSAT's
-// refusal with its words and the other formats write.
+// record (the same ids, title and letters: LOSAT's own rule for `-db`, Owner-delegated, the
+// criterion of Owner decision 15, which X7-6 superseded for `-subject`, Q-X76-15=A) both are the
+// same bytes, and every format of LOSAT Web's call (outfmt 5 its own, then 6, 7, 11 and 0) writes
+// as its command line alone, in BLASTP, BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5;
+// PSIBLAST's outfmt 5, which cuts the hit lists before each round's PSSM, is searched apart from
+// its other formats by LOSAT Web and the library, `BlastpApp::search_cuts`: its row
+// `db.x72h.ps.self.f5` checks it alone). Where the later query's title is another
+// (`self_p_title.faa`), outfmt 5 keeps LOSAT's refusal with its words and the other formats write.
 #[test]
 fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_own_record() {
     let test =

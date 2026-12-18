@@ -561,9 +561,11 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
 // formats whose scope holds one batch as the sequence itself. Where the query is the sequence's own
 // record (the same ids, title and letters, Owner decision 15) both are the same bytes, and every
 // format of LOSAT Web's call (outfmt 5 its own, then 6, 7, 11 and 0) writes as its command line
-// alone, in BLASTP, PSIBLAST (one round), BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt
-// 5). Where the later query's title is another (`self_p_title.faa`), outfmt 5 keeps LOSAT's refusal
-// with its words and the other formats write.
+// alone, in BLASTP, BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5; PSIBLAST's outfmt 5,
+// which cuts the hit lists before each round's PSSM, is searched apart from its other formats by
+// LOSAT Web and the library, `BlastpApp::search_cuts`: its row `db.x72h.ps.self.f5` checks it
+// alone). Where the later query's title is another (`self_p_title.faa`), outfmt 5 keeps LOSAT's
+// refusal with its words and the other formats write.
 #[test]
 fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_own_record() {
     let test =
@@ -586,7 +588,6 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
     // NCBI writes (Owner decision 19, a known difference that this item leaves).
     for (program, query, database, pairwise) in [
         ("blastp", "self_p.faa", "self_p", false),
-        ("psiblast", "self_p.faa", "self_p", false),
         ("blastn", "self_n.fna", "self_n", false),
         ("tblastx", "self_n.fna", "self_n", true),
     ] {

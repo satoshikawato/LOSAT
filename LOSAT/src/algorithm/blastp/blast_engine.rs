@@ -12146,17 +12146,17 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     // The records that the `-query_loc` range skips in the scope of a span, whose titles the
     // description lines write for a display id that finds them (line RG item X7-3 b-6b).
     let skipped = |first: usize| batch_scopes.skipped_records(first.checked_sub(scopes.first()));
-    // A later batch's query that outfmt 5's scope finds, with the reported sequence's letters
-    // (`SeenRun::later`).
-    let later_record = |item: usize| batch_scopes.run_record(item);
-    let later_letters = |ordinal: u32| {
+    // A query of another batch that outfmt 5's scope finds, with the reported sequence's letters
+    // (`SeenRun::other_batches`).
+    let other_record = |item: usize| batch_scopes.run_record(item);
+    let other_letters = |ordinal: u32| {
         database.and_then(|database| {
             crate::report::query_bioseq::found_letters(database.seqdb(), ordinal)
         })
     };
-    let later = crate::report::query_bioseq::LaterQueries {
-        record: &later_record,
-        letters: &later_letters,
+    let other_batches = crate::report::query_bioseq::OtherBatches {
+        record: &other_record,
+        letters: &other_letters,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`). A walk
     // after the first reads the batches again from the call's first: the scopes' queries too
@@ -12183,7 +12183,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             load_texts: true,
             // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
             found: crate::report::query_bioseq::NOT_COMPARED,
-            later: Some(later),
+            other_batches: Some(other_batches),
         };
         // A call of the run's queries (not psiblast's rounds) reports its batches one by one: the
         // holders of a batch's reported sequence are the queries up to the batch's last, which
@@ -12294,7 +12294,7 @@ fn check_subject_finds(
             loads_found: false,
             load_texts: false,
             found: crate::report::query_bioseq::NOT_COMPARED,
-            later: None,
+            other_batches: None,
         };
         let mut check = |queries: std::ops::Range<usize>,
                          run: &crate::report::query_bioseq::SeenRun<'_, '_>|

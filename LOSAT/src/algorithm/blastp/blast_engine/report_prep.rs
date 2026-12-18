@@ -279,10 +279,10 @@ impl<'a> BatchScopes<'a> {
     }
 
     /// The record that outfmt 5's scope of the run numbers `item` (`scope_records` to the end:
-    /// the run's numbering, `batch_input`), whole under `-query_loc`, for the find of a later
-    /// batch's query (`query_bioseq::SeenRun::later`, line RG-XT item X7-2h-V3); none without
-    /// BLAST XML (each scope then holds its batch alone) and with `-in_pssm` (the scope's one
-    /// query is the PSSM's).
+    /// the run's numbering, `batch_input`), whole under `-query_loc`, for the find of another
+    /// batch's query (`query_bioseq::SeenRun::other_batches`, line RG-XT item X7-2h-V3); none
+    /// without BLAST XML (each scope then holds its batch alone) and with `-in_pssm` (the scope's
+    /// one query is the PSSM's).
     pub(super) fn run_record(
         self,
         item: usize,
@@ -4152,7 +4152,7 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             loads_found: self.loads_found,
             load_texts: self.load_texts,
             found: &found,
-            later: None,
+            other_batches: None,
         };
         let scope = || prep.batch_scope(&batch.searched, true);
         let batch_scopes = prep.batch_scopes();

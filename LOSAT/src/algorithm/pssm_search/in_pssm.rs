@@ -1471,6 +1471,7 @@ pub(crate) fn convert_2_matrix<T: Copy>(
 /// were computed from the frequency ratios, and whether NCBI's constructor of the search passes
 /// (`CPsiBlastValidate::Pssm` and the PSSM engine's scores of a PSSM of frequency ratios only; it
 /// throws before any PSSM file is written otherwise).
+#[derive(Clone)]
 pub(crate) struct InPssmFile {
     pub(crate) object: PssmWithParameters,
     pub(crate) computed: bool,

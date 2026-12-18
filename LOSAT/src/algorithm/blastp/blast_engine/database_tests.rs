@@ -2493,7 +2493,10 @@ fn a_pssm_read_held_after_the_report_takes_the_holders_letters_first() {
     let holder = reads.letters(None, 0, 2, own).unwrap();
     assert_eq!(holder.as_deref(), Some(&b"HOLDER"[..]));
     assert!(matches!(holder, Some(std::borrow::Cow::Borrowed(_))));
-    assert!(reads.is_held(0, 2) && !reads.is_held(1, 2));
+    assert!(reads.is_held(None, 0, 2) && !reads.is_held(None, 1, 2));
+    // An apart answer's walk holds its own reads, in place of the lead walk's.
+    let apart = std::collections::BTreeMap::from([((1, 2), None)]);
+    assert!(!reads.is_held(Some(&apart), 0, 2) && reads.is_held(Some(&apart), 1, 2));
     assert_eq!(reads.letters(None, 1, 2, own).unwrap(), None);
     assert_eq!(reads.letters(None, 1, 3, own).unwrap(), None);
     assert_eq!(

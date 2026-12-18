@@ -3814,3 +3814,24 @@ run is the archive's call alone, without the call's other formats, whose PSSM re
 subjects in their order and take the holder's letters as a call of `-outfmt 11` alone does (with the
 pairwise report's format in that run, they were refused). Each format of the call is that of a call
 of it alone, which NCBI BLAST+ 2.17.0 writes too, but for the version lines.
+
+## `x72h/`: a self-search of more than one query batch (line RG-XT item X7-2h-V3)
+
+Inputs of the rows `db.x72h.*` of `../db_search_manifest/<program>.x72h.tsv` and of the library test
+`a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_own_record`
+(`src/api/local_blast_tests/database_refusal.rs`); NCBI BLAST+ 2.17.0, 2026-12-18. Letters made for this item.
+
+- `self_p.faa`: `v3p1 first query` (160 letters), `v3p2 unrelated` (140), `v3p3 homolog of the first` (v3p1's letters
+  with 19 changed); `self_p_title.faa`: the same records, v3p3 titled `homolog with another title`.
+- `self_n.fna`: `v3n1 first query` (360 nt), `v3n2 unrelated` (300), `v3n3 homolog of the first` (v3n1's with 21
+  changed).
+- `self_p.p*`, `self_n.n*`: `makeblastdb -in self_p.faa -dbtype prot -parse_seqids -out self_p -title self_p` and
+  `makeblastdb -in self_n.fna -dbtype nucl -parse_seqids -out self_n -title self_n` (version 5).
+
+With `-parse_deflines` and `BATCH_SIZE=1` (each query a batch; psiblast's batch is one query anyway) the first
+query finds the third as a database sequence whose Seq-align id is that later batch's query: NCBI's outfmt 5 keeps
+the run's scope, writes the first batch's report with the sequence itself and searches the third query as the
+database sequence, so where the two are one record (Owner decision 15) its XML is the query file's own run.
+`self_p_title.faa` against `self_p` gives NCBI's XML with the database's title for v3p3's report (9,763 bytes, the
+bytes of `self_p.faa`'s run; one batch, without `BATCH_SIZE`, shows the query's own title, 9,781 bytes): LOSAT
+refuses it (row `db.x72h.bp.title.f5.reject`).

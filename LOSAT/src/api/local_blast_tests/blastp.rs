@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
     assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
@@ -15,9 +16,6 @@ use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
 use crate::cli::{try_parse_from, Cli, Commands};
-
-#[path = "../../../tests/lib_child_support/mod.rs"]
-mod lib_child_support;
 
 const CUSTOM: &str =
     "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore qseq sseq btop";
@@ -1294,6 +1292,98 @@ fn a_pssm_searchs_archive_of_subjects_is_the_engine_error_unchecked() {
     assert!(
         error.contains("Empty reference") && !error.contains("subject record"),
         "{error}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1338-1340
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
+// psiblast's options handler reads `-in_pssm` once in a run, and the BLAST archive saves each post
+// of its reader as one message: a PSSM whose query title has a byte outside VisibleString (803.7)
+// or the UTF8String tag (803.10) gives the archive of its run alone those messages once. Each
+// format of a library call writes as its run alone, where its formats fail the call (the library's
+// `FormatRefusal::FailsCall`) and where each fails alone (LOSAT Web's `FailsAlone`) (line RG-XT
+// item X7-2h, LIST cause V2: LOSAT Web's calls [7, 6, 11, 0] of the rows db.ber.ps.title_c3a9 and
+// title_utf8tag, [6, 7, 11, 0] of db.ps.inpssm.bin.ctrl); the call read the file again for each
+// later format, and its archive held them once per format. `-in_msa`'s PSSM, made where
+// `-in_pssm`'s is read, takes the same one read (its reader's warnings go to the diagnostics
+// alone). Every case and mode is checked before the test fails, so that a failure names each.
+#[test]
+fn a_pssm_querys_reader_posts_once_in_a_call_of_several_formats() {
+    let mut differ = Vec::new();
+    for (query, extra, formats, posts) in [
+        (
+            ["-in_pssm", "tests/fixtures/pssm/ps9_ber_title_c3a9.asnb"],
+            &["-evalue", "1000"][..],
+            ["7", "6", "11", "0"],
+            true,
+        ),
+        (
+            ["-in_pssm", "tests/fixtures/pssm/ps9_ber_title_utf8tag.asnb"],
+            &["-evalue", "1000"],
+            ["7", "6", "11", "0"],
+            true,
+        ),
+        (
+            ["-in_pssm", "tests/fixtures/pssm/ps9_rnd_ctrl.asnb"],
+            &[],
+            ["6", "7", "11", "0"],
+            true,
+        ),
+        (
+            ["-in_msa", "tests/fixtures/msa/ps6_b_db_0.aln"],
+            &[],
+            ["7", "6", "11", "0"],
+            false,
+        ),
+    ] {
+        let mut argv = vec![
+            "losat",
+            "psiblast",
+            query[0],
+            query[1],
+            "-db",
+            "tests/db_search/paja",
+            "-comp_based_stats",
+            "0",
+        ];
+        argv.extend_from_slice(extra);
+        let alone: Vec<Vec<u8>> = formats
+            .iter()
+            .map(|&outfmt| {
+                let (result, mut sinks, _) = search_refusing(&argv, &[(outfmt, false)]);
+                assert_eq!(result, Ok(()), "{}: outfmt {outfmt} alone", query[1]);
+                sinks.remove(0)
+            })
+            .collect();
+        let archive = &alone[formats.iter().position(|&outfmt| outfmt == "11").unwrap()];
+        let message = b"message \"";
+        assert!(
+            !posts || archive.windows(message.len()).any(|bytes| bytes == message),
+            "{}: the reader's post in the archive alone",
+            query[1]
+        );
+        for fails_alone in [false, true] {
+            let (result, sinks, refused) =
+                search_refusing(&argv, &formats.map(|outfmt| (outfmt, fails_alone)));
+            assert_eq!(result, Ok(()), "{} {formats:?}: the call", query[1]);
+            assert!(
+                refused.iter().all(Option::is_none),
+                "{} {formats:?}: no format fails alone",
+                query[1]
+            );
+            for ((outfmt, sink), alone) in formats.iter().zip(&sinks).zip(&alone) {
+                if sink != alone {
+                    differ.push(format!(
+                        "{} {formats:?} fails_alone {fails_alone}: outfmt {outfmt}",
+                        query[1]
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        differ.is_empty(),
+        "formats of the call unlike their runs alone: {differ:#?}"
     );
 }
 
@@ -2610,23 +2700,44 @@ fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
 }
 
 // BLASTP: a call whose formats all failed alone at a query batch's `-parse_deflines` check of its
-// found queries ends there, before the batch's prefetch
-// (`assert_all_failed_at_the_found_check_ends_there`; line RG item X7-2h PR 1, review RV2H-2 N1).
+// found queries (`resolve_seen_queries`) ends there, before the batch's prefetch, without the
+// call's search strategy requests (`assert_all_failed_at_the_found_check_ends_there`; line RG
+// item X7-2h PR 1, review RV2H-2 N1 and K2 of the audit of the `-subject` finds checks).
 #[test]
 fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
     super::support::assert_all_failed_at_the_found_check_ends_there("blastp");
 }
 
 // BLASTP: a call whose formats all failed alone at the `-subject` records' finds of its first query
-// batch (`QueryBatches::resolve_run_finds`) ends there, before the batch's search strategy request
-// and search, as the format's run alone (`assert_all_failed_at_the_subject_finds_ends_there`; line
-// RG item X7-2h PR 1, audit of the `-subject` finds checks).
+// batch (`QueryBatches::resolve_run_finds`: the archive, outfmt 11, of a record found weakly as two
+// queries, row `db.x76.blastp.several.f11.reject`) ends there, before the batch's search strategy
+// request and search, after the batch's reader messages, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
 #[test]
 fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
     super::support::assert_all_failed_at_the_subject_finds_ends_there(
         "blastp",
+        "tests/db_search/x76/qpp_several.faa",
+        (b'X', 10_000),
+        ("11", &[]),
+    );
+}
+
+// BLASTP: a call whose formats all failed alone at the check of its query batches' reported pairs
+// with a `-subject` record found as a query (`check_subject_finds`, after the search: outfmt 0 of a
+// record whose display id two queries hold, row `db.x76.blastp.disp_several.f0.reject`) ends
+// there, before the call's prefetch and reports and without the search strategy requests that a
+// call that ends well writes, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
+// `-subject` finds checks).
+#[test]
+fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
+    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+        "blastp",
         "tests/db_search/x76/qpp_disp_several.faa",
         (b'X', 10_000),
+        ("0", &[]),
     );
 }
 

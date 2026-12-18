@@ -1432,6 +1432,23 @@ pub struct NameRecord {
     pub open_cerr: Vec<Vec<u8>>,
 }
 
+/// The openings of a name alone for its record (`SeqDb::read_name_records`) in this process,
+/// which a test of a call's openings counts in a child process of its own (line RG-XT item X7-2h
+/// V1: a call opens each name of its `-db` list once per search).
+#[cfg(test)]
+pub(crate) static NAME_OPENINGS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// A read of the records of the names of a `-db` value that opened each name alone
+/// (`SeqDb::read_name_records`), which ended well: its value, whether it read the names' masks
+/// and its lines (`SeqDb::take_name_cerr`).
+#[derive(Debug)]
+struct NamesRead {
+    name: Vec<u8>,
+    masks: bool,
+    cerr: Vec<Vec<u8>>,
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:163-209
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:905-938 (cited at
 // `SeqDb::statistics_total_length`) and c++/src/algo/blast/core/blast_engine.c:1407, 1434
@@ -1727,6 +1744,9 @@ pub struct SeqDb {
     list_gis: Vec<i64>,
     /// `SeqDb::name_records`.
     name_records: Vec<NameRecord>,
+    /// The last read of `name_records` where it opened the names alone (`SeqDb::read_name_records`
+    /// of a `-db` list of several names), when it ended well.
+    names_read: Option<NamesRead>,
     /// The LMDB files of a version 5 database for `SeqDb::seqid_lookup`, opened at its first use.
     lookup_files: OnceLock<lookup::LookupFiles>,
     /// The ISAMs of the volumes for `SeqDb::seqid_lookup`, each opened at its first use.
@@ -2233,8 +2253,15 @@ impl SeqDb {
     /// The lines that the formatter's opening of each name writes ([`SeqDb::take_cerr`] of that
     /// opening: its constructor builds the OID list where it scans the totals) are kept for
     /// [`SeqDb::take_name_cerr`], before an error too.
+    ///
+    /// The names opened alone do not see this database's list: a read of the same `name` and
+    /// `masks` right after one that opened them and ended well finds the same records and lines,
+    /// which it keeps without opening the names again (one opening of each name per search, also
+    /// where BLASTN's mixer read the records for its first size before the search,
+    /// `algorithm::common::database::names_total_length`; line RG-XT item X7-2h V1).
     pub fn read_name_records(&mut self, name: &[u8], masks: bool) -> Result<(), SeqDbError> {
         let names = alias::report_names(name);
+        let earlier = self.names_read.take();
         self.name_cerr.clear();
         self.name_records = match names.as_slice() {
             [one] if one.as_slice() == name => {
@@ -2261,18 +2288,32 @@ impl SeqDb {
                 vec![record]
             }
             _ => {
+                if let Some(read) = earlier.filter(|read| read.name == name && read.masks == masks)
+                {
+                    // `name_records` are that read's.
+                    self.name_cerr.clone_from(&read.cerr);
+                    self.names_read = Some(read);
+                    return Ok(());
+                }
                 let path = match &self.search_path {
                     Some(path) => path.clone(),
                     None => SearchPath::current_dir(),
                 };
                 let mut records = Vec::with_capacity(names.len());
                 for one in &names {
+                    #[cfg(test)]
+                    NAME_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let mut alone = Self::open_in(one, self.seqtype, &path)?;
                     let read = alone.read_name_records(one, masks);
                     self.name_cerr.append(&mut alone.name_cerr);
                     read?;
                     records.append(&mut alone.name_records);
                 }
+                self.names_read = Some(NamesRead {
+                    name: name.to_vec(),
+                    masks,
+                    cerr: self.name_cerr.clone(),
+                });
                 records
             }
         };
@@ -3113,6 +3154,7 @@ impl SeqDb {
             list_taxids: Vec::new(),
             list_gis: Vec::new(),
             name_records: Vec::new(),
+            names_read: None,
             lookup_files: OnceLock::new(),
             lookup_isams: OnceLock::new(),
             mask_algorithms: OnceLock::new(),

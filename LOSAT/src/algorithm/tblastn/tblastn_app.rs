@@ -1310,7 +1310,45 @@ fn read_formats(
 /// database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
 /// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
 /// ends as the command line's does (`ReportOutputs::finish_archive`).
+/// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
+/// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
+    args: TblastnArgs,
+    query_records: &[FastaRecord],
+    query_end: &QueryEnd,
+    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
+    // meets an earlier batch's query (line RG-XT item X7-2h V1).
+    outputs.search_spans_apart(
+        (args, settings),
+        |(args, _)| {
+            crate::blastinput::query_batch::BatchCount::later_batch_meets_earlier(
+                "TBLASTN",
+                args.parse_deflines && args.in_pssm.is_none(),
+                query_records,
+                crate::report::archive::read::import::ImportRun::query_range_of(
+                    args.import.as_ref(),
+                    args.query_loc.as_deref(),
+                ),
+                || {
+                    crate::blastinput::app::query_batch_size(20000)
+                        .map(crate::blastinput::query_batch::LoopBatchSizes::Fixed)
+                },
+            )
+        },
+        |(args, _)| {
+            crate::report::archive::strategy::StrategyExport::later_search(&mut args.strategy)
+        },
+        |(args, settings), outputs| {
+            search_formats_database(args, query_records, query_end, settings, outputs)
+        },
+    )
+}
+
+/// `run_local_database` of the formats of one search.
+fn search_formats_database(
     mut args: TblastnArgs,
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
@@ -1824,6 +1862,7 @@ impl SubjectFound {
                 load_texts: false,
                 // A protein query is never compared with the nucleotide sequence.
                 found: crate::report::query_bioseq::NOT_COMPARED,
+                other_batches: None,
             };
             for (index, hitlist) in batch_results.iter().enumerate() {
                 for list in hitlist.lists() {
@@ -1856,7 +1895,12 @@ impl SubjectFound {
             }
             Ok(())
         };
-        per_format(&writers, &mut outputs.formats[..], walk)
+        // Where every format has now failed alone, the call ends here
+        // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run
+        // alone did: the run stops at this batch (line RG item X7-2h PR 1, audit of the
+        // `-subject` finds checks).
+        let judged = per_format(&writers, &mut outputs.formats[..], walk);
+        crate::report::query_bioseq::ended_if_all_failed(judged, &outputs.formats[..])
     }
 }
 
@@ -1996,6 +2040,7 @@ impl FoundCheck<'_> {
                 load_texts: database.loads_write_texts(),
                 // A protein query is never compared with the nucleotide sequence.
                 found: crate::report::query_bioseq::NOT_COMPARED,
+                other_batches: None,
             };
             crate::algorithm::common::database::refuse_reported_ids_of_queries(
                 self.titles,
@@ -3600,7 +3645,7 @@ fn search(
         };
         // The prefetch posts of the failed batch (one whose loads stop, or the held refusal's,
         // `held`) follow its reading messages (below).
-        let mut stop_posts = posts_from_failed(&mut prefetch_posts, failed.as_ref());
+        let stop_posts = posts_from_failed(&mut prefetch_posts, failed.as_ref());
         // The stopping batch's prefetch, after those of the batches before: NCBI's error, or
         // LOSAT's refusal before any byte.
         if let (Some((span, subjects)), Some(database)) = (prefetch_stop, database) {
@@ -3832,26 +3877,9 @@ fn search(
                 .collect::<Vec<_>>(),
         )?;
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Output, t_output);
-        // Formats that have all failed alone in these reports end the call here, without a
-        // failed or stopping batch's request, messages and error, as each one's run alone ended
-        // with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review
-        // RV2H-1 A3).
-        outputs.end_if_all_failed()?;
-        // The failed batch's reading messages, NCBI's posts of the bytes replaced in its search
-        // strategy request (written before its search), then its error.
-        if let Some((range, error)) = failed {
-            for warnings in &batches.warnings[range.clone()] {
-                outputs.diagnostics.write_all(warnings)?;
-            }
-            if let Some(strategy) = args.strategy.as_ref() {
-                strategy.write_posts(&mut *outputs.diagnostics, args.archive.as_ref())?;
-            }
-            reads.write_failed(&range, &mut *outputs.diagnostics, args.archive.as_ref())?;
-            for (_, posts) in stop_posts.drain(..) {
-                posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-            }
-            return Err(error);
-        }
+        // The end of the reports: the call's end where its formats have all failed alone, or the
+        // failed batch's messages and posts, then its error (`failed_batch_end`).
+        failed_batch_end(outputs, args, &batches, &reads, failed, stop_posts)?;
     }
     // A batch whose set-up fails (every query without letters) has its search strategy request:
     // NCBI made its query factory before the search (`QueryBatches::stop_batch`), after the
@@ -3875,12 +3903,52 @@ fn search(
     Ok(())
 }
 
+/// The end of the reports of the batches that `search` searched: the error that ends the call
+/// there, where its formats have all failed alone in them or a batch failed (`failed`, with the
+/// posts of that batch's prefetch, `stop_posts`), after what NCBI writes before it; else `Ok`, and
+/// the call goes on to its stopping batch (`write_stop_request`).
+fn failed_batch_end(
+    outputs: &mut ReportOutputs<'_>,
+    args: &TblastnArgs,
+    batches: &QueryBatches,
+    reads: &CallReads<'_>,
+    failed: Option<(std::ops::Range<usize>, anyhow::Error)>,
+    stop_posts: Vec<(usize, crate::report::diag_log::Posts)>,
+) -> Result<()> {
+    // Formats that have all failed alone in these reports end the call here, without a
+    // failed or stopping batch's request, messages and error, as each one's run alone ended
+    // with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review
+    // RV2H-1 A3); those that did at that batch's own check (its error is `FormatsAllFailed`)
+    // go on to its messages, as each one's run alone (`end_if_all_failed_before`).
+    let ends =
+        (failed.as_ref().map(|(_, error)| error)).or(batches.stop.as_ref().map(|(_, error)| error));
+    outputs.end_if_all_failed_before(ends)?;
+    // The failed batch's reading messages, NCBI's posts of the bytes replaced in its search
+    // strategy request (written before its search), then its error.
+    if let Some((range, error)) = failed {
+        for warnings in &batches.warnings[range.clone()] {
+            outputs.diagnostics.write_all(warnings)?;
+        }
+        if let Some(strategy) = args.strategy.as_ref() {
+            strategy.write_posts(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
+        reads.write_failed(&range, &mut *outputs.diagnostics, args.archive.as_ref())?;
+        for (_, posts) in stop_posts {
+            posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// The search strategy request of a batch whose set-up fails (`QueryBatches::stop_batch`: every
 /// query without letters), where `-export_search_strategy` writes requests (`requests`); a request
 /// already written is not made again (`RunRequests::write`). None after formats that have all
 /// failed alone (`ReportOutputs::end_if_all_failed`): the call ends there, without the batch's
 /// request, messages and error, as each format's run alone ended with its refusal (line RG item
-/// X7-2h, review RV2H-1 A3).
+/// X7-2h, review RV2H-1 A3); but where they did at the stop's own check (its error is
+/// `FormatsAllFailed`), whose messages each one's run alone wrote
+/// (`ReportOutputs::end_if_all_failed_before`).
 fn write_stop_request(
     outputs: &ReportOutputs<'_>,
     args: &TblastnArgs,
@@ -3889,7 +3957,7 @@ fn write_stop_request(
     searched_queries: &[FastaRecord],
     placements: &crate::blastinput::seq_range::Placements,
 ) -> Result<()> {
-    outputs.end_if_all_failed()?;
+    outputs.end_if_all_failed_before(batches.stop.as_ref().map(|(_, error)| error))?;
     if let (Some(strategy), Some(requests), Some(span)) =
         (args.strategy.as_ref(), requests, batches.stop_batch.clone())
     {

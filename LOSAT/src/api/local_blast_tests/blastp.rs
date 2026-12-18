@@ -1614,6 +1614,78 @@ fn each_format_searches_its_later_rounds_with_its_own_runs_pssm() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
+// The records of a library call (`run_collect`: the HSPs, the rounds and the statistics) are its
+// first format's run's: a format whose run reads another next PSSM searches its later rounds as a
+// line apart (`psi_round::LineMask`), which records nothing, as the archive's own search beside a
+// shared one records nothing (line RG item X7-2h, FIX2 of ad-RG-XT-97: with
+// `LOSAT_X_PSIARCH=0` the archive's line apart gave round 2 twice to the records of
+// `psiblast_archive_join`'s `organisms_weak`).
+#[test]
+fn a_format_searched_apart_in_later_rounds_adds_no_records_to_the_call() {
+    let database = multidb_volumes(&["xpP", "vpP"]);
+    let search =
+        crate::api::validate(crate::api::Program::Psiblast, &["-num_iterations", "2"]).unwrap();
+    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/multidb/pq_1.faa");
+    let bytes = std::fs::read(&query).unwrap();
+    let (records, _) = crate::api::read_inputs(&search, &bytes, b"").unwrap();
+    let name = query.display().to_string();
+    let inputs = crate::api::Inputs::database(&records, &database).named(&name, "ignored");
+    for formats in [["6", "8"], ["8", "6"]] {
+        let alone = crate::api::run_collect(&search, inputs, &formats[..1]).unwrap();
+        let call = crate::api::run_collect(&search, inputs, &formats).unwrap();
+        assert!(
+            alone.hsps.iter().any(|record| record.round == 2),
+            "{formats:?}: round 2 has records"
+        );
+        assert_eq!(
+            call.hsps, alone.hsps,
+            "{formats:?}: the first format's records"
+        );
+        assert_eq!(call.rounds, alone.rounds, "{formats:?}: its rounds");
+        assert_eq!(
+            call.query_stats, alone.query_stats,
+            "{formats:?}: its statistics"
+        );
+    }
+}
+
+// A library call of psiblast whose searches by hit list size refuse a lookup that throws together
+// (outfmt 0 beside the organism report, `FormatThrow::of_search`) gives that refusal to the formats
+// that read the subjects only: a format that reads none (outfmt 8) keeps its own answer, whose run
+// alone loads no subject in its reports, also where its batches read one by one beside a first
+// format that prefetches, or are the call's first (`FormatAnswers::refused`). Its PSSM then reads
+// each included subject as that run does; the walk of the refusal, which loads every subject in an
+// order LOSAT does not know, made the read of `prf||NM1_X`, which database sequences 12 and 26 both
+// hold, a refusal of the call (line RG item X7-2h, FIX2 of ad-RG-XT-97; the archive's cases are
+// `psiblast_archive_join`'s `held_*_18_11`).
+#[test]
+fn a_format_that_reads_no_subject_keeps_its_own_run_beside_formats_that_refuse_a_throw_together() {
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/psiblast_held_reads/prf");
+    let (query, database) = (
+        directory.join("d5_qS.faa").display().to_string(),
+        directory.join("aH2").display().to_string(),
+    );
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        &query,
+        "-db",
+        &database,
+        "-num_iterations",
+        "0",
+        "-evalue",
+        "1",
+        "-inclusion_ethresh",
+        "1e-5",
+    ];
+    for formats in [["0", "18", "8"], ["8", "0", "18"]] {
+        assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // A format whose batches prefetch by the other answer than the call's first format's

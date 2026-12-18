@@ -1,0 +1,22 @@
+wsq: untimed request 15271 rl4sites-c45: 2 CPUs on node 0
+wsq: lease 15271 rl4sites-c45: node 0 CPUs 16-17 (waited 1 s)
+== prc_w12.fna
+  n1 rc -6 out 0 sha e3b0c44298fc err b'malloc_consolidate(): unaligned fastbin chunk detected\n'
+  n2 rc -6 out 0 sha e3b0c44298fc err b'malloc_consolidate(): unaligned fastbin chunk detected\n'
+  n3 rc -6 out 0 sha e3b0c44298fc err b'malloc_consolidate(): unaligned fastbin chunk detected\n'
+  p170 rc -11 out 0 sha e3b0c44298fc err b''
+  p85 rc -11 out 0 sha e3b0c44298fc err b''
+  vg rc 0 out 54 sha 39debfbe68a4 err b''
+     | pre20_rc	sok1	95.000	20	60	1	1	20	7.03e-10	40.4	93	-1 | 
+  vg errors: ['Invalid read of size 4', " Address 0x5187e18 is 8 bytes inside a block of size 48 free'd", 'Invalid read of size 4', " Address 0x5187e2c is 28 bytes inside a block of size 48 free'd", 'Invalid read of size 4', " Address 0x5187e24 is 20 bytes inside a block of size 48 free'd", 'Invalid read of size 4', " Address 0x5187e20 is 16 bytes inside a block of size 48 free'd"]
+  gdb ['enter hspcnt=2 listlen=2 list=0x295d7e0 ctx=6 oid=0', 'ret status=-1', 'enter hspcnt=0 listlen=2 list=0x295d7e0 ctx=6 oid=1', 'ret status=0', 'enter hspcnt=1 listlen=1 list=0x2992110 ctx=3 oid=1', 'Program received signal SIGABRT, Aborted.']
+  l1 rc 0 out 54 sha 39debfbe68a4 err b''
+     | pre20_rc	sok1	95.000	20	60	1	1	20	7.03e-10	40.4	93	-1 | 
+  l2 rc 0 out 54 sha 39debfbe68a4 err b''
+== prc_ref_w12.fna
+  n1 rc 0 out 54 sha 39debfbe68a4 err b''
+     | pre20_rc	sok1	95.000	20	60	1	1	20	7.03e-10	40.4	93	-1 | 
+  n2 rc 0 out 54 sha 39debfbe68a4 err b''
+  l1 rc 0 out 54 sha 39debfbe68a4 err b''
+     | pre20_rc	sok1	95.000	20	60	1	1	20	7.03e-10	40.4	93	-1 | 
+  l2 rc 0 out 54 sha 39debfbe68a4 err b''

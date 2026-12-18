@@ -236,7 +236,8 @@ FASTA files:
   `scanpage`, whose `.psq` file is exactly 4,096 bytes (1 + 3,880 + 213 + 2): the two-hit scan of `sp_one`, a
   sequence shorter than the word less one letter, reads its one word of 3 letters one byte past the file, outside
   NCBI's mapping of it (PD-LOSAT-NCBI-DEFECTS exception 3). `scanpage_q.faa`: the first ten records of
-  `tests/fasta/MeenMJNV.faa`, BLASTP's query; BLASTX's is `tests/fasta/LvMJNV.fasta`.
+  `tests/fasta/MeenMJNV.faa`, the query of BLASTP and of PSIBLAST (row `db.scanpage.ps.6`,
+  PD-LOSAT-NCBI-DEFECTS #2104); BLASTX's is `tests/fasta/LvMJNV.fasta`.
 
 - The databases `x2_negwin` and `x2_negtail` (rows `db.x2.tblastn.qpast.db.6` and `db.x2.tblastn.frame.db.6`, line
   RG J2A; titles `x2 negwin subject (VNV in frame 1)` and `x2 negtail subject (VNV at the end of frame -3)`,

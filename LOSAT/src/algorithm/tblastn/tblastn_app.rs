@@ -3647,7 +3647,7 @@ fn search(
         };
         // The prefetch posts of the failed batch (one whose loads stop, or the held refusal's,
         // `held`) follow its reading messages (below).
-        let mut stop_posts = posts_from_failed(&mut prefetch_posts, failed.as_ref());
+        let stop_posts = posts_from_failed(&mut prefetch_posts, failed.as_ref());
         // The stopping batch's prefetch, after those of the batches before: NCBI's error, or
         // LOSAT's refusal before any byte.
         if let (Some((span, subjects)), Some(database)) = (prefetch_stop, database) {
@@ -3879,29 +3879,9 @@ fn search(
                 .collect::<Vec<_>>(),
         )?;
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Output, t_output);
-        // Formats that have all failed alone in these reports end the call here, without a
-        // failed or stopping batch's request, messages and error, as each one's run alone ended
-        // with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review
-        // RV2H-1 A3); those that did at that batch's own check (its error is `FormatsAllFailed`)
-        // go on to its messages, as each one's run alone (`end_if_all_failed_before`).
-        let ends = (failed.as_ref().map(|(_, error)| error))
-            .or(batches.stop.as_ref().map(|(_, error)| error));
-        outputs.end_if_all_failed_before(ends)?;
-        // The failed batch's reading messages, NCBI's posts of the bytes replaced in its search
-        // strategy request (written before its search), then its error.
-        if let Some((range, error)) = failed {
-            for warnings in &batches.warnings[range.clone()] {
-                outputs.diagnostics.write_all(warnings)?;
-            }
-            if let Some(strategy) = args.strategy.as_ref() {
-                strategy.write_posts(&mut *outputs.diagnostics, args.archive.as_ref())?;
-            }
-            reads.write_failed(&range, &mut *outputs.diagnostics, args.archive.as_ref())?;
-            for (_, posts) in stop_posts.drain(..) {
-                posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-            }
-            return Err(error);
-        }
+        // The end of the reports: the call's end where its formats have all failed alone, or the
+        // failed batch's messages and posts, then its error (`failed_batch_end`).
+        failed_batch_end(outputs, args, &batches, &reads, failed, stop_posts)?;
     }
     // A batch whose set-up fails (every query without letters) has its search strategy request:
     // NCBI made its query factory before the search (`QueryBatches::stop_batch`), after the
@@ -3919,6 +3899,44 @@ fn search(
         outputs.diagnostics.write_all(&warnings)?;
         if let Some(strategy) = args.strategy.as_ref() {
             strategy.write_posts(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// The end of the reports of the batches that `search` searched: the error that ends the call
+/// there, where its formats have all failed alone in them or a batch failed (`failed`, with the
+/// posts of that batch's prefetch, `stop_posts`), after what NCBI writes before it; else `Ok`, and
+/// the call goes on to its stopping batch (`write_stop_request`).
+fn failed_batch_end(
+    outputs: &mut ReportOutputs<'_>,
+    args: &TblastnArgs,
+    batches: &QueryBatches,
+    reads: &CallReads<'_>,
+    failed: Option<(std::ops::Range<usize>, anyhow::Error)>,
+    stop_posts: Vec<(usize, crate::report::diag_log::Posts)>,
+) -> Result<()> {
+    // Formats that have all failed alone in these reports end the call here, without a
+    // failed or stopping batch's request, messages and error, as each one's run alone ended
+    // with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review
+    // RV2H-1 A3); those that did at that batch's own check (its error is `FormatsAllFailed`)
+    // go on to its messages, as each one's run alone (`end_if_all_failed_before`).
+    let ends =
+        (failed.as_ref().map(|(_, error)| error)).or(batches.stop.as_ref().map(|(_, error)| error));
+    outputs.end_if_all_failed_before(ends)?;
+    // The failed batch's reading messages, NCBI's posts of the bytes replaced in its search
+    // strategy request (written before its search), then its error.
+    if let Some((range, error)) = failed {
+        for warnings in &batches.warnings[range.clone()] {
+            outputs.diagnostics.write_all(warnings)?;
+        }
+        if let Some(strategy) = args.strategy.as_ref() {
+            strategy.write_posts(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
+        reads.write_failed(&range, &mut *outputs.diagnostics, args.archive.as_ref())?;
+        for (_, posts) in stop_posts {
+            posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
         return Err(error);
     }

@@ -9694,26 +9694,31 @@ impl FormatAnswers {
 
     /// The answers of a call whose formats answer `formats` (each its own) and refuse a lookup
     /// that throws together (`refusal`: their runs end apart after it, where the call has one
-    /// result; `blastp::report_prep::run_answers`): every format that reads the subjects answers
-    /// the refusal, each kind of batches an answer of its own. A format that reads none
-    /// ([`FormatThrow::Unread`]: the archive, the Seq-annots, a table of no field of the subject)
-    /// keeps its own answer: no load of its run meets the throw, which the walks of the formats
-    /// that read find, and its walk stays its run alone's (no report loads a subject), not the
-    /// refusal's, which loads every subject in an order that LOSAT does not know
-    /// (`HitLoads::unordered`, whose holders the PSSM's reads would refuse where that run reads
-    /// the subject's own letters).
+    /// result; `blastp::report_prep::run_answers`): the refusal is every format's answer, each kind
+    /// of batches an answer of its own, but that of an answer none of whose formats reads the
+    /// subjects ([`FormatThrow::Unread`]: the archive, the Seq-annots, a table of no field of the
+    /// subject), which keeps theirs. No load of their runs meets the throw, which the walks of the
+    /// formats that read find, and their walk stays their runs' alone (no report loads a subject),
+    /// not the refusal's, which loads every subject in an order that LOSAT does not know
+    /// (`HitLoads::unordered`, whose holders the PSSM's reads would refuse where those runs read
+    /// the subject's own letters). The formats share the answers that the refusal gives them, so
+    /// the call walks no more than with the refusal alone.
     pub fn refused(formats: impl IntoIterator<Item = FormatAnswer>, refusal: ThrowRefusal) -> Self {
-        let reads = |answer: FormatAnswer| match answer.throw {
-            FormatThrow::Unread => answer,
-            FormatThrow::Refused(_) | FormatThrow::Writes(_) => FormatAnswer {
-                throw: FormatThrow::Refused(refusal),
-                ..answer
-            },
-        };
-        FormatAnswers {
-            refusal: Some(refusal),
-            ..Self::of_formats(formats.into_iter().map(reads))
+        let own: Vec<FormatAnswer> = formats.into_iter().collect();
+        let mut answers = Self::of_formats(own.iter().map(|answer| FormatAnswer {
+            throw: FormatThrow::Refused(refusal),
+            ..*answer
+        }));
+        let of_format: Vec<usize> = (0..own.len()).map(|at| answers.answer_of(at)).collect();
+        for (index, answer) in answers.answers.iter_mut().enumerate() {
+            let reads = (own.iter().zip(&of_format))
+                .any(|(format, &of)| of == index && format.throw != FormatThrow::Unread);
+            if !reads {
+                answer.throw = FormatThrow::Unread;
+            }
         }
+        answers.refusal = Some(refusal);
+        answers
     }
 
     /// The distinct answers, in the order of their first format (index = answer).

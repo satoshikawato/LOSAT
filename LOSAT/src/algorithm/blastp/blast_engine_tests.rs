@@ -609,16 +609,17 @@ fn the_answers_of_a_run_are_keyed_by_the_throw_and_the_batches() {
         [false, false, true]
     );
     assert!(throws[0] != throws[1] && throws[1] != throws[2] && throws[0] != throws[2]);
-    // A call whose searches' formats refuse the throw together: the refusal is the throw of
-    // every format that reads the subjects, each kind of batches still an answer of its own; a
-    // format that reads none (outfmt 8, `NO_READ`) keeps its own answer, whatever its batches, and
-    // the call's answer to a throw is the refusal (`FormatAnswers::run_throw`).
+    // A call whose searches' formats refuse the throw together: the refusal is every format's
+    // throw, each kind of batches still an answer of its own, but an answer none of whose formats
+    // reads the subjects (outfmt 8 by its own batches) keeps its own; one that shares the batches
+    // of formats that read (outfmt 8 at the limit INT_MAX, `NO_READ`) takes the refusal with
+    // them. The call's answer to a throw is the refusal (`FormatAnswers::run_throw`).
     for (formats, limit, of_format, refused) in [
         (&["6", "0"][..], None, &[0, 0][..], &[true][..]),
         (&["6", "0", "8"], None, &[0, 0, 1], &[true, false]),
         (&["8", "6", "0"], None, &[0, 1, 1], &[false, true]),
-        (&["6", NO_READ, "0"], None, &[0, 1, 0], &[true, false]),
-        (&["6", "0", "8"], Some(i32::MAX), &[0, 0, 1], &[true, false]),
+        (&["6", NO_READ, "0"], None, &[0, 0, 0], &[true]),
+        (&["6", "0", "8"], Some(i32::MAX), &[0, 0, 0], &[true]),
     ] {
         let answers = answers_of(formats, limit, &["13"]);
         let (positions, refusals) = (

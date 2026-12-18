@@ -2168,11 +2168,10 @@ pub(super) fn holds_reports(args: &ResolvedBlastpArgs) -> bool {
 /// formats of all of them as its one answer: where the call's formats end apart after a throw
 /// (`FormatThrow::of_search`), or where the held XML2 and JSON documents of an iterative program
 /// (`holds_reports`) mix with other formats and a throw ends the run; that refusal is the throw of
-/// every format that reads the subjects then, a format that reads none keeping its own, whose run
-/// alone loads no subject (`FormatAnswers::refused`), and the formats still read by their own
-/// batches. `by_other`: whether the
-/// batches of the format at a position of the run's list prefetch by the other answer than the
-/// first's (`common::database::FormatBatches`: `formats_by_other` at the open, the call's
+/// every format then, but for the answer of formats that read no subject, whose runs alone load
+/// none (`FormatAnswers::refused`), and the formats still read by their own batches. `by_other`:
+/// whether the batches of the format at a position of the run's list prefetch by the other answer
+/// than the first's (`common::database::FormatBatches`: `formats_by_other` at the open, the call's
 /// `by_other` after it, at the one limit of the run). The one owner of the run's answers: the open of the run's database makes one run record per answer from them
 /// (`blast_engine::open_search_database`), and every call (`call_answers`) walks them by the same
 /// index, its inputs being the run's.

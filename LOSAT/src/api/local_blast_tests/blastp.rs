@@ -1651,11 +1651,11 @@ fn a_format_searched_apart_in_later_rounds_adds_no_records_to_the_call() {
 }
 
 // A library call of psiblast whose searches by hit list size refuse a lookup that throws together
-// (outfmt 0 beside the organism report, `FormatThrow::of_search`) gives that refusal to the formats
-// that read the subjects only: a format that reads none (outfmt 8) keeps its own answer, whose run
-// alone loads no subject in its reports, also where its batches read one by one beside a first
-// format that prefetches, or are the call's first (`FormatAnswers::refused`). Its PSSM then reads
-// each included subject as that run does; the walk of the refusal, which loads every subject in an
+// (outfmt 0 beside the organism report, `FormatThrow::of_search`) gives that refusal to the answers
+// of formats that read the subjects only: outfmt 8, which reads none, by batches of its own that
+// read one by one beside formats that prefetch (after them or first), keeps its own answer, whose
+// run alone loads no subject in its reports (`FormatAnswers::refused`). Its PSSM then reads each
+// included subject as that run does; the walk of the refusal, which loads every subject in an
 // order LOSAT does not know, made the read of `prf||NM1_X`, which database sequences 12 and 26 both
 // hold, a refusal of the call (line RG item X7-2h, FIX2 of ad-RG-XT-97; the archive's cases are
 // `psiblast_archive_join`'s `held_*_18_11`).
@@ -1663,17 +1663,7 @@ fn a_format_searched_apart_in_later_rounds_adds_no_records_to_the_call() {
 fn a_format_that_reads_no_subject_keeps_its_own_run_beside_formats_that_refuse_a_throw_together() {
     let directory =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/psiblast_held_reads/prf");
-    let (query, database) = (
-        directory.join("d5_qS.faa").display().to_string(),
-        directory.join("aH2").display().to_string(),
-    );
-    let argv = [
-        "losat",
-        "psiblast",
-        "-query",
-        &query,
-        "-db",
-        &database,
+    let options = [
         "-num_iterations",
         "0",
         "-evalue",
@@ -1681,8 +1671,37 @@ fn a_format_that_reads_no_subject_keeps_its_own_run_beside_formats_that_refuse_a
         "-inclusion_ethresh",
         "1e-5",
     ];
+    let search = crate::api::validate(crate::api::Program::Psiblast, &options).unwrap();
+    let query = directory.join("d5_qS.faa");
+    let bytes = std::fs::read(&query).unwrap();
+    let (records, _) = crate::api::read_inputs(&search, &bytes, b"").unwrap();
+    let (name, database) = (
+        query.display().to_string(),
+        directory.join("aH2").display().to_string(),
+    );
+    let inputs = crate::api::Inputs::database(&records, &database).named(&name, "ignored");
+    // Each format's bytes of a call of `formats` (`api::run`, one search per hit list size).
+    let call = |formats: &[&str]| -> Result<Vec<Vec<u8>>, String> {
+        let mut writers: Vec<Vec<u8>> = formats.iter().map(|_| Vec::new()).collect();
+        let mut diagnostics = Vec::new();
+        let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = (formats.iter())
+            .copied()
+            .zip(writers.iter_mut())
+            .map(|(outfmt, writer)| (outfmt, writer as &mut (dyn std::io::Write + Send)))
+            .collect();
+        let result = crate::api::run(&search, inputs, &mut reports, &mut diagnostics);
+        drop(reports);
+        result.map(|()| writers).map_err(|error| error.to_string())
+    };
     for formats in [["0", "18", "8"], ["8", "0", "18"]] {
-        assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+        let reports = call(&formats).unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        for (outfmt, report) in formats.iter().zip(&reports) {
+            let alone = call(&[outfmt]).unwrap_or_else(|error| panic!("{outfmt} alone: {error}"));
+            assert!(
+                *report == alone[0],
+                "{formats:?}: outfmt {outfmt} as a call of it alone"
+            );
+        }
     }
 }
 

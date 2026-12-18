@@ -218,15 +218,20 @@ impl Placements {
         self.0.get(index).copied()
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
     /// The start of subject record `subject`'s interval by which the reports of its pair with the
     /// call's query `query` show it at the record's coordinates (`s_RemapToSubjectLoc`): 0 where
     /// that remap keeps the pair at the searched coordinates (`kept`, line WUX item D-59-3), else
-    /// [`Self::offset`].
+    /// [`Self::offset`]. `kept` is read only for an interval that starts past the record's first
+    /// letter: the shift of any other is 0 whether the remap keeps the pair or not, so a search
+    /// without `-subject_loc` reads its offset alone, as before the rule.
+    #[inline]
     pub fn remap_offset(&self, kept: &KeptSearched, query: usize, subject: usize) -> usize {
-        if kept.keeps(query, subject) {
+        let offset = self.offset(subject);
+        if offset > 0 && kept.keeps(query, subject) {
             0
         } else {
-            self.offset(subject)
+            offset
         }
     }
 }
@@ -264,12 +269,20 @@ impl KeptSearched {
 
     /// Whether the remap keeps the pair of query `query` and subject `subject` at the searched
     /// coordinates.
+    #[inline]
     pub fn keeps(&self, query: usize, subject: usize) -> bool {
-        !self.0.is_empty()
-            && self
-                .0
-                .binary_search(&(query as u32, subject as u32))
-                .is_ok()
+        !self.0.is_empty() && self.holds(query, subject)
+    }
+
+    /// [`Self::keeps`] of a set with pairs. Out of line: a set has pairs only where a query's id
+    /// names its subject's record (`-parse_deflines` with `-subject_loc`), so the shifts of every
+    /// HSP ([`Placements::remap_offset`]) keep their registers for the searches without.
+    #[cold]
+    #[inline(never)]
+    fn holds(&self, query: usize, subject: usize) -> bool {
+        self.0
+            .binary_search(&(query as u32, subject as u32))
+            .is_ok()
     }
 }
 

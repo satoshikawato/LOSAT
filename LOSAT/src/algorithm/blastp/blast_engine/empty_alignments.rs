@@ -101,15 +101,9 @@ pub(super) fn subject_start_exception(
         .position(|hit_list| {
             hit_list.as_ref().is_some_and(|list| {
                 shown_hsps(list).any(|hsp| {
-                    let (q_idx, s_idx) = (hsp.q_idx as usize, hsp.s_idx as usize);
                     hsp.length == 0
-                        && hsp.s_start - 1 == placements.offset(s_idx)
-                        && !crate::report::serial::seqalign::subject_remap_keeps(
-                            query_records,
-                            subject_records,
-                            q_idx,
-                            s_idx,
-                        )
+                        && hsp.s_start - 1 == placements.offset(hsp.s_idx as usize)
+                        && remap_converts(query_records, subject_records, hsp)
                 })
             })
         })
@@ -117,6 +111,26 @@ pub(super) fn subject_start_exception(
             query,
             exception: bad_alignment(),
         })
+}
+
+/// Whether the remap of `-subject_loc` converts the rows of the pair of `hsp` (an HSP of length 0
+/// at the first letter of its subject's searched part, which `subject_start_exception` flags):
+/// not where it keeps the pair at the searched coordinates (`serial::seqalign::
+/// subject_remap_keeps`, line WUX item D-59-11). Out of line: the scan of every shown HSP asks it
+/// of a flagged HSP only, which an ordinary search never shows.
+#[cold]
+#[inline(never)]
+fn remap_converts(
+    query_records: &[FastaRecord],
+    subject_records: &[FastaRecord],
+    hsp: &crate::algorithm::blastp::hsp::BlastpHsp,
+) -> bool {
+    !crate::report::serial::seqalign::subject_remap_keeps(
+        query_records,
+        subject_records,
+        hsp.q_idx as usize,
+        hsp.s_idx as usize,
+    )
 }
 
 /// Writes what NCBI has written when `subject_start_exception` ends the run in the call's first

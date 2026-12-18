@@ -1,0 +1,1 @@
+- CLI and Web: query/options and error-archive footers now refer to `Please refer to the LOSAT user manual.` instead of `Please refer to the BLAST+ user manual.` (keeping `BLAST query/options error:` and sibling prefixes intact; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 11), and Web UI help notices no longer refer to LOSAT options or error wording as `BLAST+`.

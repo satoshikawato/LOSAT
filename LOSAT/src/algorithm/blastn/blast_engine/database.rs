@@ -575,7 +575,10 @@ impl BlastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:182-187
     /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
     /// with the command line's errors. The total length is NCBI's `Int8`, which the engine holds
-    /// as such (`SubjectMetadata::db_len_total`) on every target.
+    /// as such (`SubjectMetadata::db_len_total`) on every target. The tests' opening: a search
+    /// opens its database with its list (`open_restricted`), BLASTN's mixer for its first size
+    /// (`open_for_total`).
+    #[cfg(test)]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         Self::open_restricted(
             name.as_ref(),

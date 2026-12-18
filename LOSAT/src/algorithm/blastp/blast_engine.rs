@@ -3336,8 +3336,9 @@ fn query_record_masks(
 }
 
 /// Moves a row's reported coordinates from the letters that it read to the records, by the
-/// start of the query's interval and `s_shift` (the start of the subject's interval, 0 where the
-/// row read a found query's or a holder's Bioseq: `RowBuildInputs::subject_placement`), and sets
+/// start of the query's interval and `s_shift` (the shift that `shift_hsp_to_records` gave the
+/// subject, 0 where the row read a found query's or a holder's Bioseq:
+/// `RowBuildInputs::subject_shift`), and sets
 /// its query length to the `-query_loc` range as given (the tabular `qlen`). Without ranges
 /// nothing changes.
 ///
@@ -15047,6 +15048,23 @@ impl<'a> RowBuildInputs<'a> {
         )
     }
 
+    /// The shift between the record coordinates of `hit` and the letters that its row reads for
+    /// its subject: where the row reads the subject's own searched letters (`placement`, its
+    /// `subject_placement`), the shift that `shift_hsp_to_records` gave the hit
+    /// (`Placements::remap_offset`: 0 for a pair that `-subject_loc`'s remap keeps at the searched
+    /// coordinates, line WUX item D-59-3); else 0. The rows made before the found queries are
+    /// held (`no_holders`, `prefetch_call`) read a kept pair's own letters at its searched
+    /// coordinates, which lie before the interval's start.
+    fn subject_shift(&self, hit: &Hit, placement: Option<seq_range::RecordPlacement>) -> usize {
+        placement.map_or(0, |_| {
+            self.ranges.subject_placements.remap_offset(
+                self.ranges.subject_kept,
+                hit.q_idx as usize,
+                hit.s_idx as usize,
+            )
+        })
+    }
+
     /// Renders pairwise alignment rows (`PairwiseHit`) for `lists` starting at query `first`,
     /// shifting coordinates back to the letters that the rows read (the searched letters; a found
     /// query's or a holder's Bioseq at the record coordinates, `subject_placement`) for alignment
@@ -15066,9 +15084,7 @@ impl<'a> RowBuildInputs<'a> {
                 .query_input
                 .placements
                 .offset(hit.q_idx as usize);
-            let s_shift = self
-                .subject_placement(hit)
-                .map_or(0, |placement| placement.offset);
+            let s_shift = self.subject_shift(hit, self.subject_placement(hit));
             hit.q_start -= q_shift;
             hit.q_end -= q_shift;
             hit.s_start -= s_shift;
@@ -15087,11 +15103,8 @@ impl<'a> RowBuildInputs<'a> {
         )?;
         for row in rows.iter_mut() {
             let placement = self.subject_placement(&row.hit);
-            shift_to_records(
-                &mut row.hit,
-                self.ranges,
-                placement.map_or(0, |placement| placement.offset),
-            );
+            let s_shift = self.subject_shift(&row.hit, placement);
+            shift_to_records(&mut row.hit, self.ranges, s_shift);
             // The length of the subject's record, also where `-subject_loc` searches part of
             // it; a found query's or a holder's own (the row's).
             if let Some(placement) = placement {

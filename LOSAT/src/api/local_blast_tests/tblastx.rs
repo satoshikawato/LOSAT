@@ -1007,3 +1007,23 @@ fn a_weak_find_that_the_subject_remap_keeps_stays_at_the_searched_coordinates() 
         )
     );
 }
+
+// TBLASTX under `-subject_loc 13-300`: the caller's hit records (LOSAT Web's) of the subjects
+// that NCBI's scope finds weakly as the query show the table's `sstart send nident sseq`, for the
+// pair `gb||KCNAMEE` / `gb|KCW91005.1|KCNAMEE` that the remap moves by the interval's start as for
+// the pair `gb|KCW91004.1|` / `gb|KCW91004|` that it keeps at the searched coordinates (line WUX
+// item D-59-3, review 6 open point; `assert_hit_records_as_table`). The moved pair's records read
+// the found query at the searched coordinates, 12 letters before the table's, and counted their
+// identities there (`report::set_found_rows`, before `found_rows_at_records`).
+#[test]
+fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
+    super::support::assert_hit_records_as_table(
+        "tblastx",
+        &[
+            "tests/db_search/x76/qnn_weak_name_2.fna",
+            "tests/db_search/x76/qnn_weak_unver_2.fna",
+        ],
+        "tests/db_search/x76/kcn.fa",
+        "13-300",
+    );
+}

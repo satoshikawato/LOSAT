@@ -458,6 +458,22 @@ pub(super) fn search_refusing_posts_with(
     Vec<Option<String>>,
     Vec<u8>,
 ) {
+    let mut records = hits.then(Vec::new);
+    search_with_hit_records(argv, formats, records.as_mut())
+}
+
+/// [`search_refusing_posts_with`], whose call takes the hits where `hit_records` is given and
+/// appends them there.
+fn search_with_hit_records(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    mut hit_records: Option<&mut Vec<PairwiseHit>>,
+) -> (
+    Result<(), String>,
+    Vec<Vec<u8>>,
+    Vec<Option<String>>,
+    Vec<u8>,
+) {
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
         run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -510,7 +526,12 @@ pub(super) fn search_refusing_posts_with(
     crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
-    let mut on_hits = |_| {};
+    let hits = hit_records.is_some();
+    let mut on_hits = |list: Arc<Vec<PairwiseHit>>| {
+        if let Some(records) = hit_records.as_deref_mut() {
+            records.extend_from_slice(&list);
+        }
+    };
     let mut outputs = ReportOutputs {
         other_outfmts: &[],
         html_posts: None,
@@ -1203,4 +1224,68 @@ pub(super) fn sseq_as_query_slices(table: &str, query: &str) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// The `-subject` search `program` of each of `queries` against `subject` (`-parse_deflines`) under
+/// `-subject_loc loc`, whose one subject record the scope finds as the query: the caller's hit
+/// records (`ReportOutputs::hits`, LOSAT Web's) show each HSP's subject start, end, identities
+/// and subject row as the custom tabular report of the same call writes them (`sstart send nident
+/// sseq`, which NCBI BLAST+ 2.17.0 writes, `db.x76.*.sloc*` rows), for a pair whose Seq-align
+/// `-subject_loc`'s remap moves as for one it keeps at the searched coordinates (line WUX item
+/// D-59-3, 2026-12-18: TBLASTX's records read the found query at the searched coordinates of a
+/// moved pair).
+pub(super) fn assert_hit_records_as_table(
+    program: &str,
+    queries: &[&str],
+    subject: &str,
+    loc: &str,
+) {
+    const FIELDS: &str = "6 qseqid sseqid sstart send nident sseq";
+    for query in queries {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            query,
+            "-subject",
+            subject,
+            "-parse_deflines",
+            "-subject_loc",
+            loc,
+            "-evalue",
+            "1e-10",
+        ];
+        let mut records = Vec::new();
+        let (result, sinks, _, _) =
+            search_with_hit_records(&argv, &[(FIELDS, false)], Some(&mut records));
+        assert_eq!(result, Ok(()), "{argv:?}");
+        let table = String::from_utf8(sinks[0].clone()).expect("the rows are UTF-8");
+        assert!(
+            table.lines().any(|row| {
+                let fields: Vec<&str> = row.split('\t').collect();
+                fields[0] == fields[1]
+            }),
+            "{query}: no row of the found pair: {table}"
+        );
+        let mut rows: Vec<String> = table
+            .lines()
+            .map(|row| row.splitn(3, '\t').nth(2).unwrap_or_default().to_owned())
+            .collect();
+        let mut shown: Vec<String> = records
+            .iter()
+            .map(|record| {
+                let hit = &record.hit;
+                format!(
+                    "{}\t{}\t{}\t{}",
+                    hit.s_start,
+                    hit.s_end,
+                    hit.num_ident,
+                    record.subject_seq.as_deref().unwrap_or_default()
+                )
+            })
+            .collect();
+        rows.sort();
+        shown.sort();
+        assert_eq!(shown, rows, "{query} under -subject_loc {loc}");
+    }
 }

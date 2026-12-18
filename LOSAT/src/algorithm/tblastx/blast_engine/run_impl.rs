@@ -3308,8 +3308,9 @@ fn report_counts<S: TbxScore>(
             .is_some_and(|database| database.reported.loads.any_throws());
     let seqalign_identities = (rows_read || xml_thrown).then(|| report::seqalign_identities(hits));
     // The rows of a sequence whose Bioseq the scope finds as a query read that query's letters
-    // (line RG item X7-2b, `report::found_rows_into`): the display counts and the caller's hit
-    // records (line RG-XT item X7-6).
+    // (line RG item X7-2b, `report::found_rows_into`), at the record coordinates that the reports
+    // show although the hits are still at the searched ones here (line WUX item D-59-3): the
+    // display counts and the caller's hit records (line RG-XT item X7-6).
     let found = found_ids(run);
     let finds = found.any();
     // The display counts are read by the outfmt 0, 6 and 7 reports and the caller's hit
@@ -3340,7 +3341,14 @@ fn report_counts<S: TbxScore>(
             ),
         }
         if finds {
-            report::set_found_identities(hits, run.queries, found, query_code, db_code, sc);
+            report::set_found_identities(
+                hits,
+                run.queries,
+                found,
+                (run.ranges.subject_placements, &run.subject_kept),
+                (query_code, db_code),
+                sc,
+            );
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
@@ -3391,7 +3399,15 @@ fn report_counts<S: TbxScore>(
     // query's letters (`report::set_found_rows`) and its id and length are the query's
     // (`FormatObserver::found_subjects`, line RG-XT item X7-6).
     if let (true, Some(rows)) = (finds, pairwise.as_mut()) {
-        report::set_found_rows(rows, hits, run.queries, found, (query_code, db_code), sc);
+        report::set_found_rows(
+            rows,
+            hits,
+            run.queries,
+            found,
+            (run.ranges.subject_placements, &run.subject_kept),
+            (query_code, db_code),
+            sc,
+        );
         if let (Some(_), Some(observer)) = (outputs.hits.as_ref(), outputs.observer.as_deref_mut())
         {
             let subjects =
@@ -5918,7 +5934,7 @@ impl BatchReports<'_> {
                     ShownSubjects::Fasta { records, .. } => {
                         crate::report::serial::seqalign::subject_remap_kept_pairs(
                             queries,
-                            *records,
+                            records,
                             ranges.subject_placements,
                         )
                     }

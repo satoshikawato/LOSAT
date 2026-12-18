@@ -660,15 +660,42 @@ pub(crate) fn set_displayed_identities<S: TbxScore>(
     }
 }
 
+/// `found_rows_into` of `hsp`, an HSP of the final list before `shift_to_records`, at the record
+/// coordinates that the reports show for it (`shift_hit` with the subjects' placements and the
+/// pairs that `-subject_loc`'s remap keeps, `subjects`): a pair that the remap moves reads the
+/// found query past the searched letters by the interval's start, as the tables and BLAST XML
+/// read it after the shift, a kept pair at the searched coordinates (line WUX item D-59-3). The
+/// query row reads the search's offsets, which no shift moves.
+fn found_rows_at_records(
+    hsp: &TblastxHsp,
+    subjects: (&Placements, &KeptSearched),
+    (query, found): (&[u8], &[u8]),
+    (query_code, db_code): (&GeneticCode, &GeneticCode),
+    query_row: &mut Vec<u8>,
+    subject_row: &mut Vec<u8>,
+) {
+    let mut at_records = hsp.clone();
+    shift_hit(&mut at_records.hit, &Placements::default(), subjects);
+    found_rows_into(
+        &at_records,
+        query,
+        found,
+        query_code,
+        db_code,
+        query_row,
+        subject_row,
+    );
+}
+
 /// `set_displayed_identities` again for the HSPs of a sequence whose Bioseq the scope finds as a
-/// query (`found`): counted on the rows that read that query's letters (`found_rows_into`, line
-/// RG item X7-2b).
+/// query (`found`): counted on the rows that read that query's letters at the record coordinates
+/// (`found_rows_at_records`, `subjects`; line RG item X7-2b).
 pub(crate) fn set_found_identities<S: TbxScore>(
     hits: &mut [TblastxHsp],
     queries: &[FastaRecord],
     found: FoundIds<'_>,
-    query_code: &GeneticCode,
-    db_code: &GeneticCode,
+    subjects: (&Placements, &KeptSearched),
+    (query_code, db_code): (&GeneticCode, &GeneticCode),
     sc: S,
 ) {
     let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
@@ -676,12 +703,11 @@ pub(crate) fn set_found_identities<S: TbxScore>(
         let Some(found) = found.of_hsp(hsp) else {
             continue;
         };
-        found_rows_into(
+        found_rows_at_records(
             hsp,
-            queries[hsp.hit.q_idx as usize].seq(),
-            found.letters(),
-            query_code,
-            db_code,
+            subjects,
+            (queries[hsp.hit.q_idx as usize].seq(), found.letters()),
+            (query_code, db_code),
             &mut query_row,
             &mut subject_row,
         );
@@ -692,13 +718,14 @@ pub(crate) fn set_found_identities<S: TbxScore>(
 
 /// The rows `rows` of the HSPs `hits` (the same HSPs in the same order, `pairwise_hits`) of a
 /// sequence whose Bioseq the scope finds as a query (`found`), as the tables' columns read them
-/// (`set_found_identities`): the subject row reads that query's letters (`found_rows_into`), with
-/// its counts and the query's length.
+/// (`set_found_identities`): the subject row reads that query's letters at the rows' record
+/// coordinates (`found_rows_at_records`, `subjects`), with its counts and the query's length.
 pub(crate) fn set_found_rows<S: TbxScore>(
     rows: &mut [PairwiseHit],
     hits: &[TblastxHsp],
     queries: &[FastaRecord],
     found: FoundIds<'_>,
+    subjects: (&Placements, &KeptSearched),
     (query_code, db_code): (&GeneticCode, &GeneticCode),
     sc: S,
 ) {
@@ -707,12 +734,11 @@ pub(crate) fn set_found_rows<S: TbxScore>(
         let Some(found) = found.of_hsp(hsp) else {
             continue;
         };
-        found_rows_into(
+        found_rows_at_records(
             hsp,
-            queries[hsp.hit.q_idx as usize].seq(),
-            found.letters(),
-            query_code,
-            db_code,
+            subjects,
+            (queries[hsp.hit.q_idx as usize].seq(), found.letters()),
+            (query_code, db_code),
             &mut query_row,
             &mut subject_row,
         );

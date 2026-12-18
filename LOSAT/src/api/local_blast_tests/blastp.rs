@@ -1949,3 +1949,23 @@ fn a_weak_find_that_the_subject_remap_keeps_stays_at_the_searched_coordinates() 
         ]
     );
 }
+
+// BLASTP under `-subject_loc 5-100`: the caller's hit records (LOSAT Web's) of the subjects
+// that NCBI's scope finds weakly as the query show the table's `sstart send nident sseq`, for the
+// pair `gb||KCNAMEE` / `gb|KCW91005.1|KCNAMEE` that the remap moves by the interval's start as for
+// the pair `gb|KCW91004.1|` / `gb|KCW91004|` that it keeps at the searched coordinates (line WUX
+// item D-59-3, review 6 open point; `assert_hit_records_as_table`). The rows made before the
+// found queries are held moved the kept pair's searched coordinates back by the interval's start,
+// before its first letter (an overflow; `RowBuildInputs::subject_shift`).
+#[test]
+fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
+    super::support::assert_hit_records_as_table(
+        "blastp",
+        &[
+            "tests/db_search/x76/qpp_weak_name_1.faa",
+            "tests/db_search/x76/qpp_weak_unver_2.faa",
+        ],
+        "tests/db_search/x76/kcp.fa",
+        "5-100",
+    );
+}

@@ -339,6 +339,28 @@ impl<T: Copy> XPool<T> {
         drop(freed);
     }
 
+    /// C3X prototype (ad-RG-X-78, not the product): takes every idle buffer out of the pool; the
+    /// caller frees them (where it chooses).
+    pub(crate) fn c3x_take_idle(&self) -> Vec<Vec<T>> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.idle_touched = 0;
+        std::mem::take(&mut st.idle)
+            .into_iter()
+            .map(|(v, _)| v)
+            .collect()
+    }
+
+    /// C3X prototype: the idle buffer of the largest capacity, emptied and not recorded as lent
+    /// (the caller may move it: `reserve_exact` / `shrink_to`).
+    pub(crate) fn c3x_take_largest(&self) -> Option<Vec<T>> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let i = (0..st.idle.len()).max_by_key(|&i| st.idle[i].0.capacity())?;
+        let (mut v, touched) = st.idle.remove(i);
+        st.idle_touched -= touched;
+        v.clear();
+        Some(v)
+    }
+
     /// Puts `v` into the pool when its capacity is at least `X_MAPPED_FROM` bytes (`v` becomes a
     /// new empty `Vec`); a smaller `v` stays as it is. The pool keeps its elements (`Copy`
     /// values, so nothing is dropped), which `x_filled` does not write again; `take` empties it.

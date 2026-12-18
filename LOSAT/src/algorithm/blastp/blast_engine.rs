@@ -11920,7 +11920,12 @@ fn search_call<'a>(
                 spares.give16(table);
             }
         }
-        Some(BlastpRuntimeLookup::Aa(_) | BlastpRuntimeLookup::Compressed(_)) | None => {}
+        Some(BlastpRuntimeLookup::Aa(mut table)) => {
+            crate::algorithm::tblastx::lookup::x_pair_lut::x_pair_lut_wide::c3x_give_back(
+                &mut table,
+            );
+        }
+        Some(BlastpRuntimeLookup::Compressed(_)) | None => {}
     }
     let titles = listed_titles.map(database::ListedTitles::held);
     let utf8 = reads.into_held();

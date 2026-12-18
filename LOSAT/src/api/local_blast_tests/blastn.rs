@@ -1240,3 +1240,26 @@ fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
 fn a_web_call_whose_formats_all_failed_alone_ends_the_run() {
     super::support::assert_all_failed_web_call_ends_run("blastn", (b'N', 5_000));
 }
+
+// BLASTN under `-subject_loc`: a `-subject` record that NCBI's scope finds as the query (`lcl|kco1`,
+// 360 letters, `tests/db_search/x76/sn_loc.fa`, found as the query of 480) shows the found query's
+// length in outfmt 0's heading and its letters at the Seq-align's record coordinates in every row,
+// also where the interval starts past the first letter (`assert_found_subject_rows_at_records`;
+// line WUX item D-59-1, 2026-12-18; rows `db.x76.blastn.sloc*`). The rows wrote the record's
+// length (360) and read the found query's letters at the searched (interval) coordinates.
+#[test]
+fn a_subject_found_as_the_query_under_subject_loc_shows_the_query_at_record_coordinates() {
+    super::support::assert_found_subject_rows_at_records(
+        &[
+            "losat",
+            "blastn",
+            "-query",
+            "tests/db_search/x76/qnn_own_lcl_1.fna",
+            "-subject",
+            "tests/db_search/x76/sn_loc.fa",
+            "-parse_deflines",
+        ],
+        &["1-90", "13-300", "1-360"],
+        480,
+    );
+}

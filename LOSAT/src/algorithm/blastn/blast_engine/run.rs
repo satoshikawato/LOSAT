@@ -5875,12 +5875,18 @@ fn post_process_hits_and_write(
         )?;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2479
         // The length of the subject's record, also where `-subject_loc` searches part
-        // of it.
-        for hit in &mut hits {
-            let s_idx = hit.hit.s_idx as usize;
-            hit.subject_length = hit
-                .subject_length
-                .map(|searched| report.ranges.subjects.placements.length(s_idx, searched));
+        // of it; of a record that the scope finds as a query, that query's (its row's,
+        // `pairwise::Rows::found_at`; line WUX item D-59-1, 2026-12-18).
+        let placements = report.ranges.subjects.placements;
+        if placements.ranged() {
+            for hit in &mut hits {
+                let (q_idx, s_idx) = (hit.hit.q_idx as usize, hit.hit.s_idx);
+                if rows.found_at(q_idx, s_idx).is_none() {
+                    hit.subject_length = hit
+                        .subject_length
+                        .map(|searched| placements.length(s_idx as usize, searched));
+                }
+            }
         }
         Ok(hits)
     };

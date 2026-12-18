@@ -299,7 +299,10 @@ pub(crate) fn xml_rows_into(
 /// `xml_rows_into` of an HSP of a reported sequence whose Bioseq NCBI's scope finds as a query
 /// (line RG item X7-2b, `report::shown_bioseq::FoundBioseq`): the subject's row shows that
 /// query's letters `found` (upper case) in the sequence's place, to their end (then the gap
-/// character, `context_rows_into`).
+/// character, `context_rows_into`). The found Bioseq is whole: its letters are read at the
+/// Seq-align's record coordinates, which lie past the HSP's searched subject offsets by the start
+/// of a `-subject_loc` interval (`BlastnHsp::subject_record_shift`; line WUX item D-59-1,
+/// 2026-12-18: they were read at the searched offsets).
 pub(crate) fn found_rows_into(
     hsp: &BlastnHsp,
     queries: QueryRecords<'_>,
@@ -310,6 +313,7 @@ pub(crate) fn found_rows_into(
     let query = queries
         .record(hsp.q_idx as usize)
         .context("BLASTN HSP of an unknown query")?;
+    let found = found.get(hsp.subject_record_shift()..).unwrap_or_default();
     displayed_rows_into(
         hsp,
         query,

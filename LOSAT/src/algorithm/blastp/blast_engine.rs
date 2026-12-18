@@ -14753,6 +14753,7 @@ fn report_call(
     ranges: &BlastpRanges<'_>,
     reports: &BlastpReports<'_>,
 ) -> Result<()> {
+    let later_search = outputs.later_search();
     let database = subject_source.database();
     let subject_records = subject_source.fasta_records();
     let SearchedCall {
@@ -15286,7 +15287,12 @@ fn report_call(
         let crate::api::local_blast::LaterReceivers {
             warnings: own,
             archive_posts,
-        } = format.later_receivers(kept.is_some(), &mut outputs.later_warnings, format_index);
+        } = format.later_receivers(
+            kept.is_some(),
+            &mut outputs.later_warnings,
+            format_index,
+            later_search,
+        );
         let mut warnings = (first_lines.is_some()
             || own.is_some()
             || !prefetched.title_decodes.is_empty()

@@ -306,6 +306,15 @@ fn the_archive_of_the_later_search_posts_as_alone() {
                     String::from_utf8_lossy(line),
                     String::from_utf8_lossy(&called.posts)
                 );
+                // Line WUX's receivers of the archive's posts (#2072, D-42-2): the archive, a
+                // later format of the call at the later search's first place too, gives them to
+                // its receiver (`local_blast::later_receivers`, `later_search`).
+                assert!(
+                    !receives || holds(&later[1], line),
+                    "{program}: the archive's post {:?} in its receiver: {}",
+                    String::from_utf8_lossy(line),
+                    String::from_utf8_lossy(&later[1])
+                );
             }
         }
     }

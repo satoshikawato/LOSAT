@@ -884,8 +884,9 @@ impl FormatOutput<'_> {
         keeps: bool,
         later: &'s mut Option<&mut [Vec<u8>]>,
         index: usize,
+        later_search: bool,
     ) -> LaterReceivers<'s> {
-        later_receivers(|| self.report_format(), keeps, later, index)
+        later_receivers(|| self.report_format(), keeps, later, index, later_search)
     }
 
     /// Whether this output is the BLAST archive (outfmt 11).
@@ -922,12 +923,15 @@ pub(crate) struct LaterReceivers<'s> {
 ///   bytes that the archive's stream replaces), as a later format's own lines; the archive's
 ///   handle saves them as it saves them on the command line (`ArchiveHandle::write_post`). The
 ///   first format's go to the diagnostics, as the command line's (coordinator decision D-42-2 of
-///   line WUX, 2026-12-15, Owner-delegated).
+///   line WUX, 2026-12-15, Owner-delegated). In the later search of a call
+///   (`ReportOutputs::later_search`), every format is a later format of the call, the archive at
+///   the later search's first place too (`index` counts from 0 there).
 pub(crate) fn later_receivers<'s>(
     report_format: impl FnOnce() -> Option<crate::blastinput::app::ReportFormat>,
     keeps: bool,
     later: &'s mut Option<&mut [Vec<u8>]>,
     index: usize,
+    later_search: bool,
 ) -> LaterReceivers<'s> {
     use crate::blastinput::app::ReportFormat;
     let Some(place) = later.as_deref_mut().and_then(|later| later.get_mut(index)) else {
@@ -936,7 +940,7 @@ pub(crate) fn later_receivers<'s>(
     match report_format() {
         Some(ReportFormat::ArchiveFormat) => LaterReceivers {
             warnings: None,
-            archive_posts: (index > 0).then_some(place),
+            archive_posts: (index > 0 || later_search).then_some(place),
         },
         report_format => LaterReceivers {
             warnings: (keeps && report_format.is_none_or(ReportFormat::writes_query_warnings))
@@ -1482,7 +1486,7 @@ pub struct ReportOutputs<'a> {
     /// (`later_receivers`; line WUX D-42-2, 2026-12-15).
     /// In the later search of a call whose formats of the two scope spans are searched apart
     /// (`search_spans_apart`), every format is a later format of the call, its first too
-    /// (`later_search`).
+    /// (`later_search`), the archive among them.
     pub later_warnings: Option<&'a mut [Vec<u8>]>,
     /// Receives the final, sorted hit list with rendered alignments, once per call. It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the

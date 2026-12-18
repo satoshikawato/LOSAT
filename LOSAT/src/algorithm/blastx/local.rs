@@ -1153,6 +1153,7 @@ fn write_run(
                 keeps_later,
                 later,
                 index,
+                later_search,
             );
             let mut shared = SharedWarnings {
                 diagnostics: &mut *diagnostics,

@@ -3512,6 +3512,61 @@ impl TseFeatureIndex {
         self.autodef.is_some()
     }
 
+    /// The Bioseqs whose descriptors `CSeqdesc_CI` reads after those of Bioseq `bio_idx` and of
+    /// its sets, in order: the Bioseq of the TSE that its reference finds (`ref_ids`), then the
+    /// one that this Bioseq's reference finds, and so on, up to a Bioseq without a reference or
+    /// whose reference finds no Bioseq of the TSE. `Err(RefChainEnd::Cycle)` where the chain
+    /// comes back to a Bioseq (NCBI's iterator never ends; `resolve_references` refuses it),
+    /// `Err(RefChainEnd::Tie)` where a reference's Seq-id is a tie of the scope, whose Bioseq
+    /// each pass of a title picks (`BioseqFeatureView::resolve_references`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,258-283
+    pub(crate) fn ref_chain(&self, bio_idx: usize) -> Result<Vec<usize>, RefChainEnd> {
+        self.walk_ref_chain(bio_idx, |_, r| {
+            if self.scope().tie(r).is_some() {
+                return Err(RefChainEnd::Tie);
+            }
+            Ok(self.bio_of[r as usize].map(|b| b as usize))
+        })
+    }
+
+    /// The reference chain of Bioseq `bio_idx` (`ref_chain`), each reference's Bioseq as `find`
+    /// gives it (from the Bioseq that holds the reference and its Seq-id).
+    fn walk_ref_chain(
+        &self,
+        bio_idx: usize,
+        mut find: impl FnMut(usize, IdRef) -> Result<Option<usize>, RefChainEnd>,
+    ) -> Result<Vec<usize>, RefChainEnd> {
+        let mut chain = Vec::new();
+        let mut at = bio_idx;
+        while let Some(&r) = self.ref_ids.get(&at) {
+            let Some(next) = find(at, r)? else {
+                break;
+            };
+            if next == bio_idx || chain.contains(&next) {
+                return Err(RefChainEnd::Cycle);
+            }
+            chain.push(next);
+            at = next;
+        }
+        Ok(chain)
+    }
+
+    /// The Bioseqs of the TSE that the reference chain of some Bioseq may reach (`ref_chain`):
+    /// those whose descriptors a title of another Bioseq reads; every Bioseq where a chain meets
+    /// a tie, whose picks the titles make.
+    pub(crate) fn ref_targets(&self) -> std::collections::HashSet<usize> {
+        let mut targets = std::collections::HashSet::new();
+        for &bio_idx in self.ref_ids.keys() {
+            match self.ref_chain(bio_idx) {
+                Ok(chain) => targets.extend(chain),
+                Err(RefChainEnd::Cycle) => {}
+                Err(RefChainEnd::Tie) => return (0..self.n_bioseqs).collect(),
+            }
+        }
+        targets
+    }
+
     pub(crate) fn enable_autodef(&mut self) {
         if self.autodef.is_none() {
             self.autodef = Some(Box::default());
@@ -7152,6 +7207,9 @@ struct BioseqFeatureView<'a> {
     /// whether a walk resolved the map's length (`Progress::maps`).
     map_uses: RefCell<Vec<(u32, bool)>>,
     autodef_ctx: Option<&'a AutoDefViewCtx<'a>>,
+    /// Whether the generator asked for the AutoDef title (`autodef_title`): it runs `CAutoDef`
+    /// for this Bioseq (`MadeAsnTitle::autodef`).
+    autodef_asked: Cell<bool>,
 }
 
 /// Where a walk of the sequence maps starts (`BioseqFeatureView::walk`): a Bioseq, over its
@@ -8407,25 +8465,23 @@ impl BioseqFeatureView<'_> {
 
     /// `CSeqdesc_CI` on a `ref` Bioseq resolves its reference with the scope when the title
     /// starts; when that finds another `ref` Bioseq, reading on past the Bioseq's descriptors
-    /// resolves that one's reference too, and so on (`note_made`). A chain that comes back to a
-    /// Bioseq never ends in NCBI: LOSAT refuses it.
+    /// resolves that one's reference too, and so on (`note_made`). The chain this pass reads
+    /// (`TseFeatureIndex::ref_chain`, a tie at this pass's pick); `None` where it comes back to a
+    /// Bioseq, which never ends in NCBI: LOSAT refuses it.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,129-138,258-283
-    fn resolve_references(&self) {
-        let mut b = self.bio_idx;
-        let mut seen = Vec::new();
-        while let Some(&r) = self.index.ref_ids.get(&b) {
-            if seen.contains(&b) {
-                self.throw(Thrown::Unmodeled(REFERENCE_CYCLE));
-                return;
-            }
-            seen.push(b);
-            if b != self.bio_idx {
+    fn resolve_references(&self) -> Option<Vec<usize>> {
+        let chain = self.index.walk_ref_chain(self.bio_idx, |at, r| {
+            if at != self.bio_idx {
                 self.index.note_made(r);
             }
-            match self.index.bio_of(r) {
-                Some(next) => b = next,
-                None => break,
+            Ok(self.index.bio_of(r))
+        });
+        match chain {
+            Ok(chain) => Some(chain),
+            Err(_) => {
+                self.throw(Thrown::Unmodeled(REFERENCE_CYCLE));
+                None
             }
         }
     }
@@ -8449,12 +8505,21 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
     #[inline(never)]
     fn autodef_title(&self) -> Option<Vec<u8>> {
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+        self.autodef_asked.set(true);
         if self.thrown.borrow().is_some() {
             return None;
         }
         let ctx = self.autodef_ctx?;
         let ad = self.index.autodef.as_deref()?;
-        let opt_val = find_autodef_options_user(ctx.bio_descr, ctx.ancestors)?;
+        // The options are the first `AutodefOptions` user object that `CSeqdesc_CI` reads: on the
+        // Bioseq or its sets, else on a Bioseq that its reference chain reaches
+        // (`TseFeatureIndex::ref_chain`), which is refused (`Thrown::AutoDefOptionsOnChain`).
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3976-3979
+        // NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,258-283
+        let Some(opt_val) = find_autodef_options_user(ctx.bio_descr, ctx.ancestors) else {
+            self.throw(Thrown::AutoDefOptionsOnChain);
+            return None;
+        };
         let input = build_autodef_bioseq_input(
             self.index,
             ad,
@@ -8832,6 +8897,10 @@ pub(super) enum Thrown {
     /// An exception thrown by `CAutoDef` while parsing options or building clauses.
     AutoDef(AutoDefError),
     Unmodeled(&'static str),
+    /// LOSAT's refusal of `CAutoDef` with an `AutodefOptions` user object that only the
+    /// reference chain of the Bioseq reaches (none on the Bioseq or its sets): LOSAT's AutoDef
+    /// input reads the descriptors of the Bioseq and of its sets only.
+    AutoDefOptionsOnChain,
 }
 
 const WALK_LONG: &str = "steps through more than 2^20 pieces of sequence maps";
@@ -8885,6 +8954,9 @@ const FEAT_HANDLE_ORDER: &str = "picks a feature for a location on more than one
      memory)";
 const REFERENCE_CYCLE: &str = "follows a chain of references that comes back to a Bioseq (NCBI \
      never ends)";
+const REFERENCE_PICK: &str = "follows a reference whose Seq-id two Bioseqs match alike to the \
+     descriptors of one of them that give an AutodefOptions user object or a descriptor stated as \
+     NULL, which the other does not";
 
 impl Thrown {
     /// The exception NCBI throws, or LOSAT's refusal.
@@ -9073,6 +9145,13 @@ impl Thrown {
                      supported by LOSAT's makeblastdb"
                 ))
             }
+            Thrown::AutoDefOptionsOnChain => {
+                return WriteDbError::Unsupported(
+                    "a title from an AutodefOptions user object that only a Bioseq's reference \
+                     chain reaches is not supported by LOSAT's makeblastdb"
+                        .to_string(),
+                )
+            }
         };
         WriteDbError::Exception(NcbiException::new(site, message))
     }
@@ -9115,16 +9194,17 @@ pub(crate) fn title_pick_refusal(order: Option<&'static str>) -> WriteDbError {
 /// present.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
-pub(crate) fn generate_asn_bioseq_title(
+pub(crate) fn generate_asn_bioseq_title<'a>(
     bio_idx: usize,
-    ids: &[ParsedSeqId],
-    bio_descr: &[Value],
-    ancestors: &[&[Value]],
-    inst: &Value,
+    ids: &'a [ParsedSeqId],
+    bio_descr: &'a [Value],
+    ancestors: &[&'a [Value]],
+    inst: &'a Value,
     is_aa: bool,
     is_na: bool,
     repr: i32,
     length: u64,
+    refs: &dyn Fn(usize) -> BioseqDescrs<'a>,
     index: Option<&TseFeatureIndex>,
     warn: Warn<'_>,
 ) -> Result<AsnTitle, WriteDbError> {
@@ -9135,7 +9215,16 @@ pub(crate) fn generate_asn_bioseq_title(
         length,
     };
     let made = make_asn_bioseq_title(
-        bio_idx, ids, bio_descr, ancestors, inst, shape, index, false, warn,
+        bio_idx,
+        ids,
+        bio_descr,
+        ancestors,
+        inst,
+        shape,
+        refs,
+        index,
+        TitleFlags::default(),
+        warn,
     )?;
     match made.defline {
         Ok((_, true)) => Err(WriteDbError::Unsupported(
@@ -9176,46 +9265,78 @@ pub(crate) fn generate_asn_bioseq_title(
 /// One title of a Bioseq as `generate_asn_bioseq_title` makes it, before its ends: the text and
 /// whether NCBI's `x_CleanAndCompress` reads past its end (`Err(())` where `NStr::HtmlDecode`
 /// threw), the other texts that NCBI may make (`AsnTitle::alternatives`), the code of their tie,
-/// and the posts that the title writes once it is made.
-pub(super) struct MadeAsnTitle {
-    pub(super) defline: Result<(Vec<u8>, bool), ()>,
-    pub(super) alternatives: Vec<Vec<u8>>,
-    pub(super) pick_order: Option<&'static str>,
-    pub(super) posts: Vec<Vec<u8>>,
+/// the posts that the title writes once it is made, whether a pass of the generator asked the
+/// feature index for the AutoDef title (`DeflineFeatures::autodef_title`, where `GenerateDefline`
+/// runs `CAutoDef`: an `AutodefOptions` user object, no main title, a nucleotide Bioseq that is
+/// neither TLS nor NZ) and whether a title descriptor gave the title (`DeflineInput::main_title`).
+pub(crate) struct MadeAsnTitle {
+    pub(crate) defline: Result<(Vec<u8>, bool), ()>,
+    pub(crate) alternatives: Vec<Vec<u8>>,
+    pub(crate) pick_order: Option<&'static str>,
+    pub(crate) posts: Vec<Vec<u8>>,
+    pub(crate) autodef: bool,
+    pub(crate) titled: bool,
+}
+
+/// The flags of `CDeflineGenerator::GenerateDefline` that LOSAT's titles of typed ASN.1 Bioseqs
+/// use: `fLeavePrefixSuffix` (the formatters' description table) and `fFastaFormat`
+/// (`CFastaOstream`, the queries of `-import_search_strategy`); none for makeblastdb.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TitleFlags {
+    pub(crate) leave_prefix_suffix: bool,
+    pub(crate) fasta_format: bool,
 }
 
 /// `CDeflineGenerator::GenerateDefline` of Bioseq `bio_idx` of a TSE (`generate_asn_bioseq_title`)
-/// with the flags 0 or `fLeavePrefixSuffix` (`leave_prefix_suffix`). The ends that NCBI's
+/// with the flags `flags`; `refs` gives the descriptors of a Bioseq of the TSE (by its index)
+/// that the reference chain reaches (`TseFeatureIndex::ref_chain`). The ends that NCBI's
 /// generator itself reaches (a descriptor stated as NULL, an exception of its feature walks)
 /// write their posts with `warn` and are `Err`; so are LOSAT's refusals, which write none.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
-pub(super) fn make_asn_bioseq_title(
+pub(crate) fn make_asn_bioseq_title<'a>(
     bio_idx: usize,
-    ids: &[ParsedSeqId],
-    bio_descr: &[Value],
-    ancestors: &[&[Value]],
-    inst: &Value,
+    ids: &'a [ParsedSeqId],
+    bio_descr: &'a [Value],
+    ancestors: &[&'a [Value]],
+    inst: &'a Value,
     shape: BioseqShape,
+    refs: &dyn Fn(usize) -> BioseqDescrs<'a>,
     index: Option<&TseFeatureIndex>,
-    leave_prefix_suffix: bool,
+    flags: TitleFlags,
     warn: Warn<'_>,
 ) -> Result<MadeAsnTitle, WriteDbError> {
     // The posts are written once the title is; a refusal writes none.
     let mut posts: Vec<Vec<u8>> = Vec::new();
     let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
-    let mut inp = DeflineInput::default();
-    match asn_defline_input(
-        ids,
-        bio_descr,
-        ancestors,
-        inst,
-        shape,
-        may_have_autodef,
-        &mut posts,
-        &mut inp,
-    ) {
-        Ok(()) => {}
+    // The chain without a tie; a pass whose pick of a tie reaches other Bioseqs reads theirs
+    // (`pass_input`). A chain that comes back to a Bioseq is refused by each pass.
+    let chain = match index.map(|index| index.ref_chain(bio_idx)) {
+        Some(Ok(chain)) => chain,
+        _ => Vec::new(),
+    };
+    let input = |chain: &[usize], posts: &mut Vec<Vec<u8>>| {
+        let chain: Vec<BioseqDescrs<'a>> = chain.iter().map(|&at| refs(at)).collect();
+        let mut inp = DeflineInput::default();
+        asn_defline_input(
+            ids,
+            bio_descr,
+            ancestors,
+            inst,
+            shape,
+            &chain,
+            may_have_autodef,
+            posts,
+            &mut inp,
+        )
+        .map(|()| {
+            inp.leave_prefix_suffix = flags.leave_prefix_suffix;
+            inp.fasta_format = flags.fasta_format;
+            inp
+        })
+    };
+    let inp = match input(&chain, &mut posts) {
+        Ok(inp) => inp,
         Err(()) => {
             let muted = crate::ncbi_exception::main_diag_failbit();
             if muted {
@@ -9226,8 +9347,9 @@ pub(super) fn make_asn_bioseq_title(
             return Err(super::asn_source::null_pointer(muted));
         }
     };
-    inp.leave_prefix_suffix = leave_prefix_suffix;
-
+    let mut titled_by_pass = None;
+    // Without an index no pass asks for the AutoDef title.
+    let mut autodef = false;
     let ((defline, title_posts, thrown, _), others, pick_order) = if let Some(index) = index {
         index.begin_title(bio_idx);
         // The maps of Bioseqs of unset length that each pass built (`Progress::maps`).
@@ -9237,6 +9359,10 @@ pub(super) fn make_asn_bioseq_title(
             ancestors,
             ids,
         });
+        // Whether the first pass's input has a title descriptor (`MadeAsnTitle::titled`).
+        let titled: Cell<Option<bool>> = Cell::new(None);
+        // Whether a pass ran `CAutoDef` (`MadeAsnTitle::autodef`).
+        let autodef_run = Cell::new(false);
         let make = || {
             let view = BioseqFeatureView {
                 index,
@@ -9247,11 +9373,31 @@ pub(super) fn make_asn_bioseq_title(
                 walks: RefCell::new(Vec::new()),
                 map_uses: RefCell::new(Vec::new()),
                 autodef_ctx: autodef_ctx.as_ref(),
+                autodef_asked: Cell::new(false),
             };
-            view.resolve_references();
-            let defline = generate_defline_core(&inp, Some(&view))
+            // A pass whose pick of a tie reaches other Bioseqs reads their descriptors; one that
+            // finds an AutodefOptions user object or a NULL descriptor that the others do not is
+            // refused.
+            let pass_input = match view.resolve_references() {
+                Some(pass_chain) if pass_chain != chain => {
+                    match input(&pass_chain, &mut Vec::new()) {
+                        Ok(pass_inp) if pass_inp.has_autodef == inp.has_autodef => Some(pass_inp),
+                        _ => {
+                            view.throw(Thrown::Unmodeled(REFERENCE_PICK));
+                            None
+                        }
+                    }
+                }
+                _ => None,
+            };
+            let pass_inp = pass_input.as_ref().unwrap_or(&inp);
+            if titled.get().is_none() {
+                titled.set(Some(!pass_inp.main_title.is_empty()));
+            }
+            let defline = generate_defline_core(pass_inp, Some(&view))
                 .map(|d| (d.text, d.reads_past_end))
                 .map_err(|_| ());
+            autodef_run.set(autodef_run.get() || view.autodef_asked.get());
             pass_maps.borrow_mut().push(view.map_uses.into_inner());
             (
                 defline,
@@ -9289,6 +9435,8 @@ pub(super) fn make_asn_bioseq_title(
             ));
         }
         index.end_title();
+        titled_by_pass = titled.get();
+        autodef = autodef_run.get();
         res
     } else {
         let defline = generate_defline_core(&inp, None)
@@ -9299,7 +9447,7 @@ pub(super) fn make_asn_bioseq_title(
     posts.extend(title_posts);
     if let Some(t) = thrown {
         // A refusal writes no posts.
-        if !matches!(t, Thrown::Unmodeled(_)) {
+        if !matches!(t, Thrown::Unmodeled(_) | Thrown::AutoDefOptionsOnChain) {
             for post in &posts {
                 warn(post);
             }
@@ -9314,7 +9462,36 @@ pub(super) fn make_asn_bioseq_title(
             .collect(),
         pick_order,
         posts,
+        autodef,
+        titled: titled_by_pass.unwrap_or(!inp.main_title.is_empty()),
     })
+}
+
+/// Where `TseFeatureIndex::ref_chain` ends without a chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefChainEnd {
+    /// The chain comes back to a Bioseq.
+    Cycle,
+    /// A reference's Seq-id is a tie of the scope (two Bioseqs of the TSE match it alike).
+    Tie,
+}
+
+/// The descriptors that `CSeqdesc_CI` reads of a Bioseq that a reference chain reaches
+/// (`TseFeatureIndex::ref_chain`): its own, then those of each of its sets, innermost first.
+#[derive(Clone, Debug)]
+pub(crate) struct BioseqDescrs<'a> {
+    pub(crate) own: &'a [Value],
+    pub(crate) sets: Vec<&'a [Value]>,
+}
+
+/// The descriptors `make_asn_bioseq_title` reads for a Bioseq of a TSE without another Bioseq
+/// (a Bioseq that its scope holds as a Seq-entry of its own): its reference chain reaches none
+/// (one that finds itself is a cycle, which the title refuses).
+pub(crate) fn no_ref_chain<'a>(_: usize) -> BioseqDescrs<'a> {
+    BioseqDescrs {
+        own: &[],
+        sets: Vec::new(),
+    }
 }
 
 /// What `make_asn_bioseq_title` reads of a Bioseq's `inst`: its molecule (`is_aa`, `is_na`),
@@ -9343,16 +9520,21 @@ impl BioseqShape {
 
 /// What `CDeflineGenerator::x_SetFlags` reads of a Bioseq, written into the default input `inp`
 /// (in place: the input is large): its Seq-ids `ids` (each warning of the accession guide in
-/// `posts`), its descriptors `bio_descr` and those of its sets `ancestors`, and its `inst`;
-/// `Err(())` where a descriptor is stated as NULL.
+/// `posts`), its descriptors `bio_descr` and those of its sets `ancestors`, innermost first
+/// (`CSeqdesc_CI`: the Bioseq's own descriptors, then each parent's), then those of the Bioseqs
+/// that its reference chain reaches (`refs`, `TseFeatureIndex::ref_chain`), and its `inst`;
+/// `Err(())` where a descriptor is stated as NULL. The one owner of this reading for every
+/// program that titles a typed ASN.1 Bioseq: makeblastdb's ASN.1 input, the Bioseqs of a
+/// request (`asn_source::lone_bioseq_titles`) and the queries of `-import_search_strategy`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1150
-fn asn_defline_input<'a>(
+pub(crate) fn asn_defline_input<'a>(
     ids: &'a [ParsedSeqId],
     bio_descr: &'a [Value],
     ancestors: &[&'a [Value]],
     inst: &'a Value,
     shape: BioseqShape,
+    refs: &[BioseqDescrs<'a>],
     may_have_autodef: bool,
     posts: &mut Vec<Vec<u8>>,
     inp: &mut DeflineInput<'a>,
@@ -9406,7 +9588,7 @@ fn asn_defline_input<'a>(
     // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
     // through its reference (its loop needs the comments, so it ends at the last): one stated as
     // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
-    inp.has_autodef = scan_descriptors_into(bio_descr, ancestors, may_have_autodef, inp)?;
+    inp.has_autodef = scan_descriptors_into(bio_descr, ancestors, refs, may_have_autodef, inp)?;
 
     if is_map {
         if let Some(enz) = extract_map_r_enzyme(inst) {
@@ -9439,20 +9621,35 @@ pub(super) fn lone_titles_without_index(
 ) -> Result<Option<crate::report::defline::BioseqTitles>, ()> {
     let mut posts = Vec::new();
     let mut inp = DeflineInput::default();
-    asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts, &mut inp)?;
+    // A Bioseq without a sequence map other than its letters has no reference chain.
+    asn_defline_input(
+        ids,
+        bio_descr,
+        &[],
+        inst,
+        shape,
+        &[],
+        true,
+        &mut posts,
+        &mut inp,
+    )?;
     if index_answers(inp.has_autodef) {
         return Ok(None);
     }
     Ok(Some(crate::report::defline::generate_defline_titles(&inp)))
 }
 
-/// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning
-/// `Err(())` if any descriptor is `Value::Null`, otherwise `Ok(has_autodef)`.
+/// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, then from those
+/// of the Bioseqs of its reference chain (`refs`), returning `Err(())` if any descriptor is
+/// `Value::Null`, otherwise `Ok(has_autodef)`. The iterator reads no source of a Bioseq of the
+/// chain, and no title after a Bioseq (with its sets) whose descriptors held one.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:840-1150,1264-1406
+/// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:258-283
 fn scan_descriptors_into<'a>(
     bio_descr: &'a [Value],
     ancestors: &[&'a [Value]],
+    refs: &[BioseqDescrs<'a>],
     may_have_autodef: bool,
     inp: &mut DeflineInput<'a>,
 ) -> Result<bool, ()> {
@@ -9473,197 +9670,206 @@ fn scan_descriptors_into<'a>(
     let mut sk_diff = false;
     let mut has_autodef = false;
 
-    for (level_idx, level) in std::iter::once(bio_descr)
-        .chain(ancestors.iter().copied())
-        .enumerate()
-    {
-        let on_bioseq = level_idx == 0;
-        for desc in level {
-            let (choice, inner) = match desc {
-                Value::Choice(c, inner) => (usize::from(*c), inner.as_ref()),
-                Value::Null => return Err(()),
-                _ => continue,
-            };
-            if choice == member::seqdesc::MOLINFO.index() {
-                if needed & F_MOLINFO == 0 {
+    // The iterator yields no source after the Bioseq's own group (`x_RemoveChoice`). It yields
+    // no title after a group that held one either, but the first title read clears `F_TITLE`, so
+    // a later one changes nothing.
+    let groups = std::iter::once((bio_descr, ancestors))
+        .chain(refs.iter().map(|r| (r.own, r.sets.as_slice())));
+    for (group_idx, (own, sets)) in groups.enumerate() {
+        let sources = group_idx == 0;
+        for (level_idx, level) in std::iter::once(own).chain(sets.iter().copied()).enumerate() {
+            let on_bioseq = level_idx == 0;
+            for desc in level {
+                let (choice, inner) = match desc {
+                    Value::Choice(c, inner) => (usize::from(*c), inner.as_ref()),
+                    Value::Null => return Err(()),
+                    _ => continue,
+                };
+                if choice == member::seqdesc::SOURCE.index() && !sources {
                     continue;
                 }
-                inp.mi_biomol = match inner.member(member::molinfo::BIOMOL.index()) {
-                    Some(Value::Enum(v)) => *v,
-                    _ => 0,
-                };
-                inp.mi_tech = match inner.member(member::molinfo::TECH.index()) {
-                    Some(Value::Enum(v)) => *v,
-                    _ => 0,
-                };
-                inp.mi_completeness = match inner.member(member::molinfo::COMPLETENESS.index()) {
-                    Some(Value::Enum(v)) => *v,
-                    _ => 0,
-                };
-                apply_molinfo_tech(inp);
-                if inp.htgs_unfinished {
-                    needed &= !F_TITLE;
-                }
-                needed &= !F_MOLINFO;
-            } else if choice == member::seqdesc::USER.index() {
-                if !may_have_autodef && needed & F_USER == 0 {
-                    continue;
-                }
-                if let Some(ty) = inner
-                    .member(member::user_object::TYPE.index())
-                    .and_then(obj_id_str)
-                {
-                    if may_have_autodef
-                        && ty.len() == 14
-                        && ty.eq_ignore_ascii_case(b"AutodefOptions")
-                    {
-                        has_autodef = true;
+                if choice == member::seqdesc::MOLINFO.index() {
+                    if needed & F_MOLINFO == 0 {
+                        continue;
                     }
-                    if needed & F_USER != 0 {
-                        if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unverified") {
-                            inp.is_unverified = true;
-                            needed &= !F_USER;
-                            let (mut feat, mut mis, mut cont, mut org) =
-                                (false, false, false, false);
-                            if let Some(fields) = inner
-                                .member(member::user_object::DATA.index())
-                                .and_then(as_list)
-                            {
-                                for fld in fields {
-                                    if fld
-                                        .member(member::user_field::LABEL.index())
-                                        .and_then(obj_id_str)
-                                        != Some(b"Type")
-                                    {
-                                        continue;
+                    inp.mi_biomol = match inner.member(member::molinfo::BIOMOL.index()) {
+                        Some(Value::Enum(v)) => *v,
+                        _ => 0,
+                    };
+                    inp.mi_tech = match inner.member(member::molinfo::TECH.index()) {
+                        Some(Value::Enum(v)) => *v,
+                        _ => 0,
+                    };
+                    inp.mi_completeness = match inner.member(member::molinfo::COMPLETENESS.index())
+                    {
+                        Some(Value::Enum(v)) => *v,
+                        _ => 0,
+                    };
+                    apply_molinfo_tech(inp);
+                    if inp.htgs_unfinished {
+                        needed &= !F_TITLE;
+                    }
+                    needed &= !F_MOLINFO;
+                } else if choice == member::seqdesc::USER.index() {
+                    if !may_have_autodef && needed & F_USER == 0 {
+                        continue;
+                    }
+                    if let Some(ty) = inner
+                        .member(member::user_object::TYPE.index())
+                        .and_then(obj_id_str)
+                    {
+                        if may_have_autodef
+                            && ty.len() == 14
+                            && ty.eq_ignore_ascii_case(b"AutodefOptions")
+                        {
+                            has_autodef = true;
+                        }
+                        if needed & F_USER != 0 {
+                            if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unverified") {
+                                inp.is_unverified = true;
+                                needed &= !F_USER;
+                                let (mut feat, mut mis, mut cont, mut org) =
+                                    (false, false, false, false);
+                                if let Some(fields) = inner
+                                    .member(member::user_object::DATA.index())
+                                    .and_then(as_list)
+                                {
+                                    for fld in fields {
+                                        if fld
+                                            .member(member::user_field::LABEL.index())
+                                            .and_then(obj_id_str)
+                                            != Some(b"Type")
+                                        {
+                                            continue;
+                                        }
+                                        if let Some((dc, Value::Str(val))) = fld
+                                            .member(member::user_field::DATA.index())
+                                            .and_then(as_choice)
+                                        {
+                                            if dc == member::user_field::data::STR.index() {
+                                                match val.as_slice() {
+                                                    b"Features" => feat = true,
+                                                    b"Misassembled" => mis = true,
+                                                    b"Contaminant" => cont = true,
+                                                    b"Organism" => org = true,
+                                                    _ => {}
+                                                }
+                                            }
+                                        }
                                     }
-                                    if let Some((dc, Value::Str(val))) = fld
-                                        .member(member::user_field::DATA.index())
-                                        .and_then(as_choice)
-                                    {
-                                        if dc == member::user_field::data::STR.index() {
-                                            match val.as_slice() {
-                                                b"Features" => feat = true,
-                                                b"Misassembled" => mis = true,
-                                                b"Contaminant" => cont = true,
-                                                b"Organism" => org = true,
-                                                _ => {}
+                                }
+                                inp.unverified_prefix =
+                                    unverified_prefix_from_types(feat, mis, cont, org);
+                            } else if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unreviewed") {
+                                inp.is_unreviewed = true;
+                                let mut unannot = false;
+                                if let Some(fields) = inner
+                                    .member(member::user_object::DATA.index())
+                                    .and_then(as_list)
+                                {
+                                    for fld in fields {
+                                        if fld
+                                            .member(member::user_field::LABEL.index())
+                                            .and_then(obj_id_str)
+                                            != Some(b"Type")
+                                        {
+                                            continue;
+                                        }
+                                        if let Some((dc, Value::Str(val))) = fld
+                                            .member(member::user_field::DATA.index())
+                                            .and_then(as_choice)
+                                        {
+                                            if dc == member::user_field::data::STR.index()
+                                                && val.as_slice() == b"Unannotated"
+                                            {
+                                                unannot = true;
+                                            }
+                                        }
+                                    }
+                                }
+                                inp.unreviewed_prefix = unreviewed_prefix_from_unannotated(unannot);
+                            } else if may_have_autodef && ty == b"AutodefOptions" {
+                                if let Some(fields) = inner
+                                    .member(member::user_object::DATA.index())
+                                    .and_then(as_list)
+                                {
+                                    for fld in fields {
+                                        let Some(lbl) = fld
+                                            .member(member::user_field::LABEL.index())
+                                            .and_then(obj_id_str)
+                                        else {
+                                            continue;
+                                        };
+                                        if !lbl.eq_ignore_ascii_case(b"Targeted Locus Name") {
+                                            continue;
+                                        }
+                                        if let Some((dc, Value::Str(val))) = fld
+                                            .member(member::user_field::DATA.index())
+                                            .and_then(as_choice)
+                                        {
+                                            if dc == member::user_field::data::STR.index() {
+                                                inp.targeted_locus = val.as_slice();
                                             }
                                         }
                                     }
                                 }
                             }
-                            inp.unverified_prefix =
-                                unverified_prefix_from_types(feat, mis, cont, org);
-                        } else if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unreviewed") {
-                            inp.is_unreviewed = true;
-                            let mut unannot = false;
-                            if let Some(fields) = inner
-                                .member(member::user_object::DATA.index())
-                                .and_then(as_list)
-                            {
-                                for fld in fields {
-                                    if fld
-                                        .member(member::user_field::LABEL.index())
-                                        .and_then(obj_id_str)
-                                        != Some(b"Type")
-                                    {
-                                        continue;
-                                    }
-                                    if let Some((dc, Value::Str(val))) = fld
-                                        .member(member::user_field::DATA.index())
-                                        .and_then(as_choice)
-                                    {
-                                        if dc == member::user_field::data::STR.index()
-                                            && val.as_slice() == b"Unannotated"
-                                        {
-                                            unannot = true;
-                                        }
-                                    }
-                                }
-                            }
-                            inp.unreviewed_prefix = unreviewed_prefix_from_unannotated(unannot);
-                        } else if may_have_autodef && ty == b"AutodefOptions" {
-                            if let Some(fields) = inner
-                                .member(member::user_object::DATA.index())
-                                .and_then(as_list)
-                            {
-                                for fld in fields {
-                                    let Some(lbl) = fld
-                                        .member(member::user_field::LABEL.index())
-                                        .and_then(obj_id_str)
-                                    else {
-                                        continue;
-                                    };
-                                    if !lbl.eq_ignore_ascii_case(b"Targeted Locus Name") {
-                                        continue;
-                                    }
-                                    if let Some((dc, Value::Str(val))) = fld
-                                        .member(member::user_field::DATA.index())
-                                        .and_then(as_choice)
-                                    {
-                                        if dc == member::user_field::data::STR.index() {
-                                            inp.targeted_locus = val.as_slice();
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
-                }
-            } else if choice == member::seqdesc::COMMENT.index() {
-                if let Value::Str(c) = inner {
-                    inp.comment = c.as_slice();
-                    if contains_bytes(c, b"[CAUTION] Could be the product of a pseudogene") {
-                        inp.is_pseudogene = true;
-                    }
-                }
-            } else if choice == member::seqdesc::SOURCE.index() {
-                if needed & F_SOURCE != 0 {
-                    needed &= !F_SOURCE;
-                    inp.has_source = true;
-                    populate_primary_biosource(inner, inp);
-                }
-                scan_biosource_for_mag_and_kingdom(inner, inp, &mut num_sk, &mut sk_diff);
-            } else if choice == member::seqdesc::TITLE.index() {
-                if needed & F_TITLE != 0 {
-                    if inp.is_pdb || on_bioseq {
-                        if let Value::Str(t) = inner {
-                            inp.main_title = t.as_slice();
+                } else if choice == member::seqdesc::COMMENT.index() {
+                    if let Value::Str(c) = inner {
+                        inp.comment = c.as_slice();
+                        if contains_bytes(c, b"[CAUTION] Could be the product of a pseudogene") {
+                            inp.is_pseudogene = true;
                         }
                     }
-                    needed &= !F_TITLE;
-                }
-            } else if choice == member::seqdesc::GENBANK.index() {
-                if needed & F_GENBANK != 0 {
-                    if let Some(kw) = inner
-                        .member(member::gb_block::KEYWORDS.index())
+                } else if choice == member::seqdesc::SOURCE.index() {
+                    if needed & F_SOURCE != 0 {
+                        needed &= !F_SOURCE;
+                        inp.has_source = true;
+                        populate_primary_biosource(inner, inp);
+                    }
+                    scan_biosource_for_mag_and_kingdom(inner, inp, &mut num_sk, &mut sk_diff);
+                } else if choice == member::seqdesc::TITLE.index() {
+                    if needed & F_TITLE != 0 {
+                        if inp.is_pdb || on_bioseq {
+                            if let Value::Str(t) = inner {
+                                inp.main_title = t.as_slice();
+                            }
+                        }
+                        needed &= !F_TITLE;
+                    }
+                } else if choice == member::seqdesc::GENBANK.index() {
+                    if needed & F_GENBANK != 0 {
+                        if let Some(kw) = inner
+                            .member(member::gb_block::KEYWORDS.index())
+                            .and_then(as_list)
+                        {
+                            keywords = Some(kw);
+                        }
+                        needed &= !(F_GENBANK | F_EMBL);
+                    }
+                } else if choice == member::seqdesc::EMBL.index() {
+                    if needed & F_EMBL != 0 {
+                        if let Some(kw) = inner
+                            .member(member::embl_block::KEYWORDS.index())
+                            .and_then(as_list)
+                        {
+                            keywords = Some(kw);
+                        }
+                        needed &= !F_EMBL;
+                    }
+                } else if choice == member::seqdesc::PDB.index() && (needed & F_PDB != 0) {
+                    if let Some(compounds) = inner
+                        .member(member::pdb_block::COMPOUND.index())
                         .and_then(as_list)
                     {
-                        keywords = Some(kw);
-                    }
-                    needed &= !(F_GENBANK | F_EMBL);
-                }
-            } else if choice == member::seqdesc::EMBL.index() {
-                if needed & F_EMBL != 0 {
-                    if let Some(kw) = inner
-                        .member(member::embl_block::KEYWORDS.index())
-                        .and_then(as_list)
-                    {
-                        keywords = Some(kw);
-                    }
-                    needed &= !F_EMBL;
-                }
-            } else if choice == member::seqdesc::PDB.index() && (needed & F_PDB != 0) {
-                if let Some(compounds) = inner
-                    .member(member::pdb_block::COMPOUND.index())
-                    .and_then(as_list)
-                {
-                    for cp in compounds {
-                        if inp.pdb_compound.is_empty() {
-                            if let Value::Str(text) = cp {
-                                inp.pdb_compound = text.as_slice();
-                                needed &= !F_PDB;
+                        for cp in compounds {
+                            if inp.pdb_compound.is_empty() {
+                                if let Value::Str(text) = cp {
+                                    inp.pdb_compound = text.as_slice();
+                                    needed &= !F_PDB;
+                                }
                             }
                         }
                     }

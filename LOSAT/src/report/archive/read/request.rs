@@ -372,30 +372,52 @@ impl Subject {
     }
 }
 
-/// The Bioseqs of a Bioseq-set's entries, depth first (`CTypeConstIterator<CBioseq>`: in the
-/// types of the table, a Bioseq is only the `seq` of a `Seq-entry`, and the entries of a set
-/// are its `seq-set`).
+/// The Bioseqs of a Bioseq-set's entries, depth first ([`walk_entries`]).
 fn set_bioseqs<'a>(set: V<'a>, out: &mut Vec<Bioseq<'a>>) {
-    let mut todo: Vec<V<'a>> = set.field(member::bioseq_set::SEQ_SET).items().collect();
+    bioseqs_of(set.field(member::bioseq_set::SEQ_SET).items(), out);
+}
+
+/// The Bioseqs of `entries` and of their sets, depth first ([`walk_entries`]).
+fn bioseqs_of<'a>(entries: impl Iterator<Item = V<'a>>, out: &mut Vec<Bioseq<'a>>) {
+    let walked: Result<(), std::convert::Infallible> = walk_entries(entries, |entry, _| {
+        if let ("seq", bioseq) = entry.choice() {
+            out.push(Bioseq(bioseq));
+        }
+        Ok(())
+    });
+    let Ok(()) = walked;
+}
+
+/// Each of `entries` and of the entries of their sets, depth first, with the number of sets
+/// above it in the walk (0 for one of `entries`): a set before its entries, so the Bioseqs come
+/// in the order of `CTypeConstIterator<CBioseq>` and `CBioseq_CI` (in the types of the table, a
+/// Bioseq is only the `seq` of a `Seq-entry`, and the entries of a set are its `seq-set`). The
+/// walk ends at the first error of `visit`.
+pub(super) fn walk_entries<'a, E>(
+    entries: impl Iterator<Item = V<'a>>,
+    mut visit: impl FnMut(V<'a>, usize) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut todo: Vec<(V<'a>, usize)> = entries.map(|entry| (entry, 0)).collect();
     todo.reverse();
-    while let Some(entry) = todo.pop() {
-        match entry.choice() {
-            ("seq", bioseq) => out.push(Bioseq(bioseq)),
-            (_, set) => {
-                let at = todo.len();
-                todo.extend(set.field(member::bioseq_set::SEQ_SET).items());
-                todo[at..].reverse();
-            }
+    while let Some((entry, depth)) = todo.pop() {
+        visit(entry, depth)?;
+        let (kind, set) = entry.choice();
+        if kind != "seq" {
+            let at = todo.len();
+            todo.extend(
+                set.field(member::bioseq_set::SEQ_SET)
+                    .items()
+                    .map(|entry| (entry, depth + 1)),
+            );
+            todo[at..].reverse();
         }
     }
+    Ok(())
 }
 
 /// The Bioseqs of a Seq-entry (`entry_bioseqs` of its set, or its Bioseq).
-pub(super) fn entry_bioseqs<'a>(entry: V<'a>, out: &mut Vec<Bioseq<'a>>) {
-    match entry.choice() {
-        ("seq", bioseq) => out.push(Bioseq(bioseq)),
-        (_, set) => set_bioseqs(set, out),
-    }
+fn entry_bioseqs<'a>(entry: V<'a>, out: &mut Vec<Bioseq<'a>>) {
+    bioseqs_of(std::iter::once(entry), out);
 }
 
 /// A Bioseq of a request, as read.

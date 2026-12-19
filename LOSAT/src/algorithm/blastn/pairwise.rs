@@ -299,7 +299,11 @@ pub(crate) fn xml_rows_into(
 /// `xml_rows_into` of an HSP of a reported sequence whose Bioseq NCBI's scope finds as a query
 /// (line RG item X7-2b, `report::shown_bioseq::FoundBioseq`): the subject's row shows that
 /// query's letters `found` (upper case) in the sequence's place, to their end (then the gap
-/// character, `context_rows_into`).
+/// character, `context_rows_into`). The found Bioseq is whole: its letters are read at the
+/// Seq-align's coordinates, which lie past the HSP's searched subject offsets by the shift that
+/// `run::shift_to_records` made (`BlastnHsp::subject_record_shift`): the start of a `-subject_loc`
+/// interval where the remap moves the pair (line WUX item D-59-1), 0 where it keeps it at the
+/// searched coordinates (`Placements::remap_offset`, line WUX item D-59-3).
 pub(crate) fn found_rows_into(
     hsp: &BlastnHsp,
     queries: QueryRecords<'_>,
@@ -310,6 +314,7 @@ pub(crate) fn found_rows_into(
     let query = queries
         .record(hsp.q_idx as usize)
         .context("BLASTN HSP of an unknown query")?;
+    let found = found.get(hsp.subject_record_shift()..).unwrap_or_default();
     displayed_rows_into(
         hsp,
         query,
@@ -364,14 +369,42 @@ impl Rows<'_> {
         self.query_masks.get(q_idx).map_or(&[], Vec::as_slice)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited at
+    // `found_rows_into`)
+    /// Where the letters that the rows of the call's query `q_idx` read for the subject `s_idx`
+    /// lie in the subject's record, as BLASTP's `HeldLetters::placement`. Its readers are the
+    /// subject lengths of outfmt 0 and of the caller's hit records (the `-subject_loc` lengths in
+    /// `run::post_process_hits_and_write`) and the query-anchored sections' subject letters
+    /// (`anchored`); outfmt 0's rows read `found_at` and the HSP's shift (`found_rows_into`).
+    /// None where the rows read the Bioseq that the scope finds (`found_at`), whole, at the
+    /// Seq-align's coordinates (the record's where `-subject_loc`'s remap moves the pair, the
+    /// searched where it keeps it, `Placements::remap_offset`, line WUX item D-59-3;
+    /// `found_rows_into` reads them past the HSP's searched offsets by the shift that
+    /// `run::shift_to_records` made), with that Bioseq's length; else the subject's `-subject_loc`
+    /// placement (`placements`), by whose start the rows of its own searched letters move, with
+    /// its record's length (line WUX item D-59-1).
+    pub(crate) fn subject_placement(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+        placements: &crate::blastinput::seq_range::Placements,
+    ) -> Option<crate::blastinput::seq_range::RecordPlacement> {
+        match self.found_at(q_idx, s_idx) {
+            Some(_) => None,
+            None => placements.get(s_idx as usize),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
     /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported
-    /// sequence `s_idx` (by rank) of a database search (`with_found`; none for a subject set):
-    /// the one Bioseq whose letters and length outfmt 0's rows and the query-anchored sections
-    /// (`algorithm::blastn::anchored`) read in the sequence's place (line RG item X7-3), with
-    /// whether it is the query `q_idx`'s own (`report::query_bioseq::FoundFrom::of_with_own`):
-    /// its query-anchored section has that one Bioseq on both rows, and NCBI BLAST+ may abort on
-    /// it (`blast_engine::report_write::refuse_pairwise_reports`).
+    /// sequence `s_idx` (by rank of a database search, by subject index of a `-subject` set, line
+    /// RG-XT item X7-6; `with_found`): the one Bioseq whose letters and length outfmt 0's rows
+    /// (`pairwise_hits`), `subject_placement` and the query-anchored sections
+    /// (`algorithm::blastn::anchored`) read in the sequence's place (line RG item X7-3), and the
+    /// caller's found subjects name, with whether it is the query `q_idx`'s own
+    /// (`report::query_bioseq::FoundFrom::of_with_own`): its query-anchored section has that one
+    /// Bioseq on both rows, and NCBI BLAST+ may abort on it
+    /// (`blast_engine::report_write::refuse_pairwise_reports`).
     pub(crate) fn found_at(
         &self,
         q_idx: usize,

@@ -10,6 +10,7 @@
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
 import { RunOutputReceiver } from 'losat';
 import {
+  ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   failureText,
   OUTPUT_FORMATS,
@@ -19,6 +20,7 @@ import {
   type OutputPlace,
   type RecordKey,
   type RunOutput,
+  type StoredOutput,
 } from 'losat/domain';
 import {
   DIAGNOSTICS_STREAM,
@@ -36,6 +38,7 @@ import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
 import type {
+  ArchiveLoss,
   CleanupState,
   DataGateway,
   KeptRun,
@@ -94,6 +97,7 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
   6: 'out6',
   7: 'out7',
   [CUSTOM_OUTPUT]: 'outcustom',
+  [ARCHIVE_STREAM]: 'arch',
   [HITS_STREAM]: 'hits',
   [DIAGNOSTICS_STREAM]: 'diagnostics',
 };
@@ -114,11 +118,14 @@ export const STORED_CHECK_READS = 16;
 interface StagedRun {
   readonly state: 'staged';
   readonly token: string;
-  readonly writers: ReadonlyMap<OutputStream, BlockWriter>;
+  /** The open blocks of the run; `dropArchive` takes the archive's out, so that `commit` and `keepFailedRun` never seal it. */
+  readonly writers: Map<OutputStream, BlockWriter>;
   readonly receiver: RunOutputReceiver;
   readonly lengths: Lengths;
   /** The outputs that the engine said failed, with where their errors are (its discards, `clear`): `ResultSetRef.failed`. */
   readonly failed: Map<RunOutput, OutputPlace>;
+  /** Why the run's archive is no longer stored (`dropArchive`): `ResultSetRef.archiveLost`. */
+  archiveLost: ArchiveLoss | undefined;
   /** HSP records so far: the lines of stream 1 that are not blank, as `readHits` reads them. */
   hitLines: number;
   /** The current line of stream 1 has a character other than white space. */
@@ -145,7 +152,10 @@ interface StagedToolFile {
 
 interface StagedToolRun {
   readonly state: 'staged';
-  readonly token: string;
+  /** The directory of the run's blocks: `tools/<token>`, or `made-<token>` in a search run's (`openToolRun`'s `madeFrom`). */
+  readonly prefix: string;
+  /** The search run whose archive the run formats (`openToolRun`'s `madeFrom`), whose deletion deletes it; absent for a run of Tools. */
+  readonly madeFrom: string | undefined;
   /** The commands of the run, one after another (toolOutput). */
   chain: Promise<unknown>;
   readonly stdout: BlockWriter;
@@ -163,7 +173,8 @@ interface CommittedToolFile extends StoredToolFile {
 
 interface CommittedToolRun {
   readonly state: 'committed';
-  readonly token: string;
+  readonly prefix: string;
+  readonly madeFrom: string | undefined;
   readonly stdoutSize: number;
   readonly stderrSize: number;
   readonly files: ReadonlyMap<string, CommittedToolFile>;
@@ -335,7 +346,7 @@ export class DataService implements DataGateway {
 
   // --- runs -----------------------------------------------------------------------------
 
-  async openRun(runId: string, outputs: readonly RunOutput[] = OUTPUT_FORMATS): Promise<RunOutputSink> {
+  async openRun(runId: string, outputs: readonly StoredOutput[]): Promise<RunOutputSink> {
     if (this.runs.has(runId)) throw new Error(`run ${runId} already exists`);
     const token = this.deps.newToken();
     const writers = new Map<OutputStream, BlockWriter>();
@@ -357,6 +368,7 @@ export class DataService implements DataGateway {
       ),
       lengths,
       failed: new Map(),
+      archiveLost: undefined,
       hitLines: 0,
       hitLineOpen: false,
       failure: undefined,
@@ -413,7 +425,15 @@ export class DataService implements DataGateway {
     const custom = run.lengths[CUSTOM_OUTPUT];
     const byteLengths = { 0: run.lengths[0]!, 6: run.lengths[6]!, 7: run.lengths[7]!, ...(custom === undefined ? {} : { [CUSTOM_OUTPUT]: custom }) };
     const failed = [...run.failed].sort(([a], [b]) => a - b).map(([output, error]) => ({ output, error }));
-    return { runId, byteLengths, hitCount, failed };
+    const archive = run.lengths[ARCHIVE_STREAM];
+    return {
+      runId,
+      byteLengths,
+      hitCount,
+      failed,
+      ...(run.archiveLost === undefined ? {} : { archiveLost: run.archiveLost }),
+      ...(archive === undefined ? {} : { archiveByteLength: archive }),
+    };
   }
 
   async discardRun(runId: string): Promise<void> {
@@ -469,8 +489,13 @@ export class DataService implements DataGateway {
     return false;
   }
 
-  async readOutput(runId: string, output: RunOutput): Promise<Uint8Array> {
+  async readOutput(runId: string, output: StoredOutput): Promise<Uint8Array> {
     return this.readStream(runId, output);
+  }
+
+  async getOutputFile(runId: string, output: StoredOutput, fileName: string, type: string): Promise<File> {
+    this.committed(runId, output);
+    return this.storage.store.readFile(blockPath(this.runs.get(runId)!.token, output), fileName, type);
   }
 
   async readOutputRange(runId: string, format: RunOutput, start: number, end: number): Promise<Uint8Array> {
@@ -503,21 +528,31 @@ export class DataService implements DataGateway {
 
   // --- tool runs and OPFS-backed session files (WW3b) -----------------------------------
 
-  async openToolRun(runId: string): Promise<void> {
+  async openToolRun(runId: string, madeFrom?: string): Promise<void> {
     if (this.runs.has(runId) || this.toolRuns.has(runId)) throw new Error(`run ${runId} already exists`);
-    const token = this.deps.newToken();
+    // An output made from a search run's archive is kept among that run's blocks, in a directory of its own (WUX-3 design
+    // §5.2's `out-<hash>` and `diag-<hash>` are its `stdout` and `stderr`), so that it goes with the run. Each making has
+    // its own: the removal of one that was cancelled never reaches the next making of the same format.
+    let prefix: string;
+    if (madeFrom === undefined) prefix = toolRunPrefix(this.deps.newToken());
+    else {
+      const search = this.runs.get(madeFrom);
+      if (search?.state !== 'committed') throw new Error(`run ${madeFrom} has no stored results`);
+      prefix = `${runPrefix(search.token)}/made-${this.deps.newToken()}`;
+    }
     let stdout: BlockWriter;
     let stderr: BlockWriter;
     try {
-      stdout = await this.storage.store.create(toolBlockPath(token, 'stdout'));
-      stderr = await this.storage.store.create(toolBlockPath(token, 'stderr'));
+      stdout = await this.storage.store.create(`${prefix}/stdout`);
+      stderr = await this.storage.store.create(`${prefix}/stderr`);
     } catch (error) {
-      await this.storage.store.removeAll(toolRunPrefix(token)).catch(() => undefined);
+      await this.storage.store.removeAll(prefix).catch(() => undefined);
       throw isStorageFull(error) ? asStorageFull(error) : error;
     }
     const run: StagedToolRun = {
       state: 'staged',
-      token,
+      prefix,
+      madeFrom,
       chain: Promise.resolve(),
       stdout,
       stderr,
@@ -580,7 +615,8 @@ export class DataService implements DataGateway {
       | { readonly kind: 'tool'; readonly runId: string; readonly run: StagedToolRun | CommittedToolRun };
     const entries: Entry[] = [
       ...[...this.runs].map(([runId, run]): Entry => ({ kind: 'search', runId, run })),
-      ...[...this.toolRuns].map(([runId, run]): Entry => ({ kind: 'tool', runId, run })),
+      // An output made from a search run's archive is in that run's directory, which the run's check reads.
+      ...[...this.toolRuns].filter(([, run]) => run.madeFrom === undefined).map(([runId, run]): Entry => ({ kind: 'tool', runId, run })),
     ];
     const outcomes: StoredOutcome[] = entries.map(() => 'kept');
     let next = 0;
@@ -621,7 +657,7 @@ export class DataService implements DataGateway {
     if (run.state !== 'committed') return 'kept';
     let failure: { readonly error: unknown } | undefined;
     try {
-      await this.storage.store.read(toolBlockPath(run.token, 'stdout'), 0, Math.min(1, run.stdoutSize));
+      await this.storage.store.read(`${run.prefix}/stdout`, 0, Math.min(1, run.stdoutSize));
     } catch (error) {
       failure = { error };
     }
@@ -645,7 +681,7 @@ export class DataService implements DataGateway {
     // Best effort, and never throws: a store that throws at once is caught like one that rejects.
     const removeToolBlocks = async () => {
       try {
-        await this.storage.store.removeAll(toolRunPrefix(run.token));
+        await this.storage.store.removeAll(run.prefix);
       } catch {
         // Ignored, as a removal that failed always was.
       }
@@ -697,7 +733,7 @@ export class DataService implements DataGateway {
         if (match === null) throw new Error(`invalid tool output key ${cmd.key}`);
         if (run.files.has(cmd.key)) throw new Error(`tool output ${cmd.key} is already open`);
         const blockName = `f${match[1]}`;
-        const writer = await this.storage.store.create(toolBlockPath(run.token, blockName));
+        const writer = await this.storage.store.create(`${run.prefix}/${blockName}`);
         if (this.toolRuns.get(runId) !== run) {
           await removeToolBlocks();
           reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
@@ -744,7 +780,8 @@ export class DataService implements DataGateway {
         }
         this.toolRuns.set(runId, {
           state: 'committed',
-          token: run.token,
+          prefix: run.prefix,
+          madeFrom: run.madeFrom,
           stdoutSize,
           stderrSize,
           files: committedFiles,
@@ -761,16 +798,16 @@ export class DataService implements DataGateway {
   private committedToolOutput(runId: string, key: string): { readonly path: string; readonly size: number } {
     const run = this.toolRuns.get(runId);
     if (run?.state !== 'committed') throw new Error(`tool run ${runId} has no committed output`);
-    if (key === 'stdout') return { path: toolBlockPath(run.token, 'stdout'), size: run.stdoutSize };
-    if (key === 'stderr') return { path: toolBlockPath(run.token, 'stderr'), size: run.stderrSize };
+    if (key === 'stdout') return { path: `${run.prefix}/stdout`, size: run.stdoutSize };
+    if (key === 'stderr') return { path: `${run.prefix}/stderr`, size: run.stderrSize };
     const file = run.files.get(key);
     if (file === undefined) throw new Error(`tool run ${runId} has no output ${key}`);
-    return { path: toolBlockPath(run.token, file.blockName), size: file.size };
+    return { path: `${run.prefix}/${file.blockName}`, size: file.size };
   }
 
   private async dropTool(runId: string, run: StagedToolRun | CommittedToolRun): Promise<void> {
     this.toolRuns.delete(runId);
-    await this.storage.store.removeAll(toolRunPrefix(run.token));
+    await this.storage.store.removeAll(run.prefix);
   }
 
   async storageInfo(): Promise<StorageInfo> {
@@ -788,14 +825,39 @@ export class DataService implements DataGateway {
 
   // --- helpers --------------------------------------------------------------------------
 
-  /** Stores one chunk of a staged run. After a failure, the run keeps nothing. */
+  /**
+   * Stores one chunk of a staged run. After a failure, the run keeps nothing. Where the storage is full, the run's
+   * archive goes first (`dropArchive`): a chunk of the archive is then not stored and the run goes on without it; a
+   * chunk of another stream is stored again, once, in the space that the archive held; with no archive bytes to give
+   * back, the run fails as before the archive was stored (WUX-3 design §5.2).
+   */
   private append(run: StagedRun, stream: OutputStream, bytes: Uint8Array): void {
     if (run.failure !== undefined || bytes.length === 0) return;
+    // The archive is lost (`dropArchive`): its later chunks are stored nowhere and fail nothing.
+    if (stream === ARCHIVE_STREAM && run.archiveLost !== undefined) return;
     try {
       const writer = run.writers.get(stream);
       // The engine writes the outputs of the run's argv (`openRun`); another output is not this run's.
       if (writer === undefined) throw new Error(`The engine wrote output stream ${stream}, which this run does not write`);
-      writer.append(bytes);
+      try {
+        writer.append(bytes);
+      } catch (error) {
+        // A failed append leaves its block as it was, and open (BlockWriter): the chunk can be stored again.
+        if (!isStorageFull(error) || !run.writers.has(ARCHIVE_STREAM)) throw error;
+        if (stream === ARCHIVE_STREAM) {
+          this.dropArchive(run, { reason: 'storage-full' });
+          return;
+        }
+        if (run.lengths[ARCHIVE_STREAM] === 0) throw error;
+        this.dropArchive(run, { reason: 'storage-full' });
+        try {
+          writer.append(bytes);
+        } catch (retry) {
+          // A block that its store could not truncate back after the first failure takes no more bytes (OPFS 'full':
+          // "block ... is not open"): the run fails for the storage, as before the archive was stored.
+          throw isStorageFull(retry) ? retry : error;
+        }
+      }
     } catch (error) {
       run.failure = toRunFailure(error);
       // Give the space back at once; the commit reports the failure.
@@ -820,11 +882,20 @@ export class DataService implements DataGateway {
    * §5: it failed alone, or its search failed in a run of two searches), and drops what the run received of it: the
    * output stays empty. After a failure, the run keeps nothing.
    */
-  private clear(run: StagedRun, stream: RunOutput, error: OutputPlace): void {
+  private clear(run: StagedRun, stream: StoredOutput, error: OutputPlace): void {
     if (run.failure !== undefined) return;
+    // The engine discarded the run's archive (stream 13): the run goes on without it, and says where its error is
+    // (`ResultSetRef.archiveLost`, not `failed`, which names the outputs of `runOutputs`).
+    if (stream === ARCHIVE_STREAM && (run.writers.has(ARCHIVE_STREAM) || run.archiveLost !== undefined)) {
+      this.dropArchive(run, { reason: 'failed', error });
+      return;
+    }
     try {
       const writer = run.writers.get(stream);
-      if (writer === undefined) throw new Error(`The engine discarded output stream ${stream}, which this run does not write`);
+      // An archive that the run did not open is not this run's.
+      if (writer === undefined || stream === ARCHIVE_STREAM) {
+        throw new Error(`The engine discarded output stream ${stream}, which this run does not write`);
+      }
       writer.clear();
     } catch (error) {
       run.failure = toError(error);
@@ -833,6 +904,28 @@ export class DataService implements DataGateway {
     }
     run.lengths[stream] = 0;
     run.failed.set(stream, error);
+  }
+
+  /**
+   * Takes the run's archive out of the run, the one place that does (WUX-3 design §5.2): records why (a later `failed`
+   * replaces `storage-full`), and, while the archive is one of the run's blocks, empties it, takes it out of the blocks
+   * that `commit` and `keepFailedRun` seal and of the run's lengths, and discards it, which gives its space back before
+   * this returns (BlockWriter `discard`; line WUX's W3-C1, 2026-12-09). A second call only records why.
+   */
+  private dropArchive(run: StagedRun, loss: ArchiveLoss): void {
+    run.archiveLost = loss;
+    const archive = run.writers.get(ARCHIVE_STREAM);
+    if (archive === undefined) return;
+    try {
+      // The closed file is then empty, whenever the browser removes it.
+      archive.clear();
+    } catch {
+      // The store could not truncate the archive back after its own failed append (OPFS): the discard below still
+      // gives its space back.
+    }
+    run.writers.delete(ARCHIVE_STREAM);
+    delete run.lengths[ARCHIVE_STREAM];
+    void archive.discard().catch(() => undefined);
   }
 
   private async readStream(runId: string, stream: OutputStream): Promise<Uint8Array> {
@@ -852,6 +945,8 @@ export class DataService implements DataGateway {
   private async drop(runId: string, run: StagedRun | CommittedRun): Promise<void> {
     this.runs.delete(runId);
     if (run.state === 'staged') run.receiver.close();
+    // The outputs made from its archive are blocks of its directory.
+    for (const [id, made] of [...this.toolRuns]) if (made.madeFrom === runId) this.toolRuns.delete(id);
     await this.storage.store.removeAll(runPrefix(run.token));
   }
 
@@ -893,10 +988,6 @@ function blockPath(token: string, stream: OutputStream): string {
 
 function toolRunPrefix(token: string): string {
   return `tools/${token}`;
-}
-
-function toolBlockPath(token: string, name: string): string {
-  return `${toolRunPrefix(token)}/${name}`;
 }
 
 function sessionFilePrefix(token: string): string {

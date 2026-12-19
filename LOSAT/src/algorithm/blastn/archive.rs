@@ -16,7 +16,7 @@ use super::pairwise::shown_query_masks;
 use super::scoring::ContextKarlin;
 use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::blastinput::value_parsers::{parse_dust_filtering, DustSpec};
 use crate::report::archive::masks::{Frame, MaskEntry};
 use crate::report::archive::options::{Filter, OptionInputs};
@@ -290,6 +290,9 @@ pub(crate) struct ArchiveCall<'a> {
     /// The subject names of the Seq-aligns.
     pub subjects: SubjectNames<'a>,
     pub subject_placements: &'a Placements,
+    /// The pairs whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates
+    /// (`Placements::remap_offset`, line WUX item D-59-3).
+    pub subject_kept: &'a KeptSearched,
     pub hit_lists: &'a [Option<BlastnHitList>],
 }
 
@@ -314,6 +317,7 @@ struct BlastnAligns<'a> {
     queries: QueryNames<'a>,
     subjects: SubjectNames<'a>,
     subject_placements: &'a Placements,
+    subject_kept: &'a KeptSearched,
     hit_lists: &'a [Option<BlastnHitList>],
     /// The index of the batch's first query in the call.
     first: usize,
@@ -335,8 +339,9 @@ impl<'a> AlignSource for BlastnAligns<'a> {
             };
             super::seqalign::query_records(
                 hit_list,
+                self.first + offset,
                 &self.subjects,
-                self.subject_placements,
+                (self.subject_placements, self.subject_kept),
                 &mut subject_records,
                 &mut hsp_records,
             );
@@ -605,6 +610,7 @@ pub(crate) fn write_blastn_archives(
             },
             subjects: call.subjects,
             subject_placements: call.subject_placements,
+            subject_kept: call.subject_kept,
             hit_lists: &call.hit_lists[span.clone()],
             first: span.start,
         };
@@ -613,7 +619,7 @@ pub(crate) fn write_blastn_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            &mut *warnings.sink,
+            warnings.archive_post_sink(),
         )
     })
 }
@@ -721,9 +727,6 @@ impl import::StrategyArgs for BlastnArgs {
             dbsize: &mut self.dbsize,
             searchsp: &mut self.searchsp,
             formatting: &mut self.formatting,
-            num_descriptions: self.num_descriptions,
-            num_alignments: self.num_alignments,
-            outfmt: &self.outfmt,
             import: &mut self.import,
         }
     }

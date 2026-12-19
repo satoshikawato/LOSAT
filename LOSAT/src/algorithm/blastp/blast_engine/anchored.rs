@@ -99,8 +99,14 @@ impl ReportSequences for AnchoredSequences<'_> {
         }
     }
 
+    /// The subject's searched letters at the record positions `from..=to`, read back by the start
+    /// of its `-subject_loc` interval; a found query's or a holder's Bioseq at the record
+    /// positions themselves (`report_prep::HeldLetters::placement`, line WUX item D-59-1).
     fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
-        let shift = self.subject_placements.offset(s_idx as usize);
+        let shift = self
+            .held
+            .placement(q_idx, s_idx as usize, self.subject_placements)
+            .map_or(0, |placement| placement.offset);
         let encoded = &self
             .held
             .subject(q_idx, s_idx as usize)

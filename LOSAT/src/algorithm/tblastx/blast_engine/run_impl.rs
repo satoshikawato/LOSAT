@@ -1147,10 +1147,10 @@ fn read_subject_set(
     let mut subject_source = FastaInputSource::from_file(
         subject_file,
         ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
-            .with_record_files(crate::api::input::RecordFiles {
-                archive: args.archive.is_some(),
-                strategy: args.strategy.is_some(),
-            })
+            .with_record_files(crate::api::input::RecordFiles::new(
+                args.archive.is_some(),
+                args.strategy.is_some(),
+            ))
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());
@@ -1548,10 +1548,10 @@ fn search_cli(
     let mut query_source = FastaInputSource::from_file(
         query_file,
         ReaderConfig::query(args.app().name(), false, settings.data_loaders)
-            .with_record_files(crate::api::input::RecordFiles {
-                archive: args.archive.is_some(),
-                strategy: args.strategy.is_some(),
-            })
+            .with_record_files(crate::api::input::RecordFiles::new(
+                args.archive.is_some(),
+                args.strategy.is_some(),
+            ))
             .with_parse_deflines(args.parse_deflines)
             .with_strand(&args.strand),
     );
@@ -2115,6 +2115,11 @@ pub(crate) struct TblastxReportRun<'a> {
     pub query_reads: &'a [crate::report::query_warnings::QueryReads],
     /// The queries' input and ranges.
     pub ranges: &'a QueryRuns<'a>,
+    /// The pairs of `queries` and `-subject`'s records whose Seq-aligns `-subject_loc`'s remap
+    /// keeps at the searched coordinates (`serial::seqalign::subject_remap_kept_pairs`, line WUX
+    /// item D-59-3), which the reports' subject coordinates read (`Placements::remap_offset`);
+    /// empty for `-db`.
+    pub subject_kept: crate::blastinput::seq_range::KeptSearched,
     /// Whether the reports end with the epilog (not when the search stops at a batch).
     pub epilog: bool,
     /// The queries whose reports earlier calls wrote, which outfmt 7's epilog counts too
@@ -2444,6 +2449,7 @@ fn seqalign_subjects<'a>(
         None => crate::algorithm::tblastx::seqalign::SeqalignSubjects::Records {
             records: run.subjects,
             placements: run.ranges.subject_placements,
+            kept: &run.subject_kept,
         },
     }
 }
@@ -2625,7 +2631,7 @@ fn write_tblastx_outputs(
     report::shift_to_records(
         &mut hits,
         &run.ranges.input.placements,
-        run.ranges.subject_placements,
+        (run.ranges.subject_placements, &run.subject_kept),
     );
     let pairwise = pairwise.map(std::sync::Arc::new);
     if let (Some(hits_sink), Some(pairwise)) = (outputs.hits.as_mut(), pairwise.as_ref()) {
@@ -2706,7 +2712,6 @@ fn write_tblastx_outputs(
             query_placements: &run.ranges.input.placements,
             subjects: run.subjects,
             subject_letters: run.subject_letters,
-            subject_placements: run.ranges.subject_placements,
             names: seqalign_subjects(run),
             show_gis: args.show_gis,
             query_masks: run
@@ -2743,6 +2748,7 @@ fn write_tblastx_outputs(
     // (`ReportOutputs::later_warnings`).
     // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
     let keeps_later = outputs.keeps_later_query_warnings();
+    let later_search = outputs.later_search();
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
     // The statistics of each query for the observer, the values of the XML reports.
@@ -2789,7 +2795,15 @@ fn write_tblastx_outputs(
         // and the Seq-annots' streams replace (`write_tblastx_archives`,
         // `seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let later = format.later_warnings(keeps_later, &mut outputs.later_warnings, format_index);
+        let crate::api::local_blast::LaterReceivers {
+            warnings: later,
+            archive_posts,
+        } = format.later_receivers(
+            keeps_later,
+            &mut outputs.later_warnings,
+            format_index,
+            later_search,
+        );
         let mut warnings = (warning_lines.is_some()
             || later.is_some()
             || !run.title_decodes.is_empty()
@@ -2811,6 +2825,7 @@ fn write_tblastx_outputs(
                 &mut *outputs.diagnostics,
             )
             .with_later(run.warnings, later)
+            .with_archive_posts(archive_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs
@@ -2970,7 +2985,7 @@ fn write_tblastx_outputs(
                                 &db_code,
                                 &run.ranges.input.placements,
                                 run.query_lengths,
-                                run.ranges.subject_placements,
+                                (run.ranges.subject_placements, &run.subject_kept),
                                 || report::row_pairs(&hits, run.queries, &seqalign_subjects(run)),
                             );
                             // The final list is in report order, queries in input order: each batch's
@@ -3065,6 +3080,7 @@ fn write_tblastx_outputs(
                                 crate::algorithm::tblastx::seqalign::SeqalignSubjects::Records {
                                     records: run.subjects,
                                     placements: run.ranges.subject_placements,
+                                    kept: &run.subject_kept,
                                 }
                             }
                         },
@@ -3370,8 +3386,9 @@ fn report_counts<S: TbxScore>(
             .is_some_and(|database| database.reported.loads.any_throws());
     let seqalign_identities = (rows_read || xml_thrown).then(|| report::seqalign_identities(hits));
     // The rows of a sequence whose Bioseq the scope finds as a query read that query's letters
-    // (line RG item X7-2b, `report::found_rows_into`): the display counts and the caller's hit
-    // records (line RG-XT item X7-6).
+    // (line RG item X7-2b, `report::found_rows_into`), at the record coordinates that the reports
+    // show although the hits are still at the searched ones here (line WUX item D-59-3): the
+    // display counts and the caller's hit records (line RG-XT item X7-6).
     let found = found_ids(run);
     let finds = found.any();
     // The display counts are read by the outfmt 0, 6 and 7 reports and the caller's hit
@@ -3402,7 +3419,14 @@ fn report_counts<S: TbxScore>(
             ),
         }
         if finds {
-            report::set_found_identities(hits, run.queries, found, query_code, db_code, sc);
+            report::set_found_identities(
+                hits,
+                run.queries,
+                found,
+                (run.ranges.subject_placements, &run.subject_kept),
+                (query_code, db_code),
+                sc,
+            );
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
@@ -3428,7 +3452,7 @@ fn report_counts<S: TbxScore>(
                     db_code,
                     &run.ranges.input.placements,
                     run.query_lengths,
-                    run.ranges.subject_placements,
+                    (run.ranges.subject_placements, &run.subject_kept),
                     || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 ),
                 pairwise_masks.as_mut(),
@@ -3444,7 +3468,7 @@ fn report_counts<S: TbxScore>(
                 db_code,
                 &run.ranges.input.placements,
                 run.query_lengths,
-                run.ranges.subject_placements,
+                (run.ranges.subject_placements, &run.subject_kept),
                 || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 pairwise_masks.as_mut(),
             ),
@@ -3453,7 +3477,15 @@ fn report_counts<S: TbxScore>(
     // query's letters (`report::set_found_rows`) and its id and length are the query's
     // (`FormatObserver::found_subjects`, line RG-XT item X7-6).
     if let (true, Some(rows)) = (finds, pairwise.as_mut()) {
-        report::set_found_rows(rows, hits, run.queries, found, (query_code, db_code), sc);
+        report::set_found_rows(
+            rows,
+            hits,
+            run.queries,
+            found,
+            (run.ranges.subject_placements, &run.subject_kept),
+            (query_code, db_code),
+            sc,
+        );
         if let (Some(_), Some(observer)) = (outputs.hits.as_ref(), outputs.observer.as_deref_mut())
         {
             let subjects =
@@ -6005,6 +6037,16 @@ impl BatchReports<'_> {
                 warnings: &warnings[reported.clone()],
                 query_reads: &query_reads,
                 ranges,
+                subject_kept: match self.subjects {
+                    ShownSubjects::Fasta { records, .. } => {
+                        crate::report::serial::seqalign::subject_remap_kept_pairs(
+                            queries,
+                            records,
+                            ranges.subject_placements,
+                        )
+                    }
+                    ShownSubjects::Database { .. } => Default::default(),
+                },
                 epilog,
                 queries_before: first,
                 numbers: self.numbers,

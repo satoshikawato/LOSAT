@@ -672,6 +672,20 @@ impl Program {
         self == Program::Blastn
     }
 
+    /// NCBI's `-outfmt` numbers of the program, in order: every format of `ReportFormat`
+    /// (`EOutputFormat` without igblastn's 19 and magicblast's 21), SAM (17) where `is_sam`. LOSAT
+    /// Web offers them all (its `describe`): which ones the program writes is `writes`, and
+    /// `blast_formatter` refuses the others in LOSAT's words.
+    ///
+    /// NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1023-1074
+    pub fn ncbi_formats(self) -> impl Iterator<Item = i32> {
+        (0..END_VALUE).filter(move |&number| match ReportFormat::from_number(number) {
+            Some(ReportFormat::Sam) => self.is_sam(),
+            Some(_) => true,
+            None => false,
+        })
+    }
+
     /// Whether LOSAT's program writes custom tabular field lists (BLASTN, BLASTP and BLASTX
     /// write them with `report::tabular`).
     pub fn custom_fields(self) -> bool {

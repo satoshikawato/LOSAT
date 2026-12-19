@@ -2971,3 +2971,79 @@ fn an_all_failed_call_of_two_batches_posts_as_alone() {
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     assert_failed_alone_as_alone(&argv, "0", &[]);
 }
+
+// BLASTP and PSIBLAST under `-subject_loc`: a `-subject` record that NCBI's scope finds as the query
+// (`lcl|kco1`, 120 letters, found as the query of 160) shows the found query's length in outfmt 0's
+// heading and its letters at the Seq-align's record coordinates in every row, also where the
+// interval starts past the first letter (`assert_found_subject_rows_at_records`; line WUX item
+// D-59-1, 2026-12-18; rows `db.x76.blastp.sloc*`). The rows wrote the record's length (120) and
+// read the found query's letters at the searched (interval) coordinates.
+#[test]
+fn a_subject_found_as_the_query_under_subject_loc_shows_the_query_at_record_coordinates() {
+    for program in ["blastp", "psiblast"] {
+        super::support::assert_found_subject_rows_at_records(
+            &[
+                "losat",
+                program,
+                "-query",
+                "tests/db_search/x76/qpp_own_lcl_1.faa",
+                "-subject",
+                "tests/db_search/x76/sp_loc.fa",
+                "-parse_deflines",
+            ],
+            &["1-30", "5-100", "1-120"],
+            160,
+        );
+    }
+}
+
+// BLASTP under `-subject_loc 5-100`: `-subject`'s record `gb|KCW91004|`, which NCBI's scope finds
+// weakly as the query `gb|KCW91004.1|`, keeps its Seq-align at the searched coordinates (the
+// remap's mapper names the query on that row, `seqid::relation::subject_remap_kept`), so its rows
+// read the found query there; the record `kcb3`, found as nothing, moves by the interval's start.
+// Rows of NCBI BLAST+ 2.17.0 (line WUX item D-59-3, review 6 High-2). The kept pair's row was `5
+// 100` and read the query's letters 5-100.
+#[test]
+fn a_weak_find_that_the_subject_remap_keeps_stays_at_the_searched_coordinates() {
+    let query = "tests/db_search/x76/qpp_weak_unver_2.faa";
+    let table = super::support::subject_loc_table(
+        &[
+            "losat",
+            "blastp",
+            "-query",
+            query,
+            "-subject",
+            "tests/db_search/x76/kcp.fa",
+            "-parse_deflines",
+        ],
+        "5-100",
+        "6 qseqid sseqid sstart send nident sseq",
+    );
+    assert_eq!(
+        super::support::sseq_as_query_slices(&table, query),
+        [
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t1\t96\t3\tquery[0..96]",
+            "gb|KCW91004.1|\tkcb3\t5\t100\t96\tquery[4..100]",
+        ]
+    );
+}
+
+// BLASTP under `-subject_loc 5-100`: the caller's hit records (LOSAT Web's) of the subjects
+// that NCBI's scope finds weakly as the query show the table's `sstart send nident sseq`, for the
+// pair `gb||KCNAMEE` / `gb|KCW91005.1|KCNAMEE` that the remap moves by the interval's start as for
+// the pair `gb|KCW91004.1|` / `gb|KCW91004|` that it keeps at the searched coordinates (line WUX
+// item D-59-3, review 6 open point; `assert_hit_records_as_table`). The rows made before the
+// found queries are held moved the kept pair's searched coordinates back by the interval's start,
+// before its first letter (an overflow; `RowBuildInputs::subject_shift`).
+#[test]
+fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
+    super::support::assert_hit_records_as_table(
+        "blastp",
+        &[
+            "tests/db_search/x76/qpp_weak_name_1.faa",
+            "tests/db_search/x76/qpp_weak_unver_2.faa",
+        ],
+        "tests/db_search/x76/kcp.fa",
+        "5-100",
+    );
+}

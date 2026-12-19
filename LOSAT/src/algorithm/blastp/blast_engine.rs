@@ -3335,15 +3335,17 @@ fn query_record_masks(
         .collect()
 }
 
-/// Moves a hit's reported coordinates from the searched letters to the records, by the
-/// start of the query's and the subject's interval, and sets its query length to the
-/// `-query_loc` range as given (the tabular `qlen`). Without ranges nothing changes.
+/// Moves a row's reported coordinates from the letters that it read to the records, by the
+/// start of the query's interval and `s_shift` (the shift that `shift_hsp_to_records` gave the
+/// subject, 0 where the row read a found query's or a holder's Bioseq:
+/// `RowBuildInputs::subject_shift`), and sets
+/// its query length to the `-query_loc` range as given (the tabular `qlen`). Without ranges
+/// nothing changes.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:884-885
-fn shift_to_records(hit: &mut Hit, ranges: &BlastpRanges<'_>) {
+fn shift_to_records(hit: &mut Hit, ranges: &BlastpRanges<'_>, s_shift: usize) {
     let q_shift = ranges.query_input.placements.offset(hit.q_idx as usize);
-    let s_shift = ranges.subject_placements.offset(hit.s_idx as usize);
     hit.q_start += q_shift;
     hit.q_end += q_shift;
     hit.s_start += s_shift;
@@ -3357,7 +3359,11 @@ fn shift_to_records(hit: &mut Hit, ranges: &BlastpRanges<'_>) {
 /// without the alignment).
 fn shift_hsp_to_records(hsp: &mut BlastpHsp, ranges: &BlastpRanges<'_>) {
     let q_shift = ranges.query_input.placements.offset(hsp.q_idx as usize);
-    let s_shift = ranges.subject_placements.offset(hsp.s_idx as usize);
+    let s_shift = ranges.subject_placements.remap_offset(
+        ranges.subject_kept,
+        hsp.q_idx as usize,
+        hsp.s_idx as usize,
+    );
     hsp.q_start += q_shift;
     hsp.q_end += q_shift;
     hsp.s_start += s_shift;
@@ -5088,10 +5094,7 @@ pub fn run(
             &args,
             &settings,
             &mut *diagnostics,
-            crate::api::input::RecordFiles {
-                archive: archive.is_some(),
-                strategy: args.strategy.is_some(),
-            },
+            crate::api::input::RecordFiles::new(archive.is_some(), args.strategy.is_some()),
         ) {
             Ok(subjects) => subjects,
             Err(error) => {
@@ -5718,10 +5721,10 @@ fn search_cli(
             .as_deref()
             .is_some_and(|path| path.as_os_str() == "-");
     let mut query_config = ReaderConfig::query(args.app.name(), true, settings.data_loaders)
-        .with_record_files(crate::api::input::RecordFiles {
-            archive: args.archive.is_some(),
-            strategy: args.strategy.is_some(),
-        })
+        .with_record_files(crate::api::input::RecordFiles::new(
+            args.archive.is_some(),
+            args.strategy.is_some(),
+        ))
         .with_parse_deflines(args.parse_deflines);
     // deltablast's `-out_pssm` holds the query's definition line as read (`cdd_query_pssm`).
     if args.delta.is_some()
@@ -5915,7 +5918,22 @@ fn search_pssm_query(
     // the search's reports wait for it (`xinclude_error_comes`; NCBI 2.17.0, line RG F/d36 probe
     // ps.pssm.o14: `Please provide a file name for outfmt 14.`).
     if !xinclude_error_comes(xinclude) {
-        crate::algorithm::psiblast::in_pssm::check_in_pssm_options(&resolved, psi, &outfmts)?;
+        crate::algorithm::psiblast::in_pssm::check_in_pssm_options(
+            &resolved,
+            psi,
+            &mut outputs.formats,
+        )?;
+    }
+    // A call whose every format failed alone there (LOSAT Web's archive in a search of its own,
+    // docs/web/abi_v2.md §5 row 13) writes nothing more: it ends without searching, as the
+    // command line's run of that format alone ends at its refusal.
+    if !outputs.formats.is_empty()
+        && outputs
+            .formats
+            .iter()
+            .all(|format| format.refusal.refused())
+    {
+        return Ok(());
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:482-484 (the formatter's
     // `believe_query` is `-parse_deflines`, with `-in_pssm` too)
@@ -6627,6 +6645,11 @@ struct BlastpRanges<'a> {
     input_records: &'a [FastaRecord],
     query_input: &'a seq_range::QueryInput,
     subject_placements: &'a seq_range::Placements,
+    /// The pairs of the call's queries and `-subject`'s records whose Seq-aligns `-subject_loc`'s
+    /// remap keeps at the searched coordinates (`Placements::remap_offset`, line WUX item
+    /// D-59-3): made by the call's reports (`prefetch_call`, `subject_kept_of`) from its queries
+    /// and subjects, empty where a call is built.
+    subject_kept: &'a seq_range::KeptSearched,
     // EXPERIMENT (LOSAT_X_BPQBLOCK): the input position of the first query of a block (0 for a
     // search of every query), added to `query_input`'s positions where a query is named; and
     // psiblast's rounds of one query (`psi_round::run_queries`): its input position.
@@ -6655,7 +6678,28 @@ struct BlastpRanges<'a> {
     split_search_spaces: Option<&'a [i64]>,
 }
 
-impl BlastpRanges<'_> {
+impl<'a> BlastpRanges<'a> {
+    /// The ranges of the queries `input_records` (`query_input`) of a search's call that starts at
+    /// its query `base`, searched against `-subject`'s records at `subject_placements` (or a
+    /// database's): one call of its own (no shared batch, no split search spaces), whose kept
+    /// pairs its report call makes (`prefetch_call`, line WUX item D-59-3).
+    fn searched(
+        input_records: &'a [FastaRecord],
+        query_input: &'a seq_range::QueryInput,
+        subject_placements: &'a seq_range::Placements,
+        base: usize,
+    ) -> Self {
+        Self {
+            input_records,
+            query_input,
+            subject_placements,
+            subject_kept: seq_range::KeptSearched::none(),
+            x_ordinal_base: base,
+            shared_batch: None,
+            searched_base: base,
+            split_search_spaces: None,
+        }
+    }
     /// The number of the query batch of the call's first query in the run's record of NCBI's
     /// scopes (`BatchPrefetch::report_read`, `TaxdbRun::note_loaded`): `shared_batch`, else
     /// `x_ordinal_base`.
@@ -8107,15 +8151,12 @@ fn search(
             skipped: query_input.skipped[..input_done].to_vec(),
             range_length: query_input.range_length,
         };
-        let ranges = BlastpRanges {
-            input_records: &query_records[..input_done],
-            query_input: &done_input,
-            subject_placements: &subjects.placements,
-            x_ordinal_base: 0,
-            shared_batch: None,
-            searched_base: 0,
-            split_search_spaces: None,
-        };
+        let ranges = BlastpRanges::searched(
+            &query_records[..input_done],
+            &done_input,
+            &subjects.placements,
+            0,
+        );
         let stopped = std::sync::Mutex::new(stopped);
         let reports = BlastpReports {
             reader_warnings: &batches.warnings[..searched_done],
@@ -8529,15 +8570,12 @@ fn search(
                         &mut block_outputs,
                         pool,
                         None,
-                        &BlastpRanges {
-                            input_records: &query_records[block.clone()],
-                            query_input: &block_input,
-                            subject_placements: &subjects.placements,
-                            x_ordinal_base: block.start,
-                            shared_batch: None,
-                            searched_base: block.start,
-                            split_search_spaces: None,
-                        },
+                        &BlastpRanges::searched(
+                            &query_records[block.clone()],
+                            &block_input,
+                            &subjects.placements,
+                            block.start,
+                        ),
                         &BlastpReports {
                             reader_warnings: &reader_warnings[block.clone()],
                             identity_warned,
@@ -10614,6 +10652,7 @@ fn reports_then_batch_error(
         input_records: &ranges.input_records[..input_end],
         query_input: &prefix_input,
         subject_placements: ranges.subject_placements,
+        subject_kept: ranges.subject_kept,
         x_ordinal_base: ranges.x_ordinal_base,
         shared_batch: ranges.shared_batch,
         searched_base: ranges.searched_base,
@@ -11278,6 +11317,7 @@ fn search_split_query_batches(
                     input_records: &parts,
                     query_input: &part_input,
                     subject_placements: &seq_range::Placements::default(),
+                    subject_kept: seq_range::KeptSearched::none(),
                     x_ordinal_base: 0,
                     shared_batch: None,
                     searched_base: 0,
@@ -12800,6 +12840,9 @@ struct CallPrefetch<'a> {
     /// in an ordinary run.
     subject_seen: Option<(crate::report::query_bioseq::FoundShown, usize)>,
     subject_ids: std::borrow::Cow<'a, [crate::algorithm::common::tabular::SubjectId]>,
+    /// The call's pairs that `-subject_loc`'s remap keeps at the searched coordinates
+    /// (`BlastpRanges::subject_kept`).
+    subject_kept: seq_range::KeptSearched,
     /// The record set of each throw answer of the call (0: the call's own fields above;
     /// `report_prep::ReportedPrefetch::record_sets`), and the writes of the sets after the first
     /// (`SetWrites`; none with one set).
@@ -13751,6 +13794,13 @@ fn prefetch_call<'a>(
 ) -> Result<Option<(SearchedCall<'a>, CallPrefetch<'a>)>> {
     let database = subject_source.database();
     let subject_records = subject_source.fasta_records();
+    // The pairs whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates, which
+    // every report of the call reads from its ranges (line WUX item D-59-3).
+    let subject_kept = subject_kept_of(query_records, subject_records, ranges);
+    let ranges = &BlastpRanges {
+        subject_kept: &subject_kept,
+        ..*ranges
+    };
     let SearchedCall {
         args,
         requested_formats,
@@ -14147,6 +14197,7 @@ fn prefetch_call<'a>(
     let subject_start_exception = empty_alignments::subject_start_exception(
         &hit_lists,
         ranges.subject_placements,
+        (query_records, subject_records),
         database.is_none(),
     );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
@@ -14665,10 +14716,28 @@ fn prefetch_call<'a>(
         records_parsed,
         subject_seen,
         subject_ids,
+        subject_kept,
         set_of_answer,
         set_writes,
     };
     Ok(Some((searched, prefetched)))
+}
+
+/// The pairs of the call's queries (`query_records`, by the hits' query index) and `-subject`'s
+/// records whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates
+/// (`serial::seqalign::subject_remap_kept_pairs`, line WUX item D-59-3), for their shifts: empty
+/// for a database search and without a subject interval that starts past its record's first
+/// letter (the cold paths ask the rule of the pair they flag at any start, D-59-11).
+fn subject_kept_of(
+    query_records: &[FastaRecord],
+    subject_records: &[FastaRecord],
+    ranges: &BlastpRanges<'_>,
+) -> seq_range::KeptSearched {
+    crate::report::serial::seqalign::subject_remap_kept_pairs(
+        query_records,
+        subject_records,
+        ranges.subject_placements,
+    )
 }
 
 /// A call's reports (`run_call`), from what its search and its prefetch made (`SearchedCall`,
@@ -14684,6 +14753,7 @@ fn report_call(
     ranges: &BlastpRanges<'_>,
     reports: &BlastpReports<'_>,
 ) -> Result<()> {
+    let later_search = outputs.later_search();
     let database = subject_source.database();
     let subject_records = subject_source.fasta_records();
     let SearchedCall {
@@ -14742,9 +14812,14 @@ fn report_call(
         records_parsed,
         subject_seen,
         subject_ids,
+        subject_kept,
         set_of_answer,
         mut set_writes,
     } = prefetched;
+    let ranges = &BlastpRanges {
+        subject_kept: &subject_kept,
+        ..*ranges
+    };
     let query_frames: &[Vec<QueryFrame>] = &query_frames;
     let subjects: &[EncodedProtein] = match listed_subjects.as_ref() {
         Some(listed) => &listed.encoded,
@@ -15209,7 +15284,15 @@ fn report_call(
         // The first format's writer also writes the texts of the subjects that the reports
         // read one by one (`ReportedPrefetch::subject_reads`).
         let first_lines = warning_lines.take();
-        let own = format.later_warnings(kept.is_some(), &mut outputs.later_warnings, format_index);
+        let crate::api::local_blast::LaterReceivers {
+            warnings: own,
+            archive_posts,
+        } = format.later_receivers(
+            kept.is_some(),
+            &mut outputs.later_warnings,
+            format_index,
+            later_search,
+        );
         let mut warnings = (first_lines.is_some()
             || own.is_some()
             || !prefetched.title_decodes.is_empty()
@@ -15229,6 +15312,7 @@ fn report_call(
                 &mut *outputs.diagnostics,
             )
             .with_later(&query_posts, own)
+            .with_archive_posts(archive_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs
@@ -15604,9 +15688,40 @@ impl<'a> RowBuildInputs<'a> {
         self.build(&hit_lists[first..end], first, engine_counts)
     }
 
+    /// Where the letters that the row of `hit` reads for its subject lie in the subject's record
+    /// (`report_prep::HeldLetters::placement`): none for a found query's or a holder's Bioseq,
+    /// read whole at the record coordinates.
+    fn subject_placement(&self, hit: &Hit) -> Option<seq_range::RecordPlacement> {
+        self.held.placement(
+            hit.q_idx as usize,
+            hit.s_idx as usize,
+            self.ranges.subject_placements,
+        )
+    }
+
+    /// The shift between the record coordinates of `hit` and the letters that its row reads for
+    /// its subject: where the row reads the subject's own searched letters (`placement`, its
+    /// `subject_placement`), the shift that `shift_hsp_to_records` gave the hit
+    /// (`Placements::remap_offset`: 0 for a pair that `-subject_loc`'s remap keeps at the searched
+    /// coordinates, line WUX item D-59-3); else 0. The rows made before the found queries are
+    /// held (`no_holders`, `prefetch_call`) read a kept pair's own letters at its searched
+    /// coordinates, which lie before the interval's start.
+    fn subject_shift(&self, hit: &Hit, placement: Option<seq_range::RecordPlacement>) -> usize {
+        placement.map_or(0, |_| {
+            self.ranges.subject_placements.remap_offset(
+                self.ranges.subject_kept,
+                hit.q_idx as usize,
+                hit.s_idx as usize,
+            )
+        })
+    }
+
     /// Renders pairwise alignment rows (`PairwiseHit`) for `lists` starting at query `first`,
-    /// shifting coordinates back to searched letters for alignment rendering and back to record
-    /// coordinates afterwards (`engine_counts`: the Seq-aligns' counts that the recounts replaced).
+    /// shifting coordinates back to the letters that the rows read (the searched letters; a found
+    /// query's or a holder's Bioseq at the record coordinates, `subject_placement`) for alignment
+    /// rendering and back to record coordinates afterwards, with the length of the subject's
+    /// record or of the Bioseq read (`engine_counts`: the Seq-aligns' counts that the recounts
+    /// replaced).
     fn build(
         &self,
         lists: &[Option<BlastpHitList>],
@@ -15620,7 +15735,7 @@ impl<'a> RowBuildInputs<'a> {
                 .query_input
                 .placements
                 .offset(hit.q_idx as usize);
-            let s_shift = self.ranges.subject_placements.offset(hit.s_idx as usize);
+            let s_shift = self.subject_shift(hit, self.subject_placement(hit));
             hit.q_start -= q_shift;
             hit.q_end -= q_shift;
             hit.s_start -= s_shift;
@@ -15638,11 +15753,14 @@ impl<'a> RowBuildInputs<'a> {
             self.x_rows_pool,
         )?;
         for row in rows.iter_mut() {
-            let s_idx = row.hit.s_idx as usize;
-            shift_to_records(&mut row.hit, self.ranges);
-            row.subject_length = row
-                .subject_length
-                .map(|searched| self.ranges.subject_placements.length(s_idx, searched));
+            let placement = self.subject_placement(&row.hit);
+            let s_shift = self.subject_shift(&row.hit, placement);
+            shift_to_records(&mut row.hit, self.ranges, s_shift);
+            // The length of the subject's record, also where `-subject_loc` searches part of
+            // it; a found query's or a holder's own (the row's).
+            if let Some(placement) = placement {
+                row.subject_length = row.subject_length.map(|_| placement.length);
+            }
         }
         Ok(rows)
     }

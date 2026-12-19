@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::{record_frame, Placements};
+use crate::blastinput::seq_range::{record_frame, KeptSearched, Placements};
 use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
 use crate::core::subject_pos::SubjectPos;
@@ -660,15 +660,42 @@ pub(crate) fn set_displayed_identities<S: TbxScore>(
     }
 }
 
+/// `found_rows_into` of `hsp`, an HSP of the final list before `shift_to_records`, at the record
+/// coordinates that the reports show for it (`shift_hit` with the subjects' placements and the
+/// pairs that `-subject_loc`'s remap keeps, `subjects`): a pair that the remap moves reads the
+/// found query past the searched letters by the interval's start, as the tables and BLAST XML
+/// read it after the shift, a kept pair at the searched coordinates (line WUX item D-59-3). The
+/// query row reads the search's offsets, which no shift moves.
+fn found_rows_at_records(
+    hsp: &TblastxHsp,
+    subjects: (&Placements, &KeptSearched),
+    (query, found): (&[u8], &[u8]),
+    (query_code, db_code): (&GeneticCode, &GeneticCode),
+    query_row: &mut Vec<u8>,
+    subject_row: &mut Vec<u8>,
+) {
+    let mut at_records = hsp.clone();
+    shift_hit(&mut at_records.hit, &Placements::default(), subjects);
+    found_rows_into(
+        &at_records,
+        query,
+        found,
+        query_code,
+        db_code,
+        query_row,
+        subject_row,
+    );
+}
+
 /// `set_displayed_identities` again for the HSPs of a sequence whose Bioseq the scope finds as a
-/// query (`found`): counted on the rows that read that query's letters (`found_rows_into`, line
-/// RG item X7-2b).
+/// query (`found`): counted on the rows that read that query's letters at the record coordinates
+/// (`found_rows_at_records`, `subjects`; line RG item X7-2b).
 pub(crate) fn set_found_identities<S: TbxScore>(
     hits: &mut [TblastxHsp],
     queries: &[FastaRecord],
     found: FoundIds<'_>,
-    query_code: &GeneticCode,
-    db_code: &GeneticCode,
+    subjects: (&Placements, &KeptSearched),
+    (query_code, db_code): (&GeneticCode, &GeneticCode),
     sc: S,
 ) {
     let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
@@ -676,12 +703,11 @@ pub(crate) fn set_found_identities<S: TbxScore>(
         let Some(found) = found.of_hsp(hsp) else {
             continue;
         };
-        found_rows_into(
+        found_rows_at_records(
             hsp,
-            queries[hsp.hit.q_idx as usize].seq(),
-            found.letters(),
-            query_code,
-            db_code,
+            subjects,
+            (queries[hsp.hit.q_idx as usize].seq(), found.letters()),
+            (query_code, db_code),
             &mut query_row,
             &mut subject_row,
         );
@@ -692,13 +718,14 @@ pub(crate) fn set_found_identities<S: TbxScore>(
 
 /// The rows `rows` of the HSPs `hits` (the same HSPs in the same order, `pairwise_hits`) of a
 /// sequence whose Bioseq the scope finds as a query (`found`), as the tables' columns read them
-/// (`set_found_identities`): the subject row reads that query's letters (`found_rows_into`), with
-/// its counts and the query's length.
+/// (`set_found_identities`): the subject row reads that query's letters at the rows' record
+/// coordinates (`found_rows_at_records`, `subjects`), with its counts and the query's length.
 pub(crate) fn set_found_rows<S: TbxScore>(
     rows: &mut [PairwiseHit],
     hits: &[TblastxHsp],
     queries: &[FastaRecord],
     found: FoundIds<'_>,
+    subjects: (&Placements, &KeptSearched),
     (query_code, db_code): (&GeneticCode, &GeneticCode),
     sc: S,
 ) {
@@ -707,12 +734,11 @@ pub(crate) fn set_found_rows<S: TbxScore>(
         let Some(found) = found.of_hsp(hsp) else {
             continue;
         };
-        found_rows_into(
+        found_rows_at_records(
             hsp,
-            queries[hsp.hit.q_idx as usize].seq(),
-            found.letters(),
-            query_code,
-            db_code,
+            subjects,
+            (queries[hsp.hit.q_idx as usize].seq(), found.letters()),
+            (query_code, db_code),
             &mut query_row,
             &mut subject_row,
         );
@@ -1025,7 +1051,7 @@ pub(crate) fn pairwise_hits(
     db_code: &GeneticCode,
     query_placements: &Placements,
     query_lengths: &[usize],
-    subject_placements: &Placements,
+    subject_placements: (&Placements, &KeptSearched),
     pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) -> Vec<PairwiseHit> {
@@ -1228,6 +1254,8 @@ pub(crate) struct PairwiseRows<'a> {
     /// length).
     query_lengths: &'a [usize],
     subject_placements: &'a Placements,
+    /// The pairs that `-subject_loc`'s remap keeps at the searched coordinates (`shift_hit`).
+    subject_kept: &'a KeptSearched,
     /// The pairs whose rows' Seq-ids match (`query_row_masks`; none asked when no query shows a
     /// mask).
     pairs: crate::seqid::relation::RowPairs,
@@ -1244,7 +1272,7 @@ impl<'a> PairwiseRows<'a> {
         db_code: &'a GeneticCode,
         query_placements: &'a Placements,
         query_lengths: &'a [usize],
-        subject_placements: &'a Placements,
+        (subject_placements, subject_kept): (&'a Placements, &'a KeptSearched),
         pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     ) -> Self {
         let query_masks: Vec<Vec<FrameMasks>> = query_stats
@@ -1277,6 +1305,7 @@ impl<'a> PairwiseRows<'a> {
             query_placements,
             query_lengths,
             subject_placements,
+            subject_kept,
             pairs,
         }
     }
@@ -1313,7 +1342,11 @@ impl<'a> PairwiseRows<'a> {
         let (identities, positives) = row_counts(Blosum62Score, &query_row, &subject_row);
         let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
         let mut hit = hsp.hit.clone();
-        shift_hit(&mut hit, query_placements, subject_placements);
+        shift_hit(
+            &mut hit,
+            query_placements,
+            (subject_placements, self.subject_kept),
+        );
         let query_length = self
             .query_lengths
             .get(q_idx)
@@ -1377,14 +1410,20 @@ fn row_string(row: Vec<u8>) -> String {
 
 /// Moves a hit's reported coordinates from the searched letters into the records: by the
 /// start of the query's interval (`RemapToQueryLoc`) and of the subject's interval
-/// (`s_RemapToSubjectLoc`), in nucleotides, on either strand.
+/// (`s_RemapToSubjectLoc`), in nucleotides, on either strand; a pair that the subject's remap
+/// keeps at the searched coordinates (`kept`, `Placements::remap_offset`, line WUX item D-59-3)
+/// stays there.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
 /// A subject interval has the strand both, so `RemapAlignToLoc` (seq_align_util.cpp:71-78)
 /// moves its row by the interval's start.
-fn shift_hit(hit: &mut crate::common::Hit, queries: &Placements, subjects: &Placements) {
+fn shift_hit(
+    hit: &mut crate::common::Hit,
+    queries: &Placements,
+    (subjects, kept): (&Placements, &KeptSearched),
+) {
     let q_shift = queries.offset(hit.q_idx as usize);
-    let s_shift = subjects.offset(hit.s_idx as usize);
+    let s_shift = subjects.remap_offset(kept, hit.q_idx as usize, hit.s_idx as usize);
     hit.q_start += q_shift;
     hit.q_end += q_shift;
     hit.s_start += s_shift;
@@ -1396,9 +1435,9 @@ fn shift_hit(hit: &mut crate::common::Hit, queries: &Placements, subjects: &Plac
 pub(crate) fn shift_to_records(
     hits: &mut [TblastxHsp],
     queries: &Placements,
-    subjects: &Placements,
+    subjects: (&Placements, &KeptSearched),
 ) {
-    if !queries.ranged() && !subjects.ranged() {
+    if !queries.ranged() && !subjects.0.ranged() {
         return;
     }
     for hsp in hits {

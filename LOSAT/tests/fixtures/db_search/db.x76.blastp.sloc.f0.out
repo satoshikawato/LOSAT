@@ -1,0 +1,65 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x76/sp_loc.fa).
+           1 sequences; 30 total letters
+
+
+
+Query= kco1 q own_lcl pos1
+
+Length=160
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kco1 q own_lcl pos1                                                   67.4    1e-21
+
+
+>kco1 q own_lcl pos1
+Length=160
+
+ Score = 67.4 bits (163),  Expect = 1e-21, Method: Compositional matrix adjust.
+ Identities = 30/30 (100%), Positives = 30/30 (100%), Gaps = 0/30 (0%)
+
+Query  1   IIDAPFHHTHSNGIATEDHTRFSMYGPTLC  30
+           IIDAPFHHTHSNGIATEDHTRFSMYGPTLC
+Sbjct  1   IIDAPFHHTHSNGIATEDHTRFSMYGPTLC  30
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.138    0.505    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 4056
+
+
+  Database: User specified sequence set (Input: tests/db_search/x76/sp_loc.fa).
+    Posted date:  Unknown
+  Number of letters in database: 30
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

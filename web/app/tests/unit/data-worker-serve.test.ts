@@ -241,7 +241,7 @@ describe('the Data worker while the storage opens', () => {
     expect(opened).toEqual([]);
     // The session kept its lock: the page learns from it that the worker ended (gateway.ts).
     expect(await client.lifeLock()).toBe(`${SESSION_LOCK_PREFIX}tab`);
-    await client.openRun('run-1');
+    await client.openRun('run-1', [6]);
   });
 
   it('reads a source when the session cannot start, and answers every call that needs the session with its error', async () => {
@@ -259,7 +259,7 @@ describe('the Data worker while the storage opens', () => {
     });
     const waiting = [
       client.storageInfo(),
-      client.openRun('run-1'),
+      client.openRun('run-1', [6]),
       client.readExample('pdbaa', 'https://example.org/pdbaa.fa'),
       client.readCounts(9606),
     ].map((call) => call.then(() => 'answered', (error: Error) => error.message));
@@ -324,6 +324,7 @@ describe('the Data worker while the storage opens', () => {
       discardRun: ['run-0'],
       keepFailedRun: ['run-0'],
       readOutput: ['run-0', 6],
+      getOutputFile: ['run-0', 13, 'run.asn', 'application/octet-stream'],
       readOutputRange: ['run-0', 6, 0, 1],
       readHits: ['run-0'],
       readHitTable: ['run-0'],
@@ -369,7 +370,7 @@ describe('the Data worker while the storage opens', () => {
     // The need of every method, written out from what it touches (data-service.ts: the calls that use `this.storage`; the
     // saved Example sets and counts; the rest keep nothing in the storage), not read from the table under test.
     const usesStorage = new Set<string>([
-      'openRun', 'commitRun', 'discardRun', 'keepFailedRun', 'readOutput', 'readOutputRange', 'readHits', 'readHitTable',
+      'openRun', 'commitRun', 'discardRun', 'keepFailedRun', 'readOutput', 'getOutputFile', 'readOutputRange', 'readHits', 'readHitTable',
       'readDiagnostics', 'deleteRun', 'storageInfo', 'checkStoredResults', 'openToolRun', 'toolOutput',
       'readToolOutputRange', 'getToolOutputFile', 'inflateToSessionFile', 'dropSessionFile',
     ]);

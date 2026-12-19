@@ -5061,6 +5061,10 @@ struct BlastnReportInputs<'a> {
     /// The pairwise report's name of the subjects (`ShownSubjects::pairwise_name`).
     pairwise_subject_title: &'a [u8],
     queries: &'a [FastaRecord],
+    /// The pairs of `queries` and `-subject`'s records whose Seq-aligns `-subject_loc`'s remap
+    /// keeps at the searched coordinates (`serial::seqalign::subject_remap_kept_pairs`, line WUX
+    /// item D-59-3), which the reports' coordinates read (`Placements::remap_offset`).
+    subject_kept: crate::blastinput::seq_range::KeptSearched,
     /// Under `-parse_deflines`, the scopes of the call's queries, which say how the XML family
     /// formats show each result (`BatchResults::query_scopes`); `None` otherwise.
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
@@ -5479,6 +5483,7 @@ fn blastn_xml_stats(
 fn shift_to_records(
     hit_lists: &mut [Option<BlastnHitList>],
     ranges: &ReportRanges<'_>,
+    subject_kept: &crate::blastinput::seq_range::KeptSearched,
     ungapped: bool,
 ) {
     let (queries, subjects) = (&ranges.queries.placements, ranges.subjects.placements);
@@ -5489,7 +5494,8 @@ fn shift_to_records(
         for hsp_list in &mut hit_list.hsplist_array {
             for hsp in &mut hsp_list.hsps {
                 let q_shift = queries.offset(hsp.q_idx as usize);
-                let s_shift = subjects.offset(hsp.s_idx as usize);
+                let s_shift =
+                    subjects.remap_offset(subject_kept, hsp.q_idx as usize, hsp.s_idx as usize);
                 if hsp.seqalign_query_start() < 0 {
                     let start = hsp.record_query_start(q_shift, ungapped);
                     let length =
@@ -5781,7 +5787,12 @@ fn post_process_hits_and_write(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1619-1636
     // For `-subject`, `left_of_query_refusal` stopped batches with a Seq-align query start below
     // 0; for `-db`, class N HSPs reach the reports and each formatter handles them as NCBI does.
-    shift_to_records(&mut hit_lists, report.ranges, report.ungapped);
+    shift_to_records(
+        &mut hit_lists,
+        report.ranges,
+        &report.subject_kept,
+        report.ungapped,
+    );
     let wants_rows =
         outputs.hits.is_some() || output_formats.iter().any(|format| format.is_pairwise());
     // EXPERIMENT (LOSAT_X_RPTSTREAM): the same masks, made once for every batch.
@@ -5875,12 +5886,16 @@ fn post_process_hits_and_write(
         )?;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2479
         // The length of the subject's record, also where `-subject_loc` searches part
-        // of it.
-        for hit in &mut hits {
-            let s_idx = hit.hit.s_idx as usize;
-            hit.subject_length = hit
-                .subject_length
-                .map(|searched| report.ranges.subjects.placements.length(s_idx, searched));
+        // of it; of a record that the scope finds as a query, that query's (its row's,
+        // `pairwise::Rows::found_at`; line WUX item D-59-1, 2026-12-18).
+        let placements = report.ranges.subjects.placements;
+        if placements.ranged() {
+            for hit in &mut hits {
+                let (q_idx, s_idx) = (hit.hit.q_idx as usize, hit.hit.s_idx);
+                if let Some(placement) = rows.subject_placement(q_idx, s_idx, placements) {
+                    hit.subject_length = hit.subject_length.map(|_| placement.length);
+                }
+            }
         }
         Ok(hits)
     };
@@ -5993,6 +6008,7 @@ fn post_process_hits_and_write(
     // (`ReportOutputs::later_warnings`).
     // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
     let keeps_later = outputs.keeps_later_query_warnings();
+    let later_search = outputs.later_search();
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
     // The statistics of each query for the observer, the values of the XML reports: `q_idx` is
@@ -6040,7 +6056,15 @@ fn post_process_hits_and_write(
         // (`x_CheckTaxDB`, `algorithm::blastn::tabular`), and the Seq-annots' posts of the bytes
         // that NCBI's stream replaces (`seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let later = format.later_warnings(keeps_later, &mut outputs.later_warnings, format_index);
+        let crate::api::local_blast::LaterReceivers {
+            warnings: later,
+            archive_posts,
+        } = format.later_receivers(
+            keeps_later,
+            &mut outputs.later_warnings,
+            format_index,
+            later_search,
+        );
         // NCBI's posts of each read of a subject's definition line by a table's rows or the
         // pairwise report (`BlastnDatabase::title_decodes`), made where the database has a title that
         // posts; each reader asks whether its read posts (`TabularWriter::title_posts`,
@@ -6067,6 +6091,7 @@ fn post_process_hits_and_write(
                 &mut *outputs.diagnostics,
             )
             .with_later(query_warnings, later)
+            .with_archive_posts(archive_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs
@@ -6194,7 +6219,7 @@ fn post_process_hits_and_write(
                         placements: &report.ranges.queries.placements,
                     },
                     subjects,
-                    report.ranges.subjects.placements,
+                    (report.ranges.subjects.placements, &report.subject_kept),
                     &mut writer,
                     format_warnings
                         .as_mut()
@@ -6212,6 +6237,7 @@ fn post_process_hits_and_write(
                     batches: call_batches(report, query_lengths, unsearched),
                     subjects,
                     subject_placements: report.ranges.subjects.placements,
+                    subject_kept: &report.subject_kept,
                     hit_lists: &hit_lists,
                 };
                 archive::write_blastn_archives(
@@ -6636,10 +6662,7 @@ pub fn run(
             &args,
             &settings,
             &mut *diagnostics,
-            crate::api::input::RecordFiles {
-                archive: archive.is_some(),
-                strategy: args.strategy.is_some(),
-            },
+            crate::api::input::RecordFiles::new(archive.is_some(), args.strategy.is_some()),
         ) {
             Ok(read) => Some(read),
             Err(error) => {
@@ -7111,10 +7134,10 @@ fn search_cli(
     .acts();
     let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
     let query_config = ReaderConfig::query(args.app().name(), false, settings.data_loaders)
-        .with_record_files(crate::api::input::RecordFiles {
-            archive: args.archive.is_some(),
-            strategy: args.strategy.is_some(),
-        })
+        .with_record_files(crate::api::input::RecordFiles::new(
+            args.archive.is_some(),
+            args.strategy.is_some(),
+        ))
         .with_parse_deflines(args.parse_deflines)
         .with_strand(&args.strand);
     // Line RG-KB item 7d: under -parse_deflines, the query file to read again where a
@@ -12122,6 +12145,11 @@ fn write_reports_untimed(
         pairwise_subject_title: &subjects.shown.pairwise_name,
         query_reads: &query_reads,
         queries: query_records,
+        subject_kept: crate::report::serial::seqalign::subject_remap_kept_pairs(
+            query_records,
+            ranges.subjects.records.unwrap_or_default(),
+            ranges.subjects.placements,
+        ),
         query_records: crate::algorithm::blastn::pairwise::QueryRecords::new(
             query_records,
             ranges.queries,

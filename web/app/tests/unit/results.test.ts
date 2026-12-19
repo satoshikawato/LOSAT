@@ -2,12 +2,14 @@
 // sorting and filtering with engine values, the limits and the orientation, the
 // verification badge, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it, vi } from 'vitest';
-import type { MessagePlace } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
 import type { HspRecord, ProgramDescription } from 'losat/ports';
 import type { AppState, Coordinator, RunView, ToolRunView } from '../../src/application/coordinator';
-import { keptOutputs, noHspReason, optionGrammar, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
+import { noHspReason, optionGrammar, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
+import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
+import { recordName, subjectLength } from '../../src/domain/dataset';
 import { headingTitle } from '../../src/domain/outfmt0';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
@@ -33,9 +35,9 @@ import {
 } from '../../src/domain/verification';
 import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import type { FailedOutput } from '../../src/ports/data';
+import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
-import { NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
+import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
 import { optionText, renderHtml } from './support/ssr';
 
@@ -243,20 +245,23 @@ describe('hitLimits', () => {
   ];
 
   it('reads the limits of the argv, or the default that the engine describes', () => {
-    expect(hitLimits(['blastp', '-query', 'q', '-subject', 's'], described)).toEqual({ maxTargetSeqs: 500 });
-    expect(hitLimits(['blastp', '-max_target_seqs', '5', '-max_hsps', '2'], described)).toEqual({ maxTargetSeqs: 5, maxHsps: 2 });
-    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs', defaultValue: '100' }])).toEqual({ maxTargetSeqs: 100 });
-    // The run's task chooses the resolved value: its -task, else the default task; '' for a program without -task.
+    expect(hitLimits(['blastp', '-query', 'q', '-subject', 's'], described, 'blastp')).toEqual({ maxTargetSeqs: 500 });
+    expect(hitLimits(['blastp', '-max_target_seqs', '5', '-max_hsps', '2'], described, 'blastp')).toEqual({ maxTargetSeqs: 5, maxHsps: 2 });
+    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs', defaultValue: '100' }], undefined)).toEqual({ maxTargetSeqs: 100 });
+    // The run's task (RunSnapshot.task, resolved when the run was queued: WUX-3 W5) chooses the resolved value; '' for a
+    // program without -task.
     const byTask = [{ flag: '-task', defaultValue: 'blastp' }, { flag: '-max_target_seqs', resolvedDefault: { byTask: { blastp: '500', 'blastp-short': '7' } } }];
-    expect(hitLimits(['blastp', '-task', 'blastp-short'], byTask)).toEqual({ maxTargetSeqs: 7 });
-    expect(hitLimits(['blastp'], byTask)).toEqual({ maxTargetSeqs: 500 });
-    expect(hitLimits(['tblastx'], [{ flag: '-max_target_seqs', resolvedDefault: { byTask: { '': '500' } } }])).toEqual({ maxTargetSeqs: 500 });
-    // -task=blastp-short is the engine's blastp-short (runTask), and the engine's value for the task comes before
-    // NCBI's default, as in the search form (taskDefault).
-    expect(hitLimits(['blastp', '-task=blastp-short'], byTask)).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp', '-task', 'blastp-short'], byTask, 'blastp-short')).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp'], byTask, 'blastp')).toEqual({ maxTargetSeqs: 500 });
+    expect(hitLimits(['tblastx'], [{ flag: '-max_target_seqs', resolvedDefault: { byTask: { '': '500' } } }], undefined)).toEqual({ maxTargetSeqs: 500 });
+    // The task is the snapshot's, not read again from the argv: a run whose task is not known (the engine could not
+    // describe the program when it was queued) claims no default by task.
+    expect(hitLimits(['blastp', '-task=blastp-short'], byTask, 'blastp-short')).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp'], byTask, undefined)).toEqual({});
+    // The engine's value for the task comes before NCBI's default, as in the search form (taskDefault).
     const both = [{ flag: '-task', defaultValue: 'blastp' }, { flag: '-max_target_seqs', defaultValue: '500', resolvedDefault: { byTask: { 'blastp-short': '7' } } }];
-    expect(hitLimits(['blastp', '-task', 'blastp-short'], both)).toEqual({ maxTargetSeqs: 7 });
-    expect(hitLimits(['blastp'], both)).toEqual({ maxTargetSeqs: 500 });
+    expect(hitLimits(['blastp', '-task', 'blastp-short'], both, 'blastp-short')).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp'], both, 'blastp')).toEqual({ maxTargetSeqs: 500 });
   });
 
   // The tabular formats keep -max_target_seqs, else -num_alignments, else the default of -max_target_seqs;
@@ -268,7 +273,7 @@ describe('hitLimits', () => {
       { flag: '-num_descriptions', ...resolved('500') },
       { flag: '-num_alignments', ...resolved('250') },
     ];
-    const limits = (...words: string[]) => hitLimits(['blastp', '-query', 'q', '-subject', 's', ...words], sized);
+    const limits = (...words: string[]) => hitLimits(['blastp', '-query', 'q', '-subject', 's', ...words], sized, 'blastp');
     // -num_alignments is the tabular formats' hit list; outfmt 0 keeps 500 (the larger of 500 and 3).
     expect(limits('-num_alignments', '3')).toEqual({
       maxTargetSeqs: 3,
@@ -300,13 +305,13 @@ describe('hitLimits', () => {
     // -max_target_seqs excludes both options: the same hit list in every format, no outfmt 0 entry.
     expect(limits('-max_target_seqs', '7')).toEqual({ maxTargetSeqs: 7 });
     // Without the described defaults, outfmt 0's size is not claimed (and a separate search is assumed).
-    expect(hitLimits(['blastp', '-num_descriptions', '3'], described).outfmt0).toEqual({ separate: true });
+    expect(hitLimits(['blastp', '-num_descriptions', '3'], described, 'blastp').outfmt0).toEqual({ separate: true });
   });
 
   it('claims no limit that it cannot read', () => {
     // NCBI's help text states a default (Default = `500'), but the limits read no help text.
-    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs' }])).toEqual({});
-    expect(hitLimits(['blastp', '-max_target_seqs', '1e3'], [])).toEqual({});
+    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs' }], 'blastp')).toEqual({});
+    expect(hitLimits(['blastp', '-max_target_seqs', '1e3'], [], undefined)).toEqual({});
   });
 });
 
@@ -441,6 +446,9 @@ describe('verificationBadge', () => {
 const DESCRIPTION: ProgramDescription = {
   program: 'blastn',
   formats: [0, 6, 7],
+  outfmts: [0, 6, 7],
+  fields: [['qseqid', 'query id']],
+  delimiter: true,
   parameters: [
     { flag: '-task', help: 'Task', takesValue: true, defaultValue: 'megablast' },
     {
@@ -529,6 +537,109 @@ function setup(
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+// WUX-3 design §5.3 (review r6 L-r6-1): the one rule of whether a run's archive can be read, and from which output.
+describe('archiveOf', () => {
+  const own11 = ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '11'];
+  const view = (
+    options: {
+      argv?: readonly string[];
+      status?: RunView['status'];
+      failed?: readonly FailedOutput[];
+      archiveLost?: ArchiveLoss;
+      result?: false;
+      /** The bytes of the run's archive (stream 13) or of its own -outfmt 11 (8; `null`: the run opened no stream 13). */
+      archiveBytes?: number | null;
+    } = {},
+  ): RunView => {
+    const own11Run = options.argv === own11;
+    const archiveBytes = options.archiveBytes === undefined ? 8 : options.archiveBytes;
+    return {
+      snapshot: snapshot('r1', options.argv),
+      status: options.status ?? 'completed',
+      record: { runtimePath: 'serial', threads: 1, messages: 'diagnostics' },
+      ...(options.result === false
+        ? {}
+        : {
+            result: {
+              runId: 'r1',
+              byteLengths: { 0: 1, 6: 1, 7: 1, ...(own11Run ? { [CUSTOM_OUTPUT]: archiveBytes ?? 0 } : {}) },
+              hitCount: 0,
+              failed: options.failed ?? [],
+              ...(options.archiveLost === undefined ? {} : { archiveLost: options.archiveLost }),
+              ...(own11Run || options.archiveLost !== undefined || archiveBytes === null ? {} : { archiveByteLength: archiveBytes }),
+            },
+          }),
+    };
+  };
+
+  it('gives stream 13 where the run stored its archive, and why not where the result reports it lost', () => {
+    expect(archiveOf(view())).toEqual({ output: ARCHIVE_STREAM });
+    expect(archiveOf(view({ archiveLost: { reason: 'storage-full' } }))).toEqual({ lost: { reason: 'storage-full' } });
+    expect(archiveOf(view({ archiveLost: { reason: 'failed', error: 'diagnostics' } }))).toEqual({ lost: { reason: 'failed', error: 'diagnostics' } });
+    // The failure of an output of the run is not the archive's.
+    expect(archiveOf(view({ failed: [{ output: 6, error: 'diagnostics' }] }))).toEqual({ output: ARCHIVE_STREAM });
+  });
+
+  it('gives the output of an own -outfmt 11, or where its error is when the run could not write it', () => {
+    expect(archiveOf(view({ argv: own11 }))).toEqual({ output: CUSTOM_OUTPUT });
+    expect(archiveOf(view({ argv: own11, failed: [{ output: CUSTOM_OUTPUT, error: 'diagnostics' }] }))).toEqual({
+      lost: { reason: 'failed', error: 'diagnostics' },
+    });
+    expect(archiveOf(view({ argv: own11, failed: [{ output: 0, error: 'diagnostics' }] }))).toEqual({ output: CUSTOM_OUTPUT });
+  });
+
+  it('gives none for an archive of no bytes: an engine that writes none, or a run that searched nothing (D-33-1)', () => {
+    expect(archiveOf(view({ archiveBytes: 0 }))).toBeUndefined();
+    expect(archiveOf(view({ archiveBytes: null }))).toBeUndefined();
+    expect(archiveOf(view({ argv: own11, archiveBytes: 0 }))).toBeUndefined();
+    // Bytes, however few, are an archive.
+    expect(archiveOf(view({ archiveBytes: 1 }))).toEqual({ output: ARCHIVE_STREAM });
+    expect(archiveOf(view({ argv: own11, archiveBytes: 1 }))).toEqual({ output: CUSTOM_OUTPUT });
+  });
+
+  it('gives none for a run that is not a completed search with a result', () => {
+    // A failed run keeps the outputs written before its error, and no archive (the engine discards it).
+    expect(archiveOf(view({ status: 'failed' }))).toBeUndefined();
+    expect(archiveOf(view({ argv: own11, status: 'failed' }))).toBeUndefined();
+    expect(archiveOf(view({ status: 'running', result: false }))).toBeUndefined();
+    expect(archiveOf(view({ result: false }))).toBeUndefined();
+    const tool: ToolRunView = {
+      snapshot: { kind: 'tool', runId: 't1', number: 2, tool: 'blast_formatter', stage: 'format', argv: ['blast_formatter'], directory: [], queuedAt: 0 },
+      status: 'completed',
+      record: { runtimePath: 'serial', exitStatus: 0 },
+    };
+    expect(archiveOf(tool)).toBeUndefined();
+  });
+
+  // WUX-3 design §5.4: the one rule of what is served as the run wrote it (`Coordinator.format`, the Outputs, Download All).
+  it('keptOutputOf: 0, 6 and 7 without words and the own value are served as stored; 11 and the rest are not', () => {
+    expect(['0', '6', '7', ' 6 '].map((value) => keptOutputOf(view(), value))).toEqual([0, 6, 7, 6]);
+    expect(['6 qseqid', '5', '11', '10', '0 qseqid'].map((value) => keptOutputOf(view(), value))).toEqual([undefined, undefined, undefined, undefined, 0]);
+    const own = ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '6 qseqid sseqid'];
+    expect(keptOutputOf(view({ argv: own }), '6 qseqid sseqid')).toBe(CUSTOM_OUTPUT);
+    expect(keptOutputOf(view({ argv: own }), '6')).toBe(6);
+    // The own -outfmt 11 is the archive: it is served through `archiveOf`, not as a kept output.
+    expect(keptOutputOf(view({ argv: own11 }), '11')).toBe(CUSTOM_OUTPUT);
+    // An output that a failed run did not keep is not served.
+    const failed = view({ status: 'failed', failed: [{ output: 6, error: 'run' }] });
+    expect(keptOutputOf(failed, '6')).toBeUndefined();
+    expect(keptOutputOf(failed, '0')).toBe(0);
+    expect(keptOutputOf(view({ result: false }), '0')).toBeUndefined();
+  });
+
+  // WUX-3 design §5.2: why the formats made from a lost archive cannot be had, with where the engine's error is.
+  it('archiveLostParts: the storage was full, or the archive was not written and where its error is', () => {
+    const run = view();
+    const text = (loss: ArchiveLoss) => archiveLostParts(loss, run).map((part) => part.text).join('');
+    expect(text({ reason: 'storage-full' })).toBe(
+      'The archive of this run was not stored (storage full); run the search again to make other formats.',
+    );
+    expect(text({ reason: 'failed', error: 'diagnostics' })).toBe(
+      'The archive of this run was not written (its error is under Warnings in Run details), so other formats cannot be made.',
+    );
+  });
+});
+
 describe("the Run select's options (ResultsPanel)", () => {
   it('name each run by its number, its Job Title when it has one, the program and the inputs (B-4)', async () => {
     const { results } = setup();
@@ -538,7 +649,9 @@ describe("the Run select's options (ResultsPanel)", () => {
       record: {},
     });
     const runs = [run(1, undefined), run(2, 'Strict E-value 1e-10'), run(3, '   '), run(4, '  Live compare ', 'running')];
-    const html = await renderHtml(ResultsPanel, { coordinator: {} as Coordinator, results, runs });
+    // The panel reads `coordinator.state` (the formats being made) when it is set up: a state without any.
+    const coordinator = { state: new Store<AppState>({ runs }) } as unknown as Coordinator;
+    const html = await renderHtml(ResultsPanel, { coordinator, results, runs });
     expect(optionText(html, 'run-1-option')).toBe('Run 1 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-2-option')).toBe('Run 2 · Strict E-value 1e-10 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-3-option')).toBe('Run 3 · BLASTN · x.fa vs x.fa');
@@ -721,6 +834,40 @@ describe('ResultsBrowser', () => {
     expect(results.state.get().queries.map((q) => q.id)).toEqual(['AB000002.1']);
     results.setFilters({ queryText: 'AB000001', subjectText: 'np_1.1' });
     expect(results.state.get().subjects.map((s) => s.sIdx)).toEqual([0]);
+  });
+
+  // Decision D-53-1 (WUX-3 W1 review round 2, Medium-B, 2026-12-16): a subject that the run found as a query is shown as
+  // that query in every row; the Engine worker puts the found query's ID into the run's shownIds (ABI v2 §9 *found*), and
+  // the app names the subject by it, as the rows do.
+  it('names a subject that the run found as a query by the found query\'s ID', async () => {
+    const shownIds = { query: ['KCW91004.1'], subject: ['kco1', 'KCW91004.1', 'kcb3'] };
+    const { results, view } = setup({ record: { shownIds } });
+    await results.open('r1');
+    expect(recordName('KCW91004', 'subject', 1, view.record.shownIds)).toBe('KCW91004.1');
+    results.setFilters({ subjectText: 'kcw91004.1' });
+    expect(results.state.get().subjects.map((s) => s.sIdx)).toEqual([1]);
+    results.setFilters({ subjectText: 'kcb3' });
+    expect(results.state.get().subjects.map((s) => s.sIdx)).toEqual([2]);
+  });
+
+  // Decision D-53-2 (WUX-3 W1 review round 3, Low-C, 2026-12-17): every output shows a subject that the run found as a
+  // query with the found query's letters (outfmt 6 slen, outfmt 0 Length=: 960 for the record gb|KCW91004| of 360); the
+  // run's shownIds keep them (ABI v2 §9 *found*), and the app shows and sorts the subject by them, as the outputs do.
+  it("shows a subject that the run found as a query with the found query's letters", async () => {
+    const shownIds = { query: ['KCW91004.1', 'q1'], subject: ['kco1', 'KCW91004.1', 'kcb3'], subjectLengths: { 1: 960 } };
+    const { results, view } = setup({ record: { shownIds } });
+    await results.open('r1');
+    const lengths = () => new Map(results.state.get().subjects.map((s) => [s.sIdx, s.length]));
+    expect(lengths()).toEqual(new Map([[0, 500], [1, 960], [2, 500]]));
+    results.setSubjectSort({ key: 'length', descending: true });
+    expect(results.state.get().subjects[0]!.sIdx).toBe(1);
+    results.setSubjectSort({ key: 'length', descending: false });
+    expect(results.state.get().subjects.at(-1)!.sIdx).toBe(1);
+    // The run's header (ResultsPanel's results-subject-length) reads it with the same function.
+    expect(subjectLength(500, 1, view.record.shownIds)).toBe(960);
+    expect(subjectLength(500, 0, view.record.shownIds)).toBe(500);
+    expect(subjectLength(500, 1, { query: [], subject: [] })).toBe(500);
+    expect(subjectLength(500, 1, undefined)).toBe(500);
   });
 
   it('opens another run without view filters, and keeps them for the same run', async () => {
@@ -1267,13 +1414,20 @@ describe('ResultsBrowser', () => {
     });
   });
 
-  it("names the task of a run: the argv's, else the engine's default", async () => {
-    const byDefault = setup();
+  // WUX-3 design §5.3 (review r5 L-r5-2): the label's task is the run's, resolved once when it was queued
+  // (`RunSnapshot.task`), as in the names of its files; describe at load time gives none.
+  it("names the task of a run: the one its snapshot keeps (the argv's, else the engine's default when it was queued)", async () => {
+    const byDefault = setup({ snapshot: { task: 'megablast' } });
     await byDefault.results.open('r1');
     expect(byDefault.results.state.get().loaded!.task).toBe('megablast');
-    const given = setup({ argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-task', 'blastn'] });
+    const given = setup({ argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-task', 'blastn'], snapshot: { task: 'blastn' } });
     await given.results.open('r1');
     expect(given.results.state.get().loaded!.task).toBe('blastn');
+    // A run queued while the engine could not describe its program has no task, in its names and its label alike,
+    // whatever the engine's description says now.
+    const none = setup();
+    await none.results.open('r1');
+    expect(none.results.state.get().loaded!.task).toBeUndefined();
   });
 
   it('gives no tool badge when describeTool rejects or is absent, and shows Supported once describeTool succeeds', async () => {
@@ -1354,6 +1508,9 @@ describe('ResultsBrowser', () => {
 const MOCK_DESCRIPTION: ProgramDescription = {
   program: 'blastn',
   formats: [0, 6, 7],
+  outfmts: [0, 6, 7],
+  fields: [['qseqid', 'query id']],
+  delimiter: true,
   parameters: [
     { flag: '-task', help: 'Task', takesValue: true, defaultValue: 'megablast' },
     { flag: '-evalue', help: 'E-value', takesValue: true, defaultValue: '10' },

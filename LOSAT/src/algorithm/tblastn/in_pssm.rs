@@ -13,13 +13,14 @@
 
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 
 use super::args::{ResolvedTblastnArgs, TblastnArgs};
 use crate::algorithm::pssm_search::in_pssm::{read_in_pssm, PssmReader};
 use crate::algorithm::pssm_search::rows::QueryPssm;
 use crate::algorithm::pssm_search::PsiSearch;
 use crate::algorithm::tblastx::lookup::BlastAaLookupTable;
+use crate::api::local_blast::FormatOutput;
 
 /// The upper-case name of PSI-TBLASTN as a literal (for `concat!`): the one spelling of `PROGRAM`
 /// and of the program line of outfmt 7 (`tabular::PSI_PROGRAM_VERSION`).
@@ -93,14 +94,16 @@ pub(super) fn check_db_gencode(code: u8) -> Result<()> {
 }
 
 /// LOSAT's refusals of a PSI-TBLASTN search, after NCBI's checks of the options and the opening of
-/// the database, before anything is written: NCBI's crash of `-mt_mode 1` (DECISIONS 35 Q4) and
-/// the archive, outfmt 11 (item PS15b of line PS: it crashes NCBI, with a report that changes from
-/// run to run). Every other format is written (item PS15b-2).
+/// the database, before anything is written: NCBI's crash of `-mt_mode 1` (DECISIONS 35 Q4), which
+/// fails the call, and the archive, outfmt 11 (item PS15b of line PS: it crashes NCBI, with a
+/// report that changes from run to run), a refusal of that format's report that goes to its
+/// `FormatRefusal::check` (the command line's format fails the call, a format that fails alone
+/// leaves the others to the search). Every other format is written (item PS15b-2).
 pub(super) fn check_limits(
     args: &TblastnArgs,
     resolved: &ResolvedTblastnArgs,
     psi: &PsiSearch,
-    outfmt: i32,
+    formats: &mut [FormatOutput<'_>],
 ) -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:222-226, 241-270 (cited at
     // `tblastn_app::search_pssm_query`: the query's Bioseq joins the scope before the formatter
@@ -139,10 +142,12 @@ pub(super) fn check_limits(
     // With a PSSM NCBI's tblastn writes the archive from a query factory it never made: the null
     // reference's exception carries a stack trace whose addresses change from run to run (also in
     // the error archive), so outfmt 11 has no fixed bytes to match.
-    if searched && outfmt == 11 {
-        bail!(
-            "output format 11 with -in_pssm is not supported by LOSAT's TBLASTN (NCBI BLAST+ 2.17.0's tblastn stops with a C++ exception whose report changes from run to run)"
-        );
+    if searched {
+        for format in formats.iter_mut().filter(|format| format.is_archive()) {
+            format.refusal.check(Err(anyhow!(
+                "output format 11 with -in_pssm is not supported by LOSAT's TBLASTN (NCBI BLAST+ 2.17.0's tblastn stops with a C++ exception whose report changes from run to run)"
+            )))?;
+        }
     }
     Ok(())
 }

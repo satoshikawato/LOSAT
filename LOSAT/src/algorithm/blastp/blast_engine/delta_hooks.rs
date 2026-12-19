@@ -867,6 +867,7 @@ impl DomainSide {
                 input_records: &inputs,
                 query_input: &query_input,
                 subject_placements: &seq_range::Placements::default(),
+                subject_kept: seq_range::KeptSearched::none(),
                 x_ordinal_base: 0,
                 shared_batch: None,
                 searched_base: 0,

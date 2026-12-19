@@ -3816,6 +3816,7 @@ pub(super) fn refuse_unreportable(
                 super::empty_alignments::subject_start_exception(
                     hit_lists,
                     ranges.subject_placements,
+                    (query_records, subject_records),
                     database.is_none(),
                 )
                 .is_some(),
@@ -4803,6 +4804,30 @@ impl HeldLetters {
             .binary_search_by_key(&(s_idx as u32), |&(rank, _)| rank)
             .ok()
             .map(|index| &self.held[index].1)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited at
+    // `HeldLetters`: the rows read the Bioseq that the scope gives for the Seq-align id)
+    /// Where the letters that the rows of the call's query `q_idx` read for the subject `s_idx`
+    /// lie in the subject's record: none where they read a found query's or a holder's Bioseq
+    /// (`subject`), which the rows read whole at the Seq-align's coordinates with its own length,
+    /// as NCBI's formatters read the Bioseq of the Seq-align id (the record's where
+    /// `-subject_loc`'s remap moves the pair, the searched where it keeps it:
+    /// `Placements::remap_offset`, line WUX item D-59-3); else the subject's
+    /// `-subject_loc` placement (`placements`, none without a range), by whose start the rows of
+    /// its own searched letters move (line WUX item D-59-1, 2026-12-18: the rows of a `-subject`
+    /// record found as a query under `-subject_loc` read that query at the interval's
+    /// coordinates, and outfmt 0 wrote the record's length).
+    pub(super) fn placement(
+        &self,
+        q_idx: usize,
+        s_idx: usize,
+        placements: &crate::blastinput::seq_range::Placements,
+    ) -> Option<crate::blastinput::seq_range::RecordPlacement> {
+        match self.subject(q_idx, s_idx) {
+            Some(_) => None,
+            None => placements.get(s_idx),
+        }
     }
 
     /// The found queries' records that the pairwise reports write in their subjects' places

@@ -550,6 +550,7 @@ where
                     input_records: &ranges.input_records[input.clone()],
                     query_input: &block_input,
                     subject_placements: ranges.subject_placements,
+                    subject_kept: crate::blastinput::seq_range::KeptSearched::none(),
                     x_ordinal_base: ranges.x_ordinal_base + input.start,
                     shared_batch: ranges.shared_batch,
                     // As the block search's blocks; a call of the preliminary stage only makes no

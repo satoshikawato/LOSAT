@@ -400,7 +400,7 @@ pub(super) fn write_sam(
                 report.queries_before,
                 report.query_scopes,
                 subject_names_of(report),
-                report.ranges.subjects.placements,
+                (report.ranges.subjects.placements, &report.subject_kept),
                 (
                     &sam::SubjectLengths {
                         searched: &|rank| lengths[rank],
@@ -444,7 +444,7 @@ pub(super) fn write_sam(
                 report.queries_before,
                 report.query_scopes,
                 SubjectNames::Records(report.subjects.records()),
-                report.ranges.subjects.placements,
+                (report.ranges.subjects.placements, &report.subject_kept),
                 (
                     &sam::SubjectLengths {
                         searched: &|s_idx| report.subjects.len(s_idx),

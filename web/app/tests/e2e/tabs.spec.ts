@@ -40,10 +40,9 @@ async function press(page: Page, key: string, chosen: string): Promise<void> {
 const MAIN = ['tab-search', 'tab-results', 'tab-tools'];
 const TOOLS = ['tab-windowmasker', 'tab-masking', 'tab-makeblastdb', 'tab-blast-formatter'];
 const VIEWS = ['results-view-hits', 'results-view-outputs', 'results-view-details'];
-const FORMATS = ['format-0', 'format-6', 'format-7'];
 const PROTEIN = 'MKLVVLAAGGHHKLMKLVVLAAGGHHKLMSTNPKPQRKTKRNTNRRPQDVKFPGG';
 
-test('Search, Results, Tools and its sub-tabs, the results views and the output formats are tabs that the arrow keys reach', async ({ page }) => {
+test('Search, Results, Tools and its sub-tabs, and the results views are tabs that the arrow keys reach; the output format is a select', async ({ page }) => {
   await openSearch(page);
   await expectTabs(page, 'Main', MAIN, 'tab-search');
   await page.getByTestId('tab-search').focus();
@@ -100,27 +99,18 @@ test('Search, Results, Tools and its sub-tabs, the results views and the output 
   expect(await focused(page)).toBe('results-view-hits');
 
   await page.getByTestId('results-view-outputs').click();
-  await expectTabs(page, 'Output format', FORMATS, 'format-6');
-  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:6');
-  // The formats are chosen by Enter or Space (each output is read from storage): the keys move the focus only.
+  // The output format is one select, not tabs (WUX-3 design §5.4): the run's own value (0) is chosen first, and each choice
+  // is read from storage.
+  const format = page.getByTestId('output-format');
+  await expect(format).toHaveAccessibleName('Output format');
+  await expect(format).toHaveValue('0');
+  await expect(page.getByRole('tablist', { name: 'Output format' })).toHaveCount(0);
   const output = page.getByTestId('result-output');
-  await page.getByTestId('format-6').focus();
-  await page.keyboard.press('ArrowLeft');
-  expect(await focused(page)).toBe('format-0');
-  await expectTabs(page, 'Output format', FORMATS, 'format-6');
-  await expect(output).toHaveAttribute('data-shown', '1:6');
-  await page.keyboard.press('Enter');
-  await expectTabs(page, 'Output format', FORMATS, 'format-0');
   await expect(output).toHaveAttribute('data-shown', '1:0');
-  await page.keyboard.press('ArrowLeft');
-  expect(await focused(page)).toBe('format-7');
-  await page.keyboard.press('Home');
-  expect(await focused(page)).toBe('format-0');
-  await page.keyboard.press('End');
-  expect(await focused(page)).toBe('format-7');
-  await page.keyboard.press('Space');
+  await format.selectOption('6');
+  await expect(output).toHaveAttribute('data-shown', '1:6');
+  await format.selectOption('7');
   await expect(output).toHaveAttribute('data-shown', '1:7');
-  await expectTabs(page, 'Output format', FORMATS, 'format-7');
 });
 
 // Line WQA, W-2 (2026-11-20): in the random walk at 320 px, WebKit's press on the Search tab came

@@ -90,7 +90,7 @@ async function shownThen(page: Page, testid: string, shot: string, browserName: 
 async function shownCommand(page: Page, run: number): Promise<string> {
   await chooseRun(page, run);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId('format-6').click();
+  await page.getByTestId('output-format').selectOption('6');
   await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `${run}:6`);
   return ((await page.getByTestId('result-command').textContent()) ?? '').trim();
 }

@@ -325,6 +325,40 @@ fn a_run_that_fails_after_the_file_is_made_keeps_the_command_lines_file() {
     }
 }
 
+/// A run that writes the strategy file refuses a Seq-id with a range under `-parse_deflines` as the
+/// command line's reader of the argv refuses it, also where the run writes the archive that its
+/// argv does not ask for (stream 13): the reader leaves such a record to that archive alone only
+/// where the run writes neither the argv's own archive nor a strategy
+/// (`RecordFiles::for_unasked_archive_only`; `a_ranged_seq_id_runs_without_its_refused_archive`).
+#[test]
+fn a_strategy_run_refuses_a_ranged_seq_id_as_the_command_line() {
+    use super::tests::try_registered_streams;
+    let words = [
+        "blastn",
+        "-query",
+        "q",
+        "-subject",
+        "s",
+        "-parse_deflines",
+        "-outfmt",
+        "6",
+        "-export_search_strategy",
+        "s.asn",
+    ];
+    let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
+    let ranged: &[u8] = b">rs:3-20 ranged\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
+    for (query, subject, role) in [(ranged, good, "query"), (good, ranged, "subject")] {
+        assert_eq!(
+            try_registered_streams(&words, query, subject).unwrap_err(),
+            format!(
+                "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not \
+                 supported by LOSAT's BLASTN"
+            ),
+            "{role}"
+        );
+    }
+}
+
 /// SHA-256 of `bytes`, in hex.
 fn sha256(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
@@ -553,6 +587,12 @@ const PSIBLAST_WARNINGS: &str = "Warning: [psiblast] Examining 5 or more matches
     with PSSMs, resetting to default value of standard composition-based statistics \n\
     Warning: [psiblast] The parameter -num_descriptions is ignored for output formats > 4 . Use \
     -max_target_seqs to control output\n";
+/// NCBI's error of psiblast's `-outfmt 11` with `-subject` and `-num_iterations 2` (frozen
+/// db.ps15b.subj.tk.it2.11): round 2 is a PSSM search, whose archive NCBI does not write. The Web's
+/// runs of `psiblast_argv` write the archive too (stream 13, line WUX's WUX-3 W1): it is discarded,
+/// and stream 3 adds this error after `PSIBLAST_WARNINGS`, as it adds the lines of 6 and 7.
+const ARCHIVE_ROUND_2_ERR: &str =
+    include_str!("../../../LOSAT/tests/fixtures/db_search/db.ps15b.subj.tk.it2.11.err");
 /// NCBI's error of tblastx `-evalue 0`, in LOSAT's words, as the run ends with it.
 const EVALUE_0: &str =
     "LOSAT query/options error: expect value or cutoff score must be greater than zero\n\
@@ -598,6 +638,10 @@ fn a_strategy_file_that_another_run_file_names_is_the_command_lines_file() {
         argv.extend(["-num_threads", "1"]);
         argv
     };
+    let psiblast = format!(
+        "{PSIBLAST_WARNINGS}{}",
+        losat::web_adapter::losat_text(ARCHIVE_ROUND_2_ERR)
+    );
     let cases: Vec<(Vec<&str>, Option<&str>, Vec<_>, &str)> = vec![
         (
             protein(&["-logfile", "L", "-export_search_strategy", "L"]),
@@ -635,7 +679,7 @@ fn a_strategy_file_that_another_run_file_names_is_the_command_lines_file() {
             psiblast_argv(false, &["-export_search_strategy", "S", "-out_pssm", "S"]),
             None,
             vec![row("S", "out_pssm", PSSM)],
-            PSIBLAST_WARNINGS,
+            psiblast.as_str(),
         ),
         (
             psiblast_argv(
@@ -644,7 +688,7 @@ fn a_strategy_file_that_another_run_file_names_is_the_command_lines_file() {
             ),
             None,
             vec![row("S", "out_ascii_pssm", ASCII_ROUND_2)],
-            PSIBLAST_WARNINGS,
+            psiblast.as_str(),
         ),
         (
             psiblast_argv(
@@ -659,7 +703,7 @@ fn a_strategy_file_that_another_run_file_names_is_the_command_lines_file() {
             ),
             None,
             vec![row("E.1", "out_pssm", PSSM), row("E.2", "out_pssm", PSSM)],
-            PSIBLAST_WARNINGS,
+            psiblast.as_str(),
         ),
     ];
     for (argv, error, expected, diagnostics) in cases {
@@ -1017,7 +1061,10 @@ fn the_other_search_reads_names_against_the_runs_files() {
         let (program, command, requested) = parse_run(&words).unwrap();
         search_groups(&outputs(program, &requested), &command)
     };
-    assert_eq!(groups.len(), 2, "two searches");
+    // Two searches of the formats (sizes 3 and 2) and the archive's own (stream 13, line WUX's
+    // WUX-3 W1): with 2 rounds it keeps the uncut lists of its own search
+    // (`losat::web_adapter::psiblast_search_cuts`).
+    assert_eq!(groups.len(), 3, "three searches");
     validate(&words).unwrap();
     let (result, streams) = run_files_of(&words, words[2], words[4]);
     result.unwrap();

@@ -308,7 +308,8 @@ psiblast's alignment queries
 library's `Inputs::phi_pattern`, line PS item PS8b) run through the library as on the command line.
 `--ncbi-bin` and `--losat` are taken relative to the caller's directory (made absolute before a run starts in
 another directory).
-The tool takes no lock; whoever runs it next to other NCBI runs holds the caller's own.
+The tool takes no lock on the host's CPUs; whoever runs it next to other NCBI runs holds the caller's own. `freeze`
+locks only the manifest directory, while it writes the manifest files.
 """
 from __future__ import annotations
 

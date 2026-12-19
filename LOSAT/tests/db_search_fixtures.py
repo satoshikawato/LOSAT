@@ -501,10 +501,10 @@ def write_manifest(comments: dict[str, list[str]], rows: list[dict[str, str]]) -
         fcntl.flock(directory, fcntl.LOCK_EX)
         moved = [path for path, _ in changed if (path.read_text() if path.exists() else None) != READ_TEXTS.get(path)]
         if moved:
-            raise SystemExit(", ".join(f"{MANIFEST.name}/{path.name}" for path in moved) + ": another run wrote it "
-                             "after this freeze read it (a freeze of rows of the same file in this checkout); this "
-                             "freeze wrote no manifest file, only the frozen files of its rows: freeze them again "
-                             "when that run has ended")
+            raise SystemExit(", ".join(f"{MANIFEST.name}/{path.name}" for path in moved) + ": written after this "
+                             "freeze read the manifest (by another freeze of rows of the same file in this checkout, "
+                             "or by hand); this freeze wrote no manifest file, only the frozen files of its rows: "
+                             "freeze them again when that write is done")
         for path, text in changed:
             path.write_text(text)
     finally:

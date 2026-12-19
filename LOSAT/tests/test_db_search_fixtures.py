@@ -266,9 +266,9 @@ class ManifestWriteTests(unittest.TestCase):
             self.freeze_inside({"blastp": ["db.wm.bp.a.6", "db.wm.bp.b.6"], "psiblast": ["db.wm.ps.6"]},
                                "db.wm.bp.a", "db.wm.bp.b")
         self.assertEqual(str(caught.exception),
-                         "db_search_manifest/blastp.tsv: another run wrote it after this freeze read it (a freeze of "
-                         "rows of the same file in this checkout); this freeze wrote no manifest file, only the frozen "
-                         "files of its rows: freeze them again when that run has ended")
+                         "db_search_manifest/blastp.tsv: written after this freeze read the manifest (by another "
+                         "freeze of rows of the same file in this checkout, or by hand); this freeze wrote no manifest "
+                         "file, only the frozen files of its rows: freeze them again when that write is done")
         # The second freeze's row stays as it wrote it; the first wrote nothing.
         self.assertEqual(self.hashes(), {"db.wm.bp.a.6": "a", "db.wm.bp.b.6": "b", "db.wm.ps.6": "a"})
         self.assertEqual(self.written, ["blastp.tsv"])

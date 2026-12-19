@@ -255,7 +255,10 @@ freezes have, and refuses before any run where one of them has an N above the on
 threads). `freeze --ncbi-bin DIR --threads N [--program NAME] [--only PREFIX]` (N > 1, at least N online
 CPUs) writes or removes only the N-thread freezes of the selected rows (`freeze_threads`: three runs at
 `-num_threads N`, which must agree and end by no signal, else the freeze stops, but for a row with
-`ncbi-threads: 1`, which it does not run) and leaves the manifest as it is. It runs NCBI in a cleaned environment (see `check`), because each
+`ncbi-threads: 1`, which it does not run) and leaves the manifest as it is. A freeze writes only the manifest
+files whose text it changed (`write_manifest`): freezes of rows of other files in one checkout keep each other's
+rows, and where another run wrote such a file after this freeze read it, the freeze stops with an error and
+writes no manifest file. It runs NCBI in a cleaned environment (see `check`), because each
 variable and file that is cleaned changes NCBI's result: BLASTDB, NCBI*, BLAST*, BATCH_SIZE, CHUNK_SIZE,
 ARCHIVE_FORMAT, PRE_FETCH_SEQS_LIMIT, OLD_FSC, BL2SEQ_LEGACY, ADAPTIVE_CBS, CTOOLKIT_COMPATIBLE, FMTCFG, GETURL_DEBUG, and `~/.ncbirc`
 (HOME is an empty directory); every NCBI run then gets BLAST_USAGE_REPORT=false (`ncbi_env`: NCBI BLAST+
@@ -374,6 +377,11 @@ PATH_ENV_NAMES = ("BLASTDB", "NCBI")
 CWD_TOKEN = "cwd="
 
 
+# The text of each manifest file (by path) as this process's last `read_manifest` read it; `write_manifest` writes
+# only the files whose text it changes from this one.
+READ_TEXTS: dict[Path, str] = {}
+
+
 def manifest_file(program: str) -> Path:
     """The file of a program's rows, but those of its row families that have their own file."""
     return MANIFEST / f"{program}.tsv"
@@ -407,9 +415,11 @@ def read_manifest() -> tuple[dict[str, list[str]], list[dict[str, str]]]:
     `PROGRAMS`, each program's file first, then its family files (`family_files`), each file's rows
     in its order. A row in the file of another program, or in another file of its program than its
     own (`row_file`), is an error, and so is a comment line after the header line: `write_manifest`
-    writes every comment line before the header, so any freeze would move it."""
+    writes every comment line before the header, so any freeze would move it. The text read of each
+    file is kept in `READ_TEXTS`, with which `write_manifest` compares."""
     comments: dict[str, list[str]] = {}
     rows: list[dict[str, str]] = []
+    READ_TEXTS.clear()
     for program in PROGRAMS:
         if not manifest_file(program).exists():
             # A missing file would drop its rows from every check without notice.
@@ -419,7 +429,8 @@ def read_manifest() -> tuple[dict[str, list[str]], list[dict[str, str]]]:
         for path in program_files(program):
             comments[path.name] = []
             header: list[str] = []
-            for number, line in enumerate(path.read_text().split("\n"), 1):
+            READ_TEXTS[path] = path.read_text()
+            for number, line in enumerate(READ_TEXTS[path].split("\n"), 1):
                 if line.startswith("#") and header:
                     raise SystemExit(f"{path.name}:{number}: a comment line after the header line (comment lines go "
                                      "before the header, where write_manifest writes them)")
@@ -459,11 +470,17 @@ def header_cells(rows: list[dict[str, str]]) -> list[str]:
 
 
 def write_manifest(comments: dict[str, list[str]], rows: list[dict[str, str]]) -> None:
-    """Write each file: its comment lines (`comments`, by file name), the header (the `files` columns
-    when some row of any program has them, so the files keep one header) and its rows (`row_file`).
-    A file whose text is the same is left alone."""
+    """Write each file whose text this run changed: its comment lines (`comments`, by file name), the
+    header (the `files` columns when some row of any program has them, so the files keep one header)
+    and its rows (`row_file`). A file whose text is the one `read_manifest` read (`READ_TEXTS`) is
+    left alone, whatever is on disk now, so that freezes of rows of other files in one checkout keep
+    each other's rows (until 2026-12-19 a freeze wrote every file whose text on disk was not its own, so
+    that the rows of a freeze of another file that ended first went back to the text read). Where
+    another run wrote a file that this run changed after `read_manifest` read it, writing it would drop
+    that run's rows: the freeze stops with the file's name and writes no file."""
     header = "\t".join(header_cells(rows))
     MANIFEST.mkdir(exist_ok=True)
+    changed: list[tuple[Path, str]] = []
     for program in PROGRAMS:
         families = family_files(program)
         for path in program_files(program):
@@ -472,8 +489,26 @@ def write_manifest(comments: dict[str, list[str]], rows: list[dict[str, str]]) -
                 continue
             lines = comments.get(path.name, []) + [header] + ["\t".join(row_cells(row)) for row in own]
             text = "\n".join(lines) + "\n"
-            if not path.exists() or path.read_text() != text:
-                path.write_text(text)
+            if text != READ_TEXTS.get(path):
+                changed.append((path, text))
+    if not changed:
+        return
+    import fcntl  # POSIX: NCBI's runs of `freeze` are on Linux
+    directory = os.open(MANIFEST, os.O_RDONLY)
+    try:
+        # Freezes of one checkout write one after another, so that none writes between another's comparison and
+        # its write; closing the descriptor releases the lock.
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        moved = [path for path, _ in changed if (path.read_text() if path.exists() else None) != READ_TEXTS.get(path)]
+        if moved:
+            raise SystemExit(", ".join(f"{MANIFEST.name}/{path.name}" for path in moved) + ": another run wrote it "
+                             "after this freeze read it (a freeze of rows of the same file in this checkout); this "
+                             "freeze wrote no manifest file, only the frozen files of its rows: freeze them again "
+                             "when that run has ended")
+        for path, text in changed:
+            path.write_text(text)
+    finally:
+        os.close(directory)
 
 
 def extra_tokens(row: dict[str, str]) -> list[str]:

@@ -353,7 +353,11 @@ fn write_records(
 /// `>gb|AB000001.1| ...`) and the `saccver` of a subject (`FastaRecord::subject_tabular_id`), the
 /// first two columns of the CLI's default fields. Where the engine gives no `saccver` (a record
 /// whose title NCBI cannot decode, or whose ids LOSAT refuses, which a report of it shows or refuses
-/// as the CLI does), the subject's `shown_id`. Bytes that are not UTF-8 become U+FFFD.
+/// as the CLI does), the subject's `shown_id`. A subject that the engine finds as a query under
+/// `-parse_deflines` is shown as that query in every row of the run, which the engine resolves in the
+/// search from the run's first query batch: this reading, before the search, gives the record's own
+/// id, and the run reports the other (*found*, `run::found_response`; decision D-53-1). Bytes that
+/// are not UTF-8 become U+FFFD.
 fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
     let saccver = match role {
         ROLE_SUBJECT => record.subject_tabular_id(protein).ok().flatten(),
@@ -370,9 +374,10 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
 /// the CLI reads its `-query` and `-subject` files for that argv: the library's reading of the
 /// inputs of a search (`read_search_inputs`, which the library API's `read_inputs` reads with):
 /// with `-parse_deflines` the ids of the deflines, read in one scope of ids, the subjects first,
-/// and the query's `-strand`; and as the argv's reader, which keeps the deflines when the argv
-/// writes the BLAST archive or a search strategy and then refuses a ranged id as it reads it, and
-/// reads two subject records of one weak id family only for the archive (`run::record_files`). The records are checked
+/// and the query's `-strand`; and as the argv's reader, which refuses a ranged id as it reads it
+/// when the argv writes the BLAST archive or a search strategy, and reads two subject records of
+/// one weak id family only for the archive; the records keep the deflines for the archive that
+/// every run writes (stream 13) too (`run::record_files`). The records are checked
 /// against the index scans of the same bytes, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
 /// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* response of each, with
@@ -625,13 +630,14 @@ pub fn release(handle: u32) -> Result<(), String> {
 }
 
 /// Calls `work` with the records of a query handle and a subject handle registered for
-/// `program`, for the run of the argv `words`. For a run that writes the BLAST archive or a search
-/// strategy file (`run::record_files`), every record of `register` has a source while
-/// `work` runs, as the CLI's reader gives each record when the run writes either
-/// (`ReaderConfig::with_defline`): its defline where `>` and the title do not give it
-/// (`read_deflines`), and a record that a range cuts keeps its whole letters for the Bioseq of the
-/// archive and of the strategy's request (`FastaRecord::cut`, `archive_letters`). Afterwards the records have no source again, as
-/// every other run sees them.
+/// `program`, for the run of the argv `words`. The run writes the BLAST archive, as its argv's own
+/// output or besides it (stream 13), and maybe a search strategy file (`run::record_files`), so
+/// every record of `register` has a source while `work` runs, as the CLI's reader gives each record
+/// when the run writes either (`ReaderConfig::with_defline`): its defline where `>` and the title
+/// do not give it (`read_deflines`), and a record that a range cuts keeps its whole letters for the
+/// Bioseq of the archive and of the strategy's request (`FastaRecord::cut`, `archive_letters`).
+/// Afterwards the records have no source again: between runs the store holds the deflines that the
+/// titles do not give, and none for the others.
 ///
 /// The handles of `register_inputs` are the inputs of the run of their argv alone, both of them,
 /// and the records are as its reader gave them; a run that reads the ids of the deflines
@@ -1642,5 +1648,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    // The archive that every run of a search writes besides its outputs (stream 13, line WUX's
+    // WUX-3 W1) is not the argv's own `-outfmt 11`: the reader keeps dev's reading
+    // (`run::record_files`), so a run of LOSAT Web's outputs (0, 6, 7, no `-outfmt`) refuses the
+    // weak id family with dev's error before any search, and none of its outputs, the archive
+    // included, is written. The argv's own 11 reads it, and its archive is its output (stream 4).
+    #[test]
+    fn the_web_s_archive_does_not_read_a_weak_id_family() {
+        let base = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
+        let query = b">q\nMKVLAAGIVA\n";
+        let subject = b">gb|AB000001.1|LOCN record 0\nMKVLAAGIVA\n>gb||LOCN record 2\nMKVLAAGIVA\n";
+        let streams = |words: &[&str]| -> Vec<u32> {
+            let (program, _, requested) = crate::run::parse_run(words).unwrap();
+            crate::run::outputs(program, &requested)
+                .iter()
+                .map(|output| output.stream)
+                .collect()
+        };
+        assert_eq!(streams(&base), [0, 6, 7, crate::emit::STREAM_ARCHIVE]);
+        assert!(!crate::run::record_files(&base).archive);
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        let error = register_inputs(&base, query, subject).unwrap_err();
+        assert!(error.contains("with and without an accession"), "{error}");
+        assert!(crate::emit::EMITTED.with(|emitted| emitted.borrow().is_empty()));
+        let own = [&base[..], &["-outfmt", "11"]].concat();
+        assert_eq!(streams(&own), [crate::emit::STREAM_CUSTOM, 0, 6, 7]);
+        assert!(crate::run::record_files(&own).archive);
+        let (query, subject, _) = register_inputs(&own, query, subject).unwrap();
+        release(query).unwrap();
+        release(subject).unwrap();
     }
 }

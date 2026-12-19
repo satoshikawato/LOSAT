@@ -78,10 +78,11 @@ test("help and version words print the command line's text without inputs, and s
     const tab = page.getByTestId('format-printed');
     await expect(tab).toHaveText(c.label);
     await expect(tab).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('format-6')).toHaveCount(0);
+    await expect(page.getByTestId('output-format')).toHaveCount(0);
     await expect(page.getByTestId('printed-note')).toHaveText('The command above prints this text and runs no search.');
     const command = (await page.getByTestId('result-command').textContent()) ?? '';
     expect(command.startsWith(`losat ${c.id} `), command).toBe(true);
+    await expect(page.getByTestId('export-printed')).toHaveText(`Download ${c.kind}`);
     const saved = await downloaded(page, () => page.getByTestId('export-printed').click());
     expect(saved.name).toMatch(new RegExp(`^losat-run${run}-${c.id}(-[a-z-]+)?-\\d{8}T\\d{6}Z\\.${c.kind}\\.${c.ext}$`));
     expect(saved.bytes.toString('utf8').startsWith(c.starts), saved.bytes.toString('utf8').slice(0, 80)).toBe(true);

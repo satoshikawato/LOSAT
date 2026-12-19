@@ -32,6 +32,9 @@ pub struct QueryWarnings<'a> {
     /// The posts of each query whose later lines (`Posts::later`) this format's reports write,
     /// and the format's receiver of them (`with_later`).
     later: Option<(&'a [Posts], &'a mut Vec<u8>)>,
+    /// The format's receiver of the posts that the BLAST archive's writer makes while it writes
+    /// the archive (`with_archive_posts`), `None`: `sink`.
+    archive_posts: Option<&'a mut Vec<u8>>,
     /// Where a `-html` report's own posts go apart from `sink` (`with_html_posts`), `None`: to
     /// `sink`.
     html_posts: Option<&'a mut dyn Write>,
@@ -1463,6 +1466,7 @@ impl<'a> QueryWarnings<'a> {
             reads: None,
             held: &[],
             later: None,
+            archive_posts: None,
             html_posts: None,
             report: 0,
             phi_batch: false,
@@ -1569,6 +1573,24 @@ impl<'a> QueryWarnings<'a> {
     pub fn with_later(mut self, posts: &'a [Posts], receiver: Option<&'a mut Vec<u8>>) -> Self {
         self.later = receiver.map(|receiver| (posts, receiver));
         self
+    }
+
+    /// These warnings for the BLAST archive (outfmt 11) after the call's first format, whose
+    /// writer's posts go to `receiver`, the caller's for this format
+    /// (`api::local_blast::later_receivers`), not to `sink`. Nothing changes without a receiver.
+    pub(crate) fn with_archive_posts(mut self, receiver: Option<&'a mut Vec<u8>>) -> Self {
+        self.archive_posts = receiver;
+        self
+    }
+
+    /// Where the BLAST archive's writer posts while it writes the archive
+    /// (`report::archive::write_archive`'s diagnostics): the format's receiver
+    /// (`with_archive_posts`), else `sink`.
+    pub(crate) fn archive_post_sink(&mut self) -> &mut dyn Write {
+        match self.archive_posts.as_deref_mut() {
+            Some(receiver) => receiver,
+            None => &mut *self.sink,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:304-308 and 562

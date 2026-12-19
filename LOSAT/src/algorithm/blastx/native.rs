@@ -1522,6 +1522,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
             load_texts: false,
             // A nucleotide query is never compared with the protein sequence.
             found: crate::report::query_bioseq::NOT_COMPARED,
+            other_batches: None,
         };
         for batch in results {
             for (qidx, lists) in batch.queries.iter().enumerate() {
@@ -1943,6 +1944,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 load_texts: database.loads_write_texts(),
                 // A nucleotide query is never compared with the protein sequence.
                 found: crate::report::query_bioseq::NOT_COMPARED,
+                other_batches: None,
             };
             reported.refuse_ids_of_queries(
                 results,

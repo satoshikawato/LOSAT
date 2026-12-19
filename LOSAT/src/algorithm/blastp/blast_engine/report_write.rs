@@ -235,7 +235,7 @@ pub(super) fn write_seqalign(
             placements: &ranges.query_input.placements,
         },
         subjects,
-        ranges.subject_placements,
+        (ranges.subject_placements, ranges.subject_kept),
         engine_counts,
         &mut writer,
         warnings
@@ -326,6 +326,7 @@ pub(super) fn write_archive(
         query_lengths,
         subjects: subject_names,
         subject_placements: ranges.subject_placements,
+        subject_kept: ranges.subject_kept,
         hit_lists,
         engine_counts,
     };
@@ -875,7 +876,13 @@ fn write_xml_of<const PHI: bool>(
     };
     if PHI && xml2_kind.is_none() {
         if let Some(phi) = phi {
-            write_phi_xml(view, &xml, phi, &mut writer, warnings)?;
+            write_phi_xml(
+                view,
+                &xml,
+                (phi, reports.x_queries_before_of(format_index)),
+                &mut writer,
+                warnings,
+            )?;
             writer.flush()?;
             return Ok(());
         }
@@ -921,7 +928,9 @@ fn write_xml_of<const PHI: bool>(
     match xml2_kind {
         None => blast_xml::write_blastp_xml(
             &xml,
-            &mut crate::report::blast_xml::BlastXmlWriter::new(reports.x_queries_before),
+            &mut crate::report::blast_xml::BlastXmlWriter::new(
+                reports.x_queries_before_of(format_index),
+            ),
             hit_lists,
             &mut xml_rows,
             &mut writer,
@@ -977,8 +986,8 @@ fn write_xml_of<const PHI: bool>(
 /// psiblast `-phi_pattern`: outfmt 5 of PHI-BLAST's round (`x_PrintStructuredReport` of each
 /// occurrence's result, `PrintPhiResult`): each batch's results, one `Iteration` for each
 /// occurrence of its query with letters (one without a Seq-align set where nothing is searched),
-/// numbered on from the document's results before (`x_queries_before`), under the id, title and
-/// length of the batch's first query. The document's head is `xml`'s (`write_xml_of`: PHI-BLAST's
+/// numbered on from the document's results before (`queries_before`, the format's), under the id,
+/// title and length of the batch's first query. The document's head is `xml`'s (`write_xml_of`: PHI-BLAST's
 /// 1998 reference and `Parameters_pattern`). A searched result's statistics are
 /// the pattern's (`Statistics_hsp-len` its minimum length, the search space, the table's Lambda,
 /// K and H); its query masks are the query record's (`GetMaskedQueryRegions` of each
@@ -988,13 +997,12 @@ fn write_xml_of<const PHI: bool>(
 fn write_phi_xml(
     view: &ReportView<'_>,
     xml: &blast_xml::BlastpXml<'_>,
-    phi: PhiPairwise<'_>,
+    (phi, queries_before): (PhiPairwise<'_>, usize),
     writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: &mut Option<QueryWarnings<'_>>,
 ) -> Result<()> {
     use crate::report::pairwise::psiblast_round::phi_round::PhiFooter;
     let ReportView {
-        reports,
         ranges,
         query_records,
         query_frames,
@@ -1002,7 +1010,7 @@ fn write_phi_xml(
         ..
     } = *view;
     let record_masks = query_record_masks(query_frames, &ranges.query_input.placements);
-    let mut document = crate::report::blast_xml::BlastXmlWriter::new(reports.x_queries_before);
+    let mut document = crate::report::blast_xml::BlastXmlWriter::new(queries_before);
     for (batch_index, batch) in phi.call.batches.iter().enumerate() {
         // The batch's posts here; its results read the subjects of its query with letters.
         let mut batch_warnings = QueryWarnings::phi_batch(
@@ -1908,7 +1916,7 @@ pub(super) fn write_pairwise(
                         x_soft_subject::x_subject_masks(
                             &rows,
                             subject_records,
-                            ranges.subject_placements,
+                            (ranges.subject_placements, ranges.subject_kept),
                         )
                     } else {
                         db_subject_masks.clone().unwrap_or_default()
@@ -1923,7 +1931,11 @@ pub(super) fn write_pairwise(
             // `-lcase_masking`: the subject rows show their records' lower case too; a masked
             // database search, its masks.
             let lcase_masks = if args.lcase_masking {
-                x_soft_subject::x_subject_masks(&rows, subject_records, ranges.subject_placements)
+                x_soft_subject::x_subject_masks(
+                    &rows,
+                    subject_records,
+                    (ranges.subject_placements, ranges.subject_kept),
+                )
             } else {
                 Default::default()
             };

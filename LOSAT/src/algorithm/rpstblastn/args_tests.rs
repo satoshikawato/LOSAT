@@ -354,6 +354,7 @@ fn the_search_is_blastxs_with_the_rps_search() {
             sort_hits: Some(1),
             sort_hsps: None,
             hitlist_start: None,
+            counts_given: false,
         }
     );
     let resolved = args.resolve().unwrap();

@@ -230,6 +230,14 @@ pub(crate) struct BatchCount {
     /// (`met_earlier`; read by TBLASTX's batch pipe only, which the native parallel build has).
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     met: bool,
+    /// Where the count notes a record that meets an earlier batch's record
+    /// (`later_batch_meets_earlier`): the scope's number of the first record of the batch being
+    /// counted. `None`, nothing noted, in every search's own count.
+    batch_first: Option<usize>,
+    /// Whether a record counted so far met the ids of a record numbered below `batch_first`, or,
+    /// past the first batch, met records without one record found (`Meets::Repeat` of several,
+    /// `Meets::Other`).
+    met_before: bool,
 }
 
 impl BatchCount {
@@ -259,6 +267,8 @@ impl BatchCount {
             keys: Vec::new(),
             #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
             met: false,
+            batch_first: None,
+            met_before: false,
         }
     }
 
@@ -281,6 +291,18 @@ impl BatchCount {
         #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
         {
             self.met |= meets != Meets::New;
+        }
+        // A meeting that finds no one earlier record (of several, or by another kind of key)
+        // counts in any batch after the first: which record NCBI's scope takes is not told here.
+        // In the first batch no record is an earlier batch's.
+        if let Some(first) = self.batch_first {
+            self.met_before |= match meets {
+                Meets::New => false,
+                Meets::Repeat {
+                    first: Some((record, _)),
+                } => record < first,
+                Meets::Repeat { first: None } | Meets::Other => first > 0,
+            };
         }
         let counted = match meets {
             Meets::Repeat {
@@ -316,6 +338,9 @@ impl BatchCount {
         match self.span {
             QueryScopeSpan::Batch => self.scope = QueryScope::default(),
             QueryScopeSpan::Run => self.scope.index.settle(),
+        }
+        if let Some(first) = self.batch_first.as_mut() {
+            *first = self.scope.records;
         }
     }
 
@@ -356,6 +381,110 @@ impl BatchCount {
         );
         count.end_batch();
         batch
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
+    // `QueryScopeSpan`: the formatter empties its scope after each batch, but in outfmt 5)
+    /// Whether NCBI's reader of the query records `records` of a database search of `program`
+    /// under `-parse_deflines` (`believed`, `believed_queries`: else no record meets another;
+    /// `query_range`: `-query_loc`, whose records past their end it skips), cut into the batches
+    /// of the sizes `sizes` (the program's, read only here), reads a record whose ids meet those
+    /// of a record of an earlier batch (`Meets::Repeat` of that one record; `Meets::Repeat` of
+    /// several and `Meets::Other`, which find no one record, in any batch after the first): from
+    /// that record on,
+    /// outfmt 5, whose scope NCBI's formatter keeps for the run, reads the queries otherwise than
+    /// a format whose scope holds one batch (the repeat in the earlier record's letters, the
+    /// batches cut by those letters), so a call of both reads them apart
+    /// (`api::local_blast::ReportOutputs::search_spans_apart`). Up to that record both read alike,
+    /// so the cut by the run's scope is each format's. BLASTN's application's sizes after its
+    /// first batch follow the search (`LoopBatchSizes::Mixed`): past that batch any meeting
+    /// counts. A count of the records alone, as each program's reader counts them: no search; a
+    /// size that does not convert, or a single record, is no such read. The sizes are read only
+    /// where some record meets an earlier one (`meets_any`), which records of distinct ids never
+    /// do.
+    pub(crate) fn later_batch_meets_earlier(
+        program: &'static str,
+        believed: bool,
+        records: &[FastaRecord],
+        query_range: Option<crate::blastinput::seq_range::SequenceRange>,
+        sizes: impl FnOnce() -> anyhow::Result<LoopBatchSizes>,
+    ) -> bool {
+        use crate::blastinput::seq_range::{record_interval, RecordInterval};
+        if !believed || records.len() < 2 {
+            return false;
+        }
+        let lengths: Vec<usize> = records.iter().map(|record| record.seq().len()).collect();
+        let skipped: Vec<bool> = lengths
+            .iter()
+            .map(|&length| {
+                query_range
+                    .is_some_and(|range| record_interval(&range, length) == RecordInterval::PastEnd)
+            })
+            .collect();
+        let read = |count: &mut Self, start: usize, size: u32| {
+            Self::next_batch(
+                Some(count),
+                &|record| records[record].believed_shared(),
+                &lengths,
+                &skipped,
+                start,
+                size,
+            )
+            .0
+        };
+        if !Self::meets_any(program, records.len(), &mut |count, start| {
+            read(count, start, u32::MAX)
+        }) {
+            return false;
+        }
+        let Ok(sizes) = sizes() else {
+            return false;
+        };
+        let mut count = Self::new(QueryScopeSpan::Run, program);
+        count.batch_first = Some(0);
+        let mut start = 0;
+        while start < records.len() {
+            let size = match &sizes {
+                // The rest as one batch in which any meeting counts.
+                LoopBatchSizes::Mixed { .. } if start > 0 => {
+                    count.batch_first = Some(usize::MAX);
+                    u32::MAX
+                }
+                sizes => sizes.current(),
+            };
+            let end = read(&mut count, start, size);
+            if count.met_before {
+                return true;
+            }
+            // A batch size of 0 reads no record: the run stops there.
+            if end <= start {
+                return false;
+            }
+            start = end;
+        }
+        false
+    }
+
+    /// Whether a record of the `records` records of a search of `program` meets the ids of an
+    /// earlier one (`later_batch_meets_earlier`), the run read as one batch by `read` (of the count
+    /// and the first record; the end of what it read).
+    fn meets_any(
+        program: &'static str,
+        records: usize,
+        read: &mut dyn FnMut(&mut Self, usize) -> usize,
+    ) -> bool {
+        let mut count = Self::new(QueryScopeSpan::Run, program);
+        let mut start = 0;
+        while start < records && !count.met_before {
+            // Any record of the scope is an earlier one.
+            count.batch_first = Some(usize::MAX);
+            let end = read(&mut count, start);
+            if end <= start {
+                break;
+            }
+            start = end;
+        }
+        count.met_before
     }
 }
 
@@ -1452,9 +1581,8 @@ pub(crate) struct QueryScopes {
     /// and the keys of its records' ids alone, the scope of one batch that NCBI's formatter of
     /// those formats keeps (`of_query_batch`).
     batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
-    /// With `QueryScopeSpan::Run` in a database search whose call also writes formats of the
-    /// batch's span beside outfmt 5 (`with_batch_starts`): each batch's first searched query and
-    /// the number of its first record in the scope (`batch_of_find`).
+    /// With `QueryScopeSpan::Run` in a database search (`with_batch_starts`): each batch's first
+    /// searched query and the number of its first record in the scope (`batch_of_find`).
     batch_starts: Option<Vec<(usize, usize)>>,
     /// The ids of every query of the run, for the reported database sequences where they come
     /// before the batches add theirs (`with_whole_run`).
@@ -2689,13 +2817,18 @@ impl QueryScopes {
         self
     }
 
-    /// With `both_spans` (a database search whose call writes outfmt 5, whose scope NCBI keeps for
-    /// the run, beside a format whose scope holds one batch, `report::query_bioseq::FoundWriters::
-    /// span_of`) and the run's span: each batch keeps its first searched query and the number of
-    /// its first record in the scope, for the formats of one batch, which do not find an earlier
-    /// batch's query (`batch_of_find`; line RG item X7-2h, lead answer L17). Other calls keep none.
-    pub(crate) fn with_batch_starts(mut self, both_spans: bool) -> Self {
-        if both_spans && self.span == QueryScopeSpan::Run {
+    /// With `keep` and the run's span (a database search whose call writes outfmt 5, whose scope
+    /// NCBI keeps for the run): each batch keeps its first searched query and the number of its
+    /// first record in the scope (`batch_of_find`), for the formats beside outfmt 5 whose scope
+    /// holds one batch (`report::query_bioseq::FoundWriters::span_of`), which do not find an
+    /// earlier batch's query (line RG item X7-2h, lead answer L17), and for outfmt 5's find of
+    /// another batch's query that is the reported sequence's own record
+    /// (`report::query_bioseq::SeenRun::other_batches`, line RG-XT item X7-2h-V3). BLASTP, BLASTN
+    /// and TBLASTX keep them in every database search; BLASTX and TBLASTN, whose queries are never
+    /// a database sequence's own record, only beside another format (`outfmts_have_both_spans`).
+    /// Other calls keep none.
+    pub(crate) fn with_batch_starts(mut self, keep: bool) -> Self {
+        if keep && self.span == QueryScopeSpan::Run {
             self.batch_starts = Some(Vec::new());
         }
         self

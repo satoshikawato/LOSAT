@@ -1,0 +1,71 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x76/kcn.fa).
+           20 sequences; 5,760 total letters
+
+
+
+Query= KCW91006.1 q weak_alone pos1
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91006.1 q weak_alone pos1                                          532     9e-155
+
+
+>KCW91006.1 q weak_alone pos1
+Length=480
+
+ Score = 532 bits (288),  Expect = 9e-155
+ Identities = 93/288 (32%), Gaps = 0/288 (0%)
+ Strand=Plus/Plus
+
+Query  13   ACCCAGACCCCGAAAGAAGGTCCGGCTCCGGACACCATGCTGTTCGCTCTGAAAGGTAAC  72
+                |   |||||   |    |||      |   |    | |  | |  ||         
+Sbjct  1    GGTGACTGCCCGACCCAGACCCCGAAAGAAGGTCCGGCTCCGGACACCATGCTGTTCGCT  60
+
+Query  73   TGCCAGGAACACCGTTTCGAACAGTGCTGCCAGCAGTCTGACCACTGCGACACCCGTCTG  132
+                | |   || |    |||||  | | | | ||||    |||         ||     
+Sbjct  61   CTGAAAGGTAACTGCCAGGAACACCGTTTCGAACAGTGCTGCCAGCAGTCTGACCACTGC  120
+
+Query  133  CAGATCGGTGGTGGTAAATGCTGGGGTCCGTCTAACTTCGTTTGCTTCGTTTGGTACGCT  192
+             | | | ||      |   |  | |||   |           |    | |    | |   
+Sbjct  121  GACACCCGTCTGCAGATCGGTGGTGGTAAATGCTGGGGTCCGTCTAACTTCGTTTGCTTC  180
+
+Query  193  CTGTGCATCGGTCCGTCTACCGCTCTGTGCATGATGGGTCGTAACTCTTGGACCGCTCAC  252
+             | ||   || || ||  | || || ||  |         | |      |          
+Sbjct  181  GTTTGGTACGCTCTGTGCATCGGTCCGTCTACCGCTCTGTGCATGATGGGTCGTAACTCT  240
+
+Query  253  ATGCGTGTTGGTGGTTTCGGTCTGTTCGTTTTCATGATCCTGTGCATC  300
+              |   | |         | |       |     || || | | ||| 
+Sbjct  241  TGGACCGCTCACATGCGTGTTGGTGGTTTCGGTCTGTTCGTTTTCATG  288
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 2553680
+
+
+  Database: User specified sequence set (Input: tests/db_search/x76/kcn.fa).
+    Posted date:  Unknown
+  Number of letters in database: 5,760
+  Number of sequences in database:  20
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

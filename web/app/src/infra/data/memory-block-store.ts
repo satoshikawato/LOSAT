@@ -46,20 +46,23 @@ export class MemoryBlockStore implements BlockStore {
     const ensureOpen = () => {
       if (!live() || block.state !== 'open') throw new Error(`block ${path} is not open`);
     };
-    const ensureCapacity = (delta: number) => {
+    // `full`: whether a write beyond the budget leaves the block 'full' (writeAt, truncate) or as it was, and open
+    // (append: BlockWriter's contract).
+    const ensureCapacity = (delta: number, full: boolean) => {
       if (this.used + delta > this.capacity) {
-        block.state = 'full';
+        if (full) block.state = 'full';
         throw new StorageFullError(this.fullMessage);
       }
     };
-    const append = (bytes: Uint8Array) => {
+    const write = (bytes: Uint8Array, full: boolean) => {
       ensureOpen();
-      ensureCapacity(bytes.length);
+      ensureCapacity(bytes.length, full);
       if (bytes.length === 0) return;
       block.chunks.push(bytes.slice());
       block.length += bytes.length;
       this.used += bytes.length;
     };
+    const append = (bytes: Uint8Array) => write(bytes, false);
     const writeAt = (offset: number, bytes: Uint8Array) => {
       ensureOpen();
       if (!Number.isSafeInteger(offset) || offset < 0) {
@@ -67,12 +70,12 @@ export class MemoryBlockStore implements BlockStore {
       }
       if (bytes.length === 0) return;
       if (offset === block.length) {
-        append(bytes);
+        write(bytes, true);
         return;
       }
       const nextLength = Math.max(block.length, offset + bytes.length);
       const delta = nextLength - block.length;
-      ensureCapacity(delta);
+      ensureCapacity(delta, true);
       const merged = new Uint8Array(nextLength);
       let cursor = 0;
       for (const chunk of block.chunks) {
@@ -103,7 +106,7 @@ export class MemoryBlockStore implements BlockStore {
       if (length === block.length) return;
       if (length > block.length) {
         const delta = length - block.length;
-        ensureCapacity(delta);
+        ensureCapacity(delta, true);
         block.chunks.push(new Uint8Array(delta));
         block.length = length;
         this.used += delta;

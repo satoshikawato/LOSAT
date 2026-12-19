@@ -214,6 +214,35 @@ fn two_readings_refuse_what_one_reading_refuses() {
     }
 }
 
+// The archive's refusal of a record whose first word had a range (`archive_records_refusal`):
+// the library's reading keeps the mark (`BelievedIds::ranged`), and a search that writes the
+// archive refuses the record, as the command line's reader of `-outfmt 11` refuses it as it reads
+// (a subject first, which it reads first); a search that writes another format runs.
+#[test]
+fn the_archive_refuses_a_record_with_a_range() {
+    use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TABULAR};
+    let search = crate::api::validate(Program::Blastn, &["-parse_deflines"]).unwrap();
+    let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTT\n";
+    let ranged: &[u8] = b">rs:3-20 r\nACGTACGTACGTAAACCCGGGTTT\n";
+    for (query, subject, role) in [
+        (good, ranged, "subject"),
+        (ranged, good, "query"),
+        (ranged, ranged, "subject"),
+    ] {
+        let (queries, subjects) = read_inputs(&search, query, subject).unwrap();
+        let inputs = Inputs::new(&queries, &subjects);
+        assert!(crate::api::run::check_inputs(&search, inputs, &[TABULAR]).is_ok());
+        let error = crate::api::run::check_inputs(&search, inputs, &[ARCHIVE_FORMAT]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not \
+                 supported by LOSAT's BLASTN"
+            )
+        );
+    }
+}
+
 // Fix round F3 of #1991 (review RR-c3, N6): the mark of a record that left its reading is of its
 // whole letters (`FastaRecord::archive_letters`), as the reading's: a query cut from the subject's
 // own record (`FastaRecord::cut`) runs, and one cut to the letters of a subject of its defline

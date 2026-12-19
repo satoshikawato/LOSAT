@@ -785,14 +785,15 @@ impl OpenFiles {
     }
 
     /// The side-file sink of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`) when this run
-    /// writes its files to a `FileReceiver` (LOSAT Web); `None` on `Disk` (where the files are
-    /// written next to `out` on the file system).
+    /// writes its files to a `FileReceiver` (LOSAT Web), whose side files open as the command line
+    /// opens them (`SideFileSink::of_out`); `None` on `Disk` (where the files are written next to
+    /// `out` on the file system).
     pub(crate) fn side_file_sink(
         &self,
         out: &std::path::Path,
     ) -> Option<crate::report::blast_xml2::SideFileSink> {
         let table = self.table.as_ref()?;
-        Some(crate::report::blast_xml2::SideFileSink::new(
+        Some(crate::report::blast_xml2::SideFileSink::of_out(
             out,
             table.receiver.clone(),
         ))
@@ -1556,6 +1557,17 @@ fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
 /// `OutputName::Existing`.
 fn receiver_output_name(receiver: &dyn FileReceiver, bytes: &[u8]) -> OutputName {
     receiver_output_name_with_limit(receiver, bytes, bytes)
+}
+
+/// Whether the command line's open of the output file `name` for writing succeeds in `receiver`'s
+/// run (`receiver_output_name`: not `OutputName::Unopened`), as `OpenFiles::can_create` asks it:
+/// a side file of outfmt 13 or 14 named after a tool run's `-out` (`blast_xml2::SideFileSink`;
+/// `/dev/stdout_1.xml`, in a directory of root's, does not open, as on the command line).
+pub(crate) fn receiver_opens(receiver: &dyn FileReceiver, name: &[u8]) -> bool {
+    !matches!(
+        receiver_output_name(receiver, name),
+        OutputName::Unopened(_)
+    )
 }
 
 /// Same as [`receiver_output_name`], but checks Linux's `NAME_MAX`/`PATH_MAX` limit (`fits`)

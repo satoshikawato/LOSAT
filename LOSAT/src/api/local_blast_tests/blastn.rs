@@ -1240,3 +1240,76 @@ fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
 fn a_web_call_whose_formats_all_failed_alone_ends_the_run() {
     super::support::assert_all_failed_web_call_ends_run("blastn", (b'N', 5_000));
 }
+
+// BLASTN under `-subject_loc`: a `-subject` record that NCBI's scope finds as the query (`lcl|kco1`,
+// 360 letters, `tests/db_search/x76/sn_loc.fa`, found as the query of 480) shows the found query's
+// length in outfmt 0's heading and its letters at the Seq-align's record coordinates in every row,
+// also where the interval starts past the first letter (`assert_found_subject_rows_at_records`;
+// line WUX item D-59-1, 2026-12-18; rows `db.x76.blastn.sloc*`). The rows wrote the record's
+// length (360) and read the found query's letters at the searched (interval) coordinates.
+#[test]
+fn a_subject_found_as_the_query_under_subject_loc_shows_the_query_at_record_coordinates() {
+    super::support::assert_found_subject_rows_at_records(
+        &[
+            "losat",
+            "blastn",
+            "-query",
+            "tests/db_search/x76/qnn_own_lcl_1.fna",
+            "-subject",
+            "tests/db_search/x76/sn_loc.fa",
+            "-parse_deflines",
+        ],
+        &["1-90", "13-300", "1-360"],
+        480,
+    );
+}
+
+// BLASTN under `-subject_loc 13-300`: `-subject`'s record `gb|KCW91004|`, which NCBI's scope finds
+// weakly as the query `gb|KCW91004.1|`, keeps its Seq-align at the searched coordinates (the
+// remap's mapper names the query on that row, `seqid::relation::subject_remap_kept`), so its rows
+// read the found query there; the record `kcb3`, found as nothing, moves by the interval's start.
+// Rows of NCBI BLAST+ 2.17.0 (line WUX item D-59-3, review 6 High-2). The kept pair's row was `13
+// 300` and read the query's letters 13-300.
+#[test]
+fn a_weak_find_that_the_subject_remap_keeps_stays_at_the_searched_coordinates() {
+    let query = "tests/db_search/x76/qnn_weak_unver_2.fna";
+    let table = super::support::subject_loc_table(
+        &[
+            "losat",
+            "blastn",
+            "-query",
+            query,
+            "-subject",
+            "tests/db_search/x76/kcn.fa",
+            "-parse_deflines",
+        ],
+        "13-300",
+        "6 qseqid sseqid sstart send nident sseq",
+    );
+    assert_eq!(
+        super::support::sseq_as_query_slices(&table, query),
+        [
+            "gb|KCW91004.1|\tkcb3\t13\t300\t288\tquery[12..300]",
+            "gb|KCW91004.1|\tgb|KCW91004.1|\t1\t288\t79\tquery[0..288]",
+        ]
+    );
+}
+
+// BLASTN under `-subject_loc 13-300`: the caller's hit records (LOSAT Web's) of the subjects
+// that NCBI's scope finds weakly as the query show the table's `sstart send nident sseq`, for the
+// pair `gb||KCNAMEE` / `gb|KCW91005.1|KCNAMEE` that the remap moves by the interval's start as for
+// the pair `gb|KCW91004.1|` / `gb|KCW91004|` that it keeps at the searched coordinates (line WUX
+// item D-59-3, review 6 open point; `assert_hit_records_as_table`). The records read their rows
+// after the shift (`run::shift_to_records`).
+#[test]
+fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
+    super::support::assert_hit_records_as_table(
+        "blastn",
+        &[
+            "tests/db_search/x76/qnn_weak_name_2.fna",
+            "tests/db_search/x76/qnn_weak_unver_2.fna",
+        ],
+        "tests/db_search/x76/kcn.fa",
+        "13-300",
+    );
+}

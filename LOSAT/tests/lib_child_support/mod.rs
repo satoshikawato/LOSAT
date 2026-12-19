@@ -1,0 +1,53 @@
+//! A library test (a unit test of `src/`) that needs environment variables which the library reads
+//! from the process's environment (`BATCH_SIZE`, `PRE_FETCH_SEQS_LIMIT`, as NCBI BLAST+ does): the
+//! tests of one binary run in threads of one process, so such a test runs its body in a child
+//! process of its test binary, which runs only that test, with those variables. This file is in
+//! `tests/` and pulled into the library test by `#[path]`, as `tests/windows_text_mode_support/`
+//! is: `tests/check_pure_rust_runtime_boundary.py` guards the runtime code of `src/`, and a test
+//! that re-runs its own test binary is not runtime code. No NCBI counterpart.
+
+use std::process::Command;
+
+/// The variable that marks the child process, whose test runs its body.
+const CHILD: &str = "LOSAT_TEST_CHILD";
+
+/// Whether this process is the child (the test runs its body); else runs the test `test` of the
+/// module `module` (its `module_path!()`) in a child process of this test binary, with the
+/// variables `vars` and without the variables of `vars`' names that this process has, fails where
+/// the child fails, and is `false` (the test returns).
+pub fn in_child(module: &str, test: &str, vars: &[(&str, &str)]) -> bool {
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let name = match module.split_once("::") {
+        Some((_, path)) => format!("{path}::{test}"),
+        None => test.to_string(),
+    };
+    let mut command = Command::new(std::env::current_exe().expect("test binary"));
+    for (variable, _) in vars {
+        command.env_remove(variable);
+    }
+    let output = command
+        .envs(vars.iter().copied())
+        .env(CHILD, "1")
+        .args([
+            name.as_str(),
+            "--exact",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .output()
+        .expect("run the child");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "child {name} failed: {stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains(" 1 passed;"),
+        "child {name} ran no test: {stdout}"
+    );
+    false
+}

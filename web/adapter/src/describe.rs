@@ -64,7 +64,9 @@ fn describe_program(program: Program) -> Result<String, String> {
         }
         let _ = write!(out, "{format}");
     }
-    out.push_str("],\"parameters\":[");
+    out.push(']');
+    write_outfmts(&mut out, program);
+    out.push_str(",\"parameters\":[");
     let mut first = true;
     let refused = records_refused(program);
     for parameter in losat::web_adapter::described_parameters(program.api()) {
@@ -122,6 +124,38 @@ fn describe_program(program: Program) -> Result<String, String> {
     crate::defaults::write(&mut out, &crate::defaults::defaults(program)?);
     out.push('}');
     Ok(out)
+}
+
+/// The `-outfmt` fields of `program` (docs/web/abi_v2.md §9; line WUX's WUX-3 W1, DESIGN §5.5 and
+/// DESIGN-A1 §6.9): `outfmts`, NCBI's numbers of the program (`EngineProgram::ncbi_formats`: 0 to
+/// 16, 18 and 20, and 17 for blastn), not only those that a search writes (`blast_formatter` makes
+/// the others from the run's archive and refuses, in LOSAT's words, what it cannot write);
+/// `fields`, each column of a format with fields as its `-outfmt` name and outfmt 7's name of it
+/// (`losat::web_adapter::field_names`, the engine's one table), none where the program writes no
+/// field list; `delimiter`, whether `delim=` is read (the program's tabular writer takes one).
+fn write_outfmts(out: &mut String, program: Program) {
+    let engine = crate::run::engine_program(program);
+    out.push_str(",\"outfmts\":[");
+    for (index, number) in engine.ncbi_formats().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{number}");
+    }
+    out.push_str("],\"fields\":[");
+    if engine.custom_fields() {
+        for (index, (name, header)) in losat::web_adapter::field_names().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push('[');
+            json::string(out, name);
+            out.push(',');
+            json::string(out, header);
+            out.push(']');
+        }
+    }
+    let _ = write!(out, "],\"delimiter\":{}", engine.shared_tabular());
 }
 
 #[cfg(test)]

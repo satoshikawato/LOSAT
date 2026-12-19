@@ -214,7 +214,10 @@ impl HspRecord {
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_results.hpp:115-122
 /// The statistics of one query of a search (NCBI's `CBlastAncillaryData`): the values that the
 /// `Statistics` of the query's `Iteration` in outfmt 5 shows. The E-values of the query's HSPs
-/// follow from them and the raw scores, so they say what an E-value of this search means.
+/// follow from them and the raw scores, so they say what an E-value of this search means. Where
+/// `run_collect`'s outfmt 5 and formats of one query batch's scope read the queries apart, they
+/// are the statistics of the latter formats' search, whose HSP records they come with, and
+/// outfmt 5 may show others.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct QueryStats {
@@ -254,8 +257,9 @@ impl QueryStats {
 #[non_exhaustive]
 pub struct QueryRounds {
     /// The statistics of each round of the query, round 1 first: what fixed the E-values of the
-    /// HSPs of that round (`HspRecord::round`). The first is `Outcome::query_stats`'s; a search
-    /// without rounds, and a query that was not searched, have that one only.
+    /// HSPs of that round (`HspRecord::round`), in the search that the HSP records come from
+    /// (`QueryStats`). The first is `Outcome::query_stats`'s; a search without rounds, and a query
+    /// that was not searched, have that one only.
     pub stats: Vec<Option<QueryStats>>,
     /// Whether the query's rounds converged (NCBI's `Search has CONVERGED!`, `HasConverged`):
     /// after two rounds or more, every subject below `-inclusion_ethresh` in the last round was
@@ -275,7 +279,8 @@ pub struct Outcome {
     /// One entry per query record of the inputs, in their order (`HspRecord::q_idx`). `None` for
     /// a query that has no statistics: no valid context (no residues, all `N` or all `X`), or
     /// not searched (its `-query_loc` interval starts past its end, or NCBI searches no query of
-    /// its batch). With psiblast's rounds, round 1's (`rounds`).
+    /// its batch). With psiblast's rounds, round 1's (`rounds`). The statistics are those of the
+    /// search that `hsps` come from (`QueryStats`).
     pub query_stats: Vec<Option<QueryStats>>,
     /// One entry per query record of the inputs, in their order: the statistics of each of its
     /// rounds and whether they converged.
@@ -578,18 +583,38 @@ fn count_options(command: &Commands) -> [Option<usize>; 3] {
     }
 }
 
+/// The formatting options of the program's arguments, whose `hitlist_start` an imported search
+/// strategy's `HitlistSize` sets (`import::apply`).
+fn formatting_of(command: &Commands) -> Option<&crate::blastinput::report_counts::FormattingArgs> {
+    match command {
+        Commands::Blastp(a) => Some(&a.formatting),
+        Commands::Tblastn(a) => Some(&a.formatting),
+        Commands::Blastn(a) => Some(&a.formatting),
+        Commands::Tblastx(a) => Some(&a.formatting),
+        Commands::Blastx(a) => Some(&a.formatting),
+        Commands::Psiblast(a) => Some(&a.formatting),
+        Commands::Rpsblast(a) => Some(&a.formatting),
+        Commands::Rpstblastn(a) => Some(&a.formatting),
+        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => None,
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2973
-/// The hit list size that the command line derives for the output format `number` from the
-/// options of `command` (`report_counts`).
-fn hit_list_size(command: &Commands, number: i32) -> usize {
+/// The counts that the command line derives for the output format `number` from the options of
+/// `command`, from the hit list size that its options start from (an imported strategy's
+/// `HitlistSize`, which the handler keeps for the formats up to 4 without `-num_descriptions` and
+/// `-num_alignments`: `report_counts_from`), as each program's option check counts the format
+/// (`report_counts_in_run`). Also the Web adapter's (`web_adapter`).
+pub(crate) fn report_counts_of(
+    command: &Commands,
+    number: i32,
+) -> crate::blastinput::report_counts::ReportCounts {
+    use crate::blastinput::report_counts::{report_counts_from, BLAST_HITLIST_SIZE};
     let [max_target_seqs, descriptions, alignments] = count_options(command);
-    crate::blastinput::report_counts::report_counts(
-        number,
-        max_target_seqs,
-        descriptions,
-        alignments,
-    )
-    .hitlist_size
+    let start = formatting_of(command).map_or(BLAST_HITLIST_SIZE, |formatting| {
+        formatting.hitlist_start_count()
+    });
+    report_counts_from(start, number, max_target_seqs, descriptions, alignments)
 }
 
 /// The cuts by which the output formats `numbers` (in the order of the call's searches) are
@@ -637,14 +662,18 @@ fn cuts_of(
 /// rpsblast's archive and organism report keep the uncut lists; an archive after a format that
 /// cuts a copy of the lists after the round's PSSM shares that format's search, which keeps the
 /// uncut lists for it, where the options allow it (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`).
-/// Without the count options the sizes are equal, and
+/// Each format's hit list size is the one that its run alone takes (`report_counts_of`): an
+/// imported strategy's `HitlistSize` above 500 stays that of the formats up to 4 without the count
+/// options, where `-max_target_seqs` sets the others' (WUX-3 W1 review A Low-3). Without the
+/// count options and such a strategy the sizes are equal, and
 /// formats of one cut are one group in the requested order (the first group's first format is the
-/// first requested one). With them the tabular groups go first because the warnings that the formats
-/// share belong to the first search's diagnostics, and the command line writes the tabular
-/// formats' (`ReportCounts::warnings`).
+/// first requested one). With the count options the tabular groups go first because the warnings
+/// that the formats share belong to the first search's diagnostics, and the command line writes the
+/// tabular formats' (`ReportCounts::warnings`).
 ///
-/// LOSAT Web ABI v2 groups its searches by hit list size too, and psiblast's by these cuts
-/// (`web/adapter/src/run.rs`, `search_groups`); it does not run rpsblast.
+/// LOSAT Web ABI v2 groups its searches by hit list size the same way (`web/adapter/src/run.rs`
+/// `search_groups`, which takes psiblast's cuts per hit list size from `psiblast_search_cuts`;
+/// it runs no rpsblast).
 pub(crate) fn search_groups(command: &Commands, numbers: &[i32]) -> Vec<Vec<usize>> {
     grouped(command, numbers, true)
 }
@@ -653,9 +682,9 @@ pub(crate) fn search_groups(command: &Commands, numbers: &[i32]) -> Vec<Vec<usiz
 /// keeps its own (the searches of `LOSAT_X_PSIARCH=0`, in their order).
 fn grouped(command: &Commands, numbers: &[i32], may_join: bool) -> Vec<Vec<usize>> {
     let [_, descriptions, alignments] = count_options(command);
-    let sizes_differ = descriptions.is_some() || alignments.is_some();
+    let counted = descriptions.is_some() || alignments.is_some();
     let mut ordered: Vec<usize> = (0..numbers.len()).collect();
-    if sizes_differ {
+    if counted {
         ordered.sort_by_key(|&position| numbers[position] <= 4);
     }
     // The cuts of the formats in that order: a format that the archive follows into a search is
@@ -671,10 +700,8 @@ fn grouped(command: &Commands, numbers: &[i32], may_join: bool) -> Vec<Vec<usize
     );
     let mut groups: Vec<(_, Vec<usize>)> = Vec::new();
     for (position, cut) in ordered.into_iter().zip(cuts) {
-        let key = (
-            sizes_differ.then(|| hit_list_size(command, numbers[position])),
-            cut,
-        );
+        let number = numbers[position];
+        let key = (report_counts_of(command, number).hitlist_size, cut);
         match groups.iter_mut().find(|(group, _)| *group == key) {
             Some((_, group)) => group.push(position),
             None => groups.push((key, vec![position])),
@@ -1733,7 +1760,10 @@ pub(super) fn records(
 /// (rpsblast's 11) with other formats, may search twice. The HSP records and the statistics
 /// are those of the first search (the tabular formats' when the hit list sizes split them, else
 /// the first requested format's), with their rows and sections in the reports of that search;
-/// the reports of another search give them no span. The diagnostics are the first search's: the
+/// the reports of another search give them no span. A search whose outfmt 5 and formats of one
+/// query batch's scope read a later batch's repeat of an earlier query apart
+/// (`ReportOutputs::search_spans_apart`) gives the records of the latter formats, whose rows
+/// they mark, with the statistics of that search. The diagnostics are the first search's: the
 /// command line's standard error for its first format (the first tabular format when the hit list
 /// sizes split the formats, the first requested format otherwise), which holds the warnings the
 /// command line writes once for the run; then the posts of the `-html` reports of the later

@@ -416,8 +416,10 @@ fn alignment_span(section: &str, label: &str) -> (usize, usize) {
 }
 
 /// A library call of the engine of the command line `argv` (blastp's, psiblast's, blastn's,
-/// blastx's, tblastn's or tblastx's, with `-subject` or `-db`; paths under `tests/` are the
-/// crate's) that writes the formats `formats`
+/// blastx's, tblastn's or tblastx's, with `-subject` or `-db`, or the strategy of its
+/// `-import_search_strategy`, imported as the library imports it, `api::strategy::apply`, whose
+/// queries and database `-query` and `-db` give; paths under `tests/` are the crate's) that writes
+/// the formats `formats`
 /// (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else `FailsCall`), each to its
 /// own writer: the call's result, each format's bytes and the error of each format that failed
 /// alone. The records are read as the library's call reads them (`api::input::read_search_inputs`,
@@ -458,6 +460,31 @@ pub(super) fn search_refusing_posts_with(
     Vec<Option<String>>,
     Vec<u8>,
 ) {
+    let called = search_called(argv, formats, hits, None, None);
+    (called.result, called.sinks, called.refused, called.posts)
+}
+
+/// What a call of [`search_called`] gave: its result, each format's bytes, the error of each
+/// format that failed alone, the call's posts, the hit lists it handed over and their hits.
+pub(super) struct Called {
+    pub(super) result: Result<(), String>,
+    pub(super) sinks: Vec<Vec<u8>>,
+    pub(super) refused: Vec<Option<String>>,
+    pub(super) posts: Vec<u8>,
+    pub(super) hit_lists: usize,
+    pub(super) hit_records: Vec<PairwiseHit>,
+}
+
+/// [`search_refusing_posts_with`], whose call gives the later formats' warnings to `later`
+/// (`ReportOutputs::later_warnings`, as LOSAT Web's calls do) and its events to `observer`
+/// (`ReportOutputs::observer`) where they are given.
+pub(super) fn search_called(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+    later: Option<&mut [Vec<u8>]>,
+    mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+) -> Called {
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
         run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -478,6 +505,12 @@ pub(super) fn search_refusing_posts_with(
         None => Vec::new(),
     };
     let mut command = try_parse_from(&argv).expect("argv").command;
+    if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
+        let bytes = std::fs::read(&path).expect("the imported strategy");
+        command = crate::api::strategy::apply(command, &bytes)
+            .expect("the strategy's import")
+            .command;
+    }
     let strategy =
         crate::web_adapter::open_strategy_file(&command, &crate::report::run_files::RunFiles::Disk)
             .expect("the strategy file");
@@ -510,7 +543,12 @@ pub(super) fn search_refusing_posts_with(
     crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
-    let mut on_hits = |_| {};
+    let mut hit_lists = 0;
+    let mut hit_records: Vec<PairwiseHit> = Vec::new();
+    let mut on_hits = |list: Arc<Vec<PairwiseHit>>| {
+        hit_lists += 1;
+        hit_records.extend_from_slice(&list);
+    };
     let mut outputs = ReportOutputs {
         other_outfmts: &[],
         html_posts: None,
@@ -528,12 +566,14 @@ pub(super) fn search_refusing_posts_with(
             })
             .collect(),
         diagnostics: &mut diagnostics,
-        later_warnings: None,
+        later_warnings: later,
         hits: match hits {
             true => Some(&mut on_hits),
             false => None,
         },
-        observer: None,
+        observer: observer.as_mut().map(|observer| {
+            &mut **observer as &mut (dyn crate::api::local_blast::FormatObserver + Send)
+        }),
     };
     let database = !argv.iter().any(|word| word == "-subject");
     let settings = ApplicationSettings::default;
@@ -582,12 +622,14 @@ pub(super) fn search_refusing_posts_with(
         .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
         .collect();
     drop(outputs);
-    (
-        result.map_err(|error| error.to_string()),
+    Called {
+        result: result.map_err(|error| error.to_string()),
         sinks,
         refused,
-        diagnostics,
-    )
+        posts: diagnostics,
+        hit_lists,
+        hit_records,
+    }
 }
 
 /// Each format of `formats` (outfmt, whether its command line alone refuses) of the command line
@@ -597,6 +639,17 @@ pub(super) fn search_refusing_posts_with(
 /// others' alone bytes; the call where every format fails the call (`FailsCall`, the library's)
 /// fails with the first marked format's alone error.
 pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
+    assert_formats_as_alone_with(argv, formats, false);
+}
+
+/// [`assert_formats_as_alone`], whose calls of several formats take the hits where `hits` (LOSAT
+/// Web's calls, [`search_refusing_posts_with`]); each format's run alone is its command line's (no
+/// hits).
+pub(super) fn assert_formats_as_alone_with(argv: &[&str], formats: &[(&str, bool)], hits: bool) {
+    let call = |formats: &[(&str, bool)]| {
+        let (result, sinks, refused, _) = search_refusing_posts_with(argv, formats, hits);
+        (result, sinks, refused)
+    };
     let alone: Vec<Result<Vec<u8>, String>> = formats
         .iter()
         .map(|&(outfmt, _)| {
@@ -616,7 +669,7 @@ pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
         .iter()
         .map(|alone| alone.as_ref().err().cloned())
         .collect();
-    let (result, sinks, refused) = search_refusing(argv, formats);
+    let (result, sinks, refused) = call(formats);
     assert_eq!(result, Ok(()), "the call");
     assert_eq!(refused, alone_errors, "the formats that failed alone");
     for ((&(outfmt, _), sink), alone) in formats.iter().zip(&sinks).zip(&alone) {
@@ -630,7 +683,7 @@ pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
     let fails_call: Vec<(&str, bool)> =
         formats.iter().map(|&(outfmt, _)| (outfmt, false)).collect();
     assert_eq!(
-        search_refusing(argv, &fails_call).0.err(),
+        call(&fails_call).0.err(),
         alone_errors.into_iter().flatten().next(),
         "the call that fails with the first refused format's alone error"
     );
@@ -1110,5 +1163,164 @@ pub(super) fn assert_later_batch_find_as_alone(
     assert_ne!(shown(&one_batch), Ok(split), "the pad splits the batch");
     for formats in [[(other, false), ("5", true)], [("5", true), (other, false)]] {
         assert_formats_as_alone(&padded, &formats);
+    }
+}
+
+/// The reports of the `-subject` search `argv` (`-parse_deflines`) whose one subject record NCBI's
+/// scope finds as its one query, a record whose letters begin with the subject's (fixtures
+/// `tests/db_search/x76/sp_loc.fa` for `qpp_own_lcl_1.faa`, `sn_loc.fa` for `qnn_own_lcl_1.fna`),
+/// under `-subject_loc` at each of `locs`: outfmt 0's subject heading writes the found query's
+/// length `length` (`Length=`), and the subject's rows read the found query's whole Bioseq at the
+/// Seq-align's record coordinates, as NCBI BLAST+ 2.17.0 writes them: every row of the subject shows
+/// the letters of its query's row (outfmt 0's rows, outfmt 6's `sseq` and its identities), the
+/// interval's start shifting only the subject's own searched letters (line WUX item D-59-1,
+/// 2026-12-18; rows `db.x76.*.sloc*`; the row `slen` already was the found query's).
+pub(super) fn assert_found_subject_rows_at_records(argv: &[&str], locs: &[&str], length: usize) {
+    const FIELDS: &str = "6 slen length nident qseq sseq";
+    for loc in locs {
+        let argv: Vec<&str> = argv
+            .iter()
+            .copied()
+            .chain(["-subject_loc", loc, "-evalue", "1e-10"])
+            .collect();
+        let (result, sinks, _) = search_refusing(&argv, &[("0", false), (FIELDS, false)]);
+        assert_eq!(result, Ok(()), "{argv:?}");
+        let report = String::from_utf8_lossy(&sinks[0]);
+        let lines: Vec<&str> = report.lines().collect();
+        let heading = lines
+            .iter()
+            .position(|line| line.starts_with('>'))
+            .unwrap_or_else(|| panic!("{loc}: no subject heading: {report}"));
+        assert_eq!(
+            lines[heading + 1],
+            format!("Length={length}"),
+            "{loc}: the subject heading's length"
+        );
+        let letters = |line: &str| {
+            line.split_whitespace()
+                .nth(2)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let mut rows = 0;
+        for (at, line) in lines.iter().enumerate().skip(heading) {
+            if line.starts_with("Query ") {
+                let subject = lines[at + 2];
+                assert!(subject.starts_with("Sbjct "), "{loc}: {report}");
+                assert_eq!(letters(subject), letters(line), "{loc}: row at line {at}");
+                rows += 1;
+            }
+        }
+        assert!(rows > 0, "{loc}: no rows: {report}");
+        let table = String::from_utf8_lossy(&sinks[1]);
+        assert!(!table.is_empty(), "{loc}: no tabular rows");
+        for row in table.lines() {
+            let fields: Vec<&str> = row.split('\t').collect();
+            assert_eq!(fields[0], length.to_string(), "{loc}: slen of {row}");
+            assert_eq!(fields[1], fields[2], "{loc}: nident of {row}");
+            assert_eq!(fields[3], fields[4], "{loc}: sseq of {row}");
+        }
+    }
+}
+
+/// The custom tabular report `fields` (`-outfmt 6 ...`) of the `-subject` search `argv` under
+/// `-subject_loc loc` and `-evalue 1e-10`, as the command line writes it.
+pub(super) fn subject_loc_table(argv: &[&str], loc: &str, fields: &str) -> String {
+    let argv: Vec<&str> = argv
+        .iter()
+        .copied()
+        .chain(["-subject_loc", loc, "-evalue", "1e-10"])
+        .collect();
+    let (result, sinks, _) = search_refusing(&argv, &[(fields, false)]);
+    assert_eq!(result, Ok(()), "{argv:?}");
+    String::from_utf8(sinks[0].clone()).expect("the rows are UTF-8")
+}
+
+/// The rows of `table` (a custom tabular report whose last field is `sseq`) with that field written
+/// as the first slice `query[a..b]` of the letters of the one-record FASTA file `query` that it
+/// equals (else as it is): which letters of the found query a row reads.
+pub(super) fn sseq_as_query_slices(table: &str, query: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(query).expect("the query fixture");
+    let letters: String = text
+        .lines()
+        .filter(|line| !line.starts_with('>'))
+        .map(str::trim)
+        .collect();
+    table
+        .lines()
+        .map(|row| {
+            let (head, sseq) = row.rsplit_once('\t').expect("a field before sseq");
+            match letters.find(sseq) {
+                Some(at) => format!("{head}\tquery[{at}..{}]", at + sseq.len()),
+                None => row.to_owned(),
+            }
+        })
+        .collect()
+}
+
+/// The `-subject` search `program` of each of `queries` against `subject` (`-parse_deflines`) under
+/// `-subject_loc loc`, whose one subject record the scope finds as the query: the caller's hit
+/// records (`ReportOutputs::hits`, LOSAT Web's) show each HSP's subject start, end, identities
+/// and subject row as the custom tabular report of the same call writes them (`sstart send nident
+/// sseq`, which NCBI BLAST+ 2.17.0 writes, `db.x76.*.sloc*` rows), for a pair whose Seq-align
+/// `-subject_loc`'s remap moves as for one it keeps at the searched coordinates (line WUX item
+/// D-59-3, 2026-12-18: TBLASTX's records read the found query at the searched coordinates of a
+/// moved pair).
+pub(super) fn assert_hit_records_as_table(
+    program: &str,
+    queries: &[&str],
+    subject: &str,
+    loc: &str,
+) {
+    const FIELDS: &str = "6 qseqid sseqid sstart send nident sseq";
+    for query in queries {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            query,
+            "-subject",
+            subject,
+            "-parse_deflines",
+            "-subject_loc",
+            loc,
+            "-evalue",
+            "1e-10",
+        ];
+        let Called {
+            result,
+            sinks,
+            hit_records: records,
+            ..
+        } = search_called(&argv, &[(FIELDS, false)], true, None, None);
+        assert_eq!(result, Ok(()), "{argv:?}");
+        let table = String::from_utf8(sinks[0].clone()).expect("the rows are UTF-8");
+        assert!(
+            table.lines().any(|row| {
+                let fields: Vec<&str> = row.split('\t').collect();
+                fields[0] == fields[1]
+            }),
+            "{query}: no row of the found pair: {table}"
+        );
+        let mut rows: Vec<String> = table
+            .lines()
+            .map(|row| row.splitn(3, '\t').nth(2).unwrap_or_default().to_owned())
+            .collect();
+        let mut shown: Vec<String> = records
+            .iter()
+            .map(|record| {
+                let hit = &record.hit;
+                format!(
+                    "{}\t{}\t{}\t{}",
+                    hit.s_start,
+                    hit.s_end,
+                    hit.num_ident,
+                    record.subject_seq.as_deref().unwrap_or_default()
+                )
+            })
+            .collect();
+        rows.sort();
+        shown.sort();
+        assert_eq!(shown, rows, "{query} under -subject_loc {loc}");
     }
 }

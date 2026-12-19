@@ -181,6 +181,11 @@ impl SideFiles for FsSideFiles {
 pub struct SideFileSink {
     out: PathBuf,
     receiver: Arc<dyn FileReceiver>,
+    /// Whether the side files are the command line's files of the run's own `-out` (a tool run's,
+    /// `RunFiles::side_file_sink`), which open as that command line opens them
+    /// (`run_files::receiver_opens`: `-out /dev/stdout` fails at its first side file, NCBI's
+    /// "Cannot open output file"); a search's are names of LOSAT Web's choosing.
+    named_by_out: bool,
 }
 
 impl SideFileSink {
@@ -188,6 +193,15 @@ impl SideFileSink {
         Self {
             out: out.into(),
             receiver,
+            named_by_out: false,
+        }
+    }
+
+    /// The side files of a tool run's own `-out` `out` (`named_by_out`).
+    pub(crate) fn of_out(out: impl Into<PathBuf>, receiver: Arc<dyn FileReceiver>) -> Self {
+        Self {
+            named_by_out: true,
+            ..Self::new(out, receiver)
         }
     }
 
@@ -201,6 +215,7 @@ impl SideFileSink {
         ReceivedSideFiles {
             names: FsSideFiles::new(&self.out, kind),
             receiver: self.receiver.clone(),
+            named_by_out: self.named_by_out,
         }
     }
 }
@@ -209,6 +224,19 @@ impl SideFileSink {
 pub struct ReceivedSideFiles {
     names: FsSideFiles,
     receiver: Arc<dyn FileReceiver>,
+    named_by_out: bool,
+}
+
+impl ReceivedSideFiles {
+    /// The name of the n-th side file, which opens (`SideFileSink::named_by_out`); `Err` where the
+    /// command line's open of it fails.
+    fn open(&self, n: u32) -> io::Result<Vec<u8>> {
+        let name = self.names.path_bytes(n);
+        if self.named_by_out && !crate::report::run_files::receiver_opens(&*self.receiver, &name) {
+            return Err(io::Error::other("the side file does not open"));
+        }
+        Ok(name)
+    }
 }
 
 impl SideFiles for ReceivedSideFiles {
@@ -217,7 +245,7 @@ impl SideFiles for ReceivedSideFiles {
     fn create(&mut self, n: u32) -> io::Result<Box<dyn Write + '_>> {
         Ok(Box::new(Received {
             receiver: &*self.receiver,
-            name: self.names.path_bytes(n),
+            name: self.open(n)?,
             bytes: Vec::new(),
             delivered: false,
         }))
@@ -230,9 +258,24 @@ impl SideFiles for ReceivedSideFiles {
     /// The report goes to the receiver as it is, without a copy; a receiver that fails is the
     /// side-file write error of every program (`side_file_write_error`).
     fn write_file(&mut self, n: u32, report: &[u8]) -> anyhow::Result<()> {
+        let name = self
+            .open(n)
+            .map_err(|_| super::framing::side_file_open_error())?;
         self.receiver
-            .receive(&self.names.path_bytes(n), report)
+            .receive(&name, report)
             .map_err(|_| super::framing::side_file_write_error())
+    }
+
+    fn check_openable(&self, n: u32) -> io::Result<()> {
+        self.open(n).map(drop)
+    }
+
+    /// The report taken whole at its last part (`write_file`), after the side file's open, where
+    /// NCBI opens it (`FsSideFiles::open_parts`).
+    fn open_parts(&mut self, n: u32) -> anyhow::Result<super::framing::SideFileParts> {
+        self.open(n)
+            .map_err(|_| super::framing::side_file_open_error())?;
+        Ok(super::framing::SideFileParts::Whole(Vec::new()))
     }
 }
 

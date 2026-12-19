@@ -610,7 +610,7 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         observer,
         html_posts,
     } = outputs;
-    let mut later = later_warnings.as_deref_mut().filter(|_| keeps_later);
+    let mut later = later_warnings.as_deref_mut();
     // The caller's receivers of the side files of outfmt 13 and 14.
     let side_sinks: Vec<_> = formats
         .iter()
@@ -681,6 +681,7 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         only_archive,
         diagnostics,
         html_posts,
+        keeps_later,
         &mut later,
         observer,
         other_outfmts,
@@ -742,9 +743,11 @@ impl Write for SharedWarnings<'_> {
 /// refusal of each format's checks does (`FormatRefusal`): a format that fails alone writes
 /// nothing after it, and the first format that is still written writes the warnings that the
 /// formats share. `only_archive`: every format is the archive (`ReportOutputs::only_archive`).
-/// `later`: by format, the receivers of the queries' warnings that the first format does not write
-/// (a structured format): each later format that writes them writes its own there, as the
-/// command line's run of it writes them to standard error (`ReportOutputs::later_warnings`).
+/// `later`: by format, the caller's receivers (`ReportOutputs::later_warnings`,
+/// `local_blast::later_receivers`): of the queries' warnings that the first format does not write
+/// (a structured format; `keeps_later`), each later format that writes them writes its own there,
+/// as the command line's run of it writes them to standard error, and the BLAST archive after the
+/// first format its writer's posts.
 /// `html_posts`: where the `-html` reports' posts go apart from `diagnostics`
 /// (`ReportOutputs::html_posts`). Returns the run's hit list (`wants_hits`) and the database
 /// sequences it names.
@@ -759,6 +762,7 @@ fn write_run(
     only_archive: bool,
     diagnostics: &mut &mut (dyn Write + Send),
     html_posts: &mut Option<&mut (dyn Write + Send)>,
+    keeps_later: bool,
     later: &mut Option<&mut [Vec<u8>]>,
     observer: &mut Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
     other_outfmts: &[&str],
@@ -792,6 +796,10 @@ fn write_run(
         subject_finds,
         ..
     } = run;
+    // A later search of its call (`ReportOutputs::later_search`, whose `-html` posts go apart): no
+    // format of it is the call's first, so none writes the batches' shared warnings; each writes
+    // them to its receiver or nowhere, as a later format of the call.
+    let later_search = html_posts.is_some();
     // The query whose batch the run's XML failure stops, of the scopes read ahead
     // (`QueryScopes::xml_failing_query`).
     let xml_matrix = xml_matrix.map(|failure| {
@@ -864,7 +872,7 @@ fn write_run(
         return Err(engine("Empty CBlastQueryVector"));
     }
     // The search's options are those of every format; the formats differ only in the counts of
-    // the pairwise report (`run_report_counts`).
+    // the pairwise report (`run_report_counts_with`).
     let search_options = &resolved[0];
     // The Bioseq of a cut record in the archive and the search strategy's request holds its whole
     // letters (`FastaRecord::cut_in_place`), as the command line's reader keeps them
@@ -1101,8 +1109,10 @@ fn write_run(
         // warning: the formats after it do not write that warning again). A format that its
         // checks refused before its first text there leaves the warnings to the next
         // (`SharedWarnings`; line WQA, 2026-11-20: the flag was read off the refusal, so a format
-        // that stopped after a warning left the next one to write the same warning again).
-        let mut warned = false;
+        // that stopped after a warning left the next one to write the same warning again). In a
+        // later search of the call the batch counts as warned: the call's first format, an
+        // earlier search's, wrote them (`later_search`).
+        let mut warned = later_search;
         for (index, ((writer, options), refusal)) in writers
             .iter_mut()
             .zip(resolved)
@@ -1128,17 +1138,23 @@ fn write_run(
             let seq_annot = report_format
                 .and_then(crate::report::serial::SerialFormat::of)
                 .is_some();
-            let writes = report_format.is_none_or(app::ReportFormat::writes_query_warnings);
             let warns = !warned;
             // A later format that writes the queries' warnings where the first, a structured
             // one, does not, writes its standard error of the batch's reports to its own
             // receiver (`later`): one whose report stops has given what it wrote until then, and
             // the caller keeps each line of the formats' texts once (line WQA's sweep, D3 review
-            // r3, 2026-11-19).
-            let own_later = later
-                .as_deref_mut()
-                .and_then(|later| later.get_mut(index))
-                .filter(|_| writes);
+            // r3, 2026-11-19). The BLAST archive after the first format posts there too
+            // (`local_blast::later_receivers`).
+            let crate::api::local_blast::LaterReceivers {
+                warnings: own_later,
+                archive_posts,
+            } = crate::api::local_blast::later_receivers(
+                || report_format,
+                keeps_later,
+                later,
+                index,
+                later_search,
+            );
             let mut shared = SharedWarnings {
                 diagnostics: &mut *diagnostics,
                 wrote: false,
@@ -1207,7 +1223,10 @@ fn write_run(
                         names,
                     },
                     writer,
-                    &mut shared,
+                    match archive_posts {
+                        Some(receiver) => receiver,
+                        None => &mut shared,
+                    },
                 )
                 .map_err(archive_error)
                 .and_then(|()| writer.flush().map_err(Into::into));
@@ -1339,7 +1358,12 @@ fn write_run(
         },
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
-    // The first format that is still written writes the warnings of the epilogs.
+    // The first format that is still written writes the warnings of the epilogs. They are not
+    // the archive's messages where that format is another: a run of the archive alone writes no
+    // epilog warning (outfmt 7's formatter's `x_CheckTaxDB`), so the epilogs mute the archive's
+    // handle in turn as the batches' formats do (`SearchFormats`; the other programs write their
+    // epilogs within those formats).
+    let epilog_formats = archive.map(crate::report::archive::ArchiveHandle::formats);
     let mut held = refusals.borrow_mut();
     let refusals = &mut **held;
     let first = refusals.iter().position(|refusal| !refusal.refused());
@@ -1351,6 +1375,9 @@ fn write_run(
     {
         if refusal.refused() {
             continue;
+        }
+        if let Some(handle) = archive {
+            handle.set_muted(options.outfmt != 11);
         }
         let mut quiet = io::sink();
         let warnings: &mut dyn Write = if Some(index) == first {
@@ -1373,6 +1400,9 @@ fn write_run(
         // An error of the format's epilog fails the call, or this format alone (`FormatRefusal`).
         refusal.check(ended)?;
     }
+    if let Some(formats) = epilog_formats {
+        formats.end();
+    }
     run_found.sort_by_key(|subject| subject.pair);
     run_found.dedup_by_key(|subject| subject.pair);
     Ok((run_hits, run_subjects, run_found))
@@ -1387,7 +1417,45 @@ fn write_run(
 /// its output for a refusal that a later batch can still make, every format of the call is held
 /// in order (`report_batches`). An archive (outfmt 11) ends as the command line's does
 /// (`ReportOutputs::finish_archive`).
+/// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
+/// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
+    args: BlastxArgs,
+    query_records: &[fasta_reader::FastaRecord],
+    query_end: &QueryEnd,
+    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
+    // meets an earlier batch's query (line RG-XT item X7-2h V1).
+    outputs.search_spans_apart(
+        (args, settings),
+        |(args, _)| {
+            crate::blastinput::query_batch::BatchCount::later_batch_meets_earlier(
+                "BLASTX",
+                args.parse_deflines,
+                query_records,
+                crate::report::archive::read::import::ImportRun::query_range_of(
+                    args.import.as_ref(),
+                    args.query_loc.as_deref(),
+                ),
+                || {
+                    app::query_batch_size(BATCH_SIZE as u32)
+                        .map(crate::blastinput::query_batch::LoopBatchSizes::Fixed)
+                },
+            )
+        },
+        |(args, _)| {
+            crate::report::archive::strategy::StrategyExport::later_search(&mut args.strategy)
+        },
+        |(args, settings), outputs| {
+            search_formats_database(args, query_records, query_end, settings, outputs)
+        },
+    )
+}
+
+/// `run_local_database` of the formats of one search.
+fn search_formats_database(
     mut args: BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
     query_end: &QueryEnd,
@@ -1791,7 +1859,7 @@ fn read_format_options(args: &BlastxArgs, outfmts: &[&[u8]]) -> Result<ReadOptio
 /// gives as the run's one format and as the arguments' `-outfmt`, is read again and fails, as the
 /// command line's `native::run_inner`), the hit list size (its warnings and those of an ignored
 /// -num_descriptions, the first format's, to `diagnostics`; formats that need different hit lists
-/// are refused, `run_report_counts`), then NCBI's errors of each format's options. The formats'
+/// are refused, `run_report_counts_with`), then NCBI's errors of each format's options. The formats'
 /// choices and their options. `archive`: the run's archive (outfmt 11), which saves the handler's
 /// lines of the archive alone where another format comes first (`HandlerLines::write`).
 fn check_resolutions(

@@ -151,7 +151,7 @@ pub fn archive_end(refused: Option<anyhow::Error>, written: u64) -> ArchiveEnd {
 /// call writes them in its one search: the rerun neither writes them again nor moves on the
 /// numbers of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
 /// command shares with its other searches.
-pub(crate) fn rerun_command(command: Commands) -> Commands {
+pub fn rerun_command(command: Commands) -> Commands {
     use crate::algorithm::psiblast::pssm::PssmVersions;
     use crate::report::run_files::RunFiles;
     match command {
@@ -161,10 +161,7 @@ pub(crate) fn rerun_command(command: Commands) -> Commands {
             Commands::Psiblast(args)
         }
         Commands::Blastp(mut args) => {
-            if let Some(pssm) = args.psiblast_pssm.as_mut() {
-                pssm.run_files = RunFiles::unkept();
-                pssm.versions = PssmVersions::default();
-            }
+            args.keep_no_pssm_files();
             Commands::Blastp(args)
         }
         other => other,

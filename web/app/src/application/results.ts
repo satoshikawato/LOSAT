@@ -4,13 +4,12 @@
 // rank), never by a row number of a table, and a detail that arrives after the selection
 // moved on is dropped. Values shown come from the stored outputs and the HSP records
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
-import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type RunOutput, type SequenceKind, type ToolDescription } from 'losat/domain';
+import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
-import { recordName } from '../domain/dataset';
-import { runTask } from '../domain/argv';
+import { recordName, subjectLength } from '../domain/dataset';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
-import { customOutfmt, runOutputs } from '../domain/output-format';
+import { customOutfmt } from '../domain/output-format';
 import { programById, residueUnit } from '../domain/programs';
 import {
   buildResultIndex,
@@ -43,7 +42,8 @@ import {
   type VerificationTable,
 } from '../domain/verification';
 import type { RunStore } from '../ports/data';
-import { isToolRun, type AnyRunView, type AppState, type RunView, type ToolRunView } from './coordinator';
+import type { AnyRunView, AppState, RunView, ToolRunView } from './coordinator';
+import { failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
 import { Store } from './store';
 
 /** The identity of an HSP: its run, its query record, its round (0 without rounds), and its rank within that (query, round). */
@@ -152,7 +152,7 @@ export interface LoadedRun {
   readonly messages: MessagePlace;
   readonly kinds: { readonly query: SequenceKind; readonly subject: SequenceKind };
   readonly units: Units;
-  /** The task that the search used: the argv's -task, or the engine's default; undefined for a program without tasks. */
+  /** The task that the search used: the run's (`RunSnapshot.task`, resolved when it was queued); undefined for none. */
   readonly task?: string;
 }
 
@@ -338,7 +338,7 @@ export class ResultsBrowser {
       if (messages === undefined) throw new Error('the record of the run does not say where its messages went');
       const program = programById(run.snapshot.program);
       const kinds = { query: program.query, subject: program.subject };
-      const limits = hitLimits(run.snapshot.argv, description.parameters);
+      const limits = hitLimits(run.snapshot.argv, description.parameters, run.snapshot.task);
       const loaded: LoadedRun = {
         run,
         index: buildResultIndex(table),
@@ -368,7 +368,7 @@ export class ResultsBrowser {
         messages,
         kinds,
         units: { query: residueUnit(kinds.query), subject: residueUnit(kinds.subject) },
-        ...taskOf(run.snapshot.argv, description),
+        ...(run.snapshot.task === undefined ? {} : { task: run.snapshot.task }),
       };
       const queries = this.queryEntries(loaded, this.state.get().filters);
       const first = queries.find((q) => q.hsps > 0) ?? queries[0];
@@ -761,7 +761,7 @@ export class ResultsBrowser {
       table,
       (sIdx) => {
         const recordLength = subjectRecords[sIdx]?.length;
-        if (recordLength !== undefined) return recordLength;
+        if (recordLength !== undefined) return subjectLength(recordLength, sIdx, loaded.run.record.shownIds);
         const first = unfiltered.get(sIdx)?.rows[0];
         return first === undefined ? 0 : (table.subjectLength[first] ?? 0);
       },
@@ -806,7 +806,7 @@ export class ResultsBrowser {
     return {
       sIdx: shown.sIdx,
       recordId: record?.id ?? firstRow.sseqid,
-      length: record?.length ?? loaded.index.table.subjectLength[first] ?? 0,
+      length: record === undefined ? (loaded.index.table.subjectLength[first] ?? 0) : subjectLength(record.length, shown.sIdx, loaded.run.record.shownIds),
       order,
       first: firstRow,
       hspCount: all.rows.length,
@@ -921,15 +921,6 @@ export class ResultsBrowser {
   }
 }
 
-/**
- * Where the error of the output `output` of a run is when the run could not write it, as the engine said
- * (`ResultSetRef.failed`); undefined where the run wrote it, or has no result.
- */
-export function failedOutput(run: AnyRunView, output: RunOutput): OutputPlace | undefined {
-  if (isToolRun(run)) return undefined;
-  return run.result?.failed.find((failed) => failed.output === output)?.error;
-}
-
 /** Why the selected query shows no HSP, in the order of the notices of the results (ResultNotices). */
 export type NoHspReason =
   | 'printed-help'
@@ -960,12 +951,6 @@ export function noHspReason(state: ResultsState): NoHspReason | undefined {
   if (state.queryTotals === undefined) return undefined;
   if (state.queryTotals.hsps === 0) return 'no-hits';
   return state.subjects.length === 0 ? 'filtered-out' : undefined;
-}
-
-/** The task of a run (`runTask`): the argv's -task, else the default that the engine describes (none for a program without tasks). */
-export function taskOf(argv: readonly string[], description: ProgramDescription): { task?: string } {
-  const task = runTask(argv, description.parameters);
-  return task === undefined ? {} : { task };
 }
 
 /** The option grammar of `describe` that the verification badge and the commands read options with. */
@@ -1022,22 +1007,6 @@ export function unavailableMessage(run: AnyRunView): string {
     default:
       return `Run ${n} has not finished yet. Its results appear when it completes.`;
   }
-}
-
-/**
- * The outputs that a run kept: for a completed run those that its argv writes and the engine wrote, for a failed run
- * the output that the CLI's run of the argv leaves before its error, from which the engine dropped the others (place
- * `run`, ABI v2 §5). None for a run that kept none (`RunView.result`).
- */
-export function keptOutputs(run: AnyRunView): readonly RunOutput[] {
-  if (isToolRun(run)) return [];
-  return run.result === undefined ? [] : runOutputs(run.snapshot.argv).filter((output) => failedOutput(run, output) !== 'run');
-}
-
-/** Whether a kept output of the run has bytes: an empty file is nothing that the run wrote before its error. */
-export function keptOutputsWritten(run: AnyRunView): boolean {
-  if (isToolRun(run)) return false;
-  return keptOutputs(run).some((output) => (run.result?.byteLengths[output] ?? 0) > 0);
 }
 
 /** A message as a sentence of its own: no trailing space or line break, and one full stop at most. */

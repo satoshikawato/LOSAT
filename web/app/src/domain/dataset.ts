@@ -56,6 +56,15 @@ export function recordName(id: string, role: 'query' | 'subject', index: number,
   return id !== '' ? id : `${role === 'query' ? 'Query' : 'Subject'}_${index + 1}`;
 }
 
+/**
+ * The length of a run's subject record in the results: the letters that the run's outputs show for it where the run
+ * found it as a query (`shown.subjectLengths`, the found query's: outfmt 6 `slen`, outfmt 0 `Length=`; decision
+ * D-53-2, 2026-12-17), else the record's own `length`.
+ */
+export function subjectLength(length: number, index: number, shown?: ShownIds): number {
+  return shown?.subjectLengths?.[index] ?? length;
+}
+
 export function recordKey(record: RecordKey): RecordKey {
   return { id: record.id, length: record.length };
 }

@@ -149,7 +149,7 @@ fn sam_is_for_blastn_archives() {
 }
 
 /// The counts of `options` from the hit list size `hitlist_size`.
-fn counts(options: &Options, hitlist_size: usize) -> (usize, usize, usize) {
+fn counts(options: &Options, hitlist_size: i32) -> (usize, usize, usize) {
     let counts = extract_formatting(options, hitlist_size).unwrap().counts;
     (
         counts.hitlist_size,
@@ -158,7 +158,7 @@ fn counts(options: &Options, hitlist_size: usize) -> (usize, usize, usize) {
     )
 }
 
-fn warnings(options: &Options, hitlist_size: usize) -> String {
+fn warnings(options: &Options, hitlist_size: i32) -> String {
     String::from_utf8(extract_formatting(options, hitlist_size).unwrap().warnings).unwrap()
 }
 
@@ -207,7 +207,13 @@ fn a_hit_list_above_500_is_kept_for_the_pairwise_formats() {
         ),
         (1000, 1000, 500)
     );
-    assert_eq!(formatting.formatting, FormattingArgs::default());
+    assert_eq!(
+        formatting.formatting,
+        FormattingArgs {
+            hitlist_start: Some(1000),
+            ..FormattingArgs::default()
+        }
+    );
     assert!(formatting.warnings.is_empty());
     // -num_alignments reads the command line again.
     pairwise.max_target_seqs = None;
@@ -231,7 +237,8 @@ fn the_formatting_options_are_kept_where_ncbi_reads_them() {
             line_length: Some(30),
             sort_hits: Some(2),
             sort_hsps: Some(1),
-            hitlist_start: None,
+            hitlist_start: Some(500),
+            counts_given: false,
         }
     );
     assert!(formatting.warnings.is_empty());
@@ -245,7 +252,14 @@ fn the_formatting_options_are_kept_where_ncbi_reads_them() {
     given.outfmt = b"7".to_vec();
     given.num_descriptions = Some(3);
     let formatting = extract_formatting(&given, 500).unwrap();
-    assert_eq!(formatting.formatting, FormattingArgs::default());
+    assert_eq!(
+        formatting.formatting,
+        FormattingArgs {
+            hitlist_start: Some(500),
+            counts_given: true,
+            ..FormattingArgs::default()
+        }
+    );
     assert_eq!(
         String::from_utf8(formatting.warnings).unwrap(),
         "Warning: The parameter -num_descriptions is ignored for output formats > 4 . Use \

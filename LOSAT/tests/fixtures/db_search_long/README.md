@@ -119,6 +119,21 @@ psiblast -query pz_q3.faa -db pr_end $P -outfmt "$F" > phi_merge.q3.end.db.6.out
 psiblast -query pz_q3.faa -db pr_end $P -outfmt 0 > phi_merge.q3.end.db.0.out
 ```
 
+`phi_kept.<case>.6.out`: NCBI BLAST+ 2.17.0's rows of the third test of `tests/psiblast_phi_long.rs` (line WUX item
+D-59-11, review 8 Low-2 of #2072): `pz_q3`'s merged HSP that runs past the end of `pz_r_end`, with `-parse_deflines`,
+the query `gb|PZQ3.1|` and the subject `gb|PZQ3|`. NCBI's `-subject_loc` remap keeps that pair at the searched
+coordinates, so the past-end clip of `phi_merge.q3.end.sub.6.out` does not apply (`send` 5,000,024, score 417), the
+same rows without `-subject_loc`, with `1-5000013` and, on the subject with one letter put before it, with
+`2-5000014`; the moved control `lcl|pzr` with that letter at `2-5000014` is clipped and shifted. The test writes the
+inputs with `write_kept_inputs` (`PHI_KEPT_DIR=<dir>` keeps them); frozen there with `P="-phi_pattern zf.pat
+-num_iterations 1 -num_threads 1 -parse_deflines"` and `F="6 qseqid sseqid length gapopen qstart qend sstart send
+evalue bitscore score gaps qcovhsp qcovs slen"`:
+
+```
+psiblast -query q_kept.faa -subject s_kept.faa $P -outfmt "$F" > phi_kept.kept.6.out
+psiblast -query q_kept.faa -subject s_moved_a.faa -subject_loc 2-5000014 $P -outfmt "$F" > phi_kept.moved_a.6.out
+```
+
 `pz_del1` (`C-W-H-x(1,2)-x`, subject 5,000,056 residues) and `pz_del2` (`C-W-H-x(1,3)-x`, subject 5,000,058 residues)
 merge a chunk-0 hit of length 6 or 7 with a chunk-1 hit ending at the subject's last residue, so the pattern region ends
 on the subject's 1-byte sentinel with a trailing `Del(1)` (`del1`) or `Del(2)` (`del2`). Under `-subject`, NCBI's

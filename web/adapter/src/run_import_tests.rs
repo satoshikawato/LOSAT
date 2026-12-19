@@ -233,6 +233,35 @@ fn validate_reads_the_strategy_where_the_command_line_does() {
     assert!(error.contains("File is not accessible"), "{error}");
 }
 
+/// `validate` counts the hit list from an imported strategy's `HitlistSize` as the run does
+/// (WUX-3 W1 review round 2, Low-B): a size below 1 is the command line's options error after its
+/// few-matches warning (LOSAT's CLI on these strategies: that error, exit status 1, no output),
+/// not an argv that `validate` accepts and whose run then fails. BLASTN's check took 500 for it.
+#[test]
+fn validate_takes_the_hit_list_size_of_an_imported_strategy() {
+    let given = "name \"HitlistSize\",\n        value integer 500";
+    let error =
+        "LOSAT query/options error: No hits are being saved\nPlease refer to the LOSAT user manual.\n";
+    let mut failed = Vec::new();
+    for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
+        let text = std::fs::read_to_string(format!("{}/ss/{program}.sub.ss", fixtures())).unwrap();
+        assert_eq!(text.matches(given).count(), 1, "{program}");
+        for size in ["0", "-1"] {
+            let strategy = text.replace(given, &given.replace("500", size));
+            let handle = register_strategy("hitlist.ss", strategy.as_bytes());
+            for own in [&[][..], &["-outfmt", "6"]] {
+                let words = [&[program, "-import_search_strategy", "hitlist.ss"][..], own].concat();
+                let validated = crate::run::validate(&words).err();
+                if validated.as_deref() != Some(error) {
+                    failed.push(format!("{words:?} (HitlistSize {size}): {validated:?}"));
+                }
+            }
+            files::release(handle).unwrap();
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// A strategy whose subject is a database is the browser's run of `-db` (line WQA D12a): the
 /// *start* field `database` is true, the host gives no subject bytes and the run no subject
 /// handle, and the engine opens the database by the strategy's name in the run's working
@@ -553,4 +582,202 @@ fn a_strategys_window_masker_database_is_a_file_of_the_run() {
     );
     files::release(handle).unwrap();
     files::release(counts_handle).unwrap();
+}
+
+/// The strategy file that the run of `words` (with `-export_search_strategy NAME`) writes, on the
+/// inputs `query` and `subject`.
+fn exported(words: &[&str], query: &[u8], subject: &[u8]) -> Vec<u8> {
+    let streams = run_imported(words, query, subject).unwrap();
+    let name = words[words.len() - 1];
+    crate::zip::read(&streams[&STREAM_RUN_FILES])
+        .into_iter()
+        .find(|(entry, _)| entry.as_slice() == name.as_bytes())
+        .map(|(_, bytes)| bytes)
+        .expect("the strategy file")
+}
+
+/// What the command line writes for `program` with the options `options`, importing `strategy`,
+/// for the one `-outfmt` value `outfmt`: the library's call of that format alone (no grouping),
+/// its report and its diagnostics.
+fn alone(program: &str, options: &[&str], strategy: &[u8], outfmt: &str) -> (Vec<u8>, Vec<u8>) {
+    let program = losat::api::Program::parse(program).unwrap();
+    let search = losat::api::validate(program, options).unwrap();
+    let strategy = search.read_strategy(strategy).unwrap();
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    losat::api::run(
+        &search,
+        losat::api::Inputs::strategy(&strategy),
+        &mut [(outfmt, &mut report)],
+        &mut diagnostics,
+    )
+    .unwrap();
+    (report, diagnostics)
+}
+
+/// Stream 3 of a run whose argv's own format writes the diagnostics `own` and another format
+/// `other`: `own`, then the lines that `other` adds.
+fn with_new_lines(own: &[u8], other: &[u8]) -> Vec<u8> {
+    let mut expected = own.to_vec();
+    for line in other.split_inclusive(|&byte| byte == b'\n') {
+        if !own.windows(line.len()).any(|held| held == line) {
+            expected.extend_from_slice(line);
+        }
+    }
+    expected
+}
+
+/// The searches of a run group its formats by the hit list size that each takes from the imported
+/// strategy, as the library counts each format (`report_counts_from` of the strategy's
+/// `HitlistSize`; WUX-3 W1 review A Low-3): a strategy of `-max_target_seqs 1000` with
+/// `-max_target_seqs 10` keeps 1000 for outfmt 0 (NCBI's handler keeps a size above 500 for the
+/// formats up to 4 without `-num_descriptions` and `-num_alignments`) and takes 10 for 6, 7 and
+/// the archive; one of `-max_target_seqs 100` with `-num_descriptions 500` gives outfmt 0 500 and
+/// the others 100. Each was one search, which the library refused ("the requested output formats
+/// need different hit list sizes"); each stream is now the command line's of its format alone
+/// (stream 13: `-outfmt 11`), and stream 3 that of the argv's own format, outfmt 0, then the lines
+/// that the other formats add.
+#[test]
+fn a_strategys_hit_list_size_groups_the_formats_as_the_library_counts_them() {
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../LOSAT/tests/fasta/outfmt11"
+    );
+    let query = std::fs::read(format!("{root}/arch_bp_q.faa")).unwrap();
+    let subject = std::fs::read(format!("{root}/arch_bp_s.faa")).unwrap();
+    for (size, name, options) in [
+        ("1000", "mts1000.asn", &["-max_target_seqs", "10"][..]),
+        ("100", "mts100.asn", &["-num_descriptions", "500"][..]),
+    ] {
+        let export = [
+            "blastp",
+            "-query",
+            "q.faa",
+            "-subject",
+            "s.faa",
+            "-max_target_seqs",
+            size,
+            "-export_search_strategy",
+            name,
+        ];
+        let strategy = exported(&export, &query, &subject);
+        let handle = register_strategy(name, &strategy);
+        let words = [&["blastp", "-import_search_strategy", name][..], options].concat();
+        let streams =
+            run_imported(&words, b"", b"").unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let (program, command, requested) = crate::run::parse_run(&words).unwrap();
+        let searches = search_groups(&outputs(program, &requested), &command);
+        let numbers: Vec<Vec<u32>> = searches
+            .iter()
+            .map(|group| group.iter().map(|format| format.number).collect())
+            .collect();
+        assert_eq!(numbers, [vec![6, 7, 11], vec![0]], "{words:?}");
+        for (stream, outfmt) in [(0, "0"), (6, "6"), (7, "7"), (STREAM_ARCHIVE, "11")] {
+            let (report, _) = alone("blastp", options, &strategy, outfmt);
+            assert!(!report.is_empty(), "{words:?} -outfmt {outfmt}");
+            assert!(
+                streams.get(&stream) == Some(&report),
+                "{words:?}: stream {stream} is the command line's -outfmt {outfmt}"
+            );
+        }
+        let (_, own) = alone("blastp", options, &strategy, "0");
+        let (_, tabular) = alone("blastp", options, &strategy, "6");
+        let expected = with_new_lines(&own, &tabular);
+        assert_eq!(
+            String::from_utf8_lossy(
+                streams
+                    .get(&STREAM_DIAGNOSTICS)
+                    .map_or(&[][..], Vec::as_slice)
+            ),
+            String::from_utf8_lossy(&expected),
+            "{words:?}: stream 3"
+        );
+        files::release(handle).unwrap();
+    }
+}
+
+/// The formatting handler's early return for a hit list size that it keeps (the strategies'
+/// `HitlistSize` 600, formats up to 4 without `-num_descriptions` and `-num_alignments`) is the
+/// rule of each output format, not of the argv's: whichever format the argv names, stream 0 is
+/// NCBI's `-outfmt 0` with the option (which the handler did not read), stream 6 its `-outfmt 6`,
+/// and stream 3 the argv's own format's diagnostics, then the lines that the others add, the
+/// warning of the option that the formats above 4 do not take among them; stream 13 is the command
+/// line's `-outfmt 11`, which saves that warning (rows `Y.<program>.imp.*`).
+#[test]
+fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let ncbi = |row: &str| -> (Vec<u8>, Vec<u8>) {
+        let line = table
+            .lines()
+            .find(|line| line.split('\t').next() == Some(row))
+            .unwrap_or_else(|| panic!("the row {row}"));
+        let cells: Vec<&str> = line.split('\t').collect();
+        (frozen(cells[4]), frozen(cells[5]))
+    };
+    let mut failed = Vec::new();
+    for (program, file, database) in [
+        ("blastp", "bp_hl600.ss", "arch_sprot"),
+        ("blastn", "blastn.mts600.ss", "arch_snucl"),
+    ] {
+        // The test's working directory is not `LOSAT/`: the database's name made absolute.
+        let text = std::fs::read_to_string(format!("{}/ss/{file}", fixtures())).unwrap();
+        let named = format!("\"tests/db_search/{database}\"");
+        assert!(text.contains(&named), "{file}");
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
+        let strategy = text.replace(&named, &format!("\"{root}/tests/db_search/{database}\""));
+        let handle = register_strategy(file, strategy.as_bytes());
+        for (option, value, row, warning) in [
+            (
+                "-line_length",
+                "30",
+                "ll",
+                "The parameter -line_length is not applicable for output formats > 4 .",
+            ),
+            (
+                "-sorthsps",
+                "1",
+                "sorthsps1",
+                "The parameter -sorthsps is ignored for output formats != 0.",
+            ),
+        ] {
+            let (pairwise, pairwise_err) = ncbi(&format!("Y.{program}.imp.f0.{row}"));
+            let (tabular, tabular_err) = ncbi(&format!("Y.{program}.imp.f6.{row}"));
+            let options = [option, value];
+            let (archive, _) = alone(program, &options, strategy.as_bytes(), "11");
+            for (own, diagnostics) in [
+                (&["-outfmt", "6"][..], tabular_err.clone()),
+                (&[][..], with_new_lines(&pairwise_err, &tabular_err)),
+            ] {
+                let words = [
+                    &[program, "-import_search_strategy", file][..],
+                    own,
+                    &options,
+                ]
+                .concat();
+                let streams = run_imported(&words, b"", b"")
+                    .unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                let stream = |id: u32| streams.get(&id).map_or(&[][..], Vec::as_slice);
+                // The archive's text wraps its strings.
+                let saved = String::from_utf8_lossy(stream(STREAM_ARCHIVE)).replace('\n', "");
+                for (holds, what) in [
+                    (stream(0) == pairwise, "stream 0 is NCBI's -outfmt 0"),
+                    (stream(6) == tabular, "stream 6 is NCBI's -outfmt 6"),
+                    (
+                        stream(STREAM_DIAGNOSTICS) == diagnostics,
+                        "stream 3 is the formats' diagnostics",
+                    ),
+                    (
+                        stream(STREAM_ARCHIVE) == archive,
+                        "stream 13 is the command line's -outfmt 11",
+                    ),
+                    (saved.contains(warning), "stream 13 saves the warning"),
+                ] {
+                    if !holds {
+                        failed.push(format!("{words:?}: {what}"));
+                    }
+                }
+            }
+        }
+        files::release(handle).unwrap();
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
 }

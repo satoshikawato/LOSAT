@@ -487,7 +487,8 @@ input[type='radio'] {
 }
 
 /* The output of the run's -outfmt is named by its fields, which can be longer than a phone's
-   width (one token too, a delim= value): its tab, its command, Export and its "Download All" item. */
+   width (one token too, a delim= value): its command, Download and its "Download All" item; the run's files' tab
+   (`custom-output`) is named by the files, as long as the user made them. */
 .tabs button.custom-output,
 .outputs-view .command,
 .outputs-panel > button,
@@ -1911,9 +1912,15 @@ label.inline {
   text-align: left;
 }
 
-.download-list button:hover {
+.download-list button:hover:not(:disabled) {
   background: var(--band);
   color: var(--accent-hover);
+}
+
+/* An output being made from the run's archive for "Download All" (FormatProgress): in the same place as the list. */
+.results-run > .format-progress {
+  flex-basis: 100%;
+  margin: 2px 0 0;
 }
 
 .results-summary .run-inputs {
@@ -3014,8 +3021,88 @@ body {
   margin-top: 6px;
 }
 
-/* Format Archive (blast_formatter) tab and OutputsView "Format archive…" action, beside Export; on narrow
-   screens a primary action fills the row (above), so it goes under Export, at its left edge. */
+/* The Outputs' choice of a format (WUX-3 design §5.4): "Output format", "Columns", "Delimiter" and "Tags", each a label
+   and its control on one row, the label on the first line of a control that wraps (Columns), and below 801 px the control
+   under its label, as the search form's rows. */
+.outputs-format {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 8px;
+}
+
+.outputs-format-label {
+  flex: 0 0 7em;
+  font-weight: 600;
+}
+
+@media (max-width: 800px) {
+  .outputs-format-label {
+    flex-basis: 100%;
+  }
+}
+
+.outputs-format > .select-clip {
+  flex: 0 1 auto;
+}
+
+.outputs-delimiter {
+  width: 4em;
+}
+
+.outputs-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ColumnPicker: the columns chosen, in order, as chips that wrap; under them "Add…" and "std". */
+.column-picker {
+  display: flex;
+  flex: 1 1 18em;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.column-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.column-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--band);
+}
+
+.column-item button.link {
+  padding: 0 3px;
+  text-decoration: none;
+}
+
+.column-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.outputs-panel > .format-progress {
+  margin: 6px 0;
+}
+
+/* Format Archive (blast_formatter) tab and OutputsView "Format archive…" action, beside Download; on narrow
+   screens a primary action fills the row (above), so it goes under Download, at its left edge. */
 .outputs-panel > button + button {
   margin-left: 8px;
 }

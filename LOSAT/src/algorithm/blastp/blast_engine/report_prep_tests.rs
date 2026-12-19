@@ -1,0 +1,232 @@
+use super::*;
+use crate::report::shown_bioseq::ShownBioseq;
+
+/// Two holders' records of `tests/db_search/ids/prot_v4` (oids 0 and 1), as the checks keep them
+/// for a subject (`database::ShownRecords`).
+fn two_holders() -> (ShownBioseq, ShownBioseq) {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/prot_v4");
+    let db =
+        crate::seqdb::SeqDb::open(base.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap();
+    let shown = |oid| ShownBioseq {
+        record: Arc::new(
+            crate::report::db_subject::ParsedSubject::new(db.defline_set(oid).unwrap()).unwrap(),
+        ),
+        source: crate::seqdb::DbSequence::of_unrestricted(oid),
+    };
+    let (a, b) = (shown(0), shown(1));
+    assert_ne!(a, b);
+    (a, b)
+}
+
+// Line RG item X7-2h, lead answer L14 (design 2.2 (d), 2.4): the throw answers of a call share a
+// record set where their formats' records are equal and their walks give each scope of the scoped
+// records the same reports, which the recount of the holders' letters reads; an answer none of
+// whose formats is written takes the first set; a call of one answer has one set, its first
+// answer's (today's single walk).
+#[test]
+fn throw_answers_share_a_record_set_where_their_records_and_scope_reports_agree() {
+    let (a, b) = two_holders();
+    let none: Vec<(usize, Vec<u32>, ShownBioseq)> = Vec::new();
+    let call_a = vec![(3, a.clone())];
+    let call_b = vec![(3, b)];
+    let scoped_a = vec![(3, vec![2], a)];
+    let reports = |scope: u32| scope as usize..scope as usize + 1;
+    let fewer = |scope: u32| match scope {
+        2 => 2..2,
+        _ => scope as usize..scope as usize + 1,
+    };
+    let sets = |answers: &[(RecordsOf<'_>, &dyn Fn(u32) -> Range<usize>)],
+                first: usize,
+                stays: &dyn Fn(usize) -> bool| {
+        record_sets_of((answers.len(), first), stays, |reader, answer| {
+            same_record_set(answers[reader], answers[answer])
+        })
+    };
+    let all = |_: usize| true;
+
+    // xh [6,15]: outfmt 6 (WritesHit) loads the rest of a query's subjects after a throw and
+    // writes holder `a` for subject 3 in every scope; outfmt 15 (EndsReport) skips them and
+    // writes it in scope 2 only: two sets, each read by its own answer.
+    let xh = [
+        (
+            (call_a.as_slice(), none.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((&[][..], scoped_a.as_slice()), &reports),
+    ];
+    assert_eq!(sets(&xh, 0, &all), (vec![0, 1], vec![0, 1]));
+    // Another holder's record for the same subject: two sets.
+    let other = [
+        (
+            (call_a.as_slice(), none.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((call_b.as_slice(), none.as_slice()), &reports),
+    ];
+    assert_eq!(sets(&other, 0, &all), (vec![0, 1], vec![0, 1]));
+    // Equal records and equal reports of their scopes: one set.
+    let equal = [
+        (
+            (&[][..], scoped_a.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((&[][..], scoped_a.as_slice()), &reports),
+    ];
+    assert_eq!(sets(&equal, 0, &all), (vec![0, 0], vec![0]));
+    // Equal records whose scope 2 the walks report apart: two sets (the recounts differ).
+    let apart = [
+        (
+            (&[][..], scoped_a.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((&[][..], scoped_a.as_slice()), &fewer),
+    ];
+    assert_eq!(sets(&apart, 0, &all), (vec![0, 1], vec![0, 1]));
+    // Equal call records only: the walks' reports of scopes that no record names do not split.
+    let unscoped = [
+        (
+            (call_a.as_slice(), none.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((call_a.as_slice(), none.as_slice()), &fewer),
+    ];
+    assert_eq!(sets(&unscoped, 0, &all), (vec![0, 0], vec![0]));
+    // An answer none of whose formats is written (answer 1) writes nothing: set 0; the answers
+    // after it number the sets on.
+    let refused = [
+        (
+            (call_a.as_slice(), none.as_slice()),
+            &reports as &dyn Fn(u32) -> Range<usize>,
+        ),
+        ((&[][..], &[][..]), &reports),
+        ((&[][..], scoped_a.as_slice()), &reports),
+    ];
+    assert_eq!(
+        sets(&refused, 0, &|answer| answer != 1),
+        (vec![0, 0, 1], vec![0, 2])
+    );
+    // No format of answer 0 is written: the first set is the first written answer's.
+    assert_eq!(sets(&xh, 1, &|answer| answer != 0), (vec![0, 0], vec![1]));
+    // One answer: one set, read by it, whatever its records.
+    assert_eq!(
+        record_sets_of((1, 0), all, |_, _| false),
+        (vec![0], vec![0])
+    );
+}
+
+// Line RG item X7-2h PR 2, lead item b2p (option B1, lead ruling (1) of 2026-12-17): the lead walk
+// of a round's call, whose next PSSM the call's first line searches (`make_pssms`; the run's PSSM
+// files and posts follow it), is the walk of the call's lowest-position format that still stays.
+// A format that failed alone leads nothing, nor does a format of another line of the query's rounds
+// (`psi_round::LineMask` refuses it for the line's calls). The formats' bytes do not show which
+// walk leads (a walk whose reads differ from the lead's searches its later rounds apart either
+// way), so the choice is pinned here.
+#[test]
+fn the_lead_walk_is_the_first_staying_formats() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    use crate::report::db_subject::{FormatAnswer, FormatAnswers, FormatThrow};
+    let answer = |by_other| FormatAnswer {
+        throw: FormatThrow::Unread,
+        by_other,
+    };
+    // Formats 0 and 2 answer alike (answer 0), format 1 by the other batches (answer 1).
+    let answers = FormatAnswers::of_formats([answer(false), answer(true), answer(false)]);
+    assert_eq!(answers.answers().len(), 2);
+    let lead = |refused: [bool; 3]| {
+        let formats: Vec<FormatOutput<'_>> = refused
+            .iter()
+            .map(|&refused| FormatOutput {
+                outfmt: b"6",
+                sink: OutputSink::Stdout,
+                refusal: match refused {
+                    true => FormatRefusal::Refused(anyhow::anyhow!("failed alone")),
+                    false => FormatRefusal::FailsAlone,
+                },
+            })
+            .collect();
+        PssmApart::lead(
+            &answers,
+            &crate::report::query_bioseq::HeldRefusals::of(&formats),
+        )
+    };
+    assert_eq!(lead([false; 3]), FormatAnswers::FIRST);
+    assert_eq!(
+        lead([true, false, false]),
+        1,
+        "the first format failed alone: format 1's walk leads"
+    );
+    assert_eq!(
+        lead([true, true, false]),
+        FormatAnswers::FIRST,
+        "format 2 answers as format 0"
+    );
+    assert_eq!(
+        lead([true; 3]),
+        FormatAnswers::FIRST,
+        "no format stays: the call's first format's"
+    );
+}
+
+// Line RG item X7-2h, review RV2H-1 A3, kept at the merge of PR 1 into PR 2 (ad-RG-XT-88's ruling
+// on row L1 report_prep.rs:115): a format that failed alone reads nothing in the call's rules of
+// what its reports do where a subject's load throws, of whether psiblast's XML2 and JSON reports
+// hold (`held`; the held reads follow the first format's walk, `run_held_reads`) and of the
+// titles they read (`live_outfmts`), as its run alone ended with its refusal; the read outfmts
+// keep their positions for the call's throw answers (`read_outfmts_of`, `call_answers`).
+#[test]
+fn a_format_that_failed_alone_reads_nothing_in_the_calls_rules() {
+    use crate::api::local_blast::FormatRefusal;
+    use crate::blastinput::app::Program;
+    use crate::report::archive::options::RequestKind;
+    use crate::report::db_subject::{unchanged_by_load_throws_outfmts, FormatThrow};
+    let outfmts: Vec<std::borrow::Cow<'_, [u8]>> = ["0", "15", "6 qseqid evalue bitscore"]
+        .iter()
+        .map(|outfmt| std::borrow::Cow::Borrowed(outfmt.as_bytes()))
+        .collect();
+    let mut refusals = [
+        FormatRefusal::Refused(anyhow::anyhow!("outfmt 0 alone")),
+        FormatRefusal::Refused(anyhow::anyhow!("outfmt 15 alone")),
+        FormatRefusal::FailsAlone,
+    ];
+    let refusals = &mut refusals[..];
+    let live: Vec<&[u8]> = live_outfmts(&outfmts, &refusals)
+        .map(|outfmt| &outfmt[..])
+        .collect();
+    assert_eq!(live, [&b"6 qseqid evalue bitscore"[..]]);
+    let unchanged = |outfmts: Vec<&[u8]>| {
+        unchanged_by_load_throws_outfmts(outfmts, Program::Blastp, RequestKind::Psiblast)
+    };
+    // The table that loads no subject writes the same where every load throws, as its run alone;
+    // the failed outfmt 0 would not.
+    assert!(unchanged(live.clone()));
+    assert!(!unchanged(
+        outfmts.iter().map(|outfmt| &outfmt[..]).collect()
+    ));
+    // The failed outfmt 15 holds no report.
+    assert!(!live.iter().any(FormatThrow::is_xml2));
+    assert!(outfmts.iter().any(FormatThrow::is_xml2));
+    // A live XML2 or JSON format after a failed one holds the call's reports.
+    refusals[1] = FormatRefusal::FailsAlone;
+    assert!(live_outfmts(&outfmts, &refusals).any(FormatThrow::is_xml2));
+}
+
+// Review RV-P2D, finding 3: the held reads (`ReportedPrefetch::held_reads`) are those of the call's
+// first format, whose walk the held arrivals and the run-wide reads take (`FormatAnswers::FIRST`),
+// where a format that the call has not refused holds a report (`held`, of `live_outfmts`): one
+// format decides both. A first XML2 or JSON format that failed alone beside a live one stands for
+// it (their walks differ only where a lookup throws); a first format of another kind makes none,
+// whatever a later format holds; a call that holds no report makes none.
+#[test]
+fn the_held_reads_are_those_of_the_first_formats_walk() {
+    let outfmts = |list: &[&'static str]| -> Vec<std::borrow::Cow<'static, [u8]>> {
+        (list.iter())
+            .map(|outfmt| std::borrow::Cow::Borrowed(outfmt.as_bytes()))
+            .collect()
+    };
+    assert!(run_held_reads(true, &outfmts(&["16", "6"])));
+    assert!(run_held_reads(true, &outfmts(&["15", "16"])));
+    assert!(!run_held_reads(true, &outfmts(&["5", "16"])));
+    assert!(!run_held_reads(true, &outfmts(&["6", "14"])));
+    assert!(!run_held_reads(false, &outfmts(&["16", "6"])));
+    assert!(!run_held_reads(true, &[]));
+}

@@ -3518,10 +3518,11 @@ for the full list, measurements, and platform status, and the manual for
   `pylosat`) and LOSAT Web: where `-outfmt 5`'s run-wide scope finds a reported database sequence
   by its own id as a query of another batch and that query is the sequence's own record (one
   definition line without a taxid or UTF8String, the same ids, title and letters), `blastp`,
-  `blastn`, `tblastx`, `rpsblast`, and one-round `psiblast` and `deltablast` (where they show the
-  query) write the XML, and multi-format calls handle each format as its run alone. Database
-  sequences that are not the query's own record (including weak or generated-id matches), and
-  multi-round `psiblast` and `deltablast` self-searches under the PSSM-round rule, stay refused.
+  `blastn`, `tblastx` and one-round `psiblast` (on the command line also one-round `deltablast`)
+  write the XML, and multi-format calls handle each format as its run alone. A later batch's query
+  that is not the sequence's own record (including a weak or generated-id match) stays refused in
+  `-outfmt 5`, and so does an earlier batch's in the formats beside it; multi-round `psiblast` and
+  `deltablast` self-searches stay refused.
 - `-outfmt 11` whose output fails (for example `-out /dev/full`) after a query or subject title with a byte that the archive replaces (`Error: (803.7)`): the error archive now keeps that error, as NCBI BLAST+ 2.17.0 does, so the `error at byte N` of its write fault has NCBI's number in every search program (line RG, T8f).
 - `-outfmt 20` writes its line of field names where NCBI BLAST+ writes it, in every search program: before the first query batch and its search strategy request, flushed at once. With `-export_search_strategy /dev/stdout` (or `-` with `-out /dev/stdout`) the requests come after that line, and with `2>&1` NCBI's `803.7` posts of a request too; LOSAT's refusals at a query batch or its report come after it (the line is already on the standard output, as NCBI's is).
 - `-outfmt 0` to `4` (with or without `-html`), where two database sequences share a description line's Seq-id

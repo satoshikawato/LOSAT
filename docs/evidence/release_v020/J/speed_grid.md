@@ -1,4 +1,4 @@
-# J7 tables: speed grid of C7 6739af03d (final candidate) (cp = native release binary of C7, ncbi = NCBI BLAST+ 2.17.0, v010 = LOSAT v0.1.0), all arms fresh in one run
+# Speed grid: LOSAT built at 6739af03d (cp; its native binary is byte-identical to the candidate 2e965cc30's), NCBI BLAST+ 2.17.0 (ncbi) and LOSAT v0.1.0 (v010), all arms in one run
 
 ## n16 wall (s, median of rounds 1-8; round 0 discarded) and ratios (median-of-wall ratio, min-max of per-round ratios)
 
@@ -89,53 +89,34 @@ n1 rows with rc != 0: none
 
 ## Checks
 
-- rc values seen in n16 (all rounds) and n1 (all rows): ['0']
+- rc values seen in n16 (all rounds) and n1 (all rows): ['0'] (v0.1.0's runs of the five modes it cannot run,
+  exit status 2, are left out of these tables)
 
-| case | arm | sha16 values n16 | sha16 values n1 | J2 sha16 | same as J2 | cp = ncbi (this run) | J2 cp = J2 ncbi |
-|---|---|---|---|---|---|---|---|
-| bp | cp | 354b7a793402c0ac | 354b7a793402c0ac | 354b7a793402c0ac | yes | no | no |
-| bp | ncbi | 3a92bc0410a1ac8a | 3a92bc0410a1ac8a | 3a92bc0410a1ac8a | yes | - | - |
-| bp | v010 | 354b7a793402c0ac | 354b7a793402c0ac | 354b7a793402c0ac | yes | - | - |
-| bpff | cp | 1dd47f97d8c77ca2 | 1dd47f97d8c77ca2 | 1dd47f97d8c77ca2 | yes | no | no |
-| bpff | ncbi | f4ecd9f36f7f2ea1 | f4ecd9f36f7f2ea1 | f4ecd9f36f7f2ea1 | yes | - | - |
-| mb | cp | d43569878806e92e | d43569878806e92e | d43569878806e92e | yes | yes | yes |
-| mb | ncbi | d43569878806e92e | d43569878806e92e | d43569878806e92e | yes | - | - |
-| mb | v010 | 5c0fdf432c4af9fc | 5c0fdf432c4af9fc | 5c0fdf432c4af9fc | yes | - | - |
-| bn | cp | daa7e0ac3f5b5ff3 | daa7e0ac3f5b5ff3 | daa7e0ac3f5b5ff3 | yes | yes | yes |
-| bn | ncbi | daa7e0ac3f5b5ff3 | daa7e0ac3f5b5ff3 | daa7e0ac3f5b5ff3 | yes | - | - |
-| bn | v010 | daa7e0ac3f5b5ff3 | daa7e0ac3f5b5ff3 | daa7e0ac3f5b5ff3 | yes | - | - |
-| dc | cp | 5c357f81bdcadee4 | 5c357f81bdcadee4 | 5c357f81bdcadee4 | yes | yes | yes |
-| dc | ncbi | 5c357f81bdcadee4 | 5c357f81bdcadee4 | 5c357f81bdcadee4 | yes | - | - |
-| bns | cp | 09cbdcfa3a4a428c | 09cbdcfa3a4a428c | 09cbdcfa3a4a428c | yes | yes | yes |
-| bns | ncbi | 09cbdcfa3a4a428c | 09cbdcfa3a4a428c | 09cbdcfa3a4a428c | yes | - | - |
-| tbn | cp | ccf58c594ac285fb | ccf58c594ac285fb | ccf58c594ac285fb | yes | yes | yes |
-| tbn | ncbi | ccf58c594ac285fb | ccf58c594ac285fb | ccf58c594ac285fb | yes | - | - |
-| bx | cp | aed21ad3e51aee38 | aed21ad3e51aee38 | aed21ad3e51aee38 | yes | yes | yes |
-| bx | ncbi | aed21ad3e51aee38 | aed21ad3e51aee38 | aed21ad3e51aee38 | yes | - | - |
-| tbx | cp | ea54151b99edecb9 | ea54151b99edecb9 | ea54151b99edecb9 | yes | yes | yes |
-| tbx | ncbi | ea54151b99edecb9 | ea54151b99edecb9 | ea54151b99edecb9 | yes | - | - |
-| tbx | v010 | d02ffd362e02c802 | d02ffd362e02c802 | d02ffd362e02c802 | yes | - | - |
-
-sha16 differences cp vs J2 cp: none
+| case | arm | sha16 values n16 | sha16 values n1 | cp = ncbi (this run) |
+|---|---|---|---|---|
+| bp | cp | 354b7a793402c0ac | 354b7a793402c0ac | no |
+| bp | ncbi | 3a92bc0410a1ac8a | 3a92bc0410a1ac8a | - |
+| bp | v010 | 354b7a793402c0ac | 354b7a793402c0ac | - |
+| bpff | cp | 1dd47f97d8c77ca2 | 1dd47f97d8c77ca2 | no |
+| bpff | ncbi | f4ecd9f36f7f2ea1 | f4ecd9f36f7f2ea1 | - |
+| mb | cp | d43569878806e92e | d43569878806e92e | yes |
+| mb | ncbi | d43569878806e92e | d43569878806e92e | - |
+| mb | v010 | 5c0fdf432c4af9fc | 5c0fdf432c4af9fc | - |
+| bn | cp | daa7e0ac3f5b5ff3 | daa7e0ac3f5b5ff3 | yes |
+| bn | ncbi | daa7e0ac3f5b5ff3 | daa7e0ac3f5b5ff3 | - |
+| bn | v010 | daa7e0ac3f5b5ff3 | daa7e0ac3f5b5ff3 | - |
+| dc | cp | 5c357f81bdcadee4 | 5c357f81bdcadee4 | yes |
+| dc | ncbi | 5c357f81bdcadee4 | 5c357f81bdcadee4 | - |
+| bns | cp | 09cbdcfa3a4a428c | 09cbdcfa3a4a428c | yes |
+| bns | ncbi | 09cbdcfa3a4a428c | 09cbdcfa3a4a428c | - |
+| tbn | cp | ccf58c594ac285fb | ccf58c594ac285fb | yes |
+| tbn | ncbi | ccf58c594ac285fb | ccf58c594ac285fb | - |
+| bx | cp | aed21ad3e51aee38 | aed21ad3e51aee38 | yes |
+| bx | ncbi | aed21ad3e51aee38 | aed21ad3e51aee38 | - |
+| tbx | cp | ea54151b99edecb9 | ea54151b99edecb9 | yes |
+| tbx | ncbi | ea54151b99edecb9 | ea54151b99edecb9 | - |
+| tbx | v010 | d02ffd362e02c802 | d02ffd362e02c802 | - |
 
 Rule cp/ncbi < 1: n16 wall met: bp bpff mb bn dc bns tbn bx tbx; not met: none
 n1 cycles met: bp bpff mb bn dc bns tbn bx tbx; not met: none
 n1 wall met: bp bpff mb bn dc bns tbn bx tbx; not met: none
-
-## C7 vs C6 (cp/ncbi, same-run ratios; absolute times across runs are not comparable: node-0 timed leases share the node, ~20 % slower there, and the n1 lanes ran while other untimed jobs ran on node 0)
-
-| case | n16 wall C6 | n16 wall C7 | diff (C7-C6) | n1 cycles C6 | n1 cycles C7 | diff (C7-C6) |
-|---|---|---|---|---|---|---|
-| bp | 0.317 | 0.318 | +0.001 | 0.319 | 0.322 | +0.003 |
-| bpff | 0.278 | 0.278 | +0.001 | 0.239 | 0.232 | -0.007 |
-| mb | 0.377 | 0.377 | +0.001 | 0.508 | 0.509 | +0.000 |
-| bn | 0.251 | 0.252 | +0.001 | 0.202 | 0.197 | -0.004 |
-| dc | 0.307 | 0.307 | -0.000 | 0.204 | 0.207 | +0.003 |
-| bns | 0.055 | 0.055 | -0.000 | 0.878 | 0.921 | +0.043 |
-| tbn | 0.207 | 0.205 | -0.002 | 0.250 | 0.240 | -0.010 |
-| bx | 0.306 | 0.307 | +0.001 | 0.428 | 0.429 | +0.001 |
-| tbx | 0.002 | 0.002 | -0.000 | 0.009 | 0.010 | +0.000 |
-
-## sha16 C7 vs C6 (all arms, n16 + n1 rows)
-
-Differences from C6: none (every arm of every case has the same sha16 set as C6)

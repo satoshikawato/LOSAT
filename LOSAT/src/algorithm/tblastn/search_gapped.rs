@@ -1044,10 +1044,9 @@ thread_local! {
     static X_UNIT_STATE: std::cell::Cell<Option<XUnitBuffers>> = const { std::cell::Cell::new(None) };
 }
 
-/// Frees this thread's `XUnitBuffers` at the end of its loop over the chunks of the subject flow
-/// (`x_oid_flow::x_loop_free`, LOSAT_X_TBNLOOPFREE). A thread that searches a subject after it
-/// makes new buffers, as for its first subject.
-#[cfg(feature = "parallel")]
+/// Frees this thread's `XUnitBuffers` at the end of its loop over the subjects
+/// (`stage_d_pipeline::x_loop_free`, LOSAT_X_TBNLOOPFREE). A thread that searches a subject after
+/// it makes new buffers, as for its first subject.
 pub(super) fn x_free_unit_buffers() {
     let _ = X_UNIT_STATE.try_with(|state| drop(state.take()));
 }

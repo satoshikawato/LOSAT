@@ -35,8 +35,9 @@
 //!   thread holds or reads is not read again. The threads that hand out the sequences one at a
 //!   time read each block about once, and the error of a failed read (the text of a damaged block
 //!   names the block's bytes) does not depend on the threads or their order. A thread that
-//!   searches a chunk of subjects (`x_plan_chunk`) lets its block go with the chunk; the threads
-//!   of the neighbouring chunks share the block that the chunk's end cuts across.
+//!   searches a chunk of subjects (`x_plan_chunk`) lets its block go with the chunk, and a thread
+//!   whose loop over the subjects ends lets it go then (`x_plan_release`); the threads of the
+//!   neighbouring chunks share the block that the chunk's end cuts across.
 //! - A long sequence (a block of its own) is read once while anything holds it: the stages and
 //!   the query batches that run at the same time share it, and a thread that asks for it while
 //!   another reads it waits for that read (`XDbStream::read_shared`). With more than one thread
@@ -873,11 +874,6 @@ impl<'a> XDbStream<'a> {
             if end - first == 1 {
                 return f(None);
             }
-            // LOSAT_X_TBNPLANCUT: the block goes with this thread's chunk.
-            crate::utils::xreach::x_reach!(
-                "LOSAT_X_TBNPLANCUT",
-                X_PLAN_CHUNKS.with(std::cell::Cell::get) > 0
-            );
             kept = Some(XPlanBlock {
                 stream: self.id,
                 first,
@@ -1083,18 +1079,15 @@ struct XPlanBlock {
 thread_local! {
     /// This thread's block.
     static X_PLAN_BLOCK: std::cell::Cell<Option<XPlanBlock>> = const { std::cell::Cell::new(None) };
-    /// The chunks of subjects this thread searches now (`x_plan_chunk`; they nest).
-    static X_PLAN_CHUNKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-// No NCBI counterpart (memory only; every sequence is made from the same bytes): reads the
-// LOSAT_X_TBNPLANCUT variable once.
-/// LOSAT_X_TBNPLANCUT, in the strict set (on unless `=0`): whether a thread's block goes with the
-/// chunk of subjects the thread searches (`x_plan_chunk`).
-#[cfg(any(feature = "parallel", test))]
-fn x_plan_cut() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNPLANCUT"))
+// No NCBI counterpart (memory only; every sequence is made from the same bytes).
+/// The calling thread lets go of the block it holds (none if it holds none): at the end of a chunk
+/// of subjects (`x_plan_chunk`) and at the end of a loop over the subjects (TBLASTN's
+/// `stage_d_pipeline::x_loop_free`, LOSAT_X_TBNLOOPFREE). A block another thread holds stays
+/// with that thread.
+pub(crate) fn x_plan_release() {
+    let _ = X_PLAN_BLOCK.try_with(std::cell::Cell::take);
 }
 
 /// A thread's search of a chunk of subjects (`x_plan_chunk`), until it is dropped.
@@ -1104,8 +1097,7 @@ pub(crate) struct XPlanChunk(());
 #[cfg(any(feature = "parallel", test))]
 impl Drop for XPlanChunk {
     fn drop(&mut self) {
-        X_PLAN_CHUNKS.with(|chunks| chunks.set(chunks.get() - 1));
-        let _ = X_PLAN_BLOCK.try_with(std::cell::Cell::take);
+        x_plan_release();
     }
 }
 
@@ -1118,14 +1110,12 @@ impl Drop for XPlanChunk {
 /// at the same time, take the rest of it from the shared table (`XDbStream::with_block`), where a
 /// block cut at a chunk's end would be the thread's own read. Chunks nest when a thread that waits
 /// runs another flow's loop (query batches side by side): the inner one's end lets the outer block
-/// go, and the outer chunk takes the block of its next sequence again. `None` with
-/// `LOSAT_X_TBNPLANCUT=0`.
+/// go, and the outer chunk takes the block of its next sequence again. TBLASTN's flow takes it
+/// unless `LOSAT_X_TBNLOOPFREE=0` (`x_oid_flow::XOidFlow::search_chunk`; until 2026-12-13 the
+/// switch `LOSAT_X_TBNPLANCUT`, merged into that one).
 #[cfg(any(feature = "parallel", test))]
-pub(crate) fn x_plan_chunk() -> Option<XPlanChunk> {
-    x_plan_cut().then(|| {
-        X_PLAN_CHUNKS.with(|chunks| chunks.set(chunks.get() + 1));
-        XPlanChunk(())
-    })
+pub(crate) fn x_plan_chunk() -> XPlanChunk {
+    XPlanChunk(())
 }
 
 #[cfg(test)]

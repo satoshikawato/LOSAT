@@ -48,14 +48,16 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 
+use super::stage_d_pipeline::{x_loop_free, x_loop_free_on};
+
 /// The chunks of one search, the window, and what the threads have done with them.
 pub(super) struct XOidFlow<T> {
     chunks: Vec<Range<usize>>,
     window: usize,
     /// The threads that run `work`, besides the owner.
     workers: usize,
-    /// `LOSAT_X_TBNFLOWHELP`: when set, a waiting thread runs the pool's jobs, and waits at most
-    /// this long for a change when there is none (`wait`).
+    /// `LOSAT_X_TBNFLOWHELP` (`x_flow_help`): a waiting thread runs the pool's jobs, and waits at
+    /// most this long for a change when there is none (`wait`); `None` with `=0`.
     help: Option<Duration>,
     /// Diagnostic (`LOSAT_X_STATS`): the time the owner and the other threads waited, and the time
     /// and number of the pool's jobs they ran while waiting (`stats_line`).
@@ -73,48 +75,20 @@ struct XWaitStats {
     jobs: [AtomicU64; 2],
 }
 
-// No NCBI counterpart (memory only; no value changes): reads the LOSAT_X_TBNLOOPFREE variable once.
-/// LOSAT_X_TBNLOOPFREE, in the strict set (on unless `=0`): whether a thread frees the buffers it
-/// keeps between subjects when its loop over the chunks ends (`x_loop_free`).
-pub(super) fn x_loop_free_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNLOOPFREE"))
-}
+/// No NCBI counterpart (scheduling only): how long a waiting thread of the flow that found no job
+/// of the pool waits for a change of the flow before it looks for a job again (`wait`). A
+/// constant since 2026-12-13 (the variable gave 2 to 1,000,000 us; 1,000 us gave the same times
+/// as 100 us, #421).
+const X_FLOW_HELP_WAIT: Duration = Duration::from_micros(100);
 
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1412-1413,1604-1605,1693-1694
-/// NCBI's search thread frees its word-finder state (diagonal table, initial hits, offset pairs)
-/// when its loop over the subjects ends, and its caller then the gapped alignment memory; a
-/// subject's translation is freed after the subject (blast_engine.c:627-631). Here a thread's loop
-/// over the chunks of the flow (or the owner's reduction) ends: the buffers the thread kept from
-/// one subject to the next go then (`search_gapped::XUnitBuffers`, the frames kept for the next
-/// plan of `x_subject_translate`, the letter buffer of `x_subject_store`). Kept, they stayed in
-/// the thread's heap through the query batch's redo or traceback, under its blocks, until the next
-/// batch's loop. A thread that searches a subject after it makes new ones, as for its first
-/// subject (a unit on the pool always starts so): a new diagonal table's entries all lie beyond
-/// the two-hit window, as a kept table's entries do after NCBI's offset step
-/// (blast_extend.c:166-171), so no reported value changes. The presence bytes of `x_scan_byte`
-/// (32 KiB a table, which every thread reads) stay: the chunks of a split query batch are searched
-/// in flows of their own with the same table, and building them again in each flow cost more than
-/// they hold (81 KB of subjects at 32 threads: 1.2 % more instructions and 1,600 more waits).
-/// `LOSAT_X_TBNLOOPFREE=0` keeps them all.
-pub(super) fn x_loop_free() {
-    if !x_loop_free_on() {
-        return;
-    }
-    super::search_gapped::x_free_unit_buffers();
-    super::x_subject_translate::x_free_kept_frames();
-    super::x_subject_store::x_free_letters();
-}
-
-/// `LOSAT_X_TBNFLOWHELP` (strict set; `=0` off): how long a waiting thread that found no job
-/// waits for a change of the flow before it looks for a job again, 100 us unless the variable
-/// gives a number of microseconds from 2 to 1,000,000.
+/// LOSAT_X_TBNFLOWHELP, in the strict set (on unless `=0`): a thread that waits in the flow runs
+/// the pool's jobs and waits at most `X_FLOW_HELP_WAIT` times 2^idle for a change when there is
+/// none. Every wait of the flow does so; outside the flow (one thread, one subject) nothing waits.
+/// `=0`: the thread waits for a change without running jobs.
 pub(super) fn x_flow_help() -> Option<Duration> {
-    static HELP: OnceLock<Option<Duration>> = OnceLock::new();
-    *HELP.get_or_init(|| {
-        crate::utils::xswitch::value("LOSAT_X_TBNFLOWHELP", 2..=1_000_000, 100)
-            .map(|us| Duration::from_micros(us as u64))
-    })
+    static HELP: OnceLock<bool> = OnceLock::new();
+    HELP.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNFLOWHELP"))
+        .then_some(X_FLOW_HELP_WAIT)
 }
 
 struct XFlowState<T> {
@@ -290,7 +264,9 @@ impl<T: Send> XOidFlow<T> {
             }
         }
         let _failed = Failed(self);
-        let plan = crate::algorithm::common::x_db_stream::x_plan_chunk();
+        // LOSAT_X_TBNLOOPFREE (was LOSAT_X_TBNPLANCUT): the thread's block of the database's
+        // subjects goes with the chunk.
+        let plan = x_loop_free_on().then(crate::algorithm::common::x_db_stream::x_plan_chunk);
         let lists: Vec<T> = self.chunks[index].clone().map(search).collect();
         drop(plan);
         let mut state = self.lock();

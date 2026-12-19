@@ -217,9 +217,8 @@ thread_local! {
     static X_LETTERS: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
 }
 
-/// Frees this thread's letter buffer at the end of its loop over the chunks of the subject flow
-/// (`x_oid_flow::x_loop_free`, LOSAT_X_TBNLOOPFREE).
-#[cfg(feature = "parallel")]
+/// Frees this thread's letter buffer at the end of its loop over the subjects
+/// (`stage_d_pipeline::x_loop_free`, LOSAT_X_TBNLOOPFREE).
 pub(super) fn x_free_letters() {
     let _ = X_LETTERS.try_with(|buffer| drop(buffer.take()));
 }

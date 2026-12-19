@@ -148,7 +148,8 @@ fn shapes() -> Vec<Shape> {
 
 /// The index keeps exactly the HSPs NCBI's loop keeps, on random lists (dense and sparse
 /// coordinates, score order and none, ties, nested HSPs, ends one past the edges, other frames
-/// and contexts, ends before starts) of every length around `X_REAP_INDEX_FROM`.
+/// and contexts, ends before starts) of short and long lengths (2 to 800, 31 to 33 the bound of
+/// the index until 2026-12-13).
 #[test]
 fn x_reap_keep_keeps_what_ncbi_keeps() {
     let mut random = Random(0x9E37_79B9_7F4A_7C15);
@@ -211,12 +212,13 @@ fn x_reap_keep_edges() {
     assert_eq!(x_reap_keep(&ends), expected);
 }
 
-/// `reap_contained_postredo_hsps` gives the same list and survivors with the switch on and off,
-/// below and from `X_REAP_INDEX_FROM`, and takes the index only from there.
+/// `reap_contained_postredo_hsps` gives the same list and survivors with the switch on and off, for
+/// every length (2 and 3 HSPs, below the bound of 32 of the index until 2026-12-13, as well as 31,
+/// 32 and 200), and takes the index whenever the switch is on.
 #[test]
 fn the_reap_is_the_same_with_and_without_the_index() {
     let mut random = Random(0x2545_F491_4F6C_DD1D);
-    for len in [0, 1, 2, X_REAP_INDEX_FROM - 1, X_REAP_INDEX_FROM, 200] {
+    for len in [0, 1, 2, 3, 31, 32, 200] {
         let shape = Shape {
             len,
             contexts: 1,
@@ -232,7 +234,7 @@ fn the_reap_is_the_same_with_and_without_the_index() {
         let mut results = Vec::new();
         for on in [false, true] {
             X_ON.set(Some(on));
-            assert_eq!(x_indexed(len), on && len >= X_REAP_INDEX_FROM);
+            assert_eq!(x_reap_idx_on(), on);
             let mut rows = list.clone();
             let survivors = super::super::reap_contained_postredo_hsps(&mut rows);
             results.push((rows, survivors));

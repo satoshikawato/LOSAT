@@ -1,22 +1,19 @@
 //! The reap of contained HSPs after tblastn's composition-based redo with an index by subject start
 //! (`LOSAT_X_TBNREAPIDX`, `src/algorithm/tblastn/kappa/x_reap_index.rs`) on a whole search.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. A match whose redo
-//! gives `X_REAP_INDEX_FROM` (32) HSPs or more takes the index; shorter lists keep NCBI's loop
-//! (`s_HitlistReapContained`, `blast_kappa.c` 224-273). The kept HSPs are the loop's (the unit tests
-//! of `x_reap_index.rs` compare them on random lists), so the property under test is that the report
-//! does not depend on the switch; that reports equal NCBI's is the business of the fixture
-//! comparisons. `LOSAT_X_REACH` shows the side each run took; whether the index removes an HSP is
-//! the unit tests' business (their random lists remove more than 10,000). Input: AP027131 proteins
-//! BDV02435.1, BDV02433.1, BDV02434.1 and BDV02232.1 (redo lists of 32 or more against the AP027133
-//! genome: the index) and BDV02287.1 (a short list: NCBI's loop).
+//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. Every redo list of
+//! two HSPs or more takes the index (until 2026-12-13 only lists of 32 or more did; shorter ones kept
+//! NCBI's loop, `s_HitlistReapContained`, `blast_kappa.c` 224-273, which `=0` runs). The kept HSPs are
+//! the loop's (the unit tests of `x_reap_index.rs` compare them on random lists), so the property
+//! under test is that the report does not depend on the switch; that reports equal NCBI's is the
+//! business of the fixture comparisons. Whether the index removes an HSP is the unit tests' business
+//! (their random lists remove more than 10,000). Input: AP027131 proteins BDV02435.1, BDV02433.1,
+//! BDV02434.1 and BDV02232.1 (redo lists of 32 or more against the AP027133 genome) and BDV02287.1
+//! (a short list, the side of the former bound).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-mod reach_support;
-
-const SWITCH: &str = "LOSAT_X_TBNREAPIDX";
 const OFF: (&str, &str) = ("LOSAT_X_TBNREAPIDX", "0");
 
 fn fasta(name: &str) -> PathBuf {
@@ -81,12 +78,9 @@ impl Drop for Query {
     }
 }
 
-/// One search (`-outfmt 6`); returns the report and the sides of the switch the run took.
-fn search(query: &Path, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, (bool, bool)) {
-    let reach = reach_support::Reach::new("tblastn_reap_idx");
-    let mut variables = switches.to_vec();
-    variables.push(reach.var());
-    let output = losat(&variables)
+/// One search (`-outfmt 6`); returns the report.
+fn search(query: &Path, threads: u32, switches: &[(&str, &str)]) -> Vec<u8> {
+    let output = losat(switches)
         .arg("tblastn")
         .arg("-query")
         .arg(query)
@@ -101,11 +95,10 @@ fn search(query: &Path, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, (b
         "{switches:?} threads {threads}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    (output.stdout, reach.sides(SWITCH))
+    output.stdout
 }
 
-/// The default report equals `=0`'s at 1 and 2 threads, the default takes both the index and NCBI's
-/// loop, and `=0` records no side.
+/// The default report equals `=0`'s at 1 and 2 threads, for the long lists and the short one.
 #[test]
 fn tblastn_reap_with_the_index_gives_the_same_report() {
     let query = Query::new(&records(
@@ -119,11 +112,9 @@ fn tblastn_reap_with_the_index_gives_the_same_report() {
         ],
     ));
     for threads in [1, 2] {
-        let (off, off_side) = search(&query.path, threads, &[OFF]);
+        let off = search(&query.path, threads, &[OFF]);
         assert!(!off.is_empty(), "threads {threads}: no hits");
-        assert_eq!(off_side, (false, false), "threads {threads}: =0's side");
-        let (report, side) = search(&query.path, threads, &[]);
-        assert_eq!(side, (true, true), "threads {threads}: default's side");
+        let report = search(&query.path, threads, &[]);
         assert_eq!(report, off, "threads {threads}: against =0");
     }
 }

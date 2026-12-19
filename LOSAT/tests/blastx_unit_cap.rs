@@ -477,29 +477,28 @@ fn four_letter_tables_give_the_report_without_their_cap() {
 }
 
 /// `LOSAT_X_BXKAONCE` (a query batch's Karlin blocks computed once, `blastx/search.rs`): the report
-/// equals that without it. The reuse runs in the serial chunk loop for a batch that is not split,
-/// so the search is run at one thread (the loop) and at four, eight and sixteen (the batch flow).
+/// equals that without it. The reuse runs in the serial chunk loop for every batch that is not
+/// split, so several queries are searched at one thread (the loop) and at four, eight and sixteen
+/// (the batch flow); a split query's chunks compute their own blocks (one thread: the chunk loop).
 #[test]
 fn several_queries_give_the_report_without_ka_once() {
     let dir = temp_dir("ka-once");
-    let (query, set) = inputs(&dir, 4, 4_000, 595);
-    let args = ["-subject", set.to_str().unwrap(), "-outfmt", "6"];
     let off = [("LOSAT_X_BXKAONCE", "0")];
-    for threads in [1, 4, 8, 16] {
-        let reference = blastx(&query, &args, threads, &off);
-        assert!(
-            reference.iter().filter(|&&b| b == b'\n').count() > 20,
-            "too few hits to test"
-        );
-        assert!(
-            blastx(&query, &args, threads, &[]) == reference,
-            "{threads} threads: report differs"
-        );
+    for (pieces, length, threads) in [(4, 4_000, &[1, 4, 8, 16][..]), (1, 45_000, &[1][..])] {
+        let (query, set) = inputs(&dir, pieces, length, 595);
+        let args = ["-subject", set.to_str().unwrap(), "-outfmt", "6"];
+        for &threads in threads {
+            let reference = blastx(&query, &args, threads, &off);
+            assert!(
+                reference.iter().filter(|&&b| b == b'\n').count() > 20,
+                "too few hits to test"
+            );
+            assert!(
+                blastx(&query, &args, threads, &[]) == reference,
+                "{pieces} x {length} letters, {threads} threads: report differs"
+            );
+        }
     }
-    assert_eq!(
-        sides(&dir, &query, &args, 1, &[], "LOSAT_X_BXKAONCE"),
-        (true, false)
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -536,9 +535,10 @@ fn queries_give_the_report_without_pool_n1() {
 
 #[test]
 fn few_subjects_give_the_report_without_kappa_fit() {
-    // Eight pieces against 3, 10 and 40 proteins: batch ends with fewer matches than threads (each
-    // match on a redo worker of its own) and with as many or more (one per thread). The report
-    // equals the search with LOSAT_X_BXKAPPAFIT=0 and with all the switches off.
+    // Eight pieces against 3, 10 and 40 proteins at 2, 4 and 8 threads: batch ends with fewer
+    // matches than threads (each match on a redo worker of its own) and with as many or more (one
+    // per thread), both from LOSAT_X_BXKAPPAFIT's one formula `min(threads, matches)`. The report
+    // equals the search with LOSAT_X_BXKAPPAFIT=0 (one per thread) and with all the switches off.
     let dir = temp_dir("kappa-fit");
     for proteins in [3, 10, 40] {
         let (query, few) = inputs_from(&dir, 0, 8, 4_000, proteins);
@@ -557,25 +557,6 @@ fn few_subjects_give_the_report_without_kappa_fit() {
             }
         }
     }
-    // 3 proteins at 8 threads: a batch end has fewer matches than threads (own side); 40 at 2
-    // threads: as many or more (reference side). Off, neither is recorded.
-    let (query, few) = inputs_from(&dir, 0, 8, 4_000, 3);
-    let args = ["-subject", few.to_str().unwrap(), "-outfmt", "6"];
-    assert!(sides(&dir, &query, &args, 8, &[], "LOSAT_X_BXKAPPAFIT").0);
-    assert_eq!(
-        sides(
-            &dir,
-            &query,
-            &args,
-            8,
-            &[("LOSAT_X_BXKAPPAFIT", "0")],
-            "LOSAT_X_BXKAPPAFIT"
-        ),
-        (false, false)
-    );
-    let (query, set) = inputs_from(&dir, 0, 8, 4_000, 40);
-    let args = ["-subject", set.to_str().unwrap(), "-outfmt", "6"];
-    assert!(sides(&dir, &query, &args, 2, &[], "LOSAT_X_BXKAPPAFIT").1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
